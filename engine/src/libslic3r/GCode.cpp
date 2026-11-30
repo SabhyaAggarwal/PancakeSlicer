@@ -4572,6 +4572,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (is_bbl_printers) {
         file.write("M981 S0 P20000 ; close spaghetti detector\n");
     }
+    if (m_nonplanar_ceiling > 0.) {
+        const double clear_z = std::max({ m_nonplanar_ceiling, double(m_max_layer_z) + m_config.z_offset.value, m_writer.get_position().z() }) +
+                               nonplanar_head().margin;
+        file.write(m_writer.travel_to_z(clear_z, "clear the nonplanar print before end gcode", true));
+    }
 
     file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
 
