@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -63,6 +64,12 @@ func (c *Catalog) PlatesOf(printer *Printer) *Plates {
 	def := value("default_bed_type")
 	if def == "" {
 		def = model("default_bed_type")
+	}
+	if n, err := strconv.Atoi(def); err == nil {
+		def = ""
+		if n >= 1 && n <= len(bedTypes()) {
+			def = bedTypes()[n-1].Value
+		}
 	}
 	supportMultiBed := value("support_multi_bed_types")
 	if v, ok := printer.Machine["support_multi_bed_types"]; ok {
