@@ -161,13 +161,13 @@ func sendElegoo(ctx context.Context, u *upload) (string, error) {
 		return "", err
 	}
 	digest, id := hex.EncodeToString(sum.Sum(nil)), elegooUUID()
-	buf := make([]byte, elegooChunk)
+	step := int64(elegooChunk)
+	if cc2 {
+		step = max(u.size, 1)
+	}
 	for offset := int64(0); offset < u.size; {
-		n := min(int64(len(buf)), u.size-offset)
-		if _, err := io.ReadFull(u.file, buf[:n]); err != nil {
-			return "", err
-		}
-		chunk := progressReader{bytes.NewReader(buf[:n]), u.progress}
+		n := min(step, u.size-offset)
+		chunk := progressReader{io.NewSectionReader(u.file, offset, n), u.progress}
 		var req *http.Request
 		if cc2 {
 			if req, err = http.NewRequestWithContext(ctx, "PUT", base.JoinPath("upload").String(), chunk); err == nil {
