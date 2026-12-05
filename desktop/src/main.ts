@@ -305,6 +305,7 @@ async function startServer(): Promise<{ origin: string; session: string }> {
   serverToken = token;
   delete env.ORCA_WEB_SOURCE_ARCHIVE;
   env.ORCA_WEB_SOURCE_URL = 'https://github.com/ZimengXiong/PancakeSlicer';
+  env.ORCA_WEB_RELEASE_FEED = 'ZimengXiong/PancakeSlicer';
   delete env.ORCA_BUILD_REVISION;
   delete env.ORCA_BUILD_IMAGE;
 
