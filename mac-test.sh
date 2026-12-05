@@ -6,7 +6,7 @@ kit=https://raw.githubusercontent.com/SabhyaAggarwal/PancakeSlicer/mac-test-kit/
 rm -rf "$dir"; mkdir -p "$dir/kit"; cd "$dir"
 echo "Downloading the patch..."
 curl -fL --progress-bar "$kit" | tar xz -C kit
-for arch in arm64 x64; do
+for arch in ${@:-arm64 x64}; do
   echo "Downloading PancakeSlicer 0.5.11 for $arch..."
   curl -fL --progress-bar -o "$arch.zip" "$base/PancakeSlicer-0.5.11-mac-$arch.zip"
   mkdir "$arch"; ditto -x -k "$arch.zip" "$arch"; rm "$arch.zip"
@@ -18,5 +18,4 @@ for arch in arm64 x64; do
 done
 echo
 echo "Ready in $dir. Quit PancakeSlicer if it is open, then test one app at a time:"
-echo "  open $dir/x64/PancakeSlicer.app"
-echo "  open $dir/arm64/PancakeSlicer.app"
+for a in ${@:-arm64 x64}; do echo "  open $dir/$a/PancakeSlicer.app"; done
