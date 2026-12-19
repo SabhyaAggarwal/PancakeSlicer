@@ -287,7 +287,10 @@ function remote(message: { type?: string; id?: string; sender?: string }) {
       project.send({ type: 'ERROR', error: failure.message, failure }); checkpointProject();
     } else { project.send({ type: 'MISSING', id: message.id }); notFound(); writeRoute('/', true); void route(); }
   } else if (message.type === 'saved') {
-    project.send({ type: 'REMOTE' }); checkpointProject();
+    const { value, context } = project.get();
+    if (hasUnsavedProject() && (value !== 'conflict' || context.dirty)) { project.send({ type: 'REMOTE' }); checkpointProject(); }
+    else if ((value === 'saved' || value === 'conflict') && !versionShown()) void openProject(message.id, { reload: true });
+    else project.send({ type: 'REMOTE' });
   }
 }
 
