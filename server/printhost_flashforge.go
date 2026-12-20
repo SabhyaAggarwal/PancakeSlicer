@@ -248,6 +248,9 @@ func gcodeFilaments(r io.Reader) []gcodeFilament {
 	}
 	var out []gcodeFilament
 	for i, color := range colors {
+		if used != nil && i >= len(used) {
+			continue
+		}
 		if i < len(used) {
 			if mm, err := strconv.ParseFloat(strings.TrimSpace(used[i]), 64); err == nil && mm <= 0 {
 				continue
@@ -282,7 +285,7 @@ type flashforgeMapping struct {
 	SlotMaterialColor string `json:"slotMaterialColor"`
 }
 
-func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament) ([]flashforgeMapping, error) {
+func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament) []flashforgeMapping {
 	var out []flashforgeMapping
 	for _, f := range filaments {
 		r, g, b := flashforgeRGB(f.color)
@@ -299,11 +302,11 @@ func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament) ([]fl
 			}
 		}
 		if best == nil {
-			return nil, fmt.Errorf("None of the printer's IFS slots has %s loaded for filament %d. Load it in the IFS, then send again.", cmpOr(f.material, "filament"), f.tool+1)
+			return nil
 		}
 		out = append(out, flashforgeMapping{ToolID: f.tool, SlotID: best.id, MaterialName: best.material, ToolMaterialColor: f.color, SlotMaterialColor: best.color})
 	}
-	return out, nil
+	return out
 }
 
 func sendFlashforgeAPI(ctx context.Context, u *upload, name string) (string, error) {
@@ -328,11 +331,7 @@ func sendFlashforgeAPI(ctx context.Context, u *upload, name string) (string, err
 	}
 	station, tools, mappings := "false", "0", []byte("[]")
 	if slots := flashforgeSlots(raw); slices.ContainsFunc(slots, func(s flashforgeSlot) bool { return s.loaded }) {
-		mapped, err := flashforgeMappings(slots, gcodeFilaments(io.NewSectionReader(u.file, 0, u.size)))
-		if err != nil {
-			return "", err
-		}
-		if len(mapped) > 0 {
+		if mapped := flashforgeMappings(slots, gcodeFilaments(io.NewSectionReader(u.file, 0, u.size))); len(mapped) > 0 {
 			station, tools = "true", strconv.Itoa(len(mapped))
 			mappings, _ = json.Marshal(mapped)
 		}
