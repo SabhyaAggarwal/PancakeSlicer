@@ -2,7 +2,7 @@
   "schema": "orca.head_envelope.v1",
   "id": "qidi-q2",
   "name": "QIDI Q2 stock toolhead",
-  "provenance": "QIDI Q2 stock toolhead. Contributed by szmidtpiotr in issue #35 (https://github.com/szmidtpiotr/qidi-q2-pancakeslicer, CC0). Caliper measurements of a stock Q2 (approximate) plus hotend dimensions from qidi-community/q2-cad. Measured: lower shroud 5-6 mm above the tip (CAD 4.4), 25-26 mm left/right (CAD 26.8), 16 mm front (CAD 17), 70 mm rear (CAD 69.8); X rail and belts 47 mm above the tip; silicone sock 3.8 mm above the tip (CAD 2.9). Shroud lowered to 3.5 mm and widened, and gantry lowered to 42 mm, for safety. Used without a collision on five test prints (domes and 10 degree waves with the stock head). Nozzle-tip frame +X right, +Y rear, +Z up, mm. Not calibrated.",
+  "provenance": "QIDI Q2 stock toolhead. Contributed by szmidtpiotr in issue #35 (https://github.com/szmidtpiotr/qidi-q2-pancakeslicer, CC0). Caliper measurements of a stock Q2 (approximate) plus hotend dimensions from qidi-community/q2-cad. Measured: lower shroud 5-6 mm above the tip (CAD 4.4), 25-26 mm left/right (CAD 26.8), 16 mm front (CAD 17), 70 mm rear (CAD 69.8); X rail and belts 47 mm above the tip; silicone sock 3.8 mm above the tip (CAD 2.9). Shroud lowered to 3.5 mm and widened, and gantry lowered to 42 mm, for safety. Used without a collision on three test prints with the stock head (two domes and a 10 degree wave); the 15 and 23 degree waves were printed with the lower shroud and front cover removed. Measured with the 0.4 mm nozzle only; the 0.2, 0.6 and 0.8 mm profiles use the same model, untested. Nozzle-tip frame +X right, +Y rear, +Z up, mm. Not calibrated.",
   "calibrated": false,
   "nozzle": {
     "tip_flat_radius": 0.75,
