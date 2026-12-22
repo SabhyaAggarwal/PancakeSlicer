@@ -140,10 +140,18 @@ func (s *Server) deviceControl(w http.ResponseWriter, r *http.Request) {
 				err = errors.New("That target temperature is outside your printer's supported range.")
 			}
 		case "speed":
-			if value >= 1 && value <= 4 {
-				command, err = map[string]any{"command": "print_speed", "param": fmt.Sprint(value)}, nil
-			} else {
-				err = errors.New("Speed mode must be between 1 (Silent) and 4 (Ludicrous).")
+			if p.Kind == "bambu-lan" {
+				if value >= 1 && value <= 4 {
+					command, err = map[string]any{"command": "print_speed", "param": fmt.Sprint(value)}, nil
+				} else {
+					err = errors.New("Speed mode must be between 1 (Silent) and 4 (Ludicrous).")
+				}
+			} else if p.Kind == "creality" {
+				if value < 10 || value > 200 {
+					err = errors.New("Print speed must be between 10% and 200%.")
+				} else {
+					command, err = nil, nil
+				}
 			}
 		case "light":
 			if value == 0 || value == 1 {

@@ -172,7 +172,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   });
   const fans = bambu ? Object.entries(readings?.fans ?? {}).filter(([name]) => readings?.controls?.fans?.[name] && capabilities.fans.includes(name)).sort(([a], [b]) => ['part', 'auxiliary', 'chamber'].indexOf(a) - ['part', 'auxiliary', 'chamber'].indexOf(b)) : [];
   const lightCtl = useDeviceControl(connection.printer, { control: 'light' }, (bambu || elegoo || creality) && readings?.light != null ? Number(readings.light) : undefined);
-  const speedCtl = useDeviceControl(connection.printer, { control: 'speed' }, bambu ? readings?.speed_mode : undefined);
+  const speedCtl = useDeviceControl(connection.printer, { control: 'speed' }, bambu ? readings?.speed_mode : creality ? readings?.speed_percent : undefined);
   const light = lightCtl.value === undefined ? undefined : lightCtl.value === 1, speed = speedCtl.value;
   const trays = readings?.trays ?? [];
   const lastJob = history.find((job) => job.state === 'done' && job.start);
@@ -230,7 +230,8 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
           : waiting && <Card title="Temperatures" className="device-temperatures"><div role="status" aria-busy="true" aria-label="Checking temperatures…">{skelRows(['Nozzle', 'Bed'])}</div></Card>}
         {(fans.length > 0 || speed != null || light != null) && <Card title="Controls" action={staleTag} className={`device-controls${stale ? ' device-stale' : ''}`}>
           {fans.map(([name, value]) => { const capability = readings!.controls!.fans![name]; return <FanRow key={name} printer={connection.printer} fan={name} label={name === 'part' ? 'Part fan' : name === 'auxiliary' ? 'Aux fan' : `${name[0].toUpperCase()}${name.slice(1)} fan`} reported={value} min={capability.min} max={capability.max} offline={offline} />; })}
-          {speed != null && <ControlRow label="Speed">{() => <><Dropdown aria-label="Print speed" value={String(speed)} disabled={offline} options={SPEEDS.map((o) => ({ value: o.id, label: o.label }))} onValueChange={(value) => speedCtl.commit(Number(value))} /><ControlError error={speedCtl.error} /></>}</ControlRow>}
+          {bambu && speed != null && <ControlRow label="Speed">{() => <><Dropdown aria-label="Print speed" value={String(speed)} disabled={offline} options={SPEEDS.map((o) => ({ value: o.id, label: o.label }))} onValueChange={(value) => speedCtl.commit(Number(value))} /><ControlError error={speedCtl.error} /></>}</ControlRow>}
+          {creality && speed != null && <ControlRow label="Speed">{(id) => <><span className="device-row-value"><NumberBox labelledBy={id} label="Print speed" value={speed} min={10} max={200} unit="%" readOnly={offline} onCommit={speedCtl.commit} /></span><ControlError error={speedCtl.error} /></>}</ControlRow>}
           {light != null && <ControlRow label={lightLabel}>{(id) => <><Check aria-labelledby={id} checked={light} disabled={offline} onCheckedChange={(on) => lightCtl.commit(on ? 1 : 0)} /><ControlError error={lightCtl.error} /></>}</ControlRow>}
         </Card>}
         {!!status?.messages?.length && <Card title={`Printer messages (${status.messages.length})`} className="device-messages"><ul>{status.messages.map((message, i) => <li key={`${message.code}:${i}`}><p>{message.message || message.code}</p>{message.message && <span>{message.code}</span>}</li>)}</ul></Card>}
