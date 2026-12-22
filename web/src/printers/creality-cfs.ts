@@ -20,6 +20,11 @@ interface CFSSlot {
 const label = (slot: CFSSlot) => `CFS ${slot.box}${'ABCD'[slot.slot - 1]}`;
 const indexOf = (slot: CFSSlot) => (slot.box - 1) * 4 + slot.slot - 1;
 const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+const sameImportedName = (recordName: string, spoolName: string) => {
+  const match = recordName.trim().match(/^(.*) \((\d+)\)$/);
+  return normalize(recordName) === normalize(spoolName)
+    || !!match && Number(match[2]) >= 2 && normalize(match[1]) === normalize(spoolName);
+};
 
 async function presetFor(slot: CFSSlot, entries: CatalogEntry[], variant: string) {
   const type = normalize(slot.type);
@@ -66,12 +71,9 @@ export async function syncCrealityFilaments(printer: string) {
   const updated = Array.from({ length: count }, (_, i) => record.slots[i] ?? { id: `slot:${randomId()}`, filament: '' });
   for (const { slot, product } of usable) {
     const name = slot.name || product;
-    let filament = [...library, ...added].find((f) => f.product === product
-      && (normalize(f.name) === normalize(name) || f.aliases?.some((alias) => normalize(alias) === normalize(name))));
+    let filament = [...library, ...added].find((f) => f.product === product && sameImportedName(f.name, name));
     if (!filament) {
-      const filamentName = availableName(taken, name);
-      filament = { id: `profile:${randomId()}`, name: filamentName, revision: 0, product,
-        ...(normalize(filamentName) === normalize(name) ? {} : { aliases: [name] }) };
+      filament = { id: `profile:${randomId()}`, name: availableName(taken, name), revision: 0, product };
       taken.add(filament.name);
       added.push(filament);
     }
@@ -87,13 +89,6 @@ export async function syncCrealityFilaments(printer: string) {
   const flushing = inserted && matrix && area && matrix.length % area === 0
     ? { ...record.flushing, volumes: insertFlushSlots(matrix, Math.sqrt(area), order) } : record.flushing;
   const next = { ...record, slots: updated, flushing };
-  const presets = state.projectPresets && { ...state.projectPresets, filaments: Array.from(
-    { length: count + (record.mixes?.length ?? 0) }, (_, index) => {
-      const oldIndex = index < count ? index : index - inserted;
-      const changedSlot = index < count && usable.some(({ slot }) => indexOf(slot) === index
-        && record.slots[index]?.filament !== updated[index]?.filament);
-      return changedSlot ? undefined : state.projectPresets!.filaments[oldIndex];
-    }) };
   if (!added.length && JSON.stringify(record) === JSON.stringify(next)) return;
 
   let end: (() => void) | undefined;
@@ -103,8 +98,18 @@ export async function syncCrealityFilaments(printer: string) {
       apply: (st) => {
         if (!current()) return {};
         end = beginStep('Sync from CFS');
+        const projectPresets = st.projectPresets && { ...st.projectPresets, filaments: Array.from(
+          { length: count + (record.mixes?.length ?? 0) }, (_, index) => {
+            if (index < previous) {
+              const changedSlot = usable.some(({ slot }) => indexOf(slot) === index
+                && record.slots[index]?.filament !== updated[index]?.filament);
+              return changedSlot ? {} : st.projectPresets!.filaments[index] ?? {};
+            }
+            if (index < count) return {};
+            return st.projectPresets!.filaments[index - inserted] ?? {};
+          }) };
         return { ...(inserted && record.mixes?.length ? remapAll(st, Array.from({ length: previous + record.mixes.length }, (_, i) => i + 1 + (i >= previous ? inserted : 0))) : {}),
-          projectPresets: presets };
+          ...(projectPresets ? { projectPresets } : {}) };
       },
     });
   } finally { end?.(); }
