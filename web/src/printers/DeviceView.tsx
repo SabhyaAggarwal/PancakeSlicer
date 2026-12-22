@@ -177,13 +177,14 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const reportedCrealitySpeed = creality ? readings?.speed_percent : undefined;
   useEffect(() => {
     if (pendingCrealitySpeed === undefined) return;
-    if (speedCtl.error || reportedCrealitySpeed === pendingCrealitySpeed) {
+    if (speedCtl.state === 'failed' || reportedCrealitySpeed === pendingCrealitySpeed) {
       setPendingCrealitySpeed(undefined);
       return;
     }
+    if (speedCtl.state === 'queued' || speedCtl.state === 'pending' || speedCtl.state === 'sending' || speedCtl.state === 'retrying') return;
     const timeout = setTimeout(() => setPendingCrealitySpeed(undefined), 2500);
     return () => clearTimeout(timeout);
-  }, [pendingCrealitySpeed, reportedCrealitySpeed, speedCtl.error]);
+  }, [pendingCrealitySpeed, reportedCrealitySpeed, speedCtl.state]);
   const commitCrealitySpeed = (value: number) => { setPendingCrealitySpeed(value); speedCtl.commit(value); };
   const light = lightCtl.value === undefined ? undefined : lightCtl.value === 1, speed = pendingCrealitySpeed ?? speedCtl.value;
   const trays = readings?.trays ?? [];
