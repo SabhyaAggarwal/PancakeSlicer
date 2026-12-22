@@ -67,6 +67,9 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 		if !withToken || status.Features != nil && (!slices.Contains(status.Features, "videoInfo.videoEncryption") || status.VideoToken != "") {
 			return status, nil
 		}
+		if tokenRequested && status.Features == nil && status.VideoToken == "" {
+			return status, nil
+		}
 		if !tokenRequested {
 			if err := ws.sendJSON(map[string]any{"method": "get", "params": map[string]int{"getToken": 1}}); err != nil {
 				return status, err
@@ -76,16 +79,19 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 	}
 }
 
-func crealityCameraAvailable(ctx context.Context, p *PrinterConfig) bool {
+func crealityCameraAvailable(ctx context.Context, p *PrinterConfig) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	ws, err := dialCrealityWS(ctx, p)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer ws.close()
 	status, err := ws.readCameraStatus(false)
-	return err == nil && status.available()
+	if err != nil {
+		return false, err
+	}
+	return status.available(), nil
 }
 
 func (s *Server) printerCameraOffer(w http.ResponseWriter, r *http.Request) {

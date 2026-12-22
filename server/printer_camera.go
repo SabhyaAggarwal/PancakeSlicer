@@ -248,7 +248,11 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 		out = append(out, cameraSource{ID: id, Name: name, Format: format, URL: "/api/printer-connections/" + url.PathEscape(p.Printer) + "/camera/" + id, upstream: upstream})
 	}
 	if p.Kind == "creality" {
-		if crealityCameraAvailable(ctx, p) {
+		available, err := crealityCameraAvailable(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		if available {
 			add("Chamber camera", "webrtc", "")
 		}
 		return out, nil
