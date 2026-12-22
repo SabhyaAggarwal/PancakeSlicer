@@ -637,7 +637,7 @@ func controlCrealityDevice(ctx context.Context, p *PrinterConfig, in bambuContro
 		return crealitySet(ctx, p, map[string]any{"bedTempControl": map[string]any{"num": 0, "val": v}})
 	case in.Control == "light" && (v == 0 || v == 1):
 		return crealitySet(ctx, p, map[string]any{"lightSw": v})
-	case in.Control == "speed" && v >= 10 && v <= 200:
+	case in.Control == "speed" && v >= crealityMinSpeedPercent && v <= crealityMaxSpeedPercent:
 		return crealitySet(ctx, p, map[string]any{"setFeedratePct": v})
 	case in.Control == "nozzle" || in.Control == "bed":
 		return errors.New("That target temperature is outside your printer's supported range.")
