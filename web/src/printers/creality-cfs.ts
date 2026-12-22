@@ -71,14 +71,17 @@ export async function syncCrealityFilaments(printer: string) {
   const updated = Array.from({ length: count }, (_, i) => record.slots[i] ?? { id: `slot:${randomId()}`, filament: '' });
   for (const { slot, product } of usable) {
     const name = slot.name || product;
-    let filament = [...library, ...added].find((f) => f.product === product && sameImportedName(f.name, name));
+    const index = indexOf(slot);
+    const existing = library.find((f) => f.id === record.slots[index]?.filament);
+    let filament = !product.startsWith('Generic ') && existing?.product === product
+      ? existing
+      : [...library, ...added].find((f) => f.product === product && sameImportedName(f.name, name));
     if (!filament) {
       filament = { id: `profile:${randomId()}`, name: availableName(taken, name), revision: 0, product };
       taken.add(filament.name);
       added.push(filament);
     }
-    const i = indexOf(slot);
-    updated[i] = { ...updated[i], filament: filament.id, ...(slot.colour ? { colour: slot.colour } : {}) };
+    updated[index] = { ...updated[index], filament: filament.id, ...(slot.colour ? { colour: slot.colour } : {}) };
   }
 
   const previous = record.slots.length;
