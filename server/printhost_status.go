@@ -45,7 +45,7 @@ type PrinterStatus struct {
 	Fans           map[string]float64 `json:"fans,omitempty"`
 	Controls       *BambuControls     `json:"controls,omitempty"`
 	Trays          []AMSTray          `json:"trays,omitempty"`
-	CFSConnected   bool               `json:"cfs_connected,omitempty"`
+	CFSSlots       int                `json:"cfs_slots,omitempty"`
 	At             time.Time          `json:"at"`
 }
 

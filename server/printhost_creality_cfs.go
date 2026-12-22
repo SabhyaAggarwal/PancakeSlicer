@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +9,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+)
+
+const (
+	crealityMaxCFSBoxes = 4
+	crealitySlotsPerBox = 4
 )
 
 type crealityCFSBox struct {
@@ -31,7 +35,17 @@ type crealityCFS struct {
 }
 
 func (b crealityCFSBox) connected() bool {
-	return b.Type == 0 && b.State == 1
+	return b.Type == 0 && b.State == 1 && b.ID >= 1 && b.ID <= crealityMaxCFSBoxes
+}
+
+func (c crealityCFS) slotCapacity() int {
+	slots := 0
+	for _, box := range c.Boxes {
+		if box.connected() {
+			slots = max(slots, box.ID*crealitySlotsPerBox)
+		}
+	}
+	return slots
 }
 
 func (w *crealityWS) requestCFS() error {
@@ -48,16 +62,13 @@ type crealityCFSSlot struct {
 }
 
 func (c crealityCFS) loadedSlots() []crealityCFSSlot {
-	slices.SortStableFunc(c.Boxes, func(a, b crealityCFSBox) int { return cmp.Compare(a.ID, b.ID) })
 	slots := []crealityCFSSlot{}
-	boxNumber := 0
 	for _, box := range c.Boxes {
 		if !box.connected() {
 			continue
 		}
-		boxNumber++
 		for _, material := range box.Materials {
-			if material.State <= 0 || material.ID < 0 || material.ID >= 4 {
+			if material.State <= 0 || material.ID < 0 || material.ID >= crealitySlotsPerBox {
 				continue
 			}
 			colour := strings.TrimPrefix(strings.TrimSpace(material.Color), "#")
@@ -69,11 +80,11 @@ func (c crealityCFS) loadedSlots() []crealityCFSSlot {
 			} else {
 				colour = ""
 			}
-			slots = append(slots, crealityCFSSlot{boxNumber, material.ID + 1, strings.TrimSpace(material.Vendor),
+			slots = append(slots, crealityCFSSlot{box.ID, material.ID + 1, strings.TrimSpace(material.Vendor),
 				strings.TrimSpace(material.Name), strings.TrimSpace(material.Type), colour})
 		}
 	}
-	slices.SortStableFunc(slots, func(a, b crealityCFSSlot) int { return (a.Box-b.Box)*4 + a.Slot - b.Slot })
+	slices.SortStableFunc(slots, func(a, b crealityCFSSlot) int { return (a.Box-b.Box)*crealitySlotsPerBox + a.Slot - b.Slot })
 	return slots
 }
 
@@ -108,13 +119,20 @@ func (s *Server) crealityFilaments(w http.ResponseWriter, r *http.Request) {
 	}
 	if ok, retry := s.sends.allowBurst("cfs "+s.clientIP(r), 10, sendRate); !ok {
 		w.Header().Set("Retry-After", fmt.Sprint(min(retry, 86400)))
-		fail(w, 429, "checking_ams_too_frequently")
+		fail(w, 429, "checking_cfs_too_frequently")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	slots, err := readCrealityCFS(ctx, p)
 	if err != nil {
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			fail(w, http.StatusGatewayTimeout, "cfs_slots_timeout")
+			return
+		case context.Canceled:
+			return
+		}
 		fail(w, 502, "printer_store_upstream", err.Error())
 		return
 	}
