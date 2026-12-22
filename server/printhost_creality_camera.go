@@ -150,7 +150,11 @@ func crealityCameraAnswer(ctx context.Context, p *PrinterConfig, offer cameraSDP
 	if !status.available() {
 		return cameraSDP{}, errCrealityCameraUnavailable
 	}
-	if slices.Contains(status.Features, "videoInfo.videoEncryption") {
+	encrypted := slices.Contains(status.Features, "videoInfo.videoEncryption")
+	if encrypted && status.VideoToken == "" {
+		return cameraSDP{}, errors.New("The printer enabled camera encryption but didn't provide a video token.")
+	}
+	if encrypted || status.VideoToken != "" {
 		return crealityCameraSignal(ctx, p, "80", status.VideoToken, offer)
 	}
 	return crealityCameraSignal(ctx, p, "8000", "", offer)
