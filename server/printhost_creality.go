@@ -570,6 +570,7 @@ func watchCreality(ctx context.Context, mon *monitor, state *crealityState, prob
 	}
 	defer ws.close()
 	var asked time.Time
+	first, known := true, false
 	for {
 		select {
 		case <-mon.poke:
@@ -592,12 +593,18 @@ func watchCreality(ctx context.Context, mon *monitor, state *crealityState, prob
 		}
 		if pkt.CFS != nil {
 			asked = time.Time{}
+			known = true
 		}
-		if probe && pkt.CFSConnect == nil && state.model != "F005" {
+		attached := pkt.CFSConnect != nil && *pkt.CFSConnect == 1
+		if pkt.CFSConnect != nil && *pkt.CFSConnect == 0 {
+			known = false
+		}
+		if probe && !known && (attached || first && pkt.CFSConnect == nil && state.model != "F005") {
 			asked = time.Now()
+			known = true
 			ws.requestCFS()
 		}
-		probe = false
+		first = false
 	}
 }
 
