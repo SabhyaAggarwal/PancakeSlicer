@@ -96,31 +96,48 @@ function HistoryRow({ job, running, printer }: { job: History; running: boolean;
 }
 
 type PrinterHistoryJob = { id: string; filename: string; started_at?: string; duration_s?: number };
+const printerHistoryCache = new Map<string, { history: PrinterHistoryJob[]; savedAt: number }>();
+const PRINTER_HISTORY_CACHE_MS = 60_000;
 
 function CrealityPrinterHistory({ printer, online }: { printer: string; online: boolean }) {
   const [history, setHistory] = useState<PrinterHistoryJob[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [version, refresh] = useState(0);
+  const forceRefresh = useRef(false);
   useEffect(() => {
     const abort = new AbortController();
+    setError('');
     setLoading(true);
     if (!online) {
+      setLoading(false);
+      return () => abort.abort();
+    }
+    const bypassCache = forceRefresh.current;
+    forceRefresh.current = false;
+    const cached = printerHistoryCache.get(printer);
+    if (!bypassCache && cached && Date.now() - cached.savedAt < PRINTER_HISTORY_CACHE_MS) {
+      setHistory(cached.history);
       setLoading(false);
       return () => abort.abort();
     }
     void fetch(appUrl(`/api/printer-connections/${encodeURIComponent(printer)}/history`), { signal: abort.signal }).then(async (r) => {
       if (!r.ok) throw await responseError(r);
       const body = await r.json() as { history: PrinterHistoryJob[] };
-      if (!abort.signal.aborted) { setHistory(body.history); setError(''); setLoading(false); }
+      if (!abort.signal.aborted) {
+        printerHistoryCache.set(printer, { history: body.history, savedAt: Date.now() });
+        setHistory(body.history);
+        setError('');
+        setLoading(false);
+      }
     }).catch((e: unknown) => {
       if (!abort.signal.aborted) { setError(e instanceof Error ? e.message : 'Couldn\'t load printer history'); setLoading(false); }
     });
     return () => abort.abort();
   }, [online, printer, version]);
-  return <Card title="Printer history" action={<button type="button" className="link" disabled={!online || loading} onClick={() => refresh((n) => n + 1)}>Refresh</button>} className="device-recent">
+  return <Card title="Printer history" action={<button type="button" className="link" disabled={!online || loading} onClick={() => { forceRefresh.current = true; refresh((n) => n + 1); }}>Refresh</button>}>
     {!online && <p className="device-muted">Connect to the printer to view its history.</p>}
     {loading && online && <p role="status" aria-busy="true">Loading printer history…</p>}
     {error && <p role="status" className="device-error">{error}</p>}
     {!loading && !error && online && !history.length && <p className="device-muted">No printer history available.</p>}
-    {!loading && !error && history.length > 0 && <ol className="device-history">
+    {!loading && !error && online && history.length > 0 && <ol className="device-history">
       {history.slice(0, 20).map((job) => <li key={job.id}>
         <strong title={job.filename}>{jobName(job.filename)}</strong>
         {job.started_at && <time dateTime={job.started_at}>{when(job.started_at)}</time>}
