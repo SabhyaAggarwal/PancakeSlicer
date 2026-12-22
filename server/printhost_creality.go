@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -321,19 +320,25 @@ type crealityState struct {
 	light        bool
 	model        string
 	errCode      int
-	cfsConnected bool
+	cfsSlots     int
 }
 
 func (s *crealityState) apply(p crealityPacket) bool {
 	changed := false
-	connected := s.cfsConnected
-	if p.CFSConnect != nil && (*p.CFSConnect == 0 || *p.CFSConnect == 1) {
-		connected = *p.CFSConnect == 1
-	} else if p.CFS != nil && p.CFS.Boxes != nil {
-		connected = slices.ContainsFunc(p.CFS.Boxes, crealityCFSBox.connected)
+	slots := s.cfsSlots
+	if p.CFS != nil && p.CFS.Boxes != nil {
+		slots = p.CFS.slotCapacity()
 	}
-	if connected != s.cfsConnected {
-		s.cfsConnected = connected
+	if p.CFSConnect != nil {
+		switch *p.CFSConnect {
+		case 0:
+			slots = 0
+		case 1:
+			slots = max(slots, crealitySlotsPerBox)
+		}
+	}
+	if slots != s.cfsSlots {
+		s.cfsSlots = slots
 		changed = true
 	}
 	if p.State != nil {
@@ -412,7 +417,7 @@ func (s *crealityState) apply(p crealityPacket) bool {
 
 func (s *crealityState) status() PrinterStatus {
 	round := func(v float64) float64 { return math.Round(v*10) / 10 }
-	st := PrinterStatus{Online: true, State: "idle", CFSConnected: s.cfsConnected}
+	st := PrinterStatus{Online: true, State: "idle", CFSSlots: s.cfsSlots}
 	switch s.state {
 	case 0, 4:
 		st.State = "idle"
