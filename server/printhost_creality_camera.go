@@ -38,24 +38,11 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 		return status, err
 	}
 	tokenRequested := false
-	var fallbackTimer *time.Timer
-	var fallback <-chan time.Time
-	defer func() {
-		if fallbackTimer != nil {
-			fallbackTimer.Stop()
-		}
-	}()
 	for {
-		ws.conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
 		raw, err := ws.readMessage()
 		if err != nil {
-			if fallback != nil && errors.Is(err, os.ErrDeadlineExceeded) {
-				select {
-				case <-fallback:
-					return status, nil
-				default:
-					continue
-				}
+			if tokenRequested && errors.Is(err, os.ErrDeadlineExceeded) {
+				return status, nil
 			}
 			return status, err
 		}
@@ -89,8 +76,7 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 				return status, err
 			}
 			tokenRequested = true
-			fallbackTimer = time.NewTimer(2 * time.Second)
-			fallback = fallbackTimer.C
+			ws.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 		}
 	}
 }
