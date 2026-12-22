@@ -89,6 +89,9 @@ func crealityCameraAvailable(ctx context.Context, p *PrinterConfig) (bool, error
 	defer ws.close()
 	status, err := ws.readCameraStatus(false)
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, nil
+		}
 		return false, err
 	}
 	return status.available(), nil
