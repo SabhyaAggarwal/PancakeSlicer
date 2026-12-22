@@ -32,14 +32,11 @@ func (s crealityCameraStatus) available() bool {
 }
 
 func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, error) {
-	params := map[string]int{"ReqPrinterPara": 1}
-	if withToken {
-		params["getToken"] = 1
-	}
 	var status crealityCameraStatus
-	if err := ws.sendJSON(map[string]any{"method": "get", "params": params}); err != nil {
+	if err := ws.sendJSON(map[string]any{"method": "get", "params": map[string]int{"ReqPrinterPara": 1}}); err != nil {
 		return status, err
 	}
+	tokenRequested := false
 	for {
 		raw, err := ws.readMessage()
 		if err != nil {
@@ -64,8 +61,17 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 		if status.Video != nil && *status.Video == 0 || status.WebRTC != nil && *status.WebRTC == 0 {
 			return status, nil
 		}
-		if status.available() && (!withToken || status.Features != nil && (!slices.Contains(status.Features, "videoInfo.videoEncryption") || status.VideoToken != "")) {
+		if !status.available() {
+			continue
+		}
+		if !withToken || status.Features != nil && (!slices.Contains(status.Features, "videoInfo.videoEncryption") || status.VideoToken != "") {
 			return status, nil
+		}
+		if !tokenRequested {
+			if err := ws.sendJSON(map[string]any{"method": "get", "params": map[string]int{"getToken": 1}}); err != nil {
+				return status, err
+			}
+			tokenRequested = true
 		}
 	}
 }
@@ -105,7 +111,13 @@ func (s *Server) printerCameraOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, http.StatusBadGateway, "camera_webrtc_unavailable", err.Error())
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			fail(w, http.StatusGatewayTimeout, "camera_webrtc_unavailable", "The printer didn't provide a video session in time.")
+		case context.Canceled:
+		default:
+			fail(w, http.StatusBadGateway, "camera_webrtc_unavailable", err.Error())
+		}
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
