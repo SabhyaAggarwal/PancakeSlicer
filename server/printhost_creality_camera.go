@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -37,9 +38,25 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 		return status, err
 	}
 	tokenRequested := false
+	var fallbackTimer *time.Timer
+	var fallback <-chan time.Time
+	defer func() {
+		if fallbackTimer != nil {
+			fallbackTimer.Stop()
+		}
+	}()
 	for {
+		ws.conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
 		raw, err := ws.readMessage()
 		if err != nil {
+			if fallback != nil && errors.Is(err, os.ErrDeadlineExceeded) {
+				select {
+				case <-fallback:
+					return status, nil
+				default:
+					continue
+				}
+			}
 			return status, err
 		}
 		var report crealityCameraStatus
@@ -67,14 +84,13 @@ func (ws *crealityWS) readCameraStatus(withToken bool) (crealityCameraStatus, er
 		if !withToken || status.Features != nil && (!slices.Contains(status.Features, "videoInfo.videoEncryption") || status.VideoToken != "") {
 			return status, nil
 		}
-		if tokenRequested && status.Features == nil && status.VideoToken == "" {
-			return status, nil
-		}
 		if !tokenRequested {
 			if err := ws.sendJSON(map[string]any{"method": "get", "params": map[string]int{"getToken": 1}}); err != nil {
 				return status, err
 			}
 			tokenRequested = true
+			fallbackTimer = time.NewTimer(2 * time.Second)
+			fallback = fallbackTimer.C
 		}
 	}
 }
