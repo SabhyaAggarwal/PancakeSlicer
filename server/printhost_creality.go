@@ -558,6 +558,7 @@ func pollCreality(ctx context.Context, p *PrinterConfig, publish func(PrinterSta
 	}
 	defer ws.close()
 	var state crealityState
+	cfsRequested := false
 	for {
 		select {
 		case <-poke:
@@ -572,8 +573,18 @@ func pollCreality(ctx context.Context, p *PrinterConfig, publish func(PrinterSta
 			return netError(err, "the printer")
 		}
 		var pkt crealityPacket
-		if json.Unmarshal(raw, &pkt) == nil && state.apply(pkt) {
-			publish(state.status())
+		if json.Unmarshal(raw, &pkt) == nil {
+			if pkt.CFSConnect != nil {
+				if *pkt.CFSConnect == 1 && !cfsRequested {
+					cfsRequested = true
+					_ = ws.requestCFS()
+				} else if *pkt.CFSConnect == 0 {
+					cfsRequested = false
+				}
+			}
+			if state.apply(pkt) {
+				publish(state.status())
+			}
 		}
 	}
 }

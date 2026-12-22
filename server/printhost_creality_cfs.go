@@ -17,16 +17,16 @@ const (
 )
 
 type crealityCFSBox struct {
-	ID        int `json:"id"`
-	State     int `json:"state"`
-	Type      int `json:"type"`
+	ID        crealityInt `json:"id"`
+	State     crealityInt `json:"state"`
+	Type      crealityInt `json:"type"`
 	Materials []struct {
-		ID     int    `json:"id"`
-		State  int    `json:"state"`
-		Vendor string `json:"vendor"`
-		Name   string `json:"name"`
-		Type   string `json:"type"`
-		Color  string `json:"color"`
+		ID     crealityInt `json:"id"`
+		State  crealityInt `json:"state"`
+		Vendor string      `json:"vendor"`
+		Name   string      `json:"name"`
+		Type   string      `json:"type"`
+		Color  string      `json:"color"`
 	} `json:"materials"`
 }
 
@@ -42,7 +42,7 @@ func (c crealityCFS) slotCapacity() int {
 	slots := 0
 	for _, box := range c.Boxes {
 		if box.connected() {
-			slots = max(slots, box.ID*crealitySlotsPerBox)
+			slots = max(slots, int(box.ID)*crealitySlotsPerBox)
 		}
 	}
 	return slots
@@ -80,7 +80,7 @@ func (c crealityCFS) loadedSlots() []crealityCFSSlot {
 			} else {
 				colour = ""
 			}
-			slots = append(slots, crealityCFSSlot{box.ID, material.ID + 1, strings.TrimSpace(material.Vendor),
+			slots = append(slots, crealityCFSSlot{int(box.ID), int(material.ID) + 1, strings.TrimSpace(material.Vendor),
 				strings.TrimSpace(material.Name), strings.TrimSpace(material.Type), colour})
 		}
 	}
