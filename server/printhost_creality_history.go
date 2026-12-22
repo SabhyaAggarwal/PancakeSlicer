@@ -161,6 +161,9 @@ func readCrealityPrinterHistoryMessages(ctx context.Context, ws *crealityWS) ([]
 func readCrealityPrinterHistory(ctx context.Context, p *PrinterConfig) ([]crealityPrinterHistoryJob, error) {
 	ws, err := dialCrealityWS(ctx, p)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, netError(ctx.Err(), "the printer")
+		}
 		return nil, err
 	}
 	defer ws.close()
