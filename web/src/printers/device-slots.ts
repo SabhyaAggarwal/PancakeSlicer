@@ -28,7 +28,10 @@ export function reportedUnits(trays: readonly Tray[], nozzles: number): FeedUnit
 }
 
 export async function pickSlotFilament(printer: string, tray: string, filament: string, units?: FeedUnit[], spool?: boolean) {
-  await editSetup(printer, (setup) => ({ ...setup, slots: setup.slots.map((slot) => slot.tray === tray ? { ...slot, filament } : slot) }), units);
+  await editSetup(printer, (setup) => {
+    const at = setup.slots.findIndex((slot) => slot.tray === tray);
+    return { ...setup, slots: setup.slots.map((slot, i) => i === at ? { ...slot, filament } : slot) };
+  }, units);
   if (spool) await rememberSpool(printer, tray, filament || null);
 }
 

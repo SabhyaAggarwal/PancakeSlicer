@@ -602,14 +602,15 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Printer       string   `json:"printer"`
-		Start         *bool    `json:"start"`
-		Filename      string   `json:"filename"`
-		BedLeveling   *bool    `json:"bed_leveling"`
-		FlowCali      bool     `json:"flow_cali"`
-		Timelapse     bool     `json:"timelapse"`
-		VibrationCali *bool    `json:"vibration_cali"`
-		Override      []string `json:"override"`
+		Printer        string   `json:"printer"`
+		Start          *bool    `json:"start"`
+		Filename       string   `json:"filename"`
+		BedLeveling    *bool    `json:"bed_leveling"`
+		FlowCali       bool     `json:"flow_cali"`
+		Timelapse      bool     `json:"timelapse"`
+		VibrationCali  *bool    `json:"vibration_cali"`
+		ExternalChange bool     `json:"external_change"`
+		Override       []string `json:"override"`
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 	if err != nil {
@@ -691,6 +692,13 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "topology_mismatch", err.Error())
 			return
 		}
+		if body.ExternalChange {
+			if !status.ExternalChange || !plan.sharesExternal() {
+				fail(w, 409, "external_change_unavailable", p.Name)
+				return
+			}
+			plan.addressExternal(v1, status.Trays)
+		}
 		amsMapping, amsMapping2 = v0, v1
 	}
 	client := s.clientIP(r)
@@ -750,7 +758,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	m.history.record(view)
 	m.hub.changed()
 	audit(map[string]any{"event": "send_accepted", "job_id": j.ID, "printer": p.Printer, "kind": p.Kind, "client": client, "start_print": start, "bytes": st.Size()})
-	options := bambuOptions{bedLeveling: body.BedLeveling == nil && p.Kind != "elegoolink" || body.BedLeveling != nil && *body.BedLeveling, flowCali: body.FlowCali, timelapse: body.Timelapse, vibrationCali: body.VibrationCali == nil || *body.VibrationCali, amsMapping: amsMapping, amsMapping2: amsMapping2}
+	options := bambuOptions{bedLeveling: body.BedLeveling == nil && p.Kind != "elegoolink" || body.BedLeveling != nil && *body.BedLeveling, flowCali: body.FlowCali, timelapse: body.Timelapse, vibrationCali: body.VibrationCali == nil || *body.VibrationCali, externalChange: body.ExternalChange && start, amsMapping: amsMapping, amsMapping2: amsMapping2}
 	for _, t := range amsMapping {
 		options.useAMS = options.useAMS || t >= 0
 	}
@@ -791,9 +799,9 @@ func (u *upload) placed() string {
 }
 
 type bambuOptions struct {
-	bedLeveling, flowCali, timelapse, vibrationCali, useAMS bool
-	amsMapping                                              []int
-	amsMapping2                                             []bambuTrayAddress
+	bedLeveling, flowCali, timelapse, vibrationCali, useAMS, externalChange bool
+	amsMapping                                                              []int
+	amsMapping2                                                             []bambuTrayAddress
 }
 
 func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j *Job, t *Transfer, p *PrinterConfig, f *os.File, client string, options bambuOptions, resend bool) {
