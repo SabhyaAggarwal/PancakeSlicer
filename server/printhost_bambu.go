@@ -428,13 +428,17 @@ func bambuProjectFileRequest(u *upload, sequence, name, plate, md5sum string) ma
 	if legacyMapping == nil {
 		legacyMapping, addresses = []int{}, []bambuTrayAddress{}
 	}
-	return map[string]any{"print": map[string]any{
+	request := map[string]any{
 		"sequence_id": sequence, "command": "project_file", "param": plate,
 		"project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0", "subtask_name": name,
 		"file": file, "url": startURI, "md5": md5sum,
 		"timelapse": u.options.timelapse, "bed_type": "auto", "bed_leveling": u.options.bedLeveling, "flow_cali": u.options.flowCali,
 		"vibration_cali": u.options.vibrationCali, "layer_inspect": false, "use_ams": u.options.useAMS, "ams_mapping": legacyMapping, "ams_mapping2": addresses,
-	}}
+	}
+	if u.options.externalChange {
+		request["cfg"] = "1"
+	}
+	return map[string]any{"print": request}
 }
 
 func mqttProjectFile(ctx context.Context, u *upload, plate, md5sum string) (string, error) {
@@ -760,6 +764,7 @@ type bambuReport struct {
 	NozzleDiameter      json.RawMessage `json:"nozzle_diameter"`
 	NozzleType          string          `json:"nozzle_type"`
 	Flag3               *uint32         `json:"flag3"`
+	Fun                 string          `json:"fun"`
 	FanGear             *uint32         `json:"fan_gear"`
 	PartFan             json.RawMessage `json:"cooling_fan_speed"`
 	AuxFan              json.RawMessage `json:"big_fan1_speed"`
@@ -854,9 +859,15 @@ func (b *bambuReport) dualNozzle() bool {
 	return slices.ContainsFunc(b.nozzles(), func(n NozzleStatus) bool { return n.Extruder > 0 })
 }
 
+func (b *bambuReport) externalChange() bool {
+	fun, _ := strconv.ParseUint(strings.TrimPrefix(b.Fun, "0x"), 16, 64)
+	return b.Flag3 != nil && *b.Flag3>>16&1 == 1 || fun>>48&1 == 1
+}
+
 func (b *bambuReport) status() PrinterStatus {
 	st := PrinterStatus{Online: true, Detail: b.State, File: b.Subtask, Layer: b.Layer, Layers: b.Layers, Trays: b.trays(), Nozzles: b.nozzles(), Fans: b.fans()}
 	st.Controls = b.controls()
+	st.ExternalChange = b.externalChange()
 	if b.Device != nil && b.Device.Extruder != nil {
 		for _, extruder := range b.Device.Extruder.Info {
 			st.NozzleTemps = append(st.NozzleTemps, NozzleTemp{ID: extruder.ID, Actual: float64(extruder.Temp & 65535), Target: float64(extruder.Temp >> 16)})
