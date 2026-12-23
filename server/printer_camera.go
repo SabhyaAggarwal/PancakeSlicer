@@ -269,7 +269,7 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 	if err != nil {
 		return nil, err
 	}
-	addHTTP := func(name, typed string) {
+	addHTTP := func(base *url.URL, name, typed string) {
 		u, err := url.Parse(typed)
 		if err != nil || typed == "" {
 			return
@@ -284,6 +284,8 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 		add(name, "mjpeg", u.String())
 	}
 	if p.Kind == "moonraker" {
+		web := *base
+		web.Host = strings.TrimSuffix(base.Host, ":7125")
 		var response struct {
 			Result struct {
 				Webcams []struct {
@@ -305,7 +307,7 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 				if strings.Contains(strings.ToLower(cam.Service), "webrtc") || strings.Contains(stream, "webrtc") {
 					stream = cam.Snapshot
 				}
-				addHTTP(cam.Name, stream)
+				addHTTP(&web, cam.Name, stream)
 			}
 		}
 	} else {
@@ -319,7 +321,7 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 		if err != nil {
 			return nil, err
 		}
-		addHTTP("Webcam", cmpOr(response.Webcam.Stream, response.Webcam.Snapshot))
+		addHTTP(base, "Webcam", cmpOr(response.Webcam.Stream, response.Webcam.Snapshot))
 	}
 	return out, nil
 }
