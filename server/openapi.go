@@ -72,6 +72,11 @@ func apiOperations() []apiOperation {
 			} `json:"meshes"`
 		}{}, object{}, ""},
 		{"post", "/top-surfaces/plan", "planTopSurfaces", SliceSpec{}, SliceView{}, ""},
+		{"post", "/stress/inspect", "inspectStress", struct {
+			SHA256       string  `json:"sha256"`
+			Threshold    float64 `json:"threshold,omitempty"`
+			TensionRatio float64 `json:"tension_ratio,omitempty"`
+		}{}, object{}, ""},
 		{"post", "/resolve", "resolveProfiles", object{}, object{}, ""},
 		{"get", "/options", "listOptions", nil, object{}, ""},
 		{"get", "/options/tooltips", "optionTooltips", nil, object{}, ""},

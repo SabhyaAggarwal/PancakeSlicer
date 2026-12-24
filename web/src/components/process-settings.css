@@ -7,3 +7,6 @@
 :where(.orca-parity) .surface-result-title { font-weight: 600; overflow-wrap: anywhere; }
 :where(.orca-parity) .surface-result-reason { margin: 4px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
 :where(.orca-parity) .surface-result-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+:where(.orca-parity) .stress-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-body); }
+:where(.orca-parity) .stress-summary { font: var(--t-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.orca-parity) .stress-problem { margin: 0; padding: var(--s-2) var(--space-section, var(--s-5)) var(--s-2) var(--row-inset, var(--space-section, var(--s-5))); color: var(--danger); }

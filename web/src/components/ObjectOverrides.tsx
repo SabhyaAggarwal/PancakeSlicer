@@ -12,6 +12,8 @@ import { selectionValues } from '../profiles/view';
 import { addRangeAfter, canAddAfter, deleteRange, editRange, rangeLabel, removeRangeOptions, setRangeOption } from '../plater/ranges';
 import { Field } from './Field';
 import { Glyph } from './Glyph';
+import { StressFile } from './StressFile';
+import { STRESS_FILE } from '../stress';
 import { OPTIONS } from '../options';
 import { SettingsTab, type ProfileFields } from './SettingsTab';
 import { objectLabels } from '../plater/object-names';
@@ -104,7 +106,7 @@ export default function ObjectSettings() {
     <header className="ol-settings-head"><span className="ol-settings-name">{overrides.name}</span>
       <button type="button" className="icon-btn rail-act" aria-label={`Add settings to ${overrides.name}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}><Glyph name="plus" size={14}/></button></header>
     {overrides.target.kind === 'range' && <RangeEditor objectId={overrides.target.object} range={overrides.target.range} />}
-    {keys.map((k) => <Field key={k} optKey={k} type="process" value={overrides.config[k]} systemValue={overrides.baseline[k]} dirty
+    {keys.map((k) => k === STRESS_FILE ? <StressFile key={k} config={overrides.config} onSet={overrides.set}/> : <Field key={k} optKey={k} type="process" value={overrides.config[k]} systemValue={overrides.baseline[k]} dirty
       onSet={overrides.set} onReset={overrides.reset} mixed={overrides.mixed[k]} resetTitle="Project"/>)}
     {open && <ObjectSettingsPanel overrides={overrides} onClose={() => setOpen(false)}/>}
   </section>;

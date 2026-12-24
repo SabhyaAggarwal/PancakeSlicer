@@ -375,7 +375,9 @@ let nativePlate: NativePlate | null = null;
 export const setNativePlate = (f: NativePlate) => { nativePlate = f; };
 const nativeFiles = new WeakMap<PlateJson['objects'][number], { name: string; blob: () => Blob | Promise<Blob> }[]>();
 
-export function plateDescription(objects: PlateObject[], firstLayer = 0.2): PlateJson {
+const tilted = (o: PlateObject) => o.rotX !== 0 || o.rotY !== 0 || o.scale.some((v) => v !== 1);
+
+export function plateDescription(objects: PlateObject[], firstLayer = 0.2, unbaked: (o: PlateObject) => boolean = () => false): PlateJson {
   const used = new Set<string>();
   const plate: PlateJson = { objects: [] };
   for (const o of objects) {
@@ -389,18 +391,19 @@ export function plateDescription(objects: PlateObject[], firstLayer = 0.2): Plat
       plate.objects.push(native.entry);
       continue;
     }
+    const raw = tilted(o) && !o.volumes?.length && unbaked(o), paint = paintJson(o);
     const place = (i: Instance) => {
       if (!o.volumes?.some((v) => v.type === 'part')) return { x: i.x, y: i.y, z: i.z ?? 0 };
       const b = instanceBox(o, i);
       return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: b.min.z };
     };
     plate.objects.push({
-      file,
+      ...(raw ? {} : { file }),
       name: o.name.replace(/\.(stl|obj)$/i, ''),
       extruder: o.extruder,
       instances: o.instances.map((i) => { const p = place(i); return { x: round(p.x), y: round(p.y), rot: round(i.rotZ), z: round(p.z), printable: i.printable !== false }; }),
       ...(Object.keys(o.settings).length ? { settings: settings(o.settings) } : {}),
-      ...(paintJson(o) ? { paint: paintJson(o) } : {}),
+      ...(paint && !raw ? { paint } : {}),
       ...(o.brimEars?.length ? { brim_ears: earsJson(o) } : {}),
       ...(o.ranges?.length ? { ranges: o.ranges.map((r) => ({ z: [round(r.z[0]), round(r.z[1])], layer_height: r.layer_height, settings: settings(r.settings) })) } : {}),
       ...(o.layerProfile ? { layer_height_profile: fitProfile(o.layerProfile, objectHeight(o), firstLayer) } : {}),
@@ -413,17 +416,19 @@ export function plateDescription(objects: PlateObject[], firstLayer = 0.2): Plat
         ...(v.extruder ? { extruder: v.extruder } : {}),
         ...(Object.keys(v.settings).length ? { settings: settings(v.settings) } : {}),
       })) } : {}),
+      ...(raw ? { volumes: [{ file, type: 'part', name: file.replace(/\.stl$/, ''), transform: objectMatrix(o).transpose().toArray(), ...(paint ? { paint } : {}) }] } : {}),
     });
   }
   return plate;
 }
 
-export async function plateJson(objects: PlateObject[], firstLayer?: number): Promise<{ plate: PlateJson; files: { name: string; blob: Blob }[] }> {
-  const plate = plateDescription(objects, firstLayer);
+export async function plateJson(objects: PlateObject[], firstLayer?: number, unbaked?: (o: PlateObject) => boolean): Promise<{ plate: PlateJson; files: { name: string; blob: Blob }[] }> {
+  const plate = plateDescription(objects, firstLayer, unbaked);
   const files = new Map<string, Blob>();
   await Promise.all(plate.objects.map(async (entry, i) => {
     const own = nativeFiles.get(entry);
     if (own) return Promise.all(own.map(async (f) => files.set(f.name, await f.blob())));
+    if (!entry.file) return void files.set(entry.volumes![0].file, await bakeStl(objects[i], new T3.Matrix4()));
     files.set(entry.file, await bakeStl(objects[i]));
     const vs = await Promise.all((objects[i].volumes ?? []).map((v) => bakeVolume(objects[i], v)));
     (entry.volumes ?? []).forEach((v, k) => files.set(v.file, vs[k]));

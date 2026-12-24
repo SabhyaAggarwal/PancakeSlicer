@@ -779,6 +779,10 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, j *Job, req Jo
 		writeJSON(w, 409, problem)
 		return false
 	}
+	if err := s.stageStressFiles(r.Context(), j, &req); err != nil {
+		stressFailure(w, err)
+		return false
+	}
 	if err := s.captureSubmission(j, &req, presets); err != nil {
 		fail(w, 500, "couldnt_save_print_settings")
 		return false
