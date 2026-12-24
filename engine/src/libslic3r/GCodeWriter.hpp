@@ -151,7 +151,7 @@ public:
 
     void set_axis_remap(int rx, int ry, int rz);
     void set_build_volume_max(const Vec3d &max);
-    bool has_axis_remap() const;
+    bool has_axis_remap() const { return m_emits_all_axes; }
 
     void set_kinematics(std::unique_ptr<MachineKinematics> kinematics);
     const MachineKinematics& kinematics() const { return *m_kinematics; }
@@ -220,6 +220,7 @@ protected:
     int             m_remap_y = 1;
     int             m_remap_z = 2;
     Vec3d           m_build_vol_max = Vec3d::Zero();
+    bool            m_emits_all_axes = false;
 
     Vec3d apply_axis_remap(const Vec3d &pos) const;
 
@@ -296,31 +297,62 @@ public:
 
     void emit_axis(const char axis, const double v, size_t digits);
 
+    template<uint32_t Scale> void emit_fixed(const char axis, const double v) {
+        static_assert(Scale == 1000 || Scale == 100000);
+        char *p = this->ptr_err.ptr;
+        p[0] = ' ';
+        p[1] = axis;
+        p += 2;
+        const int64_t rounded = int64_t(std::round(v * double(Scale)));
+        if (rounded < 0)
+            *p++ = '-';
+        const uint64_t scaled = rounded < 0 ? uint64_t(0) - uint64_t(rounded) : uint64_t(rounded);
+        const uint64_t whole = scaled / Scale;
+        const uint32_t rest = uint32_t(scaled - whole * Scale);
+        if (whole > 0 || rest == 0)
+            p = write_whole(p, whole);
+        if (rest > 0) {
+            *p++ = '.';
+            const uint32_t last = rest % 100;
+            const uint32_t front = rest / 100;
+            if constexpr (Scale == 1000)
+                *p++ = char('0' + front);
+            else {
+                *p++ = char('0' + front / 100);
+                p = write_pair(p, front % 100);
+            }
+            p = write_pair(p, last);
+            while (p[-1] == '0')
+                --p;
+        }
+        this->ptr_err.ptr = p;
+    }
+
     void emit_xy(const Vec2d &point) {
-        this->emit_axis('X', point.x(), XYZF_EXPORT_DIGITS);
-        this->emit_axis('Y', point.y(), XYZF_EXPORT_DIGITS);
+        this->emit_fixed<1000>('X', point.x());
+        this->emit_fixed<1000>('Y', point.y());
     }
 
     void emit_xyz(const Vec3d &point) {
-        this->emit_axis('X', point.x(), XYZF_EXPORT_DIGITS);
-        this->emit_axis('Y', point.y(), XYZF_EXPORT_DIGITS);
+        this->emit_fixed<1000>('X', point.x());
+        this->emit_fixed<1000>('Y', point.y());
         this->emit_z(point.z());
     }
 
     void emit_z(const double z) {
-        this->emit_axis('Z', z, XYZF_EXPORT_DIGITS);
+        this->emit_fixed<1000>('Z', z);
     }
 
     void emit_e(double v) {
-        this->emit_axis('E', v, E_EXPORT_DIGITS);
+        this->emit_fixed<100000>('E', v);
     }
 
     void emit_f(double speed) {
-        this->emit_axis('F', speed, XYZF_EXPORT_DIGITS);
+        this->emit_fixed<1000>('F', speed);
     }
     void emit_ij(const Vec2d &point) {
-        this->emit_axis('I', point.x(), XYZF_EXPORT_DIGITS);
-        this->emit_axis('J', point.y(), XYZF_EXPORT_DIGITS);
+        this->emit_fixed<1000>('I', point.x());
+        this->emit_fixed<1000>('J', point.y());
     }
 
     void emit_string(const std::string &s) {
@@ -352,6 +384,40 @@ public:
     }
 
 protected:
+    static constexpr char digit_pairs[201] =
+        "00010203040506070809"
+        "10111213141516171819"
+        "20212223242526272829"
+        "30313233343536373839"
+        "40414243444546474849"
+        "50515253545556575859"
+        "60616263646566676869"
+        "70717273747576777879"
+        "80818283848586878889"
+        "90919293949596979899";
+
+    static char *write_pair(char *p, uint32_t pair) {
+        std::memcpy(p, digit_pairs + 2 * pair, 2);
+        return p + 2;
+    }
+
+    static char *write_large(char *p, uint64_t value);
+
+    static char *write_whole(char *p, uint64_t value) {
+        if (value >= 10000)
+            return write_large(p, value);
+        const uint32_t v = uint32_t(value);
+        if (v < 10) {
+            *p++ = char('0' + v);
+            return p;
+        }
+        if (v >= 1000)
+            p = write_pair(p, v / 100);
+        else if (v >= 100)
+            *p++ = char('0' + v / 100);
+        return write_pair(p, v % 100);
+    }
+
     char                            buf[buflen];
     char* buf_end;
     std::to_chars_result            ptr_err;
