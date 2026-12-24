@@ -37,6 +37,7 @@
 #include <boost/assert/source_location.hpp>
 #include <ios>
 #include <iterator>
+#include <array>
 #include <cstring>
 #include <boost/spirit/home/qi/parse.hpp>
 #include <boost/spirit/home/qi/numeric/int.hpp>
@@ -523,6 +524,71 @@ bool bbs_get_attribute_value_bool(const char** attributes, unsigned int attribut
 {
     const char* text = bbs_get_attribute_value_charptr(attributes, attributes_size, attribute_key);
     return (text != nullptr) ? (bool)::atoi(text) : true;
+}
+
+struct PlainElements
+{
+    char  *end;
+    size_t lines;
+};
+
+template<typename Handle>
+static PlainElements read_plain_elements(char *at, char *const end, const std::string_view opening, const bool numbers, Handle &&handle)
+{
+    const auto name_start = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    const auto digit      = [](char c) { return c >= '0' && c <= '9'; };
+    const auto closing    = [end](const char *p) { return end - p >= 2 && p[0] == '/' && p[1] == '>'; };
+    size_t     lines      = 0;
+    for (;;) {
+        char  *p       = at;
+        size_t skipped = 0;
+        for (; p != end && (*p == ' ' || *p == '\t' || *p == '\n' || (*p == '\r' && end - p > 1 && p[1] == '\n')); ++p)
+            skipped += *p == '\n';
+        if (size_t(end - p) < opening.size() || std::string_view(p, opening.size()) != opening)
+            return { at, lines };
+        p += opening.size();
+
+        std::array<const char *, 16> attributes;
+        std::array<char *, 16>       stops;
+        unsigned int                 count = 0;
+        for (;;) {
+            if (count == attributes.size() || p == end || !name_start(*p))
+                return { at, lines };
+            attributes[count] = p;
+            while (p != end && (name_start(*p) || digit(*p) || *p == ':'))
+                ++p;
+            stops[count] = p;
+            const std::string_view name(attributes[count], p - attributes[count]);
+            for (unsigned int i = 0; i < count; i += 2)
+                if (std::string_view(attributes[i], stops[i] - attributes[i]) == name)
+                    return { at, lines };
+            if (end - p < 2 || p[0] != '=' || p[1] != '"')
+                return { at, lines };
+            p += 2;
+            attributes[count + 1] = p;
+            if (numbers)
+                while (p != end && (digit(*p) || *p == '.' || *p == '-' || *p == '+' || (*p == 'e' && end - p > 1 && p[1] == '-')))
+                    ++p;
+            else
+                while (p != end && *p >= ' ' && *p <= '~' && *p != '"' && *p != '&' && *p != '<')
+                    ++p;
+            if (p == end || *p != '"' || (numbers && p - attributes[count + 1] > 30))
+                return { at, lines };
+            stops[count + 1] = p++;
+            count += 2;
+            if (closing(p))
+                break;
+            if (p == end || *p != ' ')
+                return { at, lines };
+            if (closing(++p))
+                break;
+        }
+        for (unsigned int i = 0; i < count; ++i)
+            *stops[i] = 0;
+        handle(attributes.data(), count);
+        at = p + 2;
+        lines += skipped;
+    }
 }
 
 void add_vec3(std::stringstream &stream, const Slic3r::Vec3f &tr)
@@ -1164,6 +1230,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::map<int, ModelVolume*> m_shared_meshes;
         std::vector<ModelVolume*>   m_volumes_without_hull;
         std::string                 m_model_text;
+        XML_Index                   m_mesh_list_at{ -1 };
 
         bool m_is_bbl_3mf { false };
         bool m_parsing_slice_info { false };
@@ -2462,19 +2529,58 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         try
         {
-            mz_file_write_func callback = [](void* pOpaque, mz_uint64 file_ofs, const void* pBuf, size_t n)->size_t {
-                CallbackData* data = (CallbackData*)pOpaque;
-                if (!XML_Parse(data->parser, (const char*)pBuf, (int)n, (file_ofs + n == data->stat.m_uncomp_size) ? 1 : 0) || data->importer.parse_error()) {
+            static constexpr auto parse = [](CallbackData& data, const char* text, size_t n, bool last) {
+                if (!XML_Parse(data.parser, text, (int)n, last ? 1 : 0) || data.importer.parse_error()) {
                     char error_buf[1024];
-                    ::snprintf(error_buf, 1024, "Error (%s) while parsing '%s' at line %d", data->importer.parse_error_message(), data->stat.m_filename, (int)XML_GetCurrentLineNumber(data->parser));
+                    ::snprintf(error_buf, 1024, "Error (%s) while parsing '%s' at line %d", data.importer.parse_error_message(), data.stat.m_filename, (int)XML_GetCurrentLineNumber(data.parser));
                     throw Slic3r::FileIOError(error_buf);
                 }
+            };
+            mz_file_write_func callback = [](void* pOpaque, mz_uint64 file_ofs, const void* pBuf, size_t n)->size_t {
+                CallbackData* data = (CallbackData*)pOpaque;
+                parse(*data, (const char*)pBuf, n, file_ofs + n == data->stat.m_uncomp_size);
                 return n;
             };
             void* opaque = &data;
             if (!m_model_text.empty() && m_model_text.size() == stat.m_uncomp_size && MODEL_FILE == stat.m_filename) {
-                const std::string text = std::exchange(m_model_text, {});
-                res = callback(opaque, 0, text.data(), text.size()) == text.size();
+                std::string text = std::exchange(m_model_text, {});
+                char*       from = text.data();
+                char* const end  = from + text.size();
+                XML_Index   fed  = 0;
+                const auto  feed = [&data, &from, &fed, end](char* to) {
+                    do {
+                        const size_t n = std::min<size_t>(to - from, size_t(1) << 26);
+                        parse(data, from, n, from + n == end);
+                        from += n;
+                        fed += n;
+                    } while (from != to);
+                };
+                static constexpr std::string_view vertices = "<vertices>", triangles = "<triangles>";
+                for (char* at = from; at != end && (at = static_cast<char*>(memchr(at, '<', end - at))) != nullptr;) {
+                    const std::string_view left(at, end - at);
+                    const bool points = left.substr(0, vertices.size()) == vertices;
+                    if (!points && left.substr(0, triangles.size()) != triangles) {
+                        ++at;
+                        continue;
+                    }
+                    const XML_Index list_at = fed + (at - from);
+                    m_mesh_list_at = -1;
+                    at += points ? vertices.size() : triangles.size();
+                    feed(at);
+                    if (m_mesh_list_at != list_at)
+                        continue;
+                    const PlainElements plain = points ?
+                        read_plain_elements(at, end, "<vertex ", true, [this](const char** attributes, unsigned int count) { _handle_start_vertex(attributes, count); }) :
+                        read_plain_elements(at, end, "<triangle ", false, [this](const char** attributes, unsigned int count) { _handle_start_triangle(attributes, count); });
+                    from = at = plain.end;
+                    if (plain.lines > 0) {
+                        const std::string breaks(plain.lines, '\n');
+                        parse(data, breaks.data(), breaks.size(), false);
+                        fed += breaks.size();
+                    }
+                }
+                feed(end);
+                res = 1;
             } else
                 res = mz_zip_reader_extract_to_callback(&archive, stat.m_file_index, callback, opaque, 0);
         }
@@ -3459,6 +3565,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     bool _BBS_3MF_Importer::_handle_start_vertices(const char** attributes, unsigned int num_attributes)
     {
+        m_mesh_list_at = XML_GetCurrentByteIndex(m_xml_parser);
         if (m_curr_object)
             m_curr_object->geometry.vertices.clear();
         return true;
@@ -3491,6 +3598,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     bool _BBS_3MF_Importer::_handle_start_triangles(const char** attributes, unsigned int num_attributes)
     {
+        m_mesh_list_at = XML_GetCurrentByteIndex(m_xml_parser);
         if (m_curr_object)
             m_curr_object->geometry.triangles.clear();
         return true;
