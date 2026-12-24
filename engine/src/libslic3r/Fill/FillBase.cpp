@@ -944,12 +944,12 @@ void mark_boundary_segments_touching_infill(
 				const Vec2d seg_pt1 = segment.first.cast<double>();
 				const Vec2d seg_pt2 = segment.second.cast<double>();
                 std::pair<double, double> interval;
-                BoundingBoxf bbox_seg;
-                bbox_seg.merge(seg_pt1);
-                bbox_seg.merge(seg_pt2);
+                if (std::max(seg_pt1.x(), seg_pt2.x()) < this->infill_bbox.min.x() || std::min(seg_pt1.x(), seg_pt2.x()) > this->infill_bbox.max.x() ||
+                    std::max(seg_pt1.y(), seg_pt2.y()) < this->infill_bbox.min.y() || std::min(seg_pt1.y(), seg_pt2.y()) > this->infill_bbox.max.y())
+                    continue;
 #ifdef INFILL_DEBUG_OUTPUT
 #endif
-                if (this->infill_bbox.overlap(bbox_seg) && line_rounded_thick_segment_collision(seg_pt1, seg_pt2, *this->infill_pt1, *this->infill_pt2, this->radius, interval)) {
+                if (line_rounded_thick_segment_collision(seg_pt1, seg_pt2, *this->infill_pt1, *this->infill_pt2, this->radius, interval)) {
                     const std::vector<double> &contour_parameters = boundary_parameters[it_contour_and_segment->first];
                     const double contour_length = contour_parameters.back();
 					const double param_seg_pt1  = contour_parameters[it_contour_and_segment->second];
