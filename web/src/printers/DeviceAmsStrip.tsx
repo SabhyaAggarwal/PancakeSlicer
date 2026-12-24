@@ -84,16 +84,11 @@ function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, id
     void saveTray(draftType, pickedHex).then((ok) => { if (ok) setEditing(false); });
   };
   return <div className="device-bar" role="group" aria-label={`${where} filament`}>
-    <div className="device-bar-row">
-      <strong className="device-bar-where">{where}</strong>
+    {(note || !mine) && <div className="device-bar-row">
       <span className="device-bar-report" title={note ?? undefined}>{note ? <span data-tone="warn">{bad ? `Printer has ${tray.type}, not ${type}` : `${mine!.name} has no material type`}</span>
         : <>{tray.type && colour && <span className="device-bar-chip" style={{ backgroundColor: colour }} aria-hidden="true"/>}
           <span>{tray.type ? [trayFilament(tray), colour && colourName(colour), remaining != null && `${remaining}%`].filter(Boolean).join(', ') : 'Empty'}{tray.active && <>, <span className="status-text" data-tone="printing">in use</span></>}</span></>}</span>
-      <span className="device-bar-actions">
-        <button type="button" className="btn" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit'}</button>
-        {tray.active && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
-      </span>
-    </div>
+    </div>}
     {editing && <div className="device-bar-edit" role="group" aria-label={`Edit ${where}`}>
       <div className="device-bar-edit-row">
         <Dropdown className="combo device-bar-material" value={draftType} disabled={busy} aria-label={`${where} material`}
@@ -108,12 +103,13 @@ function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, id
       </div>
     </div>}
     <div className="device-bar-row">
-      <Dropdown className="combo device-bar-pick" value={chosen} placeholder="Pick a filament…" disabled={busy} aria-label={`Your filament in ${where}`}
-        options={[{ value: '', label: 'Pick a filament…' }, ...choices.map((c) => ({ value: c.key, label: c.name, search: `${c.name} ${c.type}` }))]}
-        onValueChange={(next) => next !== chosen && choose(next)} />
       <span className="device-bar-colour">{slot != null && <FilamentColourMenu printer={printer} slot={slot}/>}</span>
-      <button type="button" className={match && tray.type && (!mine || bad) ? 'btn primary' : 'btn'} disabled={busy || !match} onClick={() => choose(match)}>Match</button>
-      <button type="button" className="btn" disabled={busy || !chosen} onClick={() => choose('')}>Clear</button>
+      <Dropdown className="combo device-bar-pick" value={chosen} placeholder="Pick a filament…" disabled={busy} aria-label={`Your filament in ${where}`}
+        options={[{ value: '', label: 'None' }, ...choices.map((c) => ({ value: c.key, label: c.name, search: `${c.name} ${c.type}` }))]}
+        onValueChange={(next) => next !== chosen && choose(next)} />
+      {match && <button type="button" className="btn" disabled={busy} onClick={() => choose(match)}>Use loaded</button>}
+      <button type="button" className="btn" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit spool'}</button>
+      {tray.active && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
     </div>
   </div>;
 }
@@ -134,9 +130,9 @@ export function AmsCard({ printer, model, trays, busy, idle, act }: { printer: s
   const choose = (t: Tray) => (filament: string) => { setChoosing(true); void act(() => pickSlotFilament(printer, slotOf(t), filament, reportedUnits(trays, stored?.nozzles.length ?? 1, feedOf(model)?.maxUnits ?? Infinity), !!reportOf(t)?.spool)).finally(() => setChoosing(false)); };
   const saveTray = (t: Tray) => (type: string, colour: string) => act(async () => { await setTrayFilament(printer, { slot: slotOf(t), type, colour }); });
   const unload = () => { void act(async () => { await unloadFilament(printer); }); };
-  return <section className="device-card device-ams"><div className="device-slots-head"><h2>AMS & filament</h2><NozzleBar printer={printer}/></div>
+  return <section className="device-card device-ams"><div className="device-slots-head"><h2>Filament</h2><NozzleBar printer={printer}/></div>
     <Strip sizes={groups.map((g) => g.trays.length)}>{groups.map((g) => <div key={g.key} className="device-strip-group" role="group" aria-label={g.label} data-n={g.trays.length} style={{ '--n': Math.min(4, g.trays.length) } as CSSProperties}>
-      <span className="device-strip-label">{g.label}</span>
+      {groups.length > 1 && <span className="device-strip-label">{g.label}</span>}
       {g.trays.map((tray) => <Tile key={tray.id} printer={printer} tray={tray} where={g.where(tray)} slot={slotAt(tray)} colour={colourOf(tray)} chosen={chosenOf(tray)} name={choices.find((c) => c.key === chosenOf(tray))?.name}
         selected={tray.id === current?.tray.id} select={() => pick(tray.id)} />)}</div>)}</Strip>
     {current && <SlotBar key={current.tray.id} printer={printer} tray={current.tray} where={current.where} slot={slotAt(current.tray)} report={reportOf(current.tray)} chosen={chosenOf(current.tray)} choices={choices} busy={busy || choosing} idle={idle} choose={choose(current.tray)} saveTray={saveTray(current.tray)} unload={unload} />}
@@ -147,13 +143,12 @@ export function AmsSkeleton({ printer }: { printer: string }) {
   const setup = useStore((s) => setupOf(s, printer)), counts = new Map<string, number>();
   for (const slot of setup?.slots ?? []) { const key = slot.tray?.startsWith('ams') ? slot.tray.split('.')[0] : slot.tray; if (key) counts.set(key, (counts.get(key) ?? 0) + 1); }
   const sizes = counts.size ? [...counts.values()] : [4];
-  return <section className="device-card device-ams"><div className="device-slots-head"><h2>AMS & filament</h2><NozzleBar printer={printer}/></div>
+  return <section className="device-card device-ams"><div className="device-slots-head"><h2>Filament</h2><NozzleBar printer={printer}/></div>
     <div role="status" aria-busy="true" aria-label="Checking the AMS…"><Strip sizes={sizes}>{sizes.map((n, g) => <div key={g} className="device-strip-group" data-n={n} style={{ '--n': Math.min(4, n) } as CSSProperties}>
-      <span className="device-strip-label"><Skeleton width={48} height={10} style={{ margin: '3px 0' }}/></span>
+      {sizes.length > 1 && <span className="device-strip-label"><Skeleton width={48} height={10} style={{ margin: '3px 0' }}/></span>}
       {Array.from({ length: n }, (_, i) => <span key={i} className="device-tile"><Skeleton width={40} height={10} style={{ margin: '3px 0 7px' }}/><Skeleton width="80%" height={10}/></span>)}</div>)}</Strip>
       <div className="device-bar">
-        <div className="device-bar-row"><strong className="device-bar-where"/><span className="device-bar-report"/></div>
-        <div className="device-bar-row"><Dropdown className="combo device-bar-pick" value="" placeholder="Pick a filament…" disabled aria-label="Your filament" options={[]} onValueChange={() => undefined} />
-          <span className="device-bar-colour"/><button type="button" className="btn" disabled>Match</button><button type="button" className="btn" disabled>Clear</button></div></div></div>
+        <div className="device-bar-row"><span className="device-bar-colour"/><Dropdown className="combo device-bar-pick" value="" placeholder="Pick a filament…" disabled aria-label="Your filament" options={[]} onValueChange={() => undefined} />
+          <button type="button" className="btn" disabled>Edit spool</button></div></div></div>
   </section>;
 }

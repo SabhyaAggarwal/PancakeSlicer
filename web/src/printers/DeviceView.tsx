@@ -39,9 +39,8 @@ const ControlError = ({ error }: { error: string | null }) => error ? <span clas
 function TemperatureRow({ printer, command, label, actual, target, min = 0, max, editable, offline }: { printer: string; command: DeviceCommand; label: string; actual: number; target?: number; min?: number; max: number; editable: boolean; offline: boolean }) {
   const ctl = useDeviceControl(printer, command, target);
   return <ControlRow label={label}>{(id) => <><span className="device-row-value"><span className="device-row-actual">{Math.round(actual)} °C</span>
-    <span className="device-row-to">Target</span>
-    {editable ? <NumberBox labelledBy={id} label={`${label} target`} value={ctl.value ?? 0} min={min} max={max} unit="°C" readOnly={offline} onCommit={ctl.commit} />
-      : <span>{target != null ? Math.round(target) : '–'} °C</span>}</span><ControlError error={ctl.error} /></>}</ControlRow>;
+    {editable ? <><span className="device-row-to">Target</span><NumberBox labelledBy={id} label={`${label} target`} value={ctl.value ?? 0} min={min} max={max} unit="°C" readOnly={offline} onCommit={ctl.commit} /></>
+      : target != null && <><span className="device-row-to">Target</span><span>{Math.round(target)} °C</span></>}</span><ControlError error={ctl.error} /></>}</ControlRow>;
 }
 
 function FanRow({ printer, fan, label, reported, min, max, offline }: { printer: string; fan: string; label: string; reported: number; min: number; max: number; offline: boolean }) {
@@ -138,7 +137,7 @@ function DeviceWebUi({ url, api, name }: { url: string; api?: string; name: stri
     };
   }, [showDeviceUi, mixedContent, url, api]);
   return <div className="device-webui">
-    <div className="device-webui-bar"><span className="device-webui-url" title={url}>{url}</span><a className="btn slant device-action" href={url} target="_blank" rel="noreferrer noopener">Open in browser</a></div>
+    <div className="device-webui-bar"><span className="device-webui-url" title={url}>{url}</span><a className="btn device-action" href={url} target="_blank" rel="noreferrer noopener">Open in browser</a></div>
     {(mixedContent || error) && <p role="status" className="device-webui-blocked">{mixedContent ? 'This HTTP address can only be opened in a separate tab.' : 'The device web UI could not be embedded.'}</p>}
     {!mixedContent && ready && <iframe className="device-webui-frame" src={url} title={`${name} web UI`} referrerPolicy="no-referrer"
       sandbox="allow-same-origin allow-scripts allow-forms allow-downloads" />}
@@ -281,7 +280,7 @@ export function DeviceView({ hidden = false }: { hidden?: boolean }) {
   useEffect(() => { if (!hidden) document.querySelector('.device-printer[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [current?.setup.key, hidden]);
   return <main className="device-view" aria-label="Device" hidden={hidden}>
     <aside className="device-list" aria-label="Printers"><h2>Printers</h2><div className="device-printer-rows">{printers.map(({ setup, connection }) => {
-      const own = connection?.name && connection.name !== setup.name ? connection.name : connection?.serial ? `Serial ${connection.serial.slice(-4)}` : undefined;
+      const own = connection?.name && !setup.name.toLowerCase().includes(connection.name.toLowerCase()) ? connection.name : undefined;
       const cover = printerCover(setup.vendor, {}, setup.model);
       const state = connection ? presenceStatus(connections.live, connection, connections.status[connection.printer], true) : { label: 'Not connected', tone: 'offline' as const };
       return <button type="button" className="device-printer" aria-pressed={setup.key === current?.setup.key} key={setup.key} onClick={() => select(setup.key)}>
