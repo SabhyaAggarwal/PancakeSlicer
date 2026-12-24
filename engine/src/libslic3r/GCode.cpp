@@ -2786,6 +2786,8 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     if (retain_raw_positions)
         m_processor.set_keep_raw_positions(true);
     m_release_printed = print->releases_layers();
+    if (m_release_printed)
+        m_processor.set_compact();
     GCodeOutputStream file(boost::nowide::fopen(path_tmp.c_str(), "wb"), m_processor);
     if (! file.is_open()) {
         std::string err_msg = std::string("G-code export to ") + path + " failed.\nCannot open the file for writing.\n";

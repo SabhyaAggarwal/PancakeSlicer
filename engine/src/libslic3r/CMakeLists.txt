@@ -311,6 +311,8 @@ set(lisbslic3r_sources
     GCode/Thumbnails.hpp
     GCode/ToolOrdering.cpp
     GCode/ToolOrdering.hpp
+    GCode/MoveArchive.cpp
+    GCode/MoveArchive.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
     GCode/WipeTower2.cpp
@@ -403,6 +405,7 @@ set(lisbslic3r_sources
     Orient.cpp
     Orient.hpp
     ParallelResolve.hpp
+    PackedBytes.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
     pchheader.cpp

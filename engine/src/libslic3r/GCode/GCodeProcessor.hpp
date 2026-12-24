@@ -20,6 +20,7 @@
 #include "libslic3r/Nonplanar/Report.hpp"
 
 #include <ankerl/unordered_dense.h>
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cassert>
@@ -43,6 +44,7 @@
 namespace Slic3r {
 
 class Print;
+class MoveArchive;
 
 inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
@@ -266,7 +268,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         };
         static_assert(sizeof(MoveVertex) <= 64, "The preview keeps one MoveVertex per move: put rarely changing values in MoveState.");
         static_assert(sizeof(MoveState) == 40, "MoveState is compared and hashed bitwise: no padding.");
-        using Moves = ChunkedVector<MoveVertex>;
+        using Moves = ChunkedVector<MoveVertex, 13>;
 
         struct SliceWarning {
             int         level;
@@ -304,7 +306,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         unsigned int id;
         Moves moves;
         std::vector<MoveState> move_states{ MoveState() };
-        ChunkedVector<JointPose> joints;
+        ChunkedVector<JointPose, 13> joints;
+        std::shared_ptr<MoveArchive> archive;
         std::array<float, static_cast<size_t>(EMoveType::Count)> move_type_distances{};
         std::vector<float> clearance;
         bool nonplanar = false;
@@ -380,6 +383,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             moves = std::forward<Other>(other).moves;
             move_states = std::forward<Other>(other).move_states;
             joints = std::forward<Other>(other).joints;
+            archive = std::forward<Other>(other).archive;
             move_type_distances = other.move_type_distances;
             clearance = std::forward<Other>(other).clearance;
             nonplanar = other.nonplanar;
@@ -691,6 +695,86 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 float elapsed_time;
             };
 
+            class G1LinesCache
+            {
+                struct Run
+                {
+                    size_t first;
+                    unsigned int id;
+                    unsigned int remaining;
+                };
+                std::vector<Run> m_runs;
+                ChunkedVector<float> m_elapsed;
+
+                G1LinesCacheItem item(size_t index, size_t run) const
+                {
+                    const unsigned int offset = static_cast<unsigned int>(index - m_runs[run].first);
+                    return { m_runs[run].id + offset, m_runs[run].remaining - std::min(m_runs[run].remaining, offset), m_elapsed[index] };
+                }
+
+            public:
+                class const_iterator
+                {
+                    const G1LinesCache* m_cache;
+                    size_t m_index;
+                    size_t m_run;
+                    G1LinesCacheItem m_item;
+
+                    void load()
+                    {
+                        if (m_index >= m_cache->size())
+                            return;
+                        if (m_run + 1 < m_cache->m_runs.size() && m_cache->m_runs[m_run + 1].first == m_index)
+                            ++m_run;
+                        m_item = m_cache->item(m_index, m_run);
+                    }
+
+                public:
+                    explicit const_iterator(const G1LinesCache& cache, size_t index = 0) : m_cache(&cache), m_index(index), m_run(0), m_item{ 0, 0, 0.f } { load(); }
+                    const G1LinesCacheItem& operator*() const { return m_item; }
+                    const G1LinesCacheItem* operator->() const { return &m_item; }
+                    const_iterator& operator++() { ++m_index; load(); return *this; }
+                    const_iterator next() const { const_iterator it = *this; return ++it; }
+                    size_t index() const { return m_index; }
+                    bool at_end() const { return m_index >= m_cache->size(); }
+                    template<typename Skip> void skip_while(Skip skip)
+                    {
+                        if (at_end())
+                            return;
+                        for (size_t end = m_cache->size(); m_index < end;) {
+                            const size_t middle = m_index + (end - m_index) / 2;
+                            if (skip(m_cache->elapsed_time(middle)))
+                                m_index = middle + 1;
+                            else
+                                end = middle;
+                        }
+                        const std::vector<Run>& runs = m_cache->m_runs;
+                        m_run = size_t(std::upper_bound(runs.begin() + m_run, runs.end(), m_index, [](size_t index, const Run& run) { return index < run.first; }) - runs.begin()) - 1;
+                        load();
+                    }
+                };
+
+                void push_back(const G1LinesCacheItem& value)
+                {
+                    const G1LinesCacheItem expected = m_runs.empty() ? G1LinesCacheItem{ 0, 0, 0.f } : item_after_last();
+                    if (m_runs.empty() || expected.id != value.id || expected.remaining_internal_g1_lines != value.remaining_internal_g1_lines)
+                        m_runs.push_back({ m_elapsed.size(), value.id, value.remaining_internal_g1_lines });
+                    m_elapsed.push_back(value.elapsed_time);
+                }
+                size_t size() const { return m_elapsed.size(); }
+                bool empty() const { return m_elapsed.empty(); }
+                float elapsed_time(size_t index) const { return m_elapsed[index]; }
+                const_iterator begin() const { return const_iterator(*this); }
+
+            private:
+                G1LinesCacheItem item_after_last() const
+                {
+                    const Run& run = m_runs.back();
+                    const unsigned int offset = static_cast<unsigned int>(m_elapsed.size() - run.first);
+                    return { run.id + offset, run.remaining - std::min(run.remaining, offset), 0.f };
+                }
+            };
+
             struct ActualSpeedMove
             {
                 unsigned int move_id{ 0 };
@@ -704,6 +788,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 float mm3_per_mm{ 0.0f };
                 float fan_speed{ 0.0f };
                 float temperature{ 0.0f };
+                float fraction{ 0.0f };
             };
 
             bool enabled;
@@ -727,7 +812,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             State prev;
             CustomGCodeTime gcode_time;
             std::vector<TimeBlock> blocks;
-            std::vector<G1LinesCacheItem> g1_times_cache;
+            G1LinesCache g1_times_cache;
             float first_layer_time;
             std::vector<ActualSpeedMove> actual_speed_moves;
             float prepare_time;
@@ -1132,6 +1217,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         signed char                     m_nonplanar_band{ -1 };
         uint32_t                        m_native_road_id{ UINT32_MAX };
         bool                            m_keep_tips{ false };
+        bool                            m_compact{ false };
         struct MoveStateHash
         {
             size_t operator()(const GCodeProcessorResult::MoveState &state) const
@@ -1278,6 +1364,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void apply_config(const PrintConfig& config);
         void set_print(Print* print);
         void set_keep_raw_positions(bool keep) { m_keep_tips = keep; }
+        void set_compact() { m_compact = true; }
         void set_mass_locator(MassLocator locator, std::vector<GCodeProcessorResult::ObjectMass> objects)
         {
             m_mass_locator = std::move(locator);
@@ -1473,6 +1560,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
         unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state);
+        void archive_finished_moves(bool is_final);
         bool keep_joints() const { return m_tool_kinematics != nullptr || m_keep_tips; }
         void add_object_mass(int filament_id, float volume);
         void add_object_mass(const ExtrudedMasses::Style &style, const Vec3d &start, const Vec3d &end, float volume);

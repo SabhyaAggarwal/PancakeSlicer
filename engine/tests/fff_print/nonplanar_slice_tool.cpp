@@ -40,6 +40,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ClearanceVerifier.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/MoveArchive.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/GCode/ToolKinematics.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
@@ -126,7 +127,7 @@
 
 #include <stdio.h>
 #include <tbb/parallel_for.h>
-#include <tbb/parallel_invoke.h>
+#include <tbb/parallel_pipeline.h>
 #ifdef _WIN32
 #include <boost/nowide/convert.hpp>
 #include <io.h>
@@ -840,175 +841,198 @@ DynamicPrintConfig resolve(const Args &a, Preset::Type type, const std::string &
     return config;
 }
 
-Vec3d emitted_tip(const GCodeProcessorResult &result, size_t i, bool rotary)
+Vec3d emitted_tip(MoveReader &moves, size_t i, bool rotary)
 {
-    return !rotary && result.has_joints() ? result.joints[i].xyz : Vec3d(result.moves[i].position.cast<double>());
+    return !rotary && moves.has_joints() ? moves.joint(i).xyz : Vec3d(moves[i].position.cast<double>());
 }
+
+struct ScannedMove
+{
+    const GCodeProcessorResult::MoveVertex &move;
+    bool                                    curved;
+    Vec3d                                   tip;
+};
 
 struct WallFragmentation
 {
     size_t runs = 0;
     double wall_mm = 0., near_end_mm = 0.;
-};
-WallFragmentation wall_fragmentation(const GCodeProcessorResult &result, bool rotary)
-{
-    WallFragmentation out;
-    double run_mm = 0.;
-    bool   in_run = false;
-    Vec3d  last   = Vec3d::Zero();
-    auto   close  = [&]() {
-        if (in_run)
-            out.near_end_mm += std::min(run_mm, 2.), ++out.runs;
-        in_run = false, run_mm = 0.;
-    };
-    size_t prev = 0;
-    for (size_t i = 1; i < result.moves.size(); ++i) {
-        const auto &m = result.moves[i];
-        if (m.internal_only)
-            continue;
-        const Vec3d a = emitted_tip(result, prev, rotary), b = emitted_tip(result, i, rotary);
-        prev          = i;
-        const bool  wall = m.type == EMoveType::Extrude && m.delta_extruder > 0.f && is_perimeter(m.extrusion_role);
-        if (!wall || (in_run && (a - last).norm() > 1e-3)) {
-            close();
-            if (!wall)
-                continue;
-        }
-        const double l = (b - a).norm();
-        out.wall_mm += l, run_mm += l, in_run = true, last = b;
-    }
-    close();
-    return out;
-}
 
-std::pair<double, double> max_vz(const GCodeProcessorResult &result, size_t *actual_line = nullptr, bool rotary = false)
-{
-    double commanded = 0., actual = 0.;
-    size_t previous = 0;
-    for (size_t i = 1; i < result.moves.size(); ++i) {
-        const auto &m = result.moves[i];
-        if (m.internal_only)
-            continue;
-        const Vec3d d = emitted_tip(result, i, rotary) - emitted_tip(result, previous, rotary);
-        const size_t begin = previous + 1;
-        previous = i;
-        const double l = d.norm();
-        if (l < 1e-6 || (m.type != EMoveType::Extrude && m.type != EMoveType::Travel))
-            continue;
-        const double z_fraction = std::abs(d.z()) / l;
-        commanded = std::max(commanded, z_fraction * m.feedrate);
-        for (size_t j = begin; j <= i; ++j) {
-            const auto &sample = result.moves[j];
-            if (sample.gcode_id != m.gcode_id)
-                continue;
-            if (const double v = z_fraction * sample.actual_feedrate; v > actual) {
-                actual = v;
-                if (actual_line)
-                    *actual_line = m.gcode_id;
-            }
-        }
-    }
-    return { commanded, actual };
-}
-
-void nonplanar_times(const GCodeProcessorResult &result, double &np_extrude, double &np_other, std::map<std::string, double> &np_kind)
-{
-    for (size_t i = 0; i < result.moves.size(); ++i) {
-        const auto &m = result.moves[i];
-        if (result.state(m).nonplanar_patch_shell == 0xFF)
-            continue;
-        const double t = m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
-        if (m.type == EMoveType::Extrude) {
-            np_extrude += t;
-            continue;
-        }
-        np_other += t;
-        const Vec3f d = i > 0 ? Vec3f(m.position - result.moves[i - 1].position) : Vec3f::Zero();
-        const bool  xy = std::abs(d.x()) + std::abs(d.y()) > 1e-4f, z = std::abs(d.z()) > 1e-4f;
-        np_kind[m.type == EMoveType::Retract || m.type == EMoveType::Unretract ? "retract" : xy && z ? "xyz" : xy ? "xy" : z ? "z" : "other"] += t;
-    }
-}
-
-class SlotSums
-{
-public:
-    void add(double *slot, double value)
+    void add(const ScannedMove &scanned)
     {
-        if (slot != m_slot) {
-            finish();
-            m_slot = slot;
-            m_sum  = *slot;
+        const auto &m = scanned.move;
+        if (m.internal_only && !m_first)
+            return;
+        const Vec3d from = std::exchange(m_tip, scanned.tip);
+        if (std::exchange(m_first, false))
+            return;
+        const bool  wall = m.type == EMoveType::Extrude && m.delta_extruder > 0.f && is_perimeter(m.extrusion_role);
+        if (!wall || (m_in_run && (from - m_last).norm() > 1e-3)) {
+            this->finish();
+            if (!wall)
+                return;
         }
-        m_sum += value;
+        const double l = (m_tip - from).norm();
+        wall_mm += l, m_run_mm += l, m_in_run = true, m_last = m_tip;
     }
-
     void finish()
     {
-        if (m_slot != nullptr)
-            *m_slot = m_sum;
-        m_slot = nullptr;
+        if (m_in_run)
+            near_end_mm += std::min(m_run_mm, 2.), ++runs;
+        m_in_run = false, m_run_mm = 0.;
     }
 
 private:
-    double *m_slot{ nullptr };
-    double  m_sum{ 0. };
+    double m_run_mm = 0.;
+    bool   m_in_run = false, m_first = true;
+    Vec3d  m_tip = Vec3d::Zero(), m_last = Vec3d::Zero();
 };
 
-template<typename Visit> void for_each_move(const GCodeProcessorResult &result, Visit visit)
+struct VerticalSpeed
 {
-    for (size_t first = 0; first < result.moves.size(); first += GCodeProcessorResult::Moves::chunk_size) {
-        const GCodeProcessorResult::MoveVertex *moves = &result.moves[first];
-        const size_t count = std::min(result.moves.size() - first, GCodeProcessorResult::Moves::chunk_size);
-        for (size_t i = 0; i < count; ++i)
-            visit(first + i, moves[i]);
+    double commanded = 0., actual = 0.;
+    size_t actual_line = 0;
+
+    void add(const ScannedMove &scanned)
+    {
+        const auto &m = scanned.move;
+        if (std::exchange(m_first, false)) {
+            m_tip = scanned.tip;
+            return;
+        }
+        m_samples.emplace_back(m.gcode_id, m.actual_feedrate);
+        if (m.internal_only)
+            return;
+        const Vec3d  d = scanned.tip - std::exchange(m_tip, scanned.tip);
+        const double l = d.norm();
+        if (l >= 1e-6 && d.z() != 0. && (m.type == EMoveType::Extrude || m.type == EMoveType::Travel)) {
+            const double z_fraction = std::abs(d.z()) / l;
+            commanded = std::max(commanded, z_fraction * m.feedrate);
+            for (const auto &[line, speed] : m_samples)
+                if (const double v = z_fraction * speed; line == m.gcode_id && v > actual) {
+                    actual      = v;
+                    actual_line = m.gcode_id;
+                }
+        }
+        m_samples.clear();
     }
-}
 
-std::map<std::string, double> role_times(const GCodeProcessorResult &result)
-{
-    std::map<std::string, double> role_time;
-    std::array<double *, 257> role_slots{};
-    SlotSums sums;
-    for_each_move(result, [&](size_t, const GCodeProcessorResult::MoveVertex &m) {
-        const bool extrude = m.type == EMoveType::Extrude;
-        double *&slot = role_slots[extrude ? 1 + size_t(uint8_t(m.extrusion_role)) : 0];
-        if (slot == nullptr)
-            slot = &role_time[extrude ? ExtrusionEntity::role_to_string(m.extrusion_role) : std::string("Travel and other")];
-        sums.add(slot, m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)]);
-    });
-    sums.finish();
-    return role_time;
-}
+private:
+    Vec3d                                       m_tip = Vec3d::Zero();
+    bool                                        m_first = true;
+    std::vector<std::pair<unsigned int, float>> m_samples;
+};
 
-std::map<std::string, double> feature_times(const GCodeProcessorResult &result)
+struct MoveTimes
 {
-    std::map<std::string, double> feature_time;
-    std::array<std::array<double *, 261>, 2> feature_slots{};
-    static constexpr std::array<const char *, 5> move_kinds = { "retract", "move xyz", "move xy", "move z", "other" };
-    SlotSums     sums;
-    unsigned int state = 0;
-    bool         np    = !result.move_states.empty() && result.move_states.front().nonplanar_patch_shell != 0xFF;
-    for_each_move(result, [&](size_t i, const GCodeProcessorResult::MoveVertex &m) {
-        if (m.state != state) {
-            state = m.state;
-            np    = result.state(m).nonplanar_patch_shell != 0xFF;
+    double                        curved_extrude = 0., curved_other = 0.;
+    std::map<std::string, double> curved_kinds, roles, features;
+
+    void add(const ScannedMove &scanned)
+    {
+        static constexpr std::array<const char *, 5> kinds = { "retract", "xyz", "xy", "z", "other" };
+        const auto  &m       = scanned.move;
+        const Vec3f  d       = m_first ? Vec3f(Vec3f::Zero()) : Vec3f(m.position - m_last);
+        const double t       = m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
+        const bool   extrude = m.type == EMoveType::Extrude, xy = std::abs(d.x()) + std::abs(d.y()) > 1e-4f, z = std::abs(d.z()) > 1e-4f;
+        const size_t kind    = m.type == EMoveType::Retract || m.type == EMoveType::Unretract ? 0 : xy && z ? 1 : xy ? 2 : z ? 3 : 4;
+        const size_t role    = size_t(uint8_t(m.extrusion_role));
+        if (scanned.curved && extrude)
+            curved_extrude += t;
+        else if (scanned.curved) {
+            curved_other += t;
+            curved_kinds[kinds[kind]] += t;
         }
-        size_t kind;
-        if (m.type == EMoveType::Extrude)
-            kind = move_kinds.size() + size_t(uint8_t(m.extrusion_role));
-        else {
-            const Vec3f d  = i > 0 ? Vec3f(m.position - result.moves[i - 1].position) : Vec3f::Zero();
-            const bool  xy = std::abs(d.x()) + std::abs(d.y()) > 1e-4f, z = std::abs(d.z()) > 1e-4f;
-            kind = m.type == EMoveType::Retract || m.type == EMoveType::Unretract ? 0 : xy && z ? 1 : xy ? 2 : z ? 3 : 4;
-        }
-        double *&slot = feature_slots[np][kind];
-        if (slot == nullptr)
-            slot = &feature_time[(np ? "np " : "planar ") + (kind < move_kinds.size() ? std::string(move_kinds[kind]) : ExtrusionEntity::role_to_string(m.extrusion_role))];
-        sums.add(slot, m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)]);
-    });
-    sums.finish();
-    return feature_time;
-}
+        double *&role_slot = m_role_slots[extrude ? 1 + role : 0];
+        if (role_slot == nullptr)
+            role_slot = &roles[extrude ? ExtrusionEntity::role_to_string(m.extrusion_role) : std::string("Travel and other")];
+        *role_slot += t;
+        double *&feature_slot = m_feature_slots[scanned.curved][extrude ? kinds.size() + role : kind];
+        if (feature_slot == nullptr)
+            feature_slot = &features[(scanned.curved ? "np " : "planar ") + (extrude ? ExtrusionEntity::role_to_string(m.extrusion_role) :
+                                                                              kind == 0 || kind == 4 ? std::string(kinds[kind]) : std::string("move ") + kinds[kind])];
+        *feature_slot += t;
+        m_last  = m.position;
+        m_first = false;
+    }
+
+private:
+    Vec3f                                    m_last = Vec3f::Zero();
+    bool                                     m_first = true;
+    std::array<double *, 257>                m_role_slots{};
+    std::array<std::array<double *, 261>, 2> m_feature_slots{};
+};
+
+struct TravelTotals
+{
+    size_t retractions = 0;
+    double travel_mm = 0.;
+
+    void add(const ScannedMove &scanned)
+    {
+        const Vec3d from = std::exchange(m_tip, scanned.tip);
+        if (scanned.move.type == EMoveType::Retract) ++retractions;
+        if (scanned.move.type == EMoveType::Travel && !m_first) travel_mm += (scanned.tip - from).norm();
+        m_first = false;
+    }
+
+private:
+    Vec3d m_tip = Vec3d::Zero();
+    bool  m_first = true;
+};
+
+struct MoveStats
+{
+    WallFragmentation walls;
+    VerticalSpeed     vz;
+    MoveTimes         times;
+    TravelTotals      travel;
+
+    MoveStats(const GCodeProcessorResult &result, bool rotary)
+    {
+        constexpr size_t block_size = MoveReader::block_size, blocks_at_once = 12;
+        const size_t     total = result.moves.size();
+        std::vector<Scan> scans;
+        scans.reserve(blocks_at_once);
+        for (size_t k = 0; k < blocks_at_once; ++k)
+            scans.push_back({ MoveReader(result), {} });
+        size_t next = 0;
+        tbb::parallel_pipeline(blocks_at_once,
+            tbb::make_filter<void, size_t>(tbb::filter_mode::serial_in_order, [&](tbb::flow_control &control) -> size_t {
+                if (next * block_size >= total)
+                    control.stop();
+                return next++;
+            }) &
+            tbb::make_filter<size_t, Scan *>(tbb::filter_mode::parallel, [&](size_t block) {
+                Scan &scan = scans[block % blocks_at_once];
+                scan.block.clear();
+                scan.block.reserve(block_size);
+                for (size_t i = block * block_size; i < std::min((block + 1) * block_size, total); ++i) {
+                    const auto &m = scan.moves[i];
+                    scan.block.push_back({ m, result.state(m).nonplanar_patch_shell != 0xFF, emitted_tip(scan.moves, i, rotary) });
+                }
+                return &scan;
+            }) &
+            total_up(walls) & total_up(vz) & total_up(times) & total_up(travel) &
+            tbb::make_filter<Scan *, void>(tbb::filter_mode::serial_in_order, [](Scan *) {}));
+        walls.finish();
+    }
+
+private:
+    struct Scan
+    {
+        MoveReader               moves;
+        std::vector<ScannedMove> block;
+    };
+    template<class Totals> static tbb::filter<Scan *, Scan *> total_up(Totals &totals)
+    {
+        return tbb::make_filter<Scan *, Scan *>(tbb::filter_mode::serial_in_order, [&totals](Scan *scan) {
+            for (const ScannedMove &move : scan->block)
+                totals.add(move);
+            return scan;
+        });
+    }
+};
 
 indexed_triangle_set plate_mesh(const Model &model)
 {
@@ -4129,17 +4153,10 @@ int main(int argc, char **argv)
             }
 
         const bool                rotary_layout = print.config().nonplanar_kinematics.value != RotaryLayout::None;
-        WallFragmentation         frag;
-        size_t                    vz_line = 0;
-        std::pair<double, double> vz_range;
-        double                    np_extrude = 0., np_other = 0.;
-        std::map<std::string, double> np_kind, role_time, feature_time;
-        tbb::parallel_invoke(
-            [&]() { frag = wall_fragmentation(result, rotary_layout); },
-            [&]() { vz_range = max_vz(result, &vz_line, rotary_layout); },
-            [&]() { nonplanar_times(result, np_extrude, np_other, np_kind); },
-            [&]() { role_time = role_times(result); },
-            [&]() { feature_time = feature_times(result); });
+        const MoveStats           stats(result, rotary_layout);
+        const WallFragmentation  &frag = stats.walls;
+        const double              np_extrude = stats.times.curved_extrude, np_other = stats.times.curved_other;
+        const std::map<std::string, double> &np_kind = stats.times.curved_kinds, &role_time = stats.times.roles, &feature_time = stats.times.features;
         {
             const double            per_mm = frag.wall_mm > 0. ? 2. * double(frag.runs) / frag.wall_mm : 0.;
             const double            share  = frag.wall_mm > 0. ? frag.near_end_mm / frag.wall_mm : 0.;
@@ -4149,7 +4166,8 @@ int main(int argc, char **argv)
                 record["wall_fragmentation"] = { { "runs", frag.runs }, { "wall_mm", frag.wall_mm }, { "ends_per_mm", per_mm },
                                                  { "share_within_1mm_of_end", share } };
         }
-        const auto [vz, vz_actual] = vz_range;
+        const double vz = stats.vz.commanded, vz_actual = stats.vz.actual;
+        const size_t vz_line = stats.vz.actual_line;
         const auto &normal         = result.print_statistics.modes[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
         std::cout << "time_process_s " << std::chrono::duration<double>(t_export - t_process).count() << "\n"
                   << "time_export_s " << std::chrono::duration<double>(t_done - t_export).count() << "\n"
@@ -4201,9 +4219,12 @@ int main(int argc, char **argv)
             record["text_summary"]["role_time_s"] = text_value(role_time.begin()->second) + " " + role_time.begin()->first;
         if (!args.move_times.empty()) {
             boost::nowide::ofstream mt(args.move_times);
-            for (const auto &m : result.moves)
+            MoveReader moves(result);
+            for (size_t i = 0; i < moves.size(); ++i) {
+                const auto &m = moves[i];
                 mt << m.gcode_id << ' ' << m.position.x() << ' ' << m.position.y() << ' ' << m.position.z() << ' '
                    << m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)] << ' ' << int(result.state(m).nonplanar_patch_shell != 0xFF) << '\n';
+            }
         }
         for (const auto &[kind, t] : feature_time)
             std::cout << "feature_time_s " << t << " " << kind << "\n";
@@ -4320,12 +4341,13 @@ int main(int argc, char **argv)
             const bool       rotary     = kinematics->rotary_count() > 0;
             boost::nowide::ofstream tips(args.tip_out);
             tips << "# ax ay az bx by bz nx ny nz width height part\n";
-            for (size_t i = 1; i < result.moves.size(); ++i) {
-                const auto &m = result.moves[i];
+            MoveReader moves(result);
+            for (size_t i = 1; i < moves.size(); ++i) {
+                const auto &m = moves[i];
                 if (m.type != EMoveType::Extrude)
                     continue;
-                const Vec3f &a    = result.moves[i - 1].position, &b = m.position;
-                const Vec3d  axis = rotary && result.has_joints() ? kinematics->forward(result.joints[i]).axis : Vec3d::UnitZ();
+                const Vec3f &a    = moves[i - 1].position, &b = m.position;
+                const Vec3d  axis = rotary && moves.has_joints() ? kinematics->forward(moves.joint(i)).axis : Vec3d::UnitZ();
                 const ExtrusionRole r = m.extrusion_role;
                 const bool part = !(r == erSkirt || r == erBrim || r == erWipeTower || r == erCustom || r == erNone ||
                                     r == erSupportMaterial || r == erSupportMaterialInterface || r == erSupportTransition);
@@ -4455,7 +4477,7 @@ int main(int argc, char **argv)
         }
         if (! args.json.empty()) {
             progress("json", 0);
-            slice_json_results(record, args, print, result, model, config);
+            slice_json_results(record, args, print, result, stats, model, config);
             record["nonplanar_report"] = nlohmann::json::parse(report.to_json());
             if (!args.plate.empty()) {
                 boost::nowide::ifstream in(args.plate);
