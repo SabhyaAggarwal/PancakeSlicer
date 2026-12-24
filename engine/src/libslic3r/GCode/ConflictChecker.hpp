@@ -36,7 +36,7 @@ struct ExtrusionLayer
 {
     ExtrusionPaths paths;
     std::vector<const ExtrusionEntityCollection *> sources;
-    const Layer *  layer;
+    const Layer *  layer { nullptr };
     float          bottom_z;
     float          height;
 };

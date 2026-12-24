@@ -518,6 +518,7 @@ private:
     void contour_z();
     void generate_support_material(bool with_belt_brim = true, const SupportNeighborFootprints *neighbors = nullptr);
     void release_sliced();
+    void pack_layers();
     void generate_belt_brim();
     void estimate_curled_extrusions();
     void simplify_extrusion_path();
@@ -955,6 +956,7 @@ public:
     MemoryUse           memory_use() const { return m_memory_use; }
     void                set_memory_use(MemoryUse use) { m_memory_use = use; }
     bool                releases_layers() const;
+    bool                packs_layers() const;
 
 	PrinterTechnology	technology() const noexcept override { return ptFFF; }
 

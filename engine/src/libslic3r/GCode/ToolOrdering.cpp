@@ -643,6 +643,7 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
     for (auto object : print.objects()) {
         const Layer* target_layer = nullptr;
         for(auto layer : object->layers()){
+            const LoadedLayer loaded(*layer, Layer::Slices);
             for(auto layerm : layer->regions()){
                 for(auto& expoly : layerm->raw_slices){
                     if (!offset_ex(expoly, -0.2 * scale_(print.config().initial_layer_line_width)).empty()) {
@@ -660,6 +661,7 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
         if(!target_layer)
             return tool_order;
 
+        const LoadedLayer loaded(*target_layer, Layer::Slices);
         for (auto layerm : target_layer->regions()) {
             int extruder_id = layerm->region().config().option("outer_wall_filament_id")->getInt();
 
@@ -707,6 +709,7 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
     std::map<int, double> min_areas_per_extruder;
     const Layer* target_layer = nullptr;
     for(auto layer : object.layers()){
+        const LoadedLayer loaded(*layer, Layer::Slices);
         for(auto layerm : layer->regions()){
             for(auto& expoly : layerm->raw_slices){
                 if (!offset_ex(expoly, -0.2 * scale_(object.config().line_width)).empty()) {
@@ -724,6 +727,7 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
     if(!target_layer)
         return tool_order;
 
+    const LoadedLayer loaded(*target_layer, Layer::Slices);
     for (auto layerm : target_layer->regions()) {
         int extruder_id = layerm->region().config().option("outer_wall_filament_id")->getInt();
         for (auto expoly : layerm->raw_slices) {
@@ -811,6 +815,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     firstLayerExtruders.clear();
 
     for (auto layer : object.layers()) {
+        const LoadedLayer loaded(*layer);
         LayerTools &layer_tools = this->tools_for_layer(layer->print_z);
 
         m_object_all_layer_indices[&object].push_back(

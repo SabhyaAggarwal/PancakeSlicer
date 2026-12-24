@@ -1,4 +1,5 @@
 #include "ConflictChecker.hpp"
+#include "libslic3r/PackedLayer.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
 #include "libslic3r/libslic3r.h"
@@ -214,7 +215,14 @@ LineWithIDs lines_near_other_objects(const std::vector<LinesBucketSlice> &slices
     for (size_t i = 0; i < slices.size(); ++i) {
         const Point &offset = slices[i].bucket->_offset;
         for (int k = slices[i].begin; k < slices[i].end; ++k) {
-            LinesBucketSlice::for_each_path(slices[i].bucket->_piles[k], [&box = boxes[i], &offset](const ExtrusionPath &path) {
+            const ExtrusionLayer &pile = slices[i].bucket->_piles[k];
+            if (const PackedLayer *packed = pile.layer != nullptr ? pile.layer->packed() : nullptr; packed != nullptr) {
+                if (packed->extruded_box.defined)
+                    for (const Point &corner : { packed->extruded_box.min, packed->extruded_box.max })
+                        boxes[i].merge(cell_of(Point(corner.x() + offset.x(), corner.y() + offset.y())));
+                continue;
+            }
+            LinesBucketSlice::for_each_path(pile, [&box = boxes[i], &offset](const ExtrusionPath &path) {
                 if (path.polyline.points.size() > 1)
                     for (const auto &p : path.polyline.points)
                         box.merge(cell_of(Point(p.x() + offset.x(), p.y() + offset.y())));
@@ -232,7 +240,11 @@ LineWithIDs lines_near_other_objects(const std::vector<LinesBucketSlice> &slices
         if (others.empty())
             continue;
         for (int k = slices[i].begin; k < slices[i].end; ++k) {
-            LinesBucketSlice::for_each_path(slices[i].bucket->_piles[k], [&](const ExtrusionPath &path) {
+            const ExtrusionLayer      &pile = slices[i].bucket->_piles[k];
+            std::optional<LoadedLayer> loaded;
+            if (pile.layer != nullptr)
+                loaded.emplace(*pile.layer, Layer::Paths);
+            LinesBucketSlice::for_each_path(pile, [&](const ExtrusionPath &path) {
                 Polyline polyline = path.polyline.to_polyline();
                 polyline.translate(slices[i].bucket->_offset);
                 for (const Line &line : polyline.lines()) {

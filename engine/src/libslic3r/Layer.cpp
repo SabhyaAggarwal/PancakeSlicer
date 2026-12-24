@@ -1,4 +1,5 @@
 #include "Layer.hpp"
+#include "PackedLayer.hpp"
 #include "Nonplanar/ClipMemo.hpp"
 #include "ClipperUtils.hpp"
 #include "Polygon.hpp"
@@ -42,6 +43,26 @@ template<class... Containers> static void free_all(Containers &...containers)
     (Containers().swap(containers), ...);
 }
 
+void Layer::clear_parts(int parts)
+{
+    if (parts & Slices)
+        free_all(lslices, lslices_bboxes, curled_lines, zaa_flat_tops);
+    for (LayerRegion *region : m_regions) {
+        if (parts & Slices)
+            free_all(region->slices.surfaces, region->fill_surfaces.surfaces, region->raw_slices);
+        const auto free_paths = [](ExtrusionEntityCollection &paths) {
+            paths.clear();
+            free_all(paths.entities);
+        };
+        if (parts & Walls)
+            free_paths(region->perimeters);
+        if (parts & Infill) {
+            free_paths(region->fills);
+            free_paths(region->thin_fills);
+        }
+    }
+}
+
 void Layer::release_sliced()
 {
     free_all(lslices_extrudable, sharp_tails, sharp_tails_height, cantilevers);
@@ -51,15 +72,68 @@ void Layer::release_sliced()
 
 void Layer::release_printed()
 {
+    this->clear_parts(Everything);
     this->release_sliced();
-    free_all(lslices, lslices_bboxes, curled_lines, zaa_flat_tops, lslices_separated_component_ids, region_slices_before_nonplanar, lslices_before_nonplanar);
+    free_all(lslices_separated_component_ids, region_slices_before_nonplanar, lslices_before_nonplanar);
+    m_packed.reset();
+}
+
+void Layer::pack()
+{
+    if (m_packed || lower_layer == nullptr)
+        return;
+    auto packed = std::make_shared<PackedLayer>();
+    if (!packed->pack(*this))
+        return;
     for (LayerRegion *region : m_regions) {
-        free_all(region->slices.surfaces, region->fill_surfaces.surfaces, region->raw_slices);
-        for (ExtrusionEntityCollection *paths : { &region->perimeters, &region->fills, &region->thin_fills }) {
-            paths->clear();
-            free_all(paths->entities);
-        }
+        region->m_packed_perimeters = !region->perimeters.empty();
+        region->m_packed_fills      = !region->fills.empty();
     }
+    this->clear_parts(Everything);
+    m_packed = std::move(packed);
+}
+
+void Layer::unpack()
+{
+    const std::shared_ptr<PackedLayer> packed = std::atomic_load(&m_packed);
+    if (!packed)
+        return;
+    std::lock_guard<std::mutex> lock(packed->mutex);
+    if (!std::atomic_load(&m_packed))
+        return;
+    packed->unpack_slices(*this);
+    packed->unpack_walls(*this);
+    packed->unpack_infill(*this);
+    for (LayerRegion *region : m_regions)
+        region->m_packed_perimeters = region->m_packed_fills = false;
+    std::atomic_store(&m_packed, std::shared_ptr<PackedLayer>());
+}
+
+LoadedLayer::LoadedLayer(const Layer &layer, Layer::Parts parts) : m_layer(const_cast<Layer &>(layer)), m_parts(layer.m_packed ? parts : 0)
+{
+    if (m_parts == 0)
+        return;
+    PackedLayer &packed = *m_layer.m_packed;
+    std::lock_guard<std::mutex> lock(packed.mutex);
+    if ((m_parts & Layer::Slices) && packed.loads[0]++ == 0)
+        packed.unpack_slices(m_layer);
+    if ((m_parts & Layer::Walls) && packed.loads[1]++ == 0)
+        packed.unpack_walls(m_layer);
+    if ((m_parts & Layer::Infill) && packed.loads[2]++ == 0)
+        packed.unpack_infill(m_layer);
+}
+
+LoadedLayer::~LoadedLayer()
+{
+    if (m_parts == 0)
+        return;
+    PackedLayer &packed = *m_layer.m_packed;
+    std::lock_guard<std::mutex> lock(packed.mutex);
+    int unused = 0;
+    for (size_t i = 0; i < packed.loads.size(); ++i)
+        if ((m_parts >> i & 1) && --packed.loads[i] == 0)
+            unused |= 1 << i;
+    m_layer.clear_parts(unused);
 }
 
 void SupportLayer::release_printed()

@@ -99,6 +99,8 @@
 #include <float.h>
 
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <new>
 #include <limits>
 #include <numeric>
@@ -113,6 +115,7 @@
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_pipeline.h>
 #include <tbb/task_arena.h>
 
 #include "nlohmann/json.hpp"
@@ -2839,6 +2842,12 @@ bool Print::releases_layers() const
            });
 }
 
+bool Print::packs_layers() const
+{
+    return this->releases_layers() && m_config.nozzle_diameter.size() == 1 && !this->has_wipe_tower() &&
+           m_config.print_sequence.value != PrintSequence::ByObject;
+}
+
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
     for (;;) {
@@ -3033,12 +3042,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 if (obj->set_started(posSlice)) obj->set_done(posSlice);
             }
         };
-        if (!m_config.belt_printer.value && m_config.nonplanar_kinematics.value == RotaryLayout::None && std::all_of(m_objects.begin(), m_objects.end(), planar))
-            for_each_object(slice_object);
-        else
-            for (PrintObject *obj : m_objects)
-                slice_object(obj);
-        for_each_object([&](PrintObject *obj) {
+        const auto make_perimeters = [&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool was_done = obj->is_step_done(posPerimeters);
                 obj->make_perimeters();
@@ -3046,8 +3050,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             } else {
                 if (obj->set_started(posPerimeters)) obj->set_done(posPerimeters);
             }
-        });
-        for (PrintObject *obj : m_objects) {
+        };
+        const auto estimate_curled_extrusions = [&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool was_done = obj->is_step_done(posEstimateCurledExtrusions);
                 obj->estimate_curled_extrusions();
@@ -3057,8 +3061,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 if (obj->set_started(posEstimateCurledExtrusions))
                     obj->set_done(posEstimateCurledExtrusions);
             }
-        }
-        for_each_object([&](PrintObject *obj) {
+        };
+        const auto make_infill = [&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool prepare_was_done = obj->is_step_done(posPrepareInfill);
                 obj->prepare_infill();
@@ -3073,8 +3077,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 if (obj->set_started(posInfill))
                     obj->set_done(posInfill);
             }
-        });
-        for (PrintObject *obj : m_objects) {
+        };
+        const auto make_ironing = [&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool was_done = obj->is_step_done(posIroning);
                 obj->ironing();
@@ -3084,13 +3088,96 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 if (obj->set_started(posIroning))
                     obj->set_done(posIroning);
             }
-        }
-
-        for (PrintObject *obj : m_objects) {
+        };
+        const auto make_nonplanar_shells = [&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0)
                 obj->nonplanar_shells();
             else if (obj->set_started(posNonplanar))
                 obj->set_done(posNonplanar);
+        };
+        const auto detect_overhangs_for_lift = [&](PrintObject *obj) {
+            if (need_slicing_objects.count(obj) != 0) {
+                const bool was_done = obj->is_step_done(posDetectOverhangsForLift);
+                obj->detect_overhangs_for_lift();
+                hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
+            }
+            else {
+                if (obj->set_started(posDetectOverhangsForLift))
+                    obj->set_done(posDetectOverhangsForLift);
+            }
+        };
+        const bool flat = !m_config.belt_printer.value && m_config.nonplanar_kinematics.value == RotaryLayout::None &&
+                          std::all_of(m_objects.begin(), m_objects.end(), planar);
+        const bool whole_objects = flat && this->packs_layers() && std::none_of(m_objects.begin(), m_objects.end(), [](const PrintObject *obj) {
+            return obj->has_support_material() || obj->need_z_contouring();
+        });
+        if (whole_objects) {
+            struct Failure
+            {
+                int                stage;
+                size_t             object;
+                std::exception_ptr error;
+            };
+            std::vector<Failure> failures;
+            std::mutex           failures_mutex;
+            const std::array<std::function<void(PrintObject *)>, 7> stages = {
+                slice_object, make_perimeters, estimate_curled_extrusions, make_infill, make_ironing, make_nonplanar_shells,
+                [&](PrintObject *obj) {
+                    if (need_slicing_objects.count(obj) == 0 || !this->packs_layers())
+                        return;
+                    obj->generate_support_material(false);
+                    detect_overhangs_for_lift(obj);
+                    obj->release_sliced();
+                    obj->simplify_extrusion_path();
+                }
+            };
+            const auto make_object = [&](size_t index) {
+                int stage = 0;
+                try {
+                    for (; stage < int(stages.size()); ++stage)
+                        stages[stage](m_objects[index]);
+                } catch (...) {
+                    std::lock_guard<std::mutex> lock(failures_mutex);
+                    failures.push_back({ stage, index, std::current_exception() });
+                }
+            };
+            std::vector<size_t> order(m_objects.size());
+            std::iota(order.begin(), order.end(), size_t(0));
+            std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b) {
+                return m_objects[a]->size().cast<double>().prod() > m_objects[b]->size().cast<double>().prod();
+            });
+            const size_t at_once = independent_objects ? size_t(std::max(4, tbb::this_task_arena::max_concurrency() / 3)) : 1;
+            auto next = order.begin();
+            tbb::parallel_pipeline(at_once,
+                tbb::make_filter<void, size_t>(tbb::filter_mode::serial_in_order, [&](tbb::flow_control &control) -> size_t {
+                    if (next == order.end()) {
+                        control.stop();
+                        return 0;
+                    }
+                    return *next++;
+                }) &
+                tbb::make_filter<size_t, void>(tbb::filter_mode::parallel, [&](size_t index) {
+                    tbb::this_task_arena::isolate([&]() { make_object(index); });
+                }));
+            if (!failures.empty())
+                std::rethrow_exception(std::min_element(failures.begin(), failures.end(), [](const Failure &a, const Failure &b) {
+                    return std::tie(a.stage, a.object) < std::tie(b.stage, b.object);
+                })->error);
+        }
+        else {
+            if (flat)
+                for_each_object(slice_object);
+            else
+                for (PrintObject *obj : m_objects)
+                    slice_object(obj);
+            for_each_object(make_perimeters);
+            for (PrintObject *obj : m_objects)
+                estimate_curled_extrusions(obj);
+            for_each_object(make_infill);
+            for (PrintObject *obj : m_objects)
+                make_ironing(obj);
+            for (PrintObject *obj : m_objects)
+                make_nonplanar_shells(obj);
         }
         for (PrintObject *obj : m_objects)
             if (need_slicing_objects.count(obj) != 0 && obj->auto_planar_pass()) {
@@ -3182,17 +3269,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         const bool releases_sliced = this->releases_layers();
         for_each_object([&](PrintObject *obj) {
-            if (need_slicing_objects.count(obj) != 0) {
-                const bool was_done = obj->is_step_done(posDetectOverhangsForLift);
-                obj->detect_overhangs_for_lift();
-                hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
-                if (releases_sliced)
-                    obj->release_sliced();
-            }
-            else {
-                if (obj->set_started(posDetectOverhangsForLift))
-                    obj->set_done(posDetectOverhangsForLift);
-            }
+            detect_overhangs_for_lift(obj);
+            if (releases_sliced && need_slicing_objects.count(obj) != 0)
+                obj->release_sliced();
         });
     }
     else {
@@ -3738,6 +3817,7 @@ void Print::_make_skirt()
         for (const Layer *layer : object->m_layers) {
             if (generate_skirt && layer->print_z > skirt_height_z)
                 break;
+            const LoadedLayer loaded(*layer, Layer::Slices);
             for (const ExPolygon &expoly : layer->lslices)
                 append(object_points, expoly.contour.points);
         }

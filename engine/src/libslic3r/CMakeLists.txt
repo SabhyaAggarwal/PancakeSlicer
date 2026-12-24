@@ -406,6 +406,8 @@ set(lisbslic3r_sources
     Orient.hpp
     ParallelResolve.hpp
     PackedBytes.hpp
+    PackedLayer.cpp
+    PackedLayer.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
     pchheader.cpp

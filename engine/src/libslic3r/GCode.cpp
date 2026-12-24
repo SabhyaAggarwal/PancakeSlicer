@@ -108,6 +108,7 @@
 #include <deque>
 #include <chrono>
 #include <iomanip>
+#include <list>
 #include <mutex>
 #include <cstring>
 #include <exception>
@@ -2613,13 +2614,16 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
         std::vector<std::vector<size_t>> bodies;
         if (assembly) {
             count = object->separated_body_bboxes().size();
-            if (count > 0 && std::all_of(layers.begin(), layers.end(), [](const Layer *l) { return l->lslices_separated_component_ids.size() == l->lslices.size(); }))
+            if (count > 0 && std::all_of(layers.begin(), layers.end(), [](const Layer *l) { return LoadedLayer(*l, Layer::Slices), l->lslices_separated_component_ids.size() == l->lslices.size(); }))
                 for (const Layer *layer : layers)
                     bodies.emplace_back(layer->lslices_separated_component_ids);
             else {
+                std::list<LoadedLayer>          loaded;
                 std::vector<const ExPolygons *> islands;
-                for (const Layer *layer : layers)
+                for (const Layer *layer : layers) {
+                    loaded.emplace_back(*layer, Layer::Slices);
                     islands.emplace_back(&layer->lslices);
+                }
                 bodies = connected_bodies(islands, count);
             }
         }
@@ -2633,6 +2637,7 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
             object_masses[o.first_instance + instance].assembly = assembly;
         bodies_total += int(count * object->instances().size());
         for (const Layer *layer : layers) {
+            const LoadedLayer loaded(*layer, Layer::Slices);
             o.print_zs.emplace_back(layer->print_z);
             o.islands.emplace_back(layer->lslices, scaled<coord_t>(1.));
         }
@@ -4870,6 +4875,24 @@ std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vect
     return out;
 }
 
+static void unpack_layers(const Print &print, const std::pair<coordf_t, std::vector<GCode::LayerToPrint>> &group)
+{
+    const auto unpack = [](const Layer *layer) {
+        if (layer->lower_layer != nullptr)
+            layer->lower_layer->unpack();
+        const_cast<Layer *>(layer)->unpack();
+    };
+    for (const GCode::LayerToPrint &layer : group.second)
+        if (layer.object_layer != nullptr)
+            unpack(layer.object_layer);
+    for (const PrintObject *object : print.objects()) {
+        const auto layers = object->layers();
+        const auto above  = std::lower_bound(layers.begin(), layers.end(), group.first - 2. * EPSILON, [](const Layer *layer, coordf_t z) { return layer->print_z < z; });
+        if (above != layers.end())
+            unpack(*above);
+    }
+}
+
 class PrintedLayers
 {
 public:
@@ -5036,7 +5059,10 @@ void GCode::process_layers(
     PrintedLayers printed_layers(m_release_printed, layers_to_print.size(), m_seam_placer, m_extrusion_quality_estimator);
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
-        [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; },
+        [&layers_to_print, &print](size_t index) -> const std::vector<LayerToPrint> & {
+            unpack_layers(print, layers_to_print[index]);
+            return layers_to_print[index].second;
+        },
         [&printed_layers]() { printed_layers.release(); });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &printed_layers, &recycled](PrecomputedLayer precomputed) -> LayerResult {

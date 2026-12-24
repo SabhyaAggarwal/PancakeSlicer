@@ -1524,6 +1524,7 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
                         PrintObjectSeamData::LayerSeams &layer_seams = seam_data.layers[layer_idx];
                         const Layer *layer = po->get_layer(layer_idx);
+                        const LoadedLayer loaded(*layer, Layer::Walls);
                         auto unscaled_z = layer->slice_z;
                         std::vector<const LayerRegion*> regions;
                         const bool has_precise_seam_modifiers = !global_model_info.precise_seam_strong_volumes.empty() ||
@@ -1567,13 +1568,15 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
                     [po, &layers](tbb::blocked_range<size_t> r) {
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
                       if (r.begin() > 0) {
+                        const LoadedLayer loaded(*po->layers()[r.begin() - 1], Layer::Slices);
                         prev_layer_distancer = std::make_unique<PerimeterDistancer>(to_unscaled_linesf(po->layers()[r.begin() - 1]->lslices));
                       }
 
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
+                        const LoadedLayer loaded(*po->layers()[layer_idx], Layer::Slices);
                         size_t regions_with_perimeter = 0;
                         for (const LayerRegion *region : po->layers()[layer_idx]->regions()) {
-                          if (region->perimeters.entities.size() > 0) {
+                          if (region->has_perimeters()) {
                             regions_with_perimeter++;
                           }
                         };

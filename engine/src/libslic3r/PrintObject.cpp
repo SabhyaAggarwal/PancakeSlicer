@@ -1562,6 +1562,20 @@ void PrintObject::release_sliced()
     std::vector<VolumeSlices>().swap(firstLayerObjSliceByVolume);
 }
 
+void PrintObject::pack_layers()
+{
+    tbb::parallel_for(size_t(0), m_layers.size(), [this](size_t i) { m_layers[i]->pack(); });
+}
+
+static void change_layer(Layer &layer, void (Layer::*change)(), bool pack)
+{
+    pack |= layer.packed() != nullptr;
+    layer.unpack();
+    (layer.*change)();
+    if (pack)
+        layer.pack();
+}
+
 void PrintObject::simplify_extrusion_path()
 {
     if (this->set_started(posSimplifyPath)) {
@@ -1572,7 +1586,7 @@ void PrintObject::simplify_extrusion_path()
             [this](const tbb::blocked_range<size_t>& range) {
                 for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
                     m_print->throw_if_canceled();
-                    m_layers[layer_idx]->simplify_wall_extrusion_path();
+                    change_layer(*m_layers[layer_idx], &Layer::simplify_wall_extrusion_path, false);
                 }
             }
         );
@@ -1586,10 +1600,10 @@ void PrintObject::simplify_extrusion_path()
         BOOST_LOG_TRIVIAL(debug) << "Simplify infill extrusion path of object in parallel - start";
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
-            [this](const tbb::blocked_range<size_t>& range) {
+            [this, packs_layers = m_print->packs_layers()](const tbb::blocked_range<size_t>& range) {
                 for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
                     m_print->throw_if_canceled();
-                    m_layers[layer_idx]->simplify_infill_extrusion_path();
+                    change_layer(*m_layers[layer_idx], &Layer::simplify_infill_extrusion_path, packs_layers);
                 }
             }
         );
