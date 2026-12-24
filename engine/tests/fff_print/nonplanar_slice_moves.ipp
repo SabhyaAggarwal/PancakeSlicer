@@ -3,6 +3,7 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/MoveArchive.hpp"
+#include "libslic3r/Nonplanar/Research.hpp"
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -75,7 +76,7 @@ template<class Out> void move_float(Out &out, float value)
 void write_moves(const std::string &path, const GCodeProcessorResult &result, const std::vector<std::string> &filaments,
                  const nlohmann::json &statistics, bool extended)
 {
-    const char *road_ids_env = std::getenv("NP_NATIVE_ROAD_IDS");
+    const char *road_ids_env = Slic3r::research_switch("NP_NATIVE_ROAD_IDS");
     const bool road_ids = road_ids_env != nullptr && *road_ids_env != '\0' && std::string(road_ids_env) != "0";
     static_assert(uint8_t(EMoveType::Count) < 128, "Move type must leave bit 7 for internal_only");
     struct Layer { uint32_t id; uint64_t first; float z; float extrusion_z; };
