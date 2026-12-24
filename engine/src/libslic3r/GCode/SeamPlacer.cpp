@@ -15,10 +15,12 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "tbb/enumerable_thread_specific.h"
 #include "tbb/parallel_for.h"
 #include "tbb/blocked_range.h"
 #include "tbb/parallel_reduce.h"
 #include "tbb/task_arena.h"
+#include <ankerl/unordered_dense.h>
 #include <atomic>
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
@@ -711,17 +713,23 @@ struct GlobalModelInfo {
   }
 
   struct NearbySamples {
-    std::vector<const Occlusion::Sample *> samples;
-    std::vector<FloatLanes> lanes[3];
+    struct Block {
+      FloatLanes position[3];
+      const Occlusion::Sample *samples[4];
+    };
+    struct Cell {
+      size_t begin, end;
+    };
+    ankerl::unordered_dense::map<uint64_t, Cell> cells;
+    std::vector<Block> blocks;
   };
 
-  void collect_nearby_samples(const Vec3f &center, float reach, NearbySamples &nearby) const {
+  NearbySamples::Cell collect_nearby_samples(const Vec3f &center, float reach, std::vector<NearbySamples::Block> &blocks) const {
     const std::vector<Occlusion::Sample> &tree = occlusion->tree;
     const float search_radius = reach * reach * 1.0001f + float(EPSILON);
 
-    nearby.samples.clear();
-    for (std::vector<FloatLanes> &lanes : nearby.lanes)
-      lanes.clear();
+    const size_t begin = blocks.size();
+    size_t lane = 0;
     struct Pending { size_t node; int axis; };
     Pending pending[64];
     int top = 0;
@@ -733,13 +741,14 @@ struct GlobalModelInfo {
       const Occlusion::Sample &sample = tree[node];
       const Vec3f offset = center - sample.position;
       if (offset.squaredNorm() < search_radius) {
-        const size_t lane = nearby.samples.size() % FloatLanes::SizeAtCompileTime;
-        for (int dim = 0; dim < 3; ++dim) {
-          if (lane == 0)
-            nearby.lanes[dim].push_back(FloatLanes::Constant(std::numeric_limits<float>::infinity()));
-          nearby.lanes[dim].back()[lane] = sample.position[dim];
+        if (lane == 0) {
+          const FloatLanes away = FloatLanes::Constant(std::numeric_limits<float>::infinity());
+          blocks.push_back({ { away, away, away }, {} });
         }
-        nearby.samples.push_back(&sample);
+        for (int dim = 0; dim < 3; ++dim)
+          blocks.back().position[dim][lane] = sample.position[dim];
+        blocks.back().samples[lane] = &sample;
+        lane = (lane + 1) % 4;
       }
       const float along = offset[axis];
       const bool both = along * along < search_radius;
@@ -749,24 +758,41 @@ struct GlobalModelInfo {
       if (both || !(along > 0.f))
         pending[top++] = { node * 2 + 1, next_axis };
     }
+    return { begin, blocks.size() };
   }
 
-  float calculate_point_visibility(const Vec3f &position, const NearbySamples &nearby) const {
+  float calculate_point_visibility(const Vec3f &position, NearbySamples &nearby) const {
+    if (occlusion == nullptr || occlusion->tree.empty())
+      return 1.0f;
     const float radius = occlusion->radius;
     const float radius_squared = radius * radius;
-    const FloatLanes limit = FloatLanes::Constant(radius_squared * 1.0001f);
-    const FloatLanes center[3] = { FloatLanes::Constant(position.x()), FloatLanes::Constant(position.y()), FloatLanes::Constant(position.z()) };
+    const float cell_size = 0.5f * radius;
 
+    int64_t index[3];
+    Vec3f center;
+    for (int axis = 0; axis < 3; ++axis) {
+      index[axis] = int64_t(std::floor(position[axis] / cell_size));
+      center[axis] = (float(index[axis]) + 0.5f) * cell_size;
+    }
+    constexpr uint64_t axis_mask = (uint64_t(1) << 21) - 1;
+    const uint64_t key = (uint64_t(index[0]) & axis_mask) | (uint64_t(index[1]) & axis_mask) << 21 | (uint64_t(index[2]) & axis_mask) << 42;
+    const auto [cell, added] = nearby.cells.try_emplace(key);
+    if (added)
+      cell->second = collect_nearby_samples(center, radius + 0.88f * cell_size + 0.001f, nearby.blocks);
+
+    const FloatLanes limit = FloatLanes::Constant(radius_squared * 1.0001f);
+    const FloatLanes from[3] = { FloatLanes::Constant(position.x()), FloatLanes::Constant(position.y()), FloatLanes::Constant(position.z()) };
     bool  found = false;
     float total_weight = 0;
     float total_visibility = 0;
-    for (size_t block = 0; block < nearby.lanes[0].size(); ++block) {
-      const FloatLanes x = center[0] - nearby.lanes[0][block], y = center[1] - nearby.lanes[1][block], z = center[2] - nearby.lanes[2][block];
+    for (size_t block_idx = cell->second.begin; block_idx < cell->second.end; ++block_idx) {
+      const typename NearbySamples::Block &block = nearby.blocks[block_idx];
+      const FloatLanes x = from[0] - block.position[0], y = from[1] - block.position[1], z = from[2] - block.position[2];
       const unsigned close = lanes_below(x * x + y * y + z * z, limit).bits();
       for (size_t lane = 0; close >> lane != 0; ++lane) {
         if ((close >> lane & 1) == 0)
           continue;
-        const Occlusion::Sample &sample = *nearby.samples[block * FloatLanes::SizeAtCompileTime + lane];
+        const Occlusion::Sample &sample = *block.samples[lane];
         const Vec3f offset = position - sample.position;
         const float distance = offset.x() * offset.x() + offset.y() * offset.y() + offset.z() * offset.z();
         if (distance < radius_squared) {
@@ -784,35 +810,12 @@ struct GlobalModelInfo {
     return total_visibility / total_weight;
   }
 
-  template<typename Candidate>
-  void calculate_visibility(std::vector<Candidate> &points, NearbySamples &nearby) const {
-    if (occlusion == nullptr) {
-      for (Candidate &point : points)
-        point.visibility = 1.0f;
-      return;
-    }
-    constexpr size_t max_group = 64;
-    const float max_extent = 0.5f * occlusion->radius;
-    for (size_t begin = 0, end = 0; begin < points.size(); begin = end) {
-      const Vec3f center = points[begin].position;
-      float extent = 0.f;
-      for (end = begin + 1; end < points.size() && end - begin < max_group; ++end) {
-        const float distance = (points[end].position - center).norm();
-        if (!(distance <= max_extent))
-          break;
-        extent = std::max(extent, distance);
-      }
-      collect_nearby_samples(center, occlusion->radius + extent, nearby);
-      for (size_t i = begin; i < end; ++i)
-        points[i].visibility = calculate_point_visibility(points[i].position, nearby);
-    }
-  }
-
 #ifdef DEBUG_FILES
   void debug_export(const indexed_triangle_set &obj_mesh) const {
 
     indexed_triangle_set divided_mesh = obj_mesh;
     Slic3r::CNumericLocalesSetter locales_setter;
+    NearbySamples nearby;
 
     {
       auto filename = debug_out_path("visiblity.obj");
@@ -824,8 +827,6 @@ struct GlobalModelInfo {
       }
 
       for (size_t i = 0; i < divided_mesh.vertices.size(); ++i) {
-        NearbySamples nearby;
-        collect_nearby_samples(divided_mesh.vertices[i], occlusion->radius, nearby);
         float visibility = calculate_point_visibility(divided_mesh.vertices[i], nearby);
         Vec3f color = value_to_rgbf(0.0f, 1.0f, visibility);
         fprintf(fp, "v %f %f %f  %f %f %f\n",
@@ -1554,11 +1555,13 @@ void SeamPlacer::calculate_candidates_visibility(const PrintObject *po,
                                                  const SeamPlacerImpl::GlobalModelInfo &global_model_info) {
 
   std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
+  tbb::enumerable_thread_specific<SeamPlacerImpl::GlobalModelInfo::NearbySamples> nearby_samples;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
-                    [&layers, &global_model_info](tbb::blocked_range<size_t> r) {
-                      SeamPlacerImpl::GlobalModelInfo::NearbySamples nearby;
+                    [&layers, &global_model_info, &nearby_samples](tbb::blocked_range<size_t> r) {
+                      SeamPlacerImpl::GlobalModelInfo::NearbySamples &nearby = nearby_samples.local();
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx)
-                        global_model_info.calculate_visibility(layers[layer_idx].points, nearby);
+                        for (auto &perimeter_point : layers[layer_idx].points)
+                          perimeter_point.visibility = global_model_info.calculate_point_visibility(perimeter_point.position, nearby);
                     });
 }
 
