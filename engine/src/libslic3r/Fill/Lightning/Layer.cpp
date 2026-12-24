@@ -72,12 +72,14 @@ void Layer::generateNewTrees
     SparseNodeGrid tree_node_locator;
     fillLocator(tree_node_locator, current_outlines_bbox);
 
+    const OutlineBlocks outline_blocks(current_outlines);
+
     size_t unsupported_cell_idx = 0;
     Point  unsupported_location;
     while (distance_field.tryGetNextPoint(&unsupported_location, &unsupported_cell_idx, unsupported_cell_idx)) {
         throw_on_cancel_callback();
         GroundingLocation grounding_loc = getBestGroundingLocation(
-            unsupported_location, current_outlines, current_outlines_bbox, outlines_locator, supporting_radius, wall_supporting_radius, tree_node_locator);
+            unsupported_location, outline_blocks, current_outlines_bbox, outlines_locator, supporting_radius, wall_supporting_radius, tree_node_locator);
 
         NodeSPtr new_parent;
         NodeSPtr new_child;
@@ -125,7 +127,7 @@ static bool polygonCollidesWithLineSegment(const Point &from, const Point &to, c
 GroundingLocation Layer::getBestGroundingLocation
 (
     const Point& unsupported_location,
-    const Polygons& current_outlines,
+    const OutlineBlocks& current_outlines,
     const BoundingBox& current_outlines_bbox,
     const EdgeGrid::Grid& outline_locator,
     const coord_t supporting_radius,
@@ -136,19 +138,8 @@ GroundingLocation Layer::getBestGroundingLocation
 {
     Point node_location;
     {
-        double d2 = std::numeric_limits<double>::max();
-        for (const Polygon &contour : current_outlines)
-            if (contour.size() > 2) {
-                Point prev = contour.points.back();
-                for (const Point &p2 : contour.points) {
-                    Point closest_point;
-                    if (double d = line_alg::distance_to_squared(Line{prev, p2}, unsupported_location, &closest_point); d < d2) {
-                        d2 = d;
-                        node_location = closest_point;
-                    }
-                    prev = p2;
-                }
-            }
+        std::vector<double> distances;
+        current_outlines.nearest(unsupported_location, node_location, distances);
     }
 
     const auto within_dist = coord_t((node_location - unsupported_location).cast<double>().norm());
@@ -233,6 +224,7 @@ void Layer::reconnectRoots
     fillLocator(tree_node_locator, current_outlines_bbox);
 
     const coord_t within_max_dist = outline_locator.resolution() * 2;
+    const OutlineBlocks outline_blocks(current_outlines);
     for (const auto &root_ptr : to_be_reconnected_tree_roots)
     {
         auto old_root_it = std::find(tree_roots.begin(), tree_roots.end(), root_ptr);
@@ -261,7 +253,7 @@ void Layer::reconnectRoots
             getBestGroundingLocation
             (
                 root_ptr->getLocation(),
-                current_outlines,
+                outline_blocks,
                 current_outlines_bbox,
                 outline_locator,
                 supporting_radius,
