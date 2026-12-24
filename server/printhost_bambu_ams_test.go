@@ -150,6 +150,7 @@ func startFakeBambu(t *testing.T, report string, apply func(string, map[string]a
 	s := &Server{sends: sends}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
+	mux.HandleFunc("POST /api/printer-connections/{printer}/control", s.controlConnection)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/load", s.loadFilament)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/tag", s.readTrayTag)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/dry", s.dryFilament)
