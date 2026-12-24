@@ -500,7 +500,9 @@ private:
   std::vector<Leaf> m_leaves;
   std::vector<Eigen::AlignedBox<float, 3>> m_boxes;
   float m_margin = 0.f;
+#ifdef SEAM_TREE_AVX2
   bool m_wide = false;
+#endif
 };
 
 std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &raycasting_tree,
