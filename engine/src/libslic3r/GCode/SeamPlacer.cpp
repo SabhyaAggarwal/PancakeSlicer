@@ -58,6 +58,10 @@
 #include "libslic3r/Utils.hpp"
 #include "PreciseSeam.hpp"
 
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
+
 #ifdef DEBUG_FILES
 #include <boost/nowide/cstdio.hpp>
 #include <SVG.hpp>
@@ -159,36 +163,86 @@ public:
     collect(0, leaves);
     m_leaves.reserve(leaves.size());
     m_nodes.reserve(leaves.size() / 2 + 1);
+    const Eigen::AlignedBox<float, 3> box = bounds(leaves.data(), leaves.data() + leaves.size());
+    m_margin = 1e-4f * (1.f + box.min().cwiseAbs().cwiseMax(box.max().cwiseAbs()).norm());
     build(leaves.data(), leaves.data() + leaves.size());
   }
 
-  int first_hit(const Vec3f &origin, const Vec3f &dir) const {
+  using Box4 = Eigen::Array4f;
+  struct Node {
+    Box4 side[2][3];
+    int child[4];
+    int count = 0;
+
+    Node() {
+      for (int axis = 0; axis < 3; ++axis) {
+        side[0][axis].setConstant(std::numeric_limits<float>::infinity());
+        side[1][axis].setConstant(-std::numeric_limits<float>::infinity());
+      }
+    }
+  };
+  struct View {
+    Vec3f origin;
+    std::vector<Node> groups;
+  };
+
+  void look_from(const Vec3f &origin, const Vec3f &normal, View &view) const {
+    view.origin = origin;
+    view.groups.clear();
     if (m_nodes.empty())
+      return;
+    const Box4 behind = Box4::Constant(normal.dot(origin) - m_margin);
+    const int far_side[3] = { normal.x() > 0.f, normal.y() > 0.f, normal.z() > 0.f };
+    int pending[max_groups];
+    int top = 0;
+    pending[top++] = 0;
+    while (top > 0) {
+      const Node &node = m_nodes[pending[--top]];
+      const unsigned hidden = below(node.side[far_side[0]][0] * normal.x() + node.side[far_side[1]][1] * normal.y() + node.side[far_side[2]][2] * normal.z(), behind);
+      unsigned around = 15;
+      for (int axis = 0; axis < 3; ++axis) {
+        const Box4 at = Box4::Constant(origin[axis]);
+        around &= ~below(at, node.side[0][axis]) & ~below(node.side[1][axis], at);
+      }
+      for (int i = 0; i < node.count; ++i) {
+        if (hidden >> i & 1)
+          continue;
+        if ((around >> i & 1) != 0 && node.child[i] >= 0 && int(view.groups.size()) + top < max_groups) {
+          pending[top++] = node.child[i];
+          continue;
+        }
+        if (view.groups.empty() || view.groups.back().count == 4)
+          view.groups.emplace_back();
+        Node &group = view.groups.back();
+        for (int side = 0; side < 2; ++side)
+          for (int axis = 0; axis < 3; ++axis)
+            group.side[side][axis][group.count] = node.side[side][axis][i];
+        group.child[group.count++] = node.child[i];
+      }
+    }
+  }
+
+  int first_hit(const View &view, const Vec3f &dir) const {
+    if (view.groups.empty())
       return -1;
     int zero_axis = -1;
     for (int axis = 0; axis < 3; ++axis)
       if (std::abs(dir[axis]) < 1e-20f) {
         if (dir[axis] != 0.f || zero_axis >= 0) {
           igl::Hit<float> hit;
-          return AABBTreeIndirect::intersect_ray_first_hit(m_its.vertices, m_its.indices, m_source, Vec3d(origin.cast<double>()), Vec3d(dir.cast<double>()), hit) ? hit.id : -1;
+          return AABBTreeIndirect::intersect_ray_first_hit(m_its.vertices, m_its.indices, m_source, Vec3d(view.origin.cast<double>()), Vec3d(dir.cast<double>()), hit) ? hit.id : -1;
         }
         zero_axis = axis;
       }
     switch (zero_axis) {
-    case 0: return trace<1, 2, 0, true>(origin, dir);
-    case 1: return trace<0, 2, 1, true>(origin, dir);
-    case 2: return trace<0, 1, 2, true>(origin, dir);
-    default: return trace<0, 1, 2, false>(origin, dir);
+    case 0: return trace<1, 2, 0, true>(view, dir);
+    case 1: return trace<0, 2, 1, true>(view, dir);
+    case 2: return trace<0, 1, 2, true>(view, dir);
+    default: return trace<0, 1, 2, false>(view, dir);
     }
   }
 
 private:
-  using Box4 = Eigen::Array4f;
-  struct Node {
-    Box4 side[2][3];
-    int child[4];
-    int count = 0;
-  };
   struct Leaf {
     Vec3d vertex, edge1, edge2;
     Eigen::AlignedBox<float, 3> box;
@@ -202,41 +256,50 @@ private:
     int order;
   };
 
+  static unsigned below(const Box4 &l, const Box4 &r) {
+#if defined(__SSE2__) || defined(_M_X64)
+    return unsigned(_mm_movemask_ps(_mm_cmplt_ps(_mm_load_ps(l.data()), _mm_load_ps(r.data()))));
+#else
+    return unsigned(l[0] < r[0]) | unsigned(l[1] < r[1]) << 1 | unsigned(l[2] < r[2]) << 2 | unsigned(l[3] < r[3]) << 3;
+#endif
+  }
+
   template<int A, int B, int C, bool Flat>
-  int trace(const Vec3f &origin, const Vec3f &dir) const {
+  int trace(const View &view, const Vec3f &dir) const {
     constexpr float slack = 1.000001f;
+    const Vec3f &origin = view.origin;
     const Vec3d origin_d = origin.cast<double>(), dir_d = dir.cast<double>(), inv_d = dir_d.cwiseInverse();
     const Vec3f inv = dir.cwiseInverse();
     const Box4 origin4[3] = { Box4::Constant(origin.x()), Box4::Constant(origin.y()), Box4::Constant(origin.z()) };
     const Box4 inv4[3] = { Box4::Constant(inv.x()), Box4::Constant(inv.y()), Box4::Constant(inv.z()) };
     const int near_side[3] = { dir.x() < 0.f, dir.y() < 0.f, dir.z() < 0.f };
-    const Box4 slack4 = Box4::Constant(slack), zero4 = Box4::Zero(), closed4 = Box4::Constant(std::numeric_limits<float>::infinity());
+    const auto slab = [&origin4, &inv4](const Node &node, int side, int axis) -> Box4 { return (node.side[side][axis] - origin4[axis]) * inv4[axis]; };
 
     float best = std::numeric_limits<float>::infinity(), limit = std::numeric_limits<float>::max();
     int best_order = -1, best_face = -1;
     struct Entry { float t; int node; };
-    Entry stack[6 * max_depth + 4];
+    Entry stack[4 * max_groups + 6 * max_depth + 16];
     int top = 0;
-    int current = 0;
+    size_t group = 0;
+    const Node *next = view.groups.data();
     for (;;) {
-      const Node &node = m_nodes[current];
-      Box4 enter = ((node.side[near_side[A]][A] - origin4[A]) * inv4[A]).max((node.side[near_side[B]][B] - origin4[B]) * inv4[B]);
-      Box4 leave = ((node.side[1 - near_side[A]][A] - origin4[A]) * inv4[A]).min((node.side[1 - near_side[B]][B] - origin4[B]) * inv4[B]);
+      const Node &node = *next;
+      Box4 enter = slab(node, near_side[A], A).max(slab(node, near_side[B], B));
+      Box4 leave = slab(node, 1 - near_side[A], A).min(slab(node, 1 - near_side[B], B));
       if constexpr (!Flat) {
-        enter = enter.max((node.side[near_side[C]][C] - origin4[C]) * inv4[C]).eval();
-        leave = leave.min((node.side[1 - near_side[C]][C] - origin4[C]) * inv4[C]).eval();
+        enter = enter.max(slab(node, near_side[C], C)).eval();
+        leave = leave.min(slab(node, 1 - near_side[C], C)).eval();
       }
-      enter = (enter <= leave * slack4).select(enter, closed4).eval();
-      enter = (leave > zero4).select(enter, closed4).eval();
-      if constexpr (Flat) {
-        enter = (node.side[0][C] <= origin4[C]).select(enter, closed4).eval();
-        enter = (node.side[1][C] >= origin4[C]).select(enter, closed4).eval();
-      }
+      unsigned open = below(Box4::Zero(), leave) & ~below(leave * slack, enter) & ~below(Box4::Constant(limit), enter);
+      if constexpr (Flat)
+        open &= ~below(origin4[C], node.side[0][C]) & ~below(node.side[1][C], origin4[C]);
       Entry inner[4];
       int inner_count = 0;
-      for (int i = 0; i < node.count; ++i) {
+      for (; open != 0; open &= open - 1) {
+        static constexpr int lowest[16] = { 0, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0 };
+        const int i = lowest[open];
         const float t_enter = enter[i];
-        if (!(t_enter <= limit))
+        if (t_enter > limit)
           continue;
         if (const int child = node.child[i]; child >= 0) {
           int at = inner_count++;
@@ -260,12 +323,18 @@ private:
       }
       for (int i = 0; i < inner_count; ++i)
         stack[top++] = inner[i];
+      if (++group < view.groups.size()) {
+        next = &view.groups[group];
+        continue;
+      }
+      if (group == view.groups.size())
+        std::sort(stack, stack + top, [](const Entry &l, const Entry &r) { return l.t > r.t; });
       do {
         if (top == 0)
           return best_face;
         --top;
       } while (stack[top].t > limit);
-      current = stack[top].node;
+      next = &m_nodes[stack[top].node];
     }
   }
 
@@ -380,10 +449,6 @@ private:
       slots[count++] = { middle, slots[widest].second };
       slots[widest].second = middle;
     }
-    for (int axis = 0; axis < 3; ++axis) {
-      m_nodes[index].side[0][axis].setConstant(std::numeric_limits<float>::infinity());
-      m_nodes[index].side[1][axis].setConstant(-std::numeric_limits<float>::infinity());
-    }
     m_nodes[index].count = count;
     for (int i = 0; i < count; ++i) {
       const Eigen::AlignedBox<float, 3> box = bounds(slots[i].first, slots[i].second);
@@ -413,10 +478,12 @@ private:
   }
 
   static constexpr int max_depth = 32;
+  static constexpr int max_groups = 64;
   const AABBTreeIndirect::Tree<3, float> &m_source;
   const indexed_triangle_set &m_its;
   std::vector<Node> m_nodes;
   std::vector<Leaf> m_leaves;
+  float m_margin = 0.f;
 };
 
 std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &raycasting_tree,
@@ -448,6 +515,7 @@ std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &ra
                     [&triangles, &first_hit_tree, &precomputed_sample_directions, model_contains_negative_parts, negative_volumes_start_index,
                      &raycasting_tree, &result, &samples, seam_position](tbb::blocked_range<size_t> r) {
                       std::vector<igl::Hit<float>> hits;
+                      FirstHitTree::View view;
                       for (size_t s_idx = r.begin(); s_idx < r.end(); ++s_idx) {
                         result[s_idx] = 1.0f;
                         constexpr float decrease_step = 1.0f
@@ -462,11 +530,13 @@ std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &ra
 
                         Frame f;
                         f.set_from_z(normal);
+                        if (!model_contains_negative_parts)
+                          first_hit_tree.look_from(center + normal * 0.01f, normal, view);
 
                         for (const auto &dir : precomputed_sample_directions) {
                           Vec3f final_ray_dir = (f.to_world(dir));
                           if (!model_contains_negative_parts) {
-                            const int hit = first_hit_tree.first_hit(center + normal * 0.01f, final_ray_dir);
+                            const int hit = first_hit_tree.first_hit(view, final_ray_dir);
                             if (hit >= 0 && its_face_normal(triangles, hit).dot(final_ray_dir) <= 0) {
                               result[s_idx] -= decrease_step;
                             }
@@ -604,29 +674,36 @@ struct GlobalModelInfo {
   }
 
   float calculate_point_visibility(const Vec3f &position) const {
-    std::vector<size_t> points = find_nearby_points(mesh_samples_tree, position, mesh_samples_radius);
-    if (points.empty()) {
-      return 1.0f;
-    }
-
     auto compute_dist_to_plane = [](const Vec3f &position, const Vec3f &plane_origin, const Vec3f &plane_normal) {
       Vec3f orig_to_point = position - plane_origin;
       return std::abs(orig_to_point.dot(plane_normal));
     };
 
+    bool  found = false;
     float total_weight = 0;
     float total_visibility = 0;
-    for (size_t i = 0; i < points.size(); ++i) {
-      size_t sample_idx = points[i];
+    const float radius_squared = mesh_samples_radius * mesh_samples_radius;
+    auto visitor = [&](size_t sample_idx, size_t dimension) {
+      float distance = 0.f;
+      for (size_t i = 0; i < 3; ++i) {
+        const float d = position[i] - mesh_samples_tree.coordinate(sample_idx, i);
+        distance += d * d;
+      }
+      if (distance < radius_squared) {
+        found = true;
+        Vec3f sample_point = this->mesh_samples.positions[sample_idx];
+        Vec3f sample_normal = this->mesh_samples.normals[sample_idx];
 
-      Vec3f sample_point = this->mesh_samples.positions[sample_idx];
-      Vec3f sample_normal = this->mesh_samples.normals[sample_idx];
-
-      float weight = mesh_samples_radius - compute_dist_to_plane(position, sample_point, sample_normal);
-      weight += (mesh_samples_radius - (position - sample_point).norm());
-      total_visibility += weight * mesh_samples_visibility[sample_idx];
-      total_weight += weight;
-    }
+        float weight = mesh_samples_radius - compute_dist_to_plane(position, sample_point, sample_normal);
+        weight += (mesh_samples_radius - (position - sample_point).norm());
+        total_visibility += weight * mesh_samples_visibility[sample_idx];
+        total_weight += weight;
+      }
+      return mesh_samples_tree.descent_mask(position[dimension], radius_squared, sample_idx, dimension);
+    };
+    mesh_samples_tree.visit(visitor);
+    if (!found)
+      return 1.0f;
 
     return total_visibility / total_weight;
 
