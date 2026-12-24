@@ -100,6 +100,31 @@ public:
         friend class GCodeReader;
     };
 
+    struct ParsedBuffer {
+        struct Line {
+            size_t   begin;
+            size_t   size;
+            uint32_t mask;
+            float    axis[NUM_AXES];
+        };
+        std::string       text;
+        std::vector<Line> lines;
+    };
+
+    static ParsedBuffer parse(std::string text);
+
+    template<typename Callback>
+    static void replay(const ParsedBuffer &buffer, Callback callback)
+    {
+        GCodeLine gline;
+        for (const ParsedBuffer::Line &line : buffer.lines) {
+            gline.m_raw.assign(buffer.text, line.begin, line.size);
+            gline.m_mask = line.mask;
+            memcpy(gline.m_axis, line.axis, sizeof(gline.m_axis));
+            callback(gline);
+        }
+    }
+
     typedef std::function<void(GCodeReader&, const GCodeLine&)> callback_t;
     typedef std::function<void(GCodeReader&, const char*, const char*)> raw_line_callback_t;
     
@@ -171,6 +196,7 @@ private:
     template<typename ParseLineCallback, typename LineEndCallback>
     bool        parse_file_internal(const std::string &filename, ParseLineCallback parse_line_callback, LineEndCallback line_end_callback);
 
+    static const char* parse_words(const char *ptr, const char *end, float *axes, uint32_t &mask, std::pair<const char*, const char*> &command);
     const char* parse_line_internal(const char *ptr, const char *end, GCodeLine &gline, std::pair<const char*, const char*> &command);
     void        update_coordinates(GCodeLine &gline, std::pair<const char*, const char*> &command);
 

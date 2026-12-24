@@ -488,7 +488,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
     private:
         struct TrieNode {
             command_handler_t handler{ nullptr };
-            std::unordered_map<char, std::unique_ptr<TrieNode>> children;
+            std::array<std::unique_ptr<TrieNode>, 256> children;
             bool early_quit{ false };
         };
     public:
@@ -1263,6 +1263,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer);
+        void process_parsed(const GCodeReader::ParsedBuffer& buffer);
         void finalize(bool post_process);
 
         float get_time(PrintEstimatedStatistics::ETimeMode mode) const;

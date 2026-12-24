@@ -375,6 +375,8 @@ protected:
 
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
+        void write_file(const std::string& gcode) { fwrite(gcode.data(), 1, gcode.size(), this->f); }
+        void process(const GCodeReader::ParsedBuffer& gcode) { m_processor.process_parsed(gcode); }
 
         void writeln(const std::string& what);
 

@@ -61,15 +61,12 @@ static float checked_gcode_float(double value, std::errc error = {})
     return float(value);
 }
 
-const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, GCodeLine &gline, std::pair<const char*, const char*> &command)
+const char* GCodeReader::parse_words(const char *ptr, const char *end, float *axes, uint32_t &mask, std::pair<const char*, const char*> &command)
 {
-    PROFILE_FUNC();
-
     assert(is_decimal_separator_point());
-    
+
     const char *c = ptr;
     {
-        PROFILE_BLOCK(command_and_args);
         command.first = skip_whitespaces(c);
         c = command.second = skip_word(command.first);
 		while (! is_end_of_gcode_line(*c)) {
@@ -96,8 +93,8 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
                 auto [pend, ec] = fast_float::from_chars(++ c, end, v);
                 if (pend != c && is_end_of_word(*pend)) {
                     if (axis != UNKNOWN_AXIS)
-                        gline.m_axis[int(axis)] = checked_gcode_float(v, ec);
-                    gline.m_mask |= 1 << int(axis);
+                        axes[int(axis)] = checked_gcode_float(v, ec);
+                    mask |= 1 << int(axis);
                     c = pend;
                 } else
                     c = skip_word(c);
@@ -105,7 +102,40 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
                 c = skip_word(c);
         }
     }
-    
+    return c;
+}
+
+GCodeReader::ParsedBuffer GCodeReader::parse(std::string text)
+{
+    ParsedBuffer out;
+    out.text        = std::move(text);
+    out.text.resize(strlen(out.text.c_str()));
+    out.lines.reserve(out.text.size() / 24);
+    const char *const begin = out.text.c_str(), *const end = begin + out.text.size();
+    std::pair<const char*, const char*> command;
+    for (const char *ptr = begin; *ptr != 0;) {
+        ParsedBuffer::Line &line = out.lines.emplace_back();
+        line.mask = 0;
+        memset(line.axis, 0, sizeof(line.axis));
+        const char *c = parse_words(ptr, end, line.axis, line.mask, command);
+        for (; ! is_end_of_line(*c); ++ c);
+        line.begin = ptr - begin;
+        line.size  = c - ptr;
+        if (*c == '\r')
+            ++ c;
+        if (*c == '\n')
+            ++ c;
+        ptr = c;
+    }
+    return out;
+}
+
+const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, GCodeLine &gline, std::pair<const char*, const char*> &command)
+{
+    PROFILE_FUNC();
+
+    const char *c = parse_words(ptr, end, gline.m_axis, gline.m_mask, command);
+
     if (gline.has(E) && m_use_relative_e_distances)
         m_position[E] = 0;
 

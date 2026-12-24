@@ -248,16 +248,10 @@ void CommandProcessor::register_command(const std::string& str, command_handler_
 {
     TrieNode* node = root.get();
     for (char ch : str) {
-        auto iter = node->children.find(ch);
-        if (iter == node->children.end()) {
-            std::unique_ptr<TrieNode> new_node = std::make_unique<TrieNode>();
-            auto raw_ptr = new_node.get();
-            node->children[ch] = std::move(new_node);
-            node = raw_ptr;
-        }
-        else {
-            node = iter->second.get();
-        }
+        std::unique_ptr<TrieNode>& child = node->children[static_cast<unsigned char>(ch)];
+        if (child == nullptr)
+            child = std::make_unique<TrieNode>();
+        node = child.get();
     }
     if (node->handler != nullptr) {
         assert(false);
@@ -274,13 +268,11 @@ bool CommandProcessor::process_comand(std::string_view cmd, const GCodeReader::G
             node->handler(line);
             return true;
         }
-        auto iter = node->children.find(ch);
-        if (iter == node->children.end()) {
+        node = node->children[static_cast<unsigned char>(ch)].get();
+        if (node == nullptr)
             return false;
-        }
-        node = iter->second.get();
     }
-    if (!node || !node->handler)
+    if (!node->handler)
         return false;
     node->handler(line);
     return true;
@@ -3493,6 +3485,11 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
+void GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
+{
+    GCodeReader::replay(buffer, [this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+}
+
 void GCodeProcessor::finalize(bool post_process)
 {
     m_result.z_offset = m_z_offset;
@@ -6105,60 +6102,68 @@ void GCodeProcessor::process_M205(const GCodeReader::GCodeLine& line)
     }
 }
 
+static std::optional<std::string> velocity_limit_value(const std::string& line, std::string_view key)
+{
+    const auto is_space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    const auto skip = [&line](size_t at, auto accept) {
+        while (at < line.size() && accept(line[at]))
+            ++at;
+        return at;
+    };
+    const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+    const auto is_dot = [](char c) { return c == '.'; };
+    for (size_t at = line.find(key); at != std::string::npos; at = line.find(key, at + 1)) {
+        if (at == 0 || !is_space(line[at - 1]))
+            continue;
+        const size_t equals = skip(at + key.size(), is_space);
+        if (equals == line.size() || line[equals] != '=')
+            continue;
+        const size_t begin = skip(equals + 1, is_space);
+        return line.substr(begin, skip(skip(skip(begin, is_digit), is_dot), is_digit) - begin);
+    }
+    return std::nullopt;
+}
+
 void GCodeProcessor::process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line)
 {
-    static const std::regex square_corner_velocity_pattern("\\sSQUARE_CORNER_VELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    std::smatch matches;
-    if (std::regex_search(line.raw(), matches, square_corner_velocity_pattern) && matches.size() == 2) {
-        float _jerk = 0;
-        try
-        {
-            _jerk = std::stof(matches[1]);
+    const auto to_float = [](const std::string& value) {
+        try {
+            return std::stof(value);
+        } catch (...) {
+            return 0.0f;
         }
-        catch (...){}
+    };
+    if (const auto value = velocity_limit_value(line.raw(), "SQUARE_CORNER_VELOCITY")) {
+        const float _jerk = to_float(*value);
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_x, i, _jerk);
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_y, i, _jerk);
         }
     }
 
-    static const std::regex accel_pattern("\\sACCEL\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    if (std::regex_search(line.raw(), matches, accel_pattern) && matches.size() == 2) {
-        float _accl = 0;
-        try
-        {
-            _accl = std::stof(matches[1]);
-        }
-        catch (...) {}
+    if (const auto value = velocity_limit_value(line.raw(), "ACCEL")) {
+        const float _accl = to_float(*value);
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
             set_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), _accl);
             set_travel_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), _accl);
         }
     }
 
-    static const std::regex velocity_pattern("\\sVELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    if (std::regex_search(line.raw(), matches, velocity_pattern) && matches.size() == 2) {
-        float _speed = 0;
-        try
-        {
-            _speed = std::stof(matches[1]);
-        }
-        catch (...) {}
+    if (const auto value = velocity_limit_value(line.raw(), "VELOCITY")) {
+        const float _speed = to_float(*value);
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
                 set_option_value(m_time_processor.machine_limits.machine_max_speed_x, i, _speed);
                 set_option_value(m_time_processor.machine_limits.machine_max_speed_y, i, _speed);
         }
     }
 
-    static const std::regex cruise_ratio_pattern("\\sMINIMUM_CRUISE_RATIO\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    static const std::regex accel_to_decel_pattern("\\sACCEL_TO_DECEL\\s*=\\s*([0-9]*\\.*[0-9]*)");
     try {
-        if (std::regex_search(line.raw(), matches, cruise_ratio_pattern) && matches.size() == 2)
-            m_klipper_min_cruise_ratio = std::clamp(std::stof(matches[1]), 0.0f, 0.99f);
-        else if (std::regex_search(line.raw(), matches, accel_to_decel_pattern) && matches.size() == 2) {
+        if (const auto ratio = velocity_limit_value(line.raw(), "MINIMUM_CRUISE_RATIO"))
+            m_klipper_min_cruise_ratio = std::clamp(std::stof(*ratio), 0.0f, 0.99f);
+        else if (const auto decel = velocity_limit_value(line.raw(), "ACCEL_TO_DECEL")) {
             const float accel = get_acceleration(PrintEstimatedStatistics::ETimeMode::Normal);
             if (accel > 0.0f)
-                m_klipper_min_cruise_ratio = std::clamp(1.0f - std::stof(matches[1]) / accel, 0.0f, 0.99f);
+                m_klipper_min_cruise_ratio = std::clamp(1.0f - std::stof(*decel) / accel, 0.0f, 0.99f);
         }
     } catch (...) {}
 }

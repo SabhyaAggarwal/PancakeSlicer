@@ -4867,6 +4867,24 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                });
 }
 
+template<typename OutputStream>
+static auto output_filters(OutputStream &output_stream)
+{
+    using Parsed = GCodeReader::ParsedBuffer;
+    return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
+               [](std::string gcode) -> Parsed {
+                   CNumericLocalesSetter locales_setter;
+                   return GCodeReader::parse(std::move(gcode));
+               }) &
+           tbb::make_filter<Parsed, Parsed>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](Parsed gcode) -> Parsed {
+                   output_stream.write_file(gcode.text);
+                   return gcode;
+               }) &
+           tbb::make_filter<Parsed, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](Parsed gcode) { output_stream.process(gcode); });
+}
+
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
 {
     return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
@@ -4929,9 +4947,7 @@ void GCode::process_layers(
             }
         );
     
-    const auto output = tbb::make_filter<std::string, void>(slic3r_tbb_filtermode::serial_in_order,
-        [&output_stream](std::string s) { output_stream.write(s); }
-    );
+    const auto output = output_filters(output_stream);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -5024,9 +5040,7 @@ void GCode::process_layers(
         }
     );
     
-    const auto output = tbb::make_filter<std::string, void>(slic3r_tbb_filtermode::serial_in_order,
-        [&output_stream](std::string s) { output_stream.write(s); }
-    );
+    const auto output = output_filters(output_stream);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
