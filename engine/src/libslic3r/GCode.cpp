@@ -12823,6 +12823,8 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
         return true;
     }
 
+    const bool   short_hop      = !this->on_first_layer() && travel.length() < scale_(5.);
+    const double part_clearance = scale_(EXTRUDER_CONFIG(nozzle_diameter));
     if (role == erSupportMaterial || role == erSupportTransition) {
         const SupportLayer* support_layer = dynamic_cast<const SupportLayer*>(m_layer);
         if (support_layer != NULL)
@@ -12833,9 +12835,20 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
             for (auto &area : support_layer->base_areas)
                 if (area.contains(travel))
                     return false;
+        if (support_layer != NULL && short_hop && role == erSupportMaterial && m_last_processor_extrusion_role == erSupportMaterial &&
+            m_config.reduce_infill_retraction) {
+            const Layer *part  = support_layer->object()->get_first_layer_bellow_printz(support_layer->print_z, EPSILON);
+            auto         clear = [&travel, part_clearance](const Layer *layer) {
+                return layer == nullptr || RetractWhenCrossingPerimeters::travel_clear_of_slices(*layer, travel, part_clearance);
+            };
+            if (clear(part) && (part == nullptr || clear(part->lower_layer)))
+                return false;
+        }
     }
-    if (!is_perimeter(role) && m_config.reduce_infill_retraction && m_layer != nullptr &&
-        m_config.sparse_infill_density.value > 0 && m_retract_when_crossing_perimeters.travel_inside_internal_regions(*m_layer, travel))
+    const bool short_hidden_hop = role == erPerimeter && short_hop;
+    if ((!is_perimeter(role) || short_hidden_hop) && m_config.reduce_infill_retraction && m_layer != nullptr &&
+        m_config.sparse_infill_density.value > 0 && m_retract_when_crossing_perimeters.travel_inside_internal_regions(*m_layer, travel,
+            short_hidden_hop ? part_clearance : 0.))
         return false;
 
     if (ZHopType(FILAMENT_CONFIG(z_hop_types)) == ZHopType::zhtAuto) {
