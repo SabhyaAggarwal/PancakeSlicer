@@ -19,14 +19,14 @@ const whole = (v: number, scale: number, unit: number) => {
 };
 
 class Recent {
-  v = new Uint32Array(63);
+  v = new Int32Array(63);
   n = 0;
   at(k: number) {
     return this.front(k, this.v[k]);
   }
   add(v: number) {
     if (this.n < 63) ++this.n;
-    return this.front(this.n - 1, v);
+    return this.front(this.n - 1, v | 0);
   }
   private front(k: number, value: number) {
     const v = this.v;
@@ -36,149 +36,91 @@ class Recent {
   }
 }
 
-class Pick {
-  cost = new Int32Array(9);
+class Picks {
+  private cost: Int32Array;
   level = 0;
-  best(n: number) {
-    let b = 0;
-    for (let k = 1; k < n; ++k) if (this.cost[k] < this.cost[b]) b = k;
-    this.level = Math.min(this.cost[b] >> 7, 15);
+  constructor(sets: number, private n: number) {
+    this.cost = new Int32Array(sets * n);
+  }
+  best(set: number) {
+    const { cost, n } = this, at = set * n;
+    let b = 0, least = cost[at];
+    for (let k = 1; k < n; ++k) if (cost[at + k] < least) { b = k; least = cost[at + k]; }
+    this.level = Math.min(least >> 7, 15);
     return b;
   }
-  learn(k: number, miss: number) {
-    this.cost[k] += ((bitLength(miss) << 7) - this.cost[k]) >> 2;
+  learn(set: number, k: number, miss: number) {
+    const { cost } = this, at = set * this.n + k;
+    cost[at] += ((bitLength(miss) << 7) - cost[at]) >> 2;
+  }
+  first(set: number, a: number, b: number) {
+    return this.cost[set * this.n + a] < this.cost[set * this.n + b];
   }
 }
 
-interface Row {
-  line: number; flags: number; layer: number; state: number;
-  feed: number; width: number; height: number; mm3: number;
-  x: number; y: number; z: number; de: number; twin: number;
-}
-const emptyRow = (): Row => ({ line: 0, flags: 0, layer: 0, state: 0, feed: 0, width: 0, height: 0, mm3: 0, x: 0, y: 0, z: 0, de: 0, twin: -1 });
+const LINE = 0, FLAGS = 1, LAYER = 2, STATE = 3, WIDTH = 4, HEIGHT = 5, FEED = 6, MM3 = 7, PX = 8, PY = 9, PZ = 10, DE = 11, TWIN = 12, ROW = 16;
 
-interface Plan {
-  speed: number; accel: number; length: number; safe: number; cruise: number; smooth: number;
-  x: number; y: number; z: number; e: number; jx: number; jz: number; je: number;
+export class Rows {
+  readonly data: Int32Array;
+  constructor(readonly buffer = new ArrayBuffer((MAX_ROWS + 1) * ROW * 4)) {
+    this.data = new Int32Array(buffer);
+  }
 }
-const emptyPlan = (): Plan => ({ speed: 0, accel: 0, length: 0, safe: 0, cruise: 0, smooth: 0, x: 0, y: 0, z: 0, e: 0, jx: 0, jz: 0, je: 0 });
 
-export class PackedMoves {
-  readonly states: States;
-  stateCount = 0;
-  private probs: Uint32Array;
+export interface Resume { pos: number; width: number; code: number }
+
+class Coder {
+  private probs = new Uint32Array(0);
   private buf: Uint8Array = new Uint8Array(0);
   private pos = 0;
   private range = new Uint32Array(2);
-  private c;
-  private mode: number;
-  private defs: Uint32Array;
-  private defFloats: Float32Array;
-  private count = 0;
-  private hx = new Int32Array(HISTORY);
-  private hy = new Int32Array(HISTORY);
-  private hz = new Int32Array(HISTORY);
-  private hde = new Int32Array(HISTORY);
-  private hflags = new Uint32Array(HISTORY);
-  private hvalues = [new Uint32Array(HISTORY), new Uint32Array(HISTORY), new Uint32Array(HISTORY)];
-  private hline = new Uint32Array(HISTORY);
-  private hmm3 = new Uint32Array(HISTORY);
-  private hv = new Uint32Array(HISTORY);
-  private sequences = new Int32Array(1 << 18);
-  private corners = new Int32Array(1 << 18);
-  private match = -1;
-  private matched = 0;
-  private trail = 0;
-  private prev = emptyRow();
-  private beforeFlags = 0;
-  private d = new Int32Array(12);
-  private lastZ = 0;
-  private xyPick = Array.from({ length: 16 }, () => new Pick());
-  private minorPick = Array.from({ length: 16 }, () => new Pick());
-  private zPick = Array.from({ length: 32 }, () => new Pick());
-  private twinPick = new Pick();
-  private guess = new Int32Array(18);
-  private side = new Int32Array(5);
-  private lift = new Int32Array(4);
-  private recentFlags = new Recent();
-  private recentState = new Recent();
-  private recentDef = Array.from({ length: 8 }, () => new Recent());
-  private recentValue = [new Recent(), new Recent(), new Recent()];
-  private recentRetract = new Recent();
-  private recentFlow = new Recent();
-  private keyed = Array.from({ length: 4 }, () => new Uint32Array(KEYS));
-  private cap0 = 0;
-  private cap1 = 0;
-  private flow = new Float64Array(32);
-  private area = 2.405281875;
-  private jx = 9;
-  private jz = 0;
-  private je = 0;
-  private zAccel = 1e9;
-  private last = emptyPlan();
-  private v = 0;
-  private clear = NONE;
-  private lastClear = 0;
-  private rows: Row[] = Array.from({ length: MAX_ROWS }, emptyRow);
-  private plans: Plan[] = Array.from({ length: MAX_ROWS }, emptyPlan);
-  private limits = new Float64Array(MAX_ROWS);
-  private energy = new Float64Array(MAX_ROWS);
-  private at0 = 0;
-  private at1 = 0;
-  private stops = 0;
-  private took = 0;
 
-  constructor(h: Header) {
-    this.mode = h.mode ?? 0;
-    const n = h.stateCount;
-    this.defs = new Uint32Array((n + 1) * 8);
-    this.defFloats = new Float32Array(this.defs.buffer);
-    this.states = allocStates(n);
+  protected contexts<K extends string>(sizes: Record<K, number>): Record<K, number> {
+    const at = {} as Record<K, number>;
     let total = 0;
-    const at = (length: number) => (total += length) - length;
-    this.c = {
-      match: at(64), flags: at(256 * 64), tool: at(16), major: at(9 * 16 * NUM), minor: at(5 * 32 * NUM), z: at(64 * NUM),
-      layer: at(2 * NUM), line: at(16 * 64 * NUM), stateSame: at(64), stateKey: at(2), stateNew: at(2), stateRecent: at(64),
-      defSame: at(8), defRecent: at(8 * 64), defWhole: at(8), defNum: at(8 * NUM),
-      valueSame: at(3 * 256), valueRecent: at(3 * 2 * 64), valueWhole: at(3), valueNum: at(3 * NUM),
-      capped: at(2), capNum: at(NUM), deMatch: at(17 * NUM), de: at(16 * NUM), wipe: at(2 * NUM),
-      retract: at(256 * 64), retractNum: at(16 * NUM), flow: at(3), flowSkew: at(NUM), flowKept: at(16), flowRecent: at(64),
-      speed: at(2048 * NUM), idle: at(16 * NUM), kind: at(16), cruise: at(NUM), placed: at(1), inner: at(NUM), place: at(NUM),
-      time: at(16 * NUM), clearSame: at(64), clearNone: at(1), clearNum: at(2 * NUM),
-      layerID: at(NUM), layerFirst: at(NUM), layerWhole: at(1), layerZ: at(NUM), meta: at(256),
-    };
+    for (const k in sizes) { at[k] = total; total += sizes[k]; }
     this.probs = new Uint32Array(total).fill(32768 << 4);
+    return at;
   }
 
-  private open(body: Uint8Array) {
+  protected open(body: Uint8Array) {
     this.buf = body;
     this.range[0] = 0xffffffff;
     this.range[1] = (body[0] << 24) | (body[1] << 16) | (body[2] << 8) | body[3];
     this.pos = 4;
   }
 
-  private close() {
+  protected resume(body: Uint8Array, at: Resume) {
+    this.buf = body;
+    this.pos = at.pos;
+    this.range[0] = at.width;
+    this.range[1] = at.code;
+  }
+
+  get at(): Resume {
+    return { pos: this.pos, width: this.range[0], code: this.range[1] };
+  }
+
+  protected close() {
     if (this.pos > this.buf.length) throw new Error('invalid packed moves (length)');
   }
 
-  private bit(at: number): number {
+  protected bit(at: number): number {
     const probs = this.probs, range = this.range, s = probs[at], code = range[1];
-    let p = s >>> 4, n = s & 15, width = range[0], b = 0;
-    const bound = Math.imul(width >>> 12, p >>> 4 || 1) >>> 0;
-    if (n < 4) ++n;
+    const p = s >>> 4, n = (s & 15) < 4 ? (s & 15) + 1 : 4;
+    const width = range[0], bound = Math.imul(width >>> 12, p >>> 4 || 1) >>> 0;
     if (code < bound) {
-      width = bound;
-      p += (65535 - p) >> n;
-    } else {
-      range[1] = code - bound;
-      width = (width - bound) >>> 0;
-      p -= p >> n;
-      b = 1;
+      probs[at] = ((p + ((65535 - p) >> n)) << 4) | n;
+      range[0] = bound;
+      if (bound < 0x1000000) this.refill();
+      return 0;
     }
-    probs[at] = (p << 4) | n;
-    range[0] = width;
-    if (width < 0x1000000) this.refill();
-    return b;
+    const left = (width - bound) >>> 0;
+    probs[at] = ((p - (p >> n)) << 4) | n;
+    range[1] = code - bound;
+    range[0] = left;
+    if (left < 0x1000000) this.refill();
+    return 1;
   }
 
   private refill() {
@@ -189,200 +131,292 @@ export class PackedMoves {
     } while (range[0] < 0x1000000);
   }
 
-  private raw(n: number): number {
-    let high = 0;
-    if (n > 12) {
-      high = this.raw(n - 12) * 4096;
-      n = 12;
+  protected raw(n: number): number {
+    const { range } = this;
+    let v = 0;
+    for (let k = n ? ((n - 1) % 12) + 1 : 0; n > 0; n -= k, k = 12) {
+      const width = range[0] >>> k, part = Math.min((range[1] / width) >>> 0, (1 << k) - 1);
+      range[1] -= part * width;
+      range[0] = width;
+      if (width < 0x1000000) this.refill();
+      v = (v << 12) | part;
     }
-    if (!n) return 0;
-    const { range } = this, width = range[0] >>> n;
-    const v = Math.min((range[1] / width) >>> 0, (1 << n) - 1);
-    range[1] -= v * width;
+    return v >>> 0;
+  }
+
+  protected walk(at: number, n: number): number {
+    const { probs, range, buf } = this;
+    let width = range[0], code = range[1], node = 1;
+    for (; n > 0; --n) {
+      const k = at + node, s = probs[k], p = s >>> 4, r = (s & 15) < 4 ? (s & 15) + 1 : 4;
+      const bound = Math.imul(width >>> 12, p >>> 4 || 1) >>> 0;
+      node <<= 1;
+      if (code < bound) {
+        width = bound;
+        probs[k] = ((p + ((65535 - p) >> r)) << 4) | r;
+      } else {
+        code = (code - bound) >>> 0;
+        width = (width - bound) >>> 0;
+        probs[k] = ((p - (p >> r)) << 4) | r;
+        node |= 1;
+      }
+      while (width < 0x1000000) {
+        width = (width << 8) >>> 0;
+        code = ((code << 8) | buf[this.pos++]) >>> 0;
+      }
+    }
     range[0] = width;
-    if (width < 0x1000000) this.refill();
-    return high + v;
+    range[1] = code;
+    return node;
   }
 
-  private tree(at: number, n: number): number {
-    let node = 1;
-    for (let i = 0; i < n; ++i) node = (node << 1) | this.bit(at + node);
-    return node - (1 << n);
+  protected tree(at: number, n: number): number {
+    return this.walk(at, n) - (1 << n);
   }
 
-  private num(at: number): number {
+  protected num(at: number): number {
     if (!this.bit(at)) return 0;
-    const l = this.tree(at, 5), k = l < 2 ? l : 2;
-    const top = (1 << k) | this.tree(at + 32 + l * 4, k);
-    const v = l > k ? top * 2 ** (l - k) + this.raw(l - k) : top;
-    return v & 1 ? -(v + 1) / 2 : v / 2;
+    const l = this.walk(at, 5) - 32;
+    let v = this.walk(at + 32 + l * 4, l < 2 ? l : 2);
+    if (l > 2) v = (v << (l - 2)) | this.raw(l - 2);
+    return (v >>> 1) ^ -(v & 1);
+  }
+}
+
+export class MoveShapes extends Coder {
+  readonly states: States;
+  stateCount = 0;
+  private c = this.contexts({
+    match: 64, flags: 256 * 64, tool: 16, major: 9 * 16 * NUM, minor: 5 * 32 * NUM, z: 64 * NUM,
+    layer: 2 * NUM, line: 16 * 64 * NUM, stateSame: 64, stateKey: 2, stateNew: 2, stateRecent: 64,
+    defSame: 8, defRecent: 8 * 64, defWhole: 8, defNum: 8 * NUM,
+    valueSame: 3 * 256, valueRecent: 3 * 2 * 64, valueWhole: 3, valueNum: 3 * NUM,
+    capped: 2, capNum: NUM, deMatch: 17 * NUM, de: 16 * NUM, wipe: 2 * NUM,
+    retract: 256 * 64, retractNum: 16 * NUM, flow: 3, flowSkew: NUM, flowKept: 16, flowRecent: 64,
+    layerID: NUM, layerFirst: NUM, layerWhole: 1, layerZ: NUM, meta: 256,
+  });
+  private defs: Uint32Array;
+  private defFloats: Float32Array;
+  private count = 0;
+  private history = new Int32Array(HISTORY * ROW);
+  private sequences = new Int32Array(1 << 18);
+  private corners = new Int32Array(1 << 18);
+  private match = -1;
+  private matched = 0;
+  private trail = 0;
+  private last = new Int32Array(ROW);
+  private beforeFlags = 0;
+  private d = new Int32Array(12);
+  private lastZ = 0;
+  private xyPick = new Picks(16, 9);
+  private minorPick = new Picks(16, 5);
+  private zPick = new Picks(32, 4);
+  private guess = new Int32Array(18);
+  private side = new Int32Array(5);
+  private lift = new Int32Array(4);
+  private step = new Int32Array(3);
+  private recentFlags = new Recent();
+  private recentState = new Recent();
+  private recentDef = Array.from({ length: 8 }, () => new Recent());
+  private recentValue = [new Recent(), new Recent(), new Recent()];
+  private recentRetract = new Recent();
+  private recentFlow = new Recent();
+  private keyed = Array.from({ length: 4 }, () => new Int32Array(KEYS));
+  private cap0 = 0;
+  private cap1 = 0;
+  private flow = new Float64Array(32);
+  private area = 2.405281875;
+
+  constructor(h: Header) {
+    super();
+    this.defs = new Uint32Array((h.stateCount + 1) * 8);
+    this.defFloats = new Float32Array(this.defs.buffer);
+    this.states = allocStates(h.stateCount);
   }
 
   private held(i: number) {
     return i > 0 && i < this.count && i > this.count - HISTORY + 2 ? i : 0;
   }
 
-  private geometry(r: Row) {
-    const { c, prev: pr, d } = this;
-    const pt = pr.flags & 15, bt = this.beforeFlags & 15;
-    let same = 0, q = 0, o = 0, dx = 0, dy = 0, dz = 0;
-    if (this.match >= 0) {
-      q = this.match & MASK;
-      o = (this.match - 1) & MASK;
-      dx = this.hx[q] - this.hx[o];
-      dy = this.hy[q] - this.hy[o];
-      dz = this.hz[q] - this.hz[o];
-      same = this.bit(c.match + this.trail * 8 + Math.min(bitLength(this.matched), 7));
-      this.trail = ((this.trail << 1) | same) & 7;
-      if (same) ++this.matched;
-      else {
-        this.matched = 0;
-        if (!this.trail) this.match = -1;
-      }
-    }
-    let kind = this.hflags[q] & 0xffff;
-    if (!same) {
-      const k = this.tree(c.flags + (pt * 16 + bt) * 64, 6);
-      kind = k < 63 ? this.recentFlags.at(k) : this.recentFlags.add(this.raw(16));
-    }
-    const t = kind & 15;
-    r.flags = ((this.bit(c.tool + t) ? this.raw(16) << 16 : pr.flags & 0xffff0000) | kind) >>> 0;
-    r.twin = same ? q : -1;
-    if (!same) {
-      const cell = cellOf(pr.x >> 8, pr.y >> 8);
-      const g = this.guess;
-      g[8] = g[9] = g[10] = g[11] = 0;
-      let nx = 0, ny = 0;
-      g[2] = d[0]; g[3] = d[1];
-      g[4] = -d[3]; g[5] = -d[4];
-      g[6] = d[3]; g[7] = d[4];
-      const ax = d[0], ay = d[1], bx = d[3], by = d[4];
-      const la = size(ax, ay, 0), lb = size(bx, by, 0);
-      if (la > 0 && lb > 0) {
-        const rx = (ax * bx + ay * by) / (la * lb), ry = (ay * bx - ax * by) / (la * lb);
-        g[8] = round(ax * rx - ay * ry);
-        g[9] = round(ax * ry + ay * rx);
-      }
-      const near = this.held(this.corners[cell]);
-      if (near > 0) {
-        const j = near & MASK, i = (near - 1) & MASK;
-        g[10] = this.hx[j] - pr.x;
-        g[11] = this.hy[j] - pr.y;
-        nx = this.hx[j] - this.hx[i];
-        ny = this.hy[j] - this.hy[i];
-      }
-      g[12] = -d[9]; g[13] = -d[10];
-      g[14] = d[9]; g[15] = d[10];
-      g[16] = dx; g[17] = dy;
-      const pick = this.xyPick[t], sel = pick.best(9);
-      const a = Math.abs(d[4]) > Math.abs(d[3]) ? 1 : 0, b = 1 - a;
-      const miss = this.num(c.major + (sel * 16 + pick.level) * NUM);
-      const da = g[sel * 2 + a] + miss;
-      const side = this.side.fill(0);
-      side[0] = g[sel * 2 + b];
-      for (let k = 1; k < 5; ++k) {
-        const wa = k < 4 ? d[(k === 3 ? 3 : k - 1) * 3 + a] : a ? ny : nx;
-        const wb = k < 4 ? d[(k === 3 ? 3 : k - 1) * 3 + b] : b ? ny : nx;
-        if (!wa) continue;
-        const v = round((da * wb) / wa);
-        if (Math.abs(v) < 1 << 21) side[k] = v;
-      }
-      const minor = this.minorPick[t], s = minor.best(5);
-      const db = side[s] + this.num(c.minor + ((s * 16 + minor.level) * 2 + (miss ? 0 : 1)) * NUM);
-      for (let k = 0; k < 5; ++k) minor.learn(k, Math.abs(db - side[k]));
-      dx = a ? db : da;
-      dy = a ? da : db;
-      for (let k = 0; k < 9; ++k) pick.learn(k, Math.abs(dx - g[k * 2]) + Math.abs(dy - g[k * 2 + 1]));
-      const still = !dx && !dy ? 1 : 0, lift = this.lift;
-      lift[1] = -this.lastZ;
-      lift[2] = this.lastZ;
-      lift[3] = 0;
-      if (la > 0) {
-        const v = round((d[2] * size(dx, dy, 0)) / la);
-        if (Math.abs(v) < 1 << 21) lift[3] = v;
-      }
-      const zs = this.zPick[t * 2 + still], u = zs.best(4);
-      dz = lift[u] + this.num(c.z + (zs.level * 4 + still * 2 + (d[2] ? 1 : 0)) * NUM);
-      for (let k = 0; k < 4; ++k) zs.learn(k, Math.abs(dz - lift[k]));
-      this.corners[cell] = this.count;
-    }
-    r.x = pr.x + dx;
-    r.y = pr.y + dy;
-    r.z = pr.z + dz;
-    if (dz) this.lastZ = dz;
-    const changed = r.flags !== pr.flags ? 1 : 0;
-    r.layer = pr.layer + this.num(c.layer + changed * NUM);
-    const key = (r.flags & 15) | (((r.flags >>> 8) & 31) << 4) | (((r.flags >>> 16) & 7) << 9);
-    this.state(r, key, t, changed, same);
-    const at = (t * 2 + changed) * 8, hv = this.hvalues;
-    r.width = this.value(0, pr.width, same ? hv[0][q] : 0, same ? hv[0][o] : 0, key, at, changed, same, 0);
-    r.height = this.value(1, pr.height, same ? hv[1][q] : 0, same ? hv[1][o] : 0, key, at, changed, same, 0);
-    const high = toFloat(r.height);
-    let bead = high * (toFloat(r.width) - high * BEAD_CORNER);
-    r.feed = this.value(2, pr.feed, same ? hv[2][q] : 0, same ? hv[2][o] : 0, key, at, changed, same, t === 10 && bead > 0 ? bead : 0);
-    const diff = (r.width !== pr.width ? 1 : 0) | (r.height !== pr.height ? 2 : 0) | (r.feed !== pr.feed ? 4 : 0) | (r.state !== pr.state ? 8 : 0);
-    r.line = pr.line + (same ? this.hline[q] - this.hline[o] : 1) + this.num(c.line + (t * 64 + diff * 4 + changed * 2 + same) * NUM);
-    const l = size(dx, dy, dz) / 1000, role = (r.flags >>> 8) & 31;
-    if (t === 10 && l > 0) {
-      if (bead <= 0) bead = 1;
-      r.de = same
-        ? this.hde[q] + this.num(c.deMatch + 16 * NUM)
-        : extrusion(((this.flow[role] * bead * l) / this.area) * 1e5) + this.num(c.de + (changed * 8 + Math.min(bitLength(round(l * 1000)) >> 1, 7)) * NUM);
-      const by = Math.fround((this.area * r.de) / 1e5 / l);
-      let mm3 = by;
-      r.mm3 = 0;
-      if (this.bit(c.flow)) {
-        mm3 = toFloat(same ? this.hmm3[q] : pr.mm3);
-        if (this.bit(c.flow + 1)) {
-          mm3 = this.bit(c.flow + 2) ? Math.fround(by * (1 + this.num(c.flowSkew) / 10000)) : toFloat(this.raw(32));
-          if (r.de > 100000 || (r.de > 2000 && Math.abs(by - mm3) > 0.1 * mm3)) this.area = (mm3 * l) / (r.de / 1e5);
+  block(body: Uint8Array, n: number, rows: Rows) {
+    if (n > MAX_ROWS) throw new Error('invalid packed moves (rows)');
+    this.open(body);
+    const R = rows.data, H = this.history, { c, d, step, flow } = this;
+    R.set(this.last);
+    for (let i = ROW, end = (n + 1) * ROW; i < end; i += ROW) {
+      const j = i - ROW, was = R[j + FLAGS], pt = was & 15;
+      let same = 0, q = 0, o = 0, dx = 0, dy = 0, dz = 0;
+      if (this.match >= 0) {
+        q = (this.match & MASK) * ROW;
+        o = ((this.match - 1) & MASK) * ROW;
+        dx = H[q + PX] - H[o + PX];
+        dy = H[q + PY] - H[o + PY];
+        dz = H[q + PZ] - H[o + PZ];
+        same = this.bit(c.match + this.trail * 8 + Math.min(bitLength(this.matched), 7));
+        this.trail = ((this.trail << 1) | same) & 7;
+        if (same) ++this.matched;
+        else {
+          this.matched = 0;
+          if (!this.trail) this.match = -1;
         }
       }
-      r.mm3 = toBits(mm3);
-      this.flow[role] = mm3 / bead;
-    } else {
-      if (same) r.de = this.hde[q] + this.num(c.deMatch + t * NUM);
-      else if (t === 9 && l > 0) {
-        let guess = 0;
-        const p = size(d[0], d[1], 0);
-        if (p > 0 && pt === 9) guess = extrusion((pr.de * l * 1000) / p);
-        r.de = guess + this.num(c.wipe + (pt === 9 ? NUM : 0));
+      let kind = H[q + FLAGS] & 0xffff;
+      if (!same) {
+        const k = this.tree(c.flags + (pt * 16 + (this.beforeFlags & 15)) * 64, 6);
+        kind = k < 63 ? this.recentFlags.at(k) : this.recentFlags.add(this.raw(16));
+      }
+      const t = kind & 15, now = (this.bit(c.tool + t) ? this.raw(16) << 16 : was & 0xffff0000) | kind;
+      R[i + FLAGS] = now;
+      R[i + TWIN] = same ? q / ROW : -1;
+      if (!same) {
+        this.shape(R[j + PX], R[j + PY], t, dx, dy);
+        dx = step[0];
+        dy = step[1];
+        dz = step[2];
+      }
+      R[i + PX] = R[j + PX] + dx;
+      R[i + PY] = R[j + PY] + dy;
+      R[i + PZ] = R[j + PZ] + dz;
+      if (dz) this.lastZ = dz;
+      const changed = now !== was ? 1 : 0;
+      R[i + LAYER] = R[j + LAYER] + this.num(c.layer + changed * NUM);
+      const key = (now & 15) | (((now >>> 8) & 31) << 4) | (((now >>> 16) & 7) << 9);
+      R[i + STATE] = this.state(R[j + STATE], key, t, changed, same);
+      const at = (t * 2 + changed) * 8;
+      this.value(0, R, i, same ? q : -1, o, key, at, changed, 0);
+      this.value(1, R, i, same ? q : -1, o, key, at, changed, 0);
+      const high = toFloat(R[i + HEIGHT]);
+      let bead = high * (toFloat(R[i + WIDTH]) - high * BEAD_CORNER);
+      this.value(2, R, i, same ? q : -1, o, key, at, changed, t === 10 && bead > 0 ? bead : 0);
+      const diff = (R[i + WIDTH] !== R[j + WIDTH] ? 1 : 0) | (R[i + HEIGHT] !== R[j + HEIGHT] ? 2 : 0) | (R[i + FEED] !== R[j + FEED] ? 4 : 0) | (R[i + STATE] !== R[j + STATE] ? 8 : 0);
+      R[i + LINE] = R[j + LINE] + (same ? H[q + LINE] - H[o + LINE] : 1) + this.num(c.line + (t * 64 + diff * 4 + changed * 2 + same) * NUM);
+      const l = size(dx, dy, dz) / 1000, role = (now >>> 8) & 31;
+      let e = 0;
+      R[i + MM3] = R[j + MM3];
+      if (t === 10 && l > 0) {
+        if (bead <= 0) bead = 1;
+        e = same
+          ? H[q + DE] + this.num(c.deMatch + 16 * NUM)
+          : extrusion(((flow[role] * bead * l) / this.area) * 1e5) + this.num(c.de + (changed * 8 + Math.min(bitLength(round(l * 1000)) >> 1, 7)) * NUM);
+        const by = Math.fround((this.area * e) / 1e5 / l);
+        let rate = by;
+        if (this.bit(c.flow)) {
+          rate = toFloat(same ? H[q + MM3] : R[j + MM3]);
+          if (this.bit(c.flow + 1)) {
+            rate = this.bit(c.flow + 2) ? Math.fround(by * (1 + this.num(c.flowSkew) / 10000)) : toFloat(this.raw(32));
+            if (e > 100000 || (e > 2000 && Math.abs(by - rate) > 0.1 * rate)) this.area = (rate * l) / (e / 1e5);
+          }
+        }
+        R[i + MM3] = toBits(rate);
+        flow[role] = rate / bead;
       } else {
-        const k = this.tree(c.retract + (t * 16 + pt) * 64, 6);
-        r.de = k < 63 ? this.recentRetract.at(k) | 0 : this.recentRetract.add(this.num(c.retractNum + t * NUM)) | 0;
+        if (same) e = H[q + DE] + this.num(c.deMatch + t * NUM);
+        else if (t === 9 && l > 0) {
+          let guess = 0;
+          const p = size(d[0], d[1], 0);
+          if (p > 0 && pt === 9) guess = extrusion((R[j + DE] * l * 1000) / p);
+          e = guess + this.num(c.wipe + (pt === 9 ? NUM : 0));
+        } else {
+          const k = this.tree(c.retract + (t * 16 + pt) * 64, 6);
+          e = k < 63 ? this.recentRetract.at(k) : this.recentRetract.add(this.num(c.retractNum + t * NUM));
+        }
+        if (this.bit(c.flowKept + t)) {
+          const k = this.tree(c.flowRecent, 6);
+          R[i + MM3] = k < 63 ? this.recentFlow.at(k) : this.recentFlow.add(this.raw(32));
+        }
       }
-      r.mm3 = pr.mm3;
-      if (this.bit(c.flowKept + t)) {
-        const k = this.tree(c.flowRecent, 6);
-        r.mm3 = k < 63 ? this.recentFlow.at(k) : this.recentFlow.add(this.raw(32));
-      }
+      R[i + DE] = e;
+      const m = (this.count & MASK) * ROW;
+      for (let k = 0; k < TWIN; ++k) H[m + k] = R[i + k];
+      d[11] = d[8]; d[10] = d[7]; d[9] = d[6];
+      d[8] = d[5]; d[7] = d[4]; d[6] = d[3];
+      d[5] = d[2]; d[4] = d[1]; d[3] = d[0];
+      d[0] = dx; d[1] = dy; d[2] = dz;
+      this.beforeFlags = was;
+      this.seek();
     }
-    this.remember(r, dx, dy, dz);
-    this.beforeFlags = pr.flags;
-    this.prev = r;
+    this.last.set(R.subarray(n * ROW, (n + 1) * ROW));
   }
 
-  private state(r: Row, key: number, t: number, changed: number, same: number) {
-    const { c } = this, was = this.prev.state;
+  private shape(px: number, py: number, t: number, mx: number, my: number) {
+    const { c, d, guess: g, side, lift, history: H, xyPick, minorPick, zPick, count } = this;
+    const cell = cellOf(px >> 8, py >> 8);
+    const ax = d[0], ay = d[1], bx = d[3], by = d[4];
+    let nx = 0, ny = 0;
+    g[8] = g[9] = g[10] = g[11] = 0;
+    g[2] = ax; g[3] = ay;
+    g[4] = -bx; g[5] = -by;
+    g[6] = bx; g[7] = by;
+    const la = size(ax, ay, 0), lb = size(bx, by, 0);
+    if (la > 0 && lb > 0) {
+      const rx = (ax * bx + ay * by) / (la * lb), ry = (ay * bx - ax * by) / (la * lb);
+      g[8] = round(ax * rx - ay * ry);
+      g[9] = round(ax * ry + ay * rx);
+    }
+    const near = this.held(this.corners[cell]);
+    if (near > 0) {
+      const j = (near & MASK) * ROW, i = ((near - 1) & MASK) * ROW;
+      g[10] = H[j + PX] - px;
+      g[11] = H[j + PY] - py;
+      nx = H[j + PX] - H[i + PX];
+      ny = H[j + PY] - H[i + PY];
+    }
+    g[12] = -d[9]; g[13] = -d[10];
+    g[14] = d[9]; g[15] = d[10];
+    g[16] = mx; g[17] = my;
+    const sel = xyPick.best(t);
+    const a = Math.abs(by) > Math.abs(bx) ? 1 : 0, b = 1 - a;
+    const miss = this.num(c.major + (sel * 16 + xyPick.level) * NUM);
+    const da = g[sel * 2 + a] + miss;
+    side[0] = g[sel * 2 + b];
+    for (let k = 1; k < 5; ++k) {
+      const wa = k < 4 ? d[(k === 3 ? 3 : k - 1) * 3 + a] : a ? ny : nx;
+      const wb = k < 4 ? d[(k === 3 ? 3 : k - 1) * 3 + b] : b ? ny : nx;
+      const v = wa ? round((da * wb) / wa) : 0;
+      side[k] = Math.abs(v) < 1 << 21 ? v : 0;
+    }
+    const s = minorPick.best(t);
+    const db = side[s] + this.num(c.minor + ((s * 16 + minorPick.level) * 2 + (miss ? 0 : 1)) * NUM);
+    for (let k = 0; k < 5; ++k) minorPick.learn(t, k, Math.abs(db - side[k]));
+    const dx = a ? db : da, dy = a ? da : db;
+    for (let k = 0; k < 9; ++k) xyPick.learn(t, k, Math.abs(dx - g[k * 2]) + Math.abs(dy - g[k * 2 + 1]));
+    const still = !dx && !dy ? 1 : 0;
+    lift[1] = -this.lastZ;
+    lift[2] = this.lastZ;
+    lift[3] = 0;
+    if (la > 0) {
+      const v = round((d[2] * size(dx, dy, 0)) / la);
+      if (Math.abs(v) < 1 << 21) lift[3] = v;
+    }
+    const zs = t * 2 + still, u = zPick.best(zs);
+    const dz = lift[u] + this.num(c.z + (zPick.level * 4 + still * 2 + (d[2] ? 1 : 0)) * NUM);
+    for (let k = 0; k < 4; ++k) zPick.learn(zs, k, Math.abs(dz - lift[k]));
+    this.corners[cell] = count;
+    this.step[0] = dx;
+    this.step[1] = dy;
+    this.step[2] = dz;
+  }
+
+  private state(was: number, key: number, t: number, changed: number, same: number): number {
+    const { c } = this, keyed = this.keyed[3];
     key = cellOf(was, key) >>> 2;
-    r.state = was;
-    const keyed = this.keyed[3];
+    let id = was;
     if (this.bit(c.stateSame + (changed * 2 + same) * 16 + t)) {
       const k = keyed[key];
-      if (k > 0 && k - 1 !== was && !this.bit(c.stateKey + changed)) r.state = k - 1;
+      if (k > 0 && k - 1 !== was && !this.bit(c.stateKey + changed)) id = k - 1;
       else if (this.bit(c.stateNew + changed)) {
         const i = this.tree(c.stateRecent, 6);
-        r.state = i < 63 ? this.recentState.at(i) : this.recentState.add(this.raw(32));
-        if (r.state >= this.stateCount) throw new Error('invalid packed moves (state)');
+        id = i < 63 ? this.recentState.at(i) : this.recentState.add(this.raw(32));
+        if (id < 0 || id >= this.stateCount) throw new Error('invalid packed moves (state)');
       } else {
-        const id = this.stateCount++;
+        id = this.stateCount++;
         if (id >= this.states.fan.length) throw new Error('invalid packed moves (states)');
         this.recentState.add(id);
-        r.state = id;
         this.define(id, was);
       }
     }
-    keyed[key] = r.state + 1;
+    keyed[key] = id + 1;
+    return id;
   }
 
   private define(id: number, was: number) {
@@ -406,26 +440,21 @@ export class PackedMoves {
     s.patch[id] = defs[at + 7] >>> 16;
   }
 
-  private value(k: number, was: number, qv: number, ov: number, key: number, at: number, changed: number, same: number, bead: number): number {
-    const { c } = this, keyed = this.keyed[k], g = keyed[key];
-    let v = was, how = 0;
-    if (same && qv !== ov) {
-      v = qv;
+  private value(k: number, R: Int32Array, i: number, q: number, o: number, key: number, at: number, changed: number, bead: number) {
+    const { c, history: H } = this, keyed = this.keyed[k], f = WIDTH + k, same = q < 0 ? 0 : 1;
+    let v = R[i - ROW + f], how = 0;
+    if (same && H[q + f] !== H[o + f]) {
+      v = H[q + f];
       how = 1;
-    } else if (changed && g) {
-      v = g;
+    } else if (changed && keyed[key]) {
+      v = keyed[key];
       how = 2;
     }
     if (this.bit(c.valueSame + k * 256 + at + how * 2 + same)) {
-      const i = this.tree(c.valueRecent + (k * 2 + changed) * 64, 6);
-      if (i < 63) v = this.recentValue[k].at(i);
-      else {
-        v = this.fresh(k, was, bead);
-        this.recentValue[k].add(v);
-      }
+      const r = this.tree(c.valueRecent + (k * 2 + changed) * 64, 6);
+      v = r < 63 ? this.recentValue[k].at(r) : this.recentValue[k].add(this.fresh(k, R[i - ROW + f], bead));
     }
-    keyed[key] = v;
-    return v;
+    keyed[key] = R[i + f] = v;
   }
 
   private fresh(k: number, was: number, bead: number): number {
@@ -446,251 +475,25 @@ export class PackedMoves {
     return toBits((n / 1000) * FEED_UNIT);
   }
 
-  private remember(r: Row, dx: number, dy: number, dz: number) {
-    const i = this.count & MASK, { d, hvalues } = this;
-    this.hx[i] = r.x; this.hy[i] = r.y; this.hz[i] = r.z; this.hde[i] = r.de;
-    this.hflags[i] = r.flags; this.hline[i] = r.line; this.hmm3[i] = r.mm3;
-    hvalues[0][i] = r.width; hvalues[1][i] = r.height; hvalues[2][i] = r.feed;
-    for (let k = 11; k > 2; --k) d[k] = d[k - 3];
-    d[0] = dx; d[1] = dy; d[2] = dz;
-    ++this.count;
+  private seek() {
+    const count = ++this.count, { d, sequences } = this;
     if (this.match >= 0) ++this.match;
-    if (this.count < 4) return;
-    let h = 0;
-    for (let k = 6; k >= 0; k -= 3) {
-      h = Math.imul(h ^ d[k], 0x9e3779b1);
-      h = Math.imul((h >>> 15) ^ h ^ d[k + 1], 0x85ebca77);
-    }
-    h >>>= 14;
+    if (count < 4) return;
+    let h = Math.imul(d[6], 0x9e3779b1);
+    h = Math.imul((h >>> 15) ^ h ^ d[7], 0x85ebca77);
+    h = Math.imul(h ^ d[3], 0x9e3779b1);
+    h = Math.imul((h >>> 15) ^ h ^ d[4], 0x85ebca77);
+    h = Math.imul(h ^ d[0], 0x9e3779b1);
+    h = Math.imul((h >>> 15) ^ h ^ d[1], 0x85ebca77) >>> 14;
     if (this.match < 0 || !this.matched) {
-      const j = this.held(this.sequences[h]);
+      const j = this.held(sequences[h]);
       if (j > 0 && j !== this.match) {
         this.match = j;
         this.matched = 0;
         this.trail = 7;
       }
     }
-    this.sequences[h] = this.count;
-  }
-
-  private plan(n: number, from: Row) {
-    const { rows, plans, limits, mode, defFloats } = this;
-    for (let i = 0; i < n; ++i) {
-      const r = rows[i], p = plans[i], last = this.last;
-      const dx = r.x - from.x, dy = r.y - from.y, dz = r.z - from.z;
-      from = r;
-      const accel = defFloats[r.state * 8 + 3], jerk = defFloats[r.state * 8 + 4];
-      p.speed = toFloat(r.feed);
-      p.accel = accel;
-      p.length = p.safe = p.cruise = p.smooth = p.x = p.y = p.z = p.e = p.jx = p.jz = p.je = 0;
-      const l = size(dx, dy, dz) / 1000;
-      if (l > 0) {
-        p.length = l;
-        p.x = dx / 1000 / l;
-        p.y = dy / 1000 / l;
-        p.z = dz / 1000 / l;
-        p.e = r.de / 1e5 / l;
-      } else if (r.de && (r.flags & 127) !== 3) {
-        p.length = Math.abs(r.de) / 1e5;
-        p.e = r.de < 0 ? -1 : 1;
-      }
-      if (!(p.speed > 0 && accel > 0 && jerk >= 0)) p.length = 0;
-      if (!p.length) continue;
-      const flat = size(p.x, p.y, 0), was = size(last.x, last.y, 0);
-      if (mode & CURVE && flat > 0 && was > 0) {
-        const turn = size(p.x / flat - last.x / was, p.y / flat - last.y / was, 0);
-        if (turn < 0.5 && turn > 1e-5) p.speed = Math.min(p.speed, Math.sqrt((accel * l * flat) / turn));
-      }
-      if (!l) this.je = jerk;
-      else if (dx || dy) this.jx = jerk;
-      else this.jz = jerk;
-      if (dz) p.accel = Math.min(accel, this.zAccel / Math.abs(p.z));
-      p.jx = this.jx;
-      p.jz = this.jz;
-      p.je = this.je;
-      p.speed = Math.max(round(p.speed * 100), 1) / 100;
-      if (!(mode & CORNER)) {
-        p.safe = p.speed;
-        for (let k = 0; k < 4; ++k) {
-          const u = Math.abs(k === 0 ? p.x : k === 1 ? p.y : k === 2 ? p.z : p.e);
-          let limit = k < 2 ? p.jx : k === 2 ? p.jz : p.je;
-          if (u * p.speed > limit) {
-            if (mode & SCALED) limit /= u;
-            p.safe = Math.min(p.safe, limit);
-          }
-        }
-      }
-      p.cruise = p.speed;
-      p.smooth = Math.min(p.accel, accel / 2);
-      this.last = p;
-    }
-    this.last = { ...this.last };
-    let next = -1;
-    for (let i = n - 1; i >= 0; --i) {
-      if (!plans[i].length) continue;
-      limits[i] = next < 0 ? plans[i].safe : this.junction(plans[i], plans[next]);
-      next = i;
-    }
-    if (mode & CORNER) this.smoothCruise(n);
-    next = -1;
-    for (let i = n - 1; i >= 0; --i) {
-      if (!plans[i].length) continue;
-      if (next >= 0) {
-        const q = plans[next];
-        limits[i] = Math.min(limits[i], Math.sqrt(limits[next] * limits[next] + 2 * q.accel * q.length));
-      }
-      next = i;
-    }
-  }
-
-  private smoothCruise(n: number) {
-    const { plans, limits, energy: at } = this;
-    let from = ((this.v / 100) * this.v) / 100, was = from;
-    for (let i = 0; i < n; ++i) {
-      const p = plans[i];
-      if (p.length) at[i] = was = Math.min(limits[i] * limits[i], was + 2 * p.length * p.smooth);
-    }
-    let last = 0;
-    for (let i = n - 1; i >= 0; --i) {
-      const p = plans[i];
-      if (!p.length) continue;
-      at[i] = Math.min(at[i], last);
-      last = at[i] + 2 * p.length * p.smooth;
-    }
-    for (let i = 0; i < n; ++i) {
-      const p = plans[i];
-      if (!p.length) continue;
-      p.cruise = Math.min(p.cruise, Math.sqrt(0.5 * (from + at[i]) + p.length * p.smooth));
-      from = at[i];
-    }
-  }
-
-  private junction(p: Plan, q: Plan): number {
-    if (this.mode & CORNER) return corner(p, q);
-    let v = Math.min(p.speed, q.speed), keep = 1;
-    for (let k = 0; k < 4; ++k) {
-      const a = v * (k === 0 ? p.x : k === 1 ? p.y : k === 2 ? p.z : p.e);
-      const b = q.speed * (k === 0 ? q.x : k === 1 ? q.y : k === 2 ? q.z : q.e);
-      let jump = Math.abs(b - a);
-      if (this.mode & REVERSE && a * b < 0) jump = Math.max(Math.abs(a), Math.abs(b));
-      const limit = k < 2 ? q.jx : k === 2 ? q.jz : q.je;
-      if (jump * keep > limit) keep *= limit / (jump * keep);
-    }
-    v *= keep;
-    return p.safe > v * 0.99 && q.safe > v * 0.99 ? q.safe : v;
-  }
-
-  private motion(p: Plan, v0: number, v1: number, top: number, moving: boolean) {
-    const up = (top * top - v0 * v0) / (2 * p.accel), down = (top * top - v1 * v1) / (2 * p.accel);
-    this.took = (top - v0) / p.accel + (top - v1) / p.accel + Math.max(0, p.length - up - down) / top;
-    this.stops = 0;
-    if (!moving) return;
-    if (up > 1e-4 && up < p.length - 1e-4) {
-      this.at0 = up;
-      this.stops = 1;
-    }
-    if (down > 1e-4 && p.length - down > Math.min(up, p.length) + 1e-4) {
-      if (this.stops) this.at1 = p.length - down;
-      else this.at0 = p.length - down;
-      ++this.stops;
-    }
-  }
-
-  private emit(out: MoveChunk, n: number, count: number, from: Row, extended: boolean) {
-    const { c, rows, plans, limits, hv, twinPick } = this, base = this.count - n;
-    let missed = 0, o = 0;
-    for (let i = 0; i < n; ++i) {
-      const r = rows[i], p = plans[i], t = r.flags & 15;
-      let top = 0, dt = 0;
-      this.stops = 0;
-      if (p.length > 0) {
-        const v0 = this.v / 100, reach = 2 * p.accel * p.length;
-        const low = Math.sqrt(Math.max(0, v0 * v0 - reach)), high = Math.sqrt(v0 * v0 + reach);
-        const nt = i + 1 < n ? rows[i + 1].flags & 15 : 0;
-        const plan = round(Math.max(low, Math.min(high, limits[i], p.speed)) * 100);
-        const told = r.twin < 0 ? 0 : hv[r.twin], apart = r.twin >= 0 && Math.abs(told - plan) > 1 + Math.floor(plan / 2000);
-        const how = r.twin < 0 ? 0 : !apart ? 1 : twinPick.cost[1] < twinPick.cost[0] ? 3 : 2;
-        const off = this.num(c.speed + (((t * 16 + nt) * 2 + missed) * 4 + how) * NUM);
-        missed = off ? 1 : 0;
-        this.v = (how === 3 ? told : plan) + off;
-        if (apart) {
-          twinPick.learn(0, Math.abs(this.v - plan));
-          twinPick.learn(1, Math.abs(this.v - told));
-        }
-        const v1 = this.v / 100;
-        top = Math.max(v0, v1, Math.min(p.cruise, Math.sqrt(p.accel * p.length + (v0 * v0 + v1 * v1) / 2)));
-        if (top <= 0) top = 0.01;
-        this.motion(p, v0, v1, top, t >= 8);
-        if (this.bit(c.kind + t)) {
-          top = (round(top * 100) + this.num(c.cruise)) / 100;
-          this.motion(p, v0, v1, top, t >= 8);
-          const inner = this.stops;
-          dt = this.took;
-          const placed = this.bit(c.placed);
-          if (placed) {
-            this.stops = this.num(c.inner);
-            if (this.stops < 0 || this.stops > 2) throw new Error('invalid packed moves (points)');
-            for (let j = 0; j < this.stops; ++j) {
-              const at = this.num(c.place) / 250;
-              if (j) this.at1 = at;
-              else this.at0 = at;
-            }
-          } else this.stops = inner;
-          if (!p.x && !p.y && p.z && this.stops > 0 && top > v0 + 1 && top > v1 + 1 && top < p.speed - 1) {
-            const a = round((top * top - (v0 * v0 + v1 * v1) / 2) / p.length / 10) * 10;
-            if (a > 0) this.zAccel = a;
-          }
-        } else dt = this.took;
-      } else this.v += this.num(c.idle + t * NUM);
-      dt += this.num(c.time + t * NUM) / 1e4;
-      hv[(base + i) & MASK] = Math.max(this.v, 0);
-      if (o + this.stops >= count) throw new Error('invalid packed moves (count)');
-      const feed = toFloat(r.feed), width = toFloat(r.width), height = toFloat(r.height), mm3 = toFloat(r.mm3);
-      const lerp = (from.flags & 127) === (r.flags & 127);
-      for (let j = 0; j <= this.stops; ++j, ++o) {
-        const end = j === this.stops;
-        const s = end ? 1 : (j ? this.at1 : this.at0) / p.length;
-        const w = end || !lerp ? 1 : s;
-        out.pos[o * 4] = end ? r.x / 1000 : (from.x + s * (r.x - from.x)) / 1000;
-        out.pos[o * 4 + 1] = end ? r.y / 1000 : (from.y + s * (r.y - from.y)) / 1000;
-        out.pos[o * 4 + 2] = end ? r.z / 1000 : (from.z + s * (r.z - from.z)) / 1000;
-        out.type[o] = end ? r.flags : r.flags | 0x80;
-        out.role[o] = r.flags >>> 8;
-        out.extruder[o] = r.flags >>> 16;
-        out.cp[o] = r.flags >>> 24;
-        out.de[o] = w === 1 ? r.de / 1e5 : (from.de + w * (r.de - from.de)) / 1e5;
-        out.feed[o] = feed;
-        out.width[o] = w === 1 ? width : toFloat(from.width) * (1 - w) + width * w;
-        out.height[o] = w === 1 ? height : toFloat(from.height) * (1 - w) + height * w;
-        out.mm3[o] = mm3;
-        out.time[o] = end ? dt : 0;
-        out.state[o] = r.state;
-        out.gcode[o] = r.line;
-        out.layer[o] = r.layer;
-        if (this.bit(c.clearSame + ((this.clear === NONE ? 2 : 0) + (end ? 0 : 1)) * 16 + t)) {
-          const none = this.clear === NONE;
-          if (!none && this.bit(c.clearNone)) this.clear = NONE;
-          else this.lastClear = this.clear = this.lastClear + this.num(c.clearNum + (none ? NUM : 0));
-        }
-        if (extended) {
-          out.actual[o] = end ? this.v / 100 : top;
-          out.clearance[o] = this.clear === NONE ? NaN : this.clear / 500;
-        }
-      }
-      from = r;
-    }
-    if (o !== count) throw new Error('invalid packed moves (moves)');
-  }
-
-  block(body: Uint8Array, rows: number, out: MoveChunk, extended: boolean) {
-    if (rows > MAX_ROWS || rows > out.count) throw new Error('invalid packed moves (rows)');
-    this.open(body);
-    const from = { ...this.prev };
-    for (let i = 0; i < rows; ++i) this.geometry(this.rows[i]);
-    this.prev = { ...this.prev };
-    this.plan(rows, from);
-    this.emit(out, rows, out.count, from, extended);
-    this.close();
+    sequences[h] = count;
   }
 
   tail(body: Uint8Array, layers: number, meta: number): { layers: LayerRec[]; meta: Uint8Array } {
@@ -709,15 +512,278 @@ export class PackedMoves {
   }
 }
 
-function corner(p: Plan, q: Plan): number {
-  const np = p.x || p.y || p.z ? Math.sqrt(1 + p.e * p.e) : 1, nq = q.x || q.y || q.z ? Math.sqrt(1 + q.e * q.e) : 1;
-  let turn = -(p.x * q.x + p.y * q.y + p.z * q.z + p.e * q.e) / (np * nq);
+const SPEED = 0, ACCEL = 1, LENGTH = 2, SAFE = 3, CRUISE = 4, SMOOTH = 5, X = 6, Y = 7, Z = 8, E = 9, JX = 10, JZ = 11, JE = 12, PLAN = 16;
+
+export class MoveTimes extends Coder {
+  private c = this.contexts({
+    speed: 2048 * NUM, idle: 16 * NUM, kind: 16, cruise: NUM, placed: 1, inner: NUM, place: NUM,
+    time: 16 * NUM, clearSame: 64, clearNone: 1, clearNum: 2 * NUM,
+  });
+  private mode: number;
+  private count = 0;
+  private hv = new Uint32Array(HISTORY);
+  private twinPick = new Picks(1, 2);
+  private jx = 9;
+  private jz = 0;
+  private je = 0;
+  private zAccel = 1e9;
+  private lastX = 0;
+  private lastY = 0;
+  private v = 0;
+  private clear = NONE;
+  private lastClear = 0;
+  private plans = new Float64Array(MAX_ROWS * PLAN);
+  private limits = new Float64Array(MAX_ROWS);
+  private energy = new Float64Array(MAX_ROWS);
+  private at0 = 0;
+  private at1 = 0;
+  private took = 0;
+
+  constructor(h: Header, private states: States) {
+    super();
+    this.mode = h.mode ?? 0;
+  }
+
+  private plan(n: number, rows: Rows) {
+    const { plans: P, limits, mode } = this, { accel: accels, jerk: jerks } = this.states;
+    const R = rows.data, F = new Float32Array(rows.buffer);
+    const curve = mode & CURVE, corner = mode & CORNER, scaled = mode & SCALED;
+    for (let p = 0, r = ROW; p < n * PLAN; p += PLAN, r += ROW) {
+      const i = r - ROW, dx = R[r + PX] - R[i + PX], dy = R[r + PY] - R[i + PY], dz = R[r + PZ] - R[i + PZ], e = R[r + DE];
+      const accel = accels[R[r + STATE]], jerk = jerks[R[r + STATE]];
+      let speed = F[r + FEED], length = 0, ux = 0, uy = 0, uz = 0, ue = 0, a = accel;
+      const l = size(dx, dy, dz) / 1000;
+      if (l > 0) {
+        length = l;
+        ux = dx / 1000 / l;
+        uy = dy / 1000 / l;
+        uz = dz / 1000 / l;
+        ue = e / 1e5 / l;
+      } else if (e && (R[r + FLAGS] & 127) !== 3) {
+        length = Math.abs(e) / 1e5;
+        ue = e < 0 ? -1 : 1;
+      }
+      if (!(speed > 0 && accel > 0 && jerk >= 0)) length = 0;
+      P[p + LENGTH] = length;
+      P[p + X] = ux;
+      P[p + Y] = uy;
+      P[p + Z] = uz;
+      P[p + E] = ue;
+      if (!length) continue;
+      const flat = size(ux, uy, 0), was = size(this.lastX, this.lastY, 0);
+      if (curve && flat > 0 && was > 0) {
+        const turn = size(ux / flat - this.lastX / was, uy / flat - this.lastY / was, 0);
+        if (turn < 0.5 && turn > 1e-5) speed = Math.min(speed, Math.sqrt((accel * l * flat) / turn));
+      }
+      if (!l) this.je = jerk;
+      else if (dx || dy) this.jx = jerk;
+      else this.jz = jerk;
+      if (dz) a = Math.min(accel, this.zAccel / Math.abs(uz));
+      const jx = this.jx, jz = this.jz, je = this.je;
+      speed = Math.max(round(speed * 100), 1) / 100;
+      let safe = 0;
+      if (!corner) {
+        safe = speed;
+        for (let k = 0; k < 4; ++k) {
+          const u = Math.abs(k === 0 ? ux : k === 1 ? uy : k === 2 ? uz : ue);
+          let limit = k < 2 ? jx : k === 2 ? jz : je;
+          if (u * speed > limit) {
+            if (scaled) limit /= u;
+            safe = Math.min(safe, limit);
+          }
+        }
+      }
+      P[p + SPEED] = P[p + CRUISE] = speed;
+      P[p + ACCEL] = a;
+      P[p + SAFE] = safe;
+      P[p + SMOOTH] = Math.min(a, accel / 2);
+      P[p + JX] = jx;
+      P[p + JZ] = jz;
+      P[p + JE] = je;
+      this.lastX = ux;
+      this.lastY = uy;
+    }
+    let next = -1;
+    for (let i = n - 1; i >= 0; --i) {
+      const p = i * PLAN;
+      if (!P[p + LENGTH]) continue;
+      limits[i] = next < 0 ? P[p + SAFE] : corner ? turning(P, p, next) : this.junction(p, next);
+      next = p;
+    }
+    if (corner) this.smoothCruise(n);
+    next = -1;
+    for (let i = n - 1; i >= 0; --i) {
+      const p = i * PLAN;
+      if (!P[p + LENGTH]) continue;
+      if (next >= 0) {
+        const q = next * PLAN;
+        limits[i] = Math.min(limits[i], Math.sqrt(limits[next] * limits[next] + 2 * P[q + ACCEL] * P[q + LENGTH]));
+      }
+      next = i;
+    }
+  }
+
+  private smoothCruise(n: number) {
+    const { plans: P, limits, energy: at } = this, start = ((this.v / 100) * this.v) / 100;
+    let from = start, was = start, last = 0;
+    for (let i = 0, p = 0; i < n; ++i, p += PLAN)
+      if (P[p + LENGTH]) at[i] = was = Math.min(limits[i] * limits[i], was + 2 * P[p + LENGTH] * P[p + SMOOTH]);
+    for (let i = n - 1; i >= 0; --i) {
+      const p = i * PLAN;
+      if (!P[p + LENGTH]) continue;
+      at[i] = Math.min(at[i], last);
+      last = at[i] + 2 * P[p + LENGTH] * P[p + SMOOTH];
+    }
+    for (let i = 0, p = 0; i < n; ++i, p += PLAN) {
+      if (!P[p + LENGTH]) continue;
+      P[p + CRUISE] = Math.min(P[p + CRUISE], Math.sqrt(0.5 * (from + at[i]) + P[p + LENGTH] * P[p + SMOOTH]));
+      from = at[i];
+    }
+  }
+
+  private junction(p: number, q: number): number {
+    const P = this.plans, reverse = this.mode & REVERSE, to = P[q + SPEED];
+    let v = Math.min(P[p + SPEED], to), keep = 1;
+    for (let k = 0; k < 4; ++k) {
+      const a = v * P[p + X + k], b = to * P[q + X + k];
+      let jump = Math.abs(b - a);
+      if (reverse && a * b < 0) jump = Math.max(Math.abs(a), Math.abs(b));
+      const limit = P[q + (k < 2 ? JX : k === 2 ? JZ : JE)];
+      if (jump * keep > limit) keep *= limit / (jump * keep);
+    }
+    v *= keep;
+    return P[p + SAFE] > v * 0.99 && P[q + SAFE] > v * 0.99 ? P[q + SAFE] : v;
+  }
+
+  private motion(accel: number, length: number, v0: number, v1: number, top: number, moving: boolean): number {
+    const up = (top * top - v0 * v0) / (2 * accel), down = (top * top - v1 * v1) / (2 * accel);
+    this.took = (top - v0) / accel + (top - v1) / accel + Math.max(0, length - up - down) / top;
+    let stops = 0;
+    if (!moving) return 0;
+    if (up > 1e-4 && up < length - 1e-4) {
+      this.at0 = up;
+      stops = 1;
+    }
+    if (down > 1e-4 && length - down > Math.min(up, length) + 1e-4) {
+      if (stops) this.at1 = length - down;
+      else this.at0 = length - down;
+      ++stops;
+    }
+    return stops;
+  }
+
+  block(body: Uint8Array, at: Resume, n: number, rows: Rows, out: MoveChunk) {
+    if (n > MAX_ROWS || n > out.count) throw new Error('invalid packed moves (rows)');
+    this.resume(body, at);
+    this.plan(n, rows);
+    const { c, plans: P, limits, hv, twinPick } = this, base = this.count, count = out.count;
+    const R = rows.data, F = new Float32Array(rows.buffer);
+    const { pos, type, role, extruder, cp, actual, clearance } = out, extended = actual.length > 0;
+    const outDe = out.de, outFeed = out.feed, outWidth = out.width, outHeight = out.height, outMm3 = out.mm3, outTime = out.time;
+    const outState = out.state, outLine = out.gcode, outLayer = out.layer;
+    let missed = 0, o = 0;
+    for (let i = 0, p = 0; i < n; ++i, p += PLAN) {
+      const g = i * ROW, r = g + ROW, now = R[r + FLAGS], twin = R[r + TWIN], t = now & 15, length = P[p + LENGTH];
+      let top = 0, dt = 0, stops = 0;
+      if (length > 0) {
+        const accel = P[p + ACCEL], speed = P[p + SPEED];
+        const v0 = this.v / 100, reach = 2 * accel * length;
+        const low = Math.sqrt(Math.max(0, v0 * v0 - reach)), high = Math.sqrt(v0 * v0 + reach);
+        const nt = i + 1 < n ? R[r + ROW + FLAGS] & 15 : 0;
+        const plan = round(Math.max(low, Math.min(high, limits[i], speed)) * 100);
+        const told = twin < 0 ? 0 : hv[twin], apart = twin >= 0 && Math.abs(told - plan) > 1 + Math.floor(plan / 2000);
+        const how = twin < 0 ? 0 : !apart ? 1 : twinPick.first(0, 1, 0) ? 3 : 2;
+        const off = this.num(c.speed + (((t * 16 + nt) * 2 + missed) * 4 + how) * NUM);
+        missed = off ? 1 : 0;
+        this.v = (how === 3 ? told : plan) + off;
+        if (apart) {
+          twinPick.learn(0, 0, Math.abs(this.v - plan));
+          twinPick.learn(0, 1, Math.abs(this.v - told));
+        }
+        const v1 = this.v / 100;
+        top = Math.max(v0, v1, Math.min(P[p + CRUISE], Math.sqrt(accel * length + (v0 * v0 + v1 * v1) / 2)));
+        if (top <= 0) top = 0.01;
+        if (this.bit(c.kind + t)) {
+          top = (round(top * 100) + this.num(c.cruise)) / 100;
+          stops = this.motion(accel, length, v0, v1, top, t >= 8);
+          if (this.bit(c.placed)) {
+            stops = this.num(c.inner);
+            if (stops < 0 || stops > 2) throw new Error('invalid packed moves (points)');
+            for (let j = 0; j < stops; ++j) {
+              const at = this.num(c.place) / 250;
+              if (j) this.at1 = at;
+              else this.at0 = at;
+            }
+          }
+          if (!P[p + X] && !P[p + Y] && P[p + Z] && stops > 0 && top > v0 + 1 && top > v1 + 1 && top < speed - 1) {
+            const a = round((top * top - (v0 * v0 + v1 * v1) / 2) / length / 10) * 10;
+            if (a > 0) this.zAccel = a;
+          }
+        } else stops = this.motion(accel, length, v0, v1, top, t >= 8);
+        dt = this.took;
+      } else this.v += this.num(c.idle + t * NUM);
+      dt += this.num(c.time + t * NUM) / 1e4;
+      hv[(base + i) & MASK] = Math.max(this.v, 0);
+      if (o + stops >= count) throw new Error('invalid packed moves (count)');
+      const lerp = (R[g + FLAGS] & 127) === (now & 127);
+      for (let j = 0; j <= stops; ++j, ++o) {
+        const k = o * 4;
+        if (j === stops) {
+          pos[k] = R[r + PX] / 1000;
+          pos[k + 1] = R[r + PY] / 1000;
+          pos[k + 2] = R[r + PZ] / 1000;
+          type[o] = now;
+          outDe[o] = R[r + DE] / 1e5;
+          outWidth[o] = F[r + WIDTH];
+          outHeight[o] = F[r + HEIGHT];
+          outTime[o] = dt;
+        } else {
+          const s = (j ? this.at1 : this.at0) / length, w = lerp ? s : 1;
+          pos[k] = (R[g + PX] + s * (R[r + PX] - R[g + PX])) / 1000;
+          pos[k + 1] = (R[g + PY] + s * (R[r + PY] - R[g + PY])) / 1000;
+          pos[k + 2] = (R[g + PZ] + s * (R[r + PZ] - R[g + PZ])) / 1000;
+          type[o] = now | 0x80;
+          outDe[o] = w === 1 ? R[r + DE] / 1e5 : (R[g + DE] + w * (R[r + DE] - R[g + DE])) / 1e5;
+          outWidth[o] = w === 1 ? F[r + WIDTH] : F[g + WIDTH] * (1 - w) + F[r + WIDTH] * w;
+          outHeight[o] = w === 1 ? F[r + HEIGHT] : F[g + HEIGHT] * (1 - w) + F[r + HEIGHT] * w;
+          outTime[o] = 0;
+        }
+        role[o] = now >>> 8;
+        extruder[o] = now >>> 16;
+        cp[o] = now >>> 24;
+        outFeed[o] = F[r + FEED];
+        outMm3[o] = F[r + MM3];
+        outState[o] = R[r + STATE];
+        outLine[o] = R[r + LINE];
+        outLayer[o] = R[r + LAYER];
+        if (this.bit(c.clearSame + ((this.clear === NONE ? 2 : 0) + (j === stops ? 0 : 1)) * 16 + t)) {
+          const none = this.clear === NONE;
+          if (!none && this.bit(c.clearNone)) this.clear = NONE;
+          else this.lastClear = this.clear = this.lastClear + this.num(c.clearNum + (none ? NUM : 0));
+        }
+        if (extended) {
+          actual[o] = j === stops ? this.v / 100 : top;
+          clearance[o] = this.clear === NONE ? NaN : this.clear / 500;
+        }
+      }
+    }
+    if (o !== count) throw new Error('invalid packed moves (moves)');
+    this.count += n;
+    this.close();
+  }
+}
+
+function turning(P: Float64Array, p: number, q: number): number {
+  const px = P[p + X], py = P[p + Y], pz = P[p + Z], pe = P[p + E], qx = P[q + X], qy = P[q + Y], qz = P[q + Z], qe = P[q + E];
+  const np = px || py || pz ? Math.sqrt(1 + pe * pe) : 1, nq = qx || qy || qz ? Math.sqrt(1 + qe * qe) : 1;
+  let turn = -(px * qx + py * qy + pz * qz + pe * qe) / (np * nq);
   if (turn > 0.999999) return 0;
   turn = Math.max(turn, -0.999999);
   const s = Math.sqrt(0.5 * (1 - turn)), c = Math.sqrt(0.5 * (1 + turn)), quarter = (0.25 * s) / c;
-  let v = (((q.jx * q.jx * 0.41421356237309515) / q.accel) * Math.min(p.accel, q.accel) * s) / (1 - s);
-  v = Math.min(v, 2 * q.length * q.accel * quarter, 2 * p.length * p.accel * quarter, q.speed * q.speed, p.speed * p.speed);
-  const e = Math.abs(q.e - p.e);
+  const jerk = P[q + JX], accel = P[q + ACCEL], from = P[p + ACCEL], fast = P[q + SPEED], was = P[p + SPEED];
+  let v = (((jerk * jerk * 0.41421356237309515) / accel) * Math.min(from, accel) * s) / (1 - s);
+  v = Math.min(v, 2 * P[q + LENGTH] * accel * quarter, 2 * P[p + LENGTH] * from * quarter, fast * fast, was * was);
+  const e = Math.abs(qe - pe);
   if (e > 0) v = Math.min(v, 1 / (e * e));
   return Math.sqrt(v);
 }

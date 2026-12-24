@@ -88,6 +88,7 @@ export interface States {
 }
 
 export interface MoveChunk {
+  buffer: ArrayBuffer;
   start: number;
   count: number;
   pos: Float32Array;
@@ -97,7 +98,6 @@ export interface MoveChunk {
   cp: Uint8Array;
   de: Float32Array;
   orientation: Float32Array;
-  inverseTime: Float32Array;
   actual: Float32Array;
   clearance: Float32Array;
   feed: Float32Array;
@@ -108,6 +108,21 @@ export interface MoveChunk {
   state: Uint32Array;
   gcode: Uint32Array;
   layer: Uint32Array;
+}
+
+export const chunkBuffer = (h: Header) => new ArrayBuffer(CHUNK * (56 + (h.extended ? 8 : 0) + (h.oriented ? 12 : 0)));
+
+export function chunkOn(buffer: ArrayBuffer, h: Header, start: number, count: number): MoveChunk {
+  let at = 0;
+  const next = (bytes: number) => (at += bytes) - bytes;
+  const floats = (n: number) => new Float32Array(buffer, next(n * 4), n), ints = () => new Uint32Array(buffer, next(count * 4), count);
+  const bytes = () => new Uint8Array(buffer, next(count), count), more = h.extended ? count : 0;
+  return {
+    buffer, start, count, pos: floats(count * 4), de: floats(count), feed: floats(count), width: floats(count), height: floats(count),
+    mm3: floats(count), time: floats(count), state: ints(), gcode: ints(), layer: ints(),
+    orientation: floats(h.oriented ? count * 3 : 0), actual: floats(more), clearance: floats(more),
+    type: bytes(), role: bytes(), extruder: bytes(), cp: bytes(),
+  };
 }
 
 export interface LayerRec {

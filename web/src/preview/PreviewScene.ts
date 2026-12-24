@@ -7,7 +7,7 @@ import { subscribeTheme } from '../theme';
 import { pixelRatio, watchPixelRatio } from '../plater/pixelRatio';
 import { instanceBox, instanceMatrix, parsePoints } from '../plater/geometry';
 import type { PlateObject } from '../state/store';
-import { colorKey, colorVertices, type ColorContext } from './colors';
+import { colorKey, type ColorContext } from './colors';
 import type { PreviewData } from './data';
 import { SegmentRenderer, type DrawState, type FrameStats } from './renderer';
 import { binOf, type SurfaceGrid } from './surface-grid';
@@ -18,8 +18,9 @@ const SURFACE_LIFT_MM = 0.15;
 
 const FRAME_BUDGET_MS = 14;
 const RECOLOR_SLICE_MS = 12;
-const RECOLOR_STEP = 32768;
+const RECOLOR_STEP = 65536;
 const STILL_MS = 250;
+const REDRAW_MS = 250;
 
 export class PreviewScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -64,6 +65,7 @@ export class PreviewScene {
   onLost: (() => void) | null = null;
   private moving = false;
   private still = 0;
+  private later = 0;
   private upscale: { prog: WebGLProgram; vao: WebGLVertexArrayObject; tex: WebGLTexture; scale: WebGLUniformLocation | null; w: number; h: number } | null = null;
   private scale = 1;
   private basePixelRatio = 1;
@@ -176,10 +178,7 @@ export class PreviewScene {
     if (!b || b.data.loaded <= b.uploaded) return;
     const start = b.uploaded, end = b.data.loaded;
     b.segments.addChunk(start, end - start);
-    if (ctx) {
-      colorVertices(b.data, ctx, b.segments.colors, start, end);
-      b.segments.uploadColors(start, end);
-    }
+    b.segments.paint(b.data, ctx, start, end);
     b.colorCtx = ctx;
     b.uploaded = end;
   }
@@ -187,8 +186,7 @@ export class PreviewScene {
   recolorBack(ctx: ColorContext, from: number, to: number) {
     const b = this.back;
     if (!b) return;
-    colorVertices(b.data, ctx, b.segments.colors, from, to);
-    b.segments.uploadColors(from, to);
+    b.segments.paint(b.data, ctx, from, to);
     b.colorCtx = ctx;
   }
 
@@ -293,12 +291,9 @@ export class PreviewScene {
     if (!d || d.loaded <= this.uploaded) return;
     const start = this.uploaded;
     this.segments.addChunk(start, d.loaded - start);
-    if (this.colorCtx) {
-      colorVertices(d, this.colorCtx, this.segments.colors, start, d.loaded);
-      this.segments.uploadColors(start, d.loaded);
-    }
+    this.segments.paint(d, this.colorCtx, start, d.loaded);
     this.uploaded = d.loaded;
-    this.request();
+    this.requestLoading();
   }
 
   setColors(ctx: ColorContext) {
@@ -310,20 +305,23 @@ export class PreviewScene {
     if (!d || same) return;
     if (this.recoloring) cancelAnimationFrame(this.recoloring.frame);
     const segments = this.segments, job = (this.recoloring = { next: 0, frame: 0 });
+    let shown = performance.now();
     const slice = () => {
       if (this.recoloring !== job || this.data !== d || this.segments !== segments) return;
-      const t0 = performance.now(), from = job.next, end = d.loaded;
-      let i = from;
+      const t0 = performance.now(), end = d.loaded;
+      let i = job.next;
       while (i < end && performance.now() - t0 < RECOLOR_SLICE_MS) {
         const to = Math.min(end, i + RECOLOR_STEP);
-        colorVertices(d, ctx, segments.colors, i, to);
+        segments.paint(d, ctx, i, to);
         i = to;
       }
-      segments.uploadColors(from, i);
       job.next = i;
-      this.request();
       if (i < end) job.frame = requestAnimationFrame(slice);
       else this.recoloring = null;
+      if (i >= end || performance.now() - shown > REDRAW_MS) {
+        shown = performance.now();
+        this.request();
+      }
     };
     slice();
   }
@@ -334,7 +332,7 @@ export class PreviewScene {
     if (d && toolAt != null && toolAt < d.loaded) {
       this.setToolPose(toolAt);
     } else this.tool.visible = false;
-    this.request();
+    this.requestLoading();
   }
 
   setToolPose(i: number, dir?: [number, number, number]) {
@@ -443,6 +441,18 @@ export class PreviewScene {
     return this.segments.gpuBytes();
   }
 
+  private get frameCost() {
+    return Number.isFinite(this.timer.gpuMs) ? this.timer.gpuMs : this.lastFrame.frameMs;
+  }
+
+  private requestLoading() {
+    if (!this.data || this.data.done || this.frameCost < FRAME_BUDGET_MS) return this.request();
+    this.later ||= window.setTimeout(() => {
+      this.later = 0;
+      this.request();
+    }, Math.min(this.frameCost * 4, REDRAW_MS));
+  }
+
   request() {
     if (this.disposed || this.frame || !this.hostW) return;
     this.frame = requestAnimationFrame(() => {
@@ -460,7 +470,7 @@ export class PreviewScene {
       gl.deleteQuery(tq.query);
       tq.query = null;
     }
-    const cost = Number.isFinite(tq.gpuMs) ? tq.gpuMs : this.lastFrame.frameMs;
+    const cost = this.frameCost;
     const scale = (this.scale = !this.moving ? 1 : cost > FRAME_BUDGET_MS * 1.5 ? 0.5 : this.scale);
     const w = this.hostW, h = this.hostH;
     if (scale < 1) this.renderer.setViewport(0, 0, w * scale, h * scale);
@@ -473,7 +483,7 @@ export class PreviewScene {
     this.overlay.visible = false;
     showBedFor(this.bed, this.camera);
     this.renderer.render(this.scene, this.camera);
-    if (this.data) this.segments.render(this.camera, this.draw, Math.round(this.renderer.domElement.height * scale));
+    if (this.data) this.segments.render(this.camera, this.draw, Math.round(this.renderer.domElement.height * scale), scale < 1);
     const removed = !!this.removed && this.diffVisible;
     if (this.shells.children.length || removed) {
       this.shells.visible = true;
@@ -598,6 +608,7 @@ void main() { frag = texture(tex, uv * scale); }`);
     if (this.timer.query) (this.renderer.getContext() as WebGL2RenderingContext).deleteQuery(this.timer.query);
     if (this.recoloring) cancelAnimationFrame(this.recoloring.frame);
     clearTimeout(this.still);
+    clearTimeout(this.later);
     window.removeEventListener('camera-fit', this.onFit);
     if (this.upscale) {
       const gl = this.renderer.getContext() as WebGL2RenderingContext;

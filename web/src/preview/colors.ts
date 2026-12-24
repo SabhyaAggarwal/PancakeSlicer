@@ -88,19 +88,21 @@ export class ColorRange {
     return [p & 255, (p >> 8) & 255, (p >> 16) & 255];
   }
   packedAt(value: number): number {
-    const f = Math.fround;
-    const v = f(Math.min(Math.max(value, this.min), this.max));
-    const step = f(this.step());
-    let t = 0;
-    if (step > 0) t = this.log ? (this.min !== 0 ? f(f(Math.log(f(v / this.min))) / step) : 0) : f(f(v - this.min) / step);
-    const maxIdx = RANGE_PALETTE.length - 1;
-    const lo = Math.min(Math.max(Math.trunc(t), 0), maxIdx);
-    const hi = Math.min(lo + 1, maxIdx);
-    const u = f(Math.min(Math.max(f(t - lo), 0), 1));
-    const a = RANGE_PALETTE[lo], b = RANGE_PALETTE[hi];
-    const w = f(1 - u);
-    const ch = (k: number) => Math.trunc(f(f(w * a[k]) + f(u * b[k])));
-    return ch(0) | (ch(1) << 8) | (ch(2) << 16) | 0xff000000;
+    return this.packer()(value);
+  }
+  packer(): (value: number) => number {
+    const f = Math.fround, { min, max, log } = this, step = f(this.step()), maxIdx = RANGE_PALETTE.length - 1;
+    const shades = RANGE_PALETTE.flat();
+    return (value) => {
+      const v = f(Math.min(Math.max(value, min), max));
+      let t = 0;
+      if (step > 0) t = log ? (min !== 0 ? f(f(Math.log(f(v / min))) / step) : 0) : f(f(v - min) / step);
+      const lo = Math.min(Math.max(Math.trunc(t), 0), maxIdx), hi = Math.min(lo + 1, maxIdx), u = f(Math.min(Math.max(f(t - lo), 0), 1)), w = f(1 - u);
+      const a = lo * 3, b = hi * 3;
+      const r = Math.trunc(f(f(w * shades[a]) + f(u * shades[b])));
+      const g = Math.trunc(f(f(w * shades[a + 1]) + f(u * shades[b + 1])));
+      return r | (g << 8) | (Math.trunc(f(f(w * shades[a + 2]) + f(u * shades[b + 2]))) << 16) | 0xff000000;
+    };
   }
   values(): number[] {
     if (!(this.max >= this.min)) return [];
@@ -221,30 +223,43 @@ export function computeRanges(d: PreviewData, vis: Visibility): Ranges {
   const s = d.states!;
   const custom = !vis.hiddenRoles.has(18);
   const ext = d.actual.length > 0;
-  for (let i = Math.max(1, entry?.loaded ?? 1); i < d.loaded; ++i) {
-    const t = d.type[i] & 0x7f;
-    const st = d.state[i];
+  const { type, state, role, height, width, mm3, feed, actual, slope } = d;
+  let lastHeight = NaN, lastWidth = NaN, lastFlow = NaN, lastActualFlow = NaN, lastFeed = NaN, lastActual = NaN, lastState = -1, lastMoving = -1;
+  for (let i = Math.max(1, entry?.loaded ?? 1), end = d.loaded; i < end; ++i) {
+    const t = type[i] & 0x7f;
+    if (t < MoveType.Travel || t > MoveType.Extrude || t === MoveType.Travel && !vis.travel || t === MoveType.Wipe && !vis.wipe) continue;
+    const st = state[i];
     if (t === MoveType.Extrude) {
-      r.height.update(roundToBin(d.height[i]));
-      if (d.role[i] !== 18 || custom) {
-        r.width.update(roundToBin(d.width[i]));
-        r.flow.update(roundToBin(d.mm3[i] * d.feed[i]));
-        if (ext) r.actualFlow.update(roundToBin(d.mm3[i] * d.actual[i]));
+      const h = height[i];
+      if (role[i] !== 18 || custom) {
+        const w = width[i], flow = mm3[i] * feed[i];
+        if (w !== lastWidth) r.width.update(roundToBin(lastWidth = w));
+        if (flow !== lastFlow) r.flow.update(roundToBin(lastFlow = flow));
+        if (ext) {
+          const real = mm3[i] * actual[i];
+          if (real !== lastActualFlow) r.actualFlow.update(roundToBin(lastActualFlow = real));
+        }
       }
-      r.fan.update(roundToBin(s.fan[st]));
-      r.temperature.update(roundToBin(s.temp[st]));
+      if (h !== lastHeight) r.height.update(roundToBin(lastHeight = h));
+      if (st !== lastState) {
+        r.fan.update(roundToBin(s.fan[st]));
+        r.temperature.update(roundToBin(s.temp[st]));
+        if (s.pa[st] >= 0) r.pa.update(s.pa[st]);
+        lastState = st;
+      }
       if (s.shell[st] !== 0xff) {
         r.shell.update(s.shell[st]);
-        r.beadHeight.update(roundToBin(d.height[i]));
-        if (d.slope) r.slope.update(Math.round(d.slope[i]));
+        r.beadHeight.update(roundToBin(h));
+        if (slope) r.slope.update(Math.round(slope[i]));
       }
-      if (s.pa[st] >= 0) r.pa.update(s.pa[st]);
     }
-    if ((t === MoveType.Travel && vis.travel) || (t === MoveType.Wipe && vis.wipe) || t === MoveType.Extrude) {
-      r.speed.update(d.feed[i]);
-      if (ext) r.actualSpeed.update(d.actual[i]);
+    const f = feed[i];
+    if (f !== lastFeed) r.speed.update(lastFeed = f);
+    if (ext && actual[i] !== lastActual) r.actualSpeed.update(lastActual = actual[i]);
+    if (st !== lastMoving) {
       r.acceleration.update(s.accel[st]);
       r.jerk.update(s.jerk[st]);
+      lastMoving = st;
     }
   }
   r.layerTime = new ColorRange();
@@ -310,70 +325,100 @@ export function mergeRanges(a: Ranges, b: Ranges): Ranges {
   return out;
 }
 
-export function colorVertices(d: PreviewData, c: ColorContext, out: Uint8Array, from: number, to: number) {
-  const s = d.states!;
-  const { ranges: r, view } = c;
-  const words = new Uint32Array(out.buffer, out.byteOffset, out.length >> 2);
-  const put = (i: number, col: RGB) => { words[i] = packRGB(col); };
-  const memo = new Map<number, number>();
-  const ranged = (range: ColorRange, v: number) => {
-    let p = memo.get(v);
-    if (p === undefined) {
-      p = range.packedAt(v);
-      if (memo.size < 65536) memo.set(v, p);
-    }
-    return p;
-  };
-  const npColor = (i: number, st: number): number => {
-    switch (c.nonplanar) {
-      case 'band': return packRGB(nonplanarIndexColor(s.band[st]));
-      case 'patch': return packRGB(nonplanarIndexColor(s.patch[st]));
-      case 'bead_height': return ranged(r.beadHeight, d.height[i]);
-      case 'slope': return ranged(r.slope, d.slope ? d.slope[i] : 0);
-      case 'curved': return packRGB(CURVED_COLOR);
-      default: return ranged(r.shell, s.shell[st]);
-    }
-  };
+export const EXTRUDED = 16;
+
+export function blankVertices(d: PreviewData, out: Uint32Array, from: number, to: number) {
+  const { type, role } = d;
   for (let i = from; i < to; ++i) {
-    const t = d.type[i] & 0x7f;
-    const st = d.state[i];
-    if (t === MoveType.Noop) { put(i, DUMMY_COLOR); continue; }
-    const extr = t === MoveType.Extrude;
-    const travel = t === MoveType.Travel;
-    if (view === 'clearance' && (extr || travel || t === MoveType.Wipe)) {
-      const sc = c.clearance ?? { margin: 0.3, floor: 1 };
-      put(i, clearanceColor(d.clearance.length ? d.clearance[i] : NaN, sc.margin, sc.floor));
-      continue;
-    }
-    if (view === 'nonplanar' && extr) { words[i] = s.shell[st] === 0xff ? packRGB(NONPLANAR_PLANAR_COLOR) : npColor(i, st); continue; }
-    if ((t === MoveType.Wipe && view !== 'speed' && view !== 'actual_speed' && view !== 'acceleration' && view !== 'jerk') || (t >= MoveType.Retract && t <= MoveType.CustomGCode)) {
-      put(i, optionColor(t));
-      continue;
-    }
+    const t = type[i] & 15;
+    out[i - from] = (t === MoveType.Extrude ? EXTRUDED + role[i] : t) << 24;
+  }
+}
+
+export function colorVertices(d: PreviewData, c: ColorContext, out: Uint32Array, from: number, to: number) {
+  const { view } = c, { type, role } = d;
+  const fixed = new Uint32Array(128).fill(packRGB(DUMMY_COLOR)), roles = new Uint32Array(256).fill(packRGB(DUMMY_COLOR));
+  for (let t = MoveType.Retract; t <= MoveType.Wipe; ++t) fixed[t] = packRGB(optionColor(t));
+  ROLE_COLORS.forEach((color, k) => { roles[k] = packRGB(color); });
+  const moving = view === 'speed' || view === 'actual_speed' || view === 'acceleration' || view === 'jerk';
+  const pick = vertexColor(d, c);
+  for (let i = from; i < to; ++i) {
+    const raw = type[i], t = raw & 0x7f, extruded = t === MoveType.Extrude;
     let col: number;
-    switch (view) {
-      case 'feature': col = packRGB(travel ? optionColor(t) : ROLE_COLORS[d.role[i]] ?? DUMMY_COLOR); break;
-      case 'height': col = travel ? packRGB(optionColor(t)) : ranged(r.height, d.height[i]); break;
-      case 'width': col = travel ? packRGB(optionColor(t)) : ranged(r.width, d.width[i]); break;
-      case 'speed': col = ranged(r.speed, d.feed[i]); break;
-      case 'actual_speed': col = ranged(r.actualSpeed, d.actual.length ? d.actual[i] : 0); break;
-      case 'actual_flow': col = travel ? packRGB(optionColor(t)) : ranged(r.actualFlow, d.actual.length ? d.mm3[i] * d.actual[i] : 0); break;
-      case 'acceleration': col = ranged(r.acceleration, s.accel[st]); break;
-      case 'jerk': col = ranged(r.jerk, s.jerk[st]); break;
-      case 'fan': col = travel ? packRGB(optionColor(t)) : ranged(r.fan, s.fan[st]); break;
-      case 'temperature': col = travel ? packRGB(optionColor(t)) : ranged(r.temperature, s.temp[st]); break;
-      case 'pressure_advance': col = travel ? packRGB(optionColor(t)) : ranged(r.pa, s.pa[st]); break;
-      case 'flow': col = travel ? packRGB(optionColor(t)) : ranged(r.flow, d.mm3[i] * d.feed[i]); break;
-      case 'layer_time': col = travel ? packRGB(optionColor(t)) : ranged(r.layerTime, d.layerTimes[d.layer[i]] ?? 0); break;
-      case 'layer_time_log': col = travel ? packRGB(optionColor(t)) : ranged(r.layerTimeLog, d.layerTimes[d.layer[i]] ?? 0); break;
-      case 'nonplanar': col = packRGB(optionColor(t)); break;
-      case 'filament': {
-        const pal = c.colorPrintColors.length ? c.colorPrintColors : c.extruderColors;
-        col = packRGB(d.colorPrintOptionLayers.has(d.layer[i]) ? DUMMY_COLOR : pal[d.cp[i] % Math.max(1, pal.length)] ?? DUMMY_COLOR);
-        break;
+    if (extruded || t === MoveType.Travel || t === MoveType.Wipe) {
+      if (view === 'feature') col = extruded ? roles[role[i]] : fixed[t];
+      else if (extruded || moving || view === 'clearance' || view === 'filament' && t === MoveType.Travel) col = pick(i);
+      else col = fixed[t];
+    } else col = fixed[t];
+    const code = raw & 15;
+    out[i - from] = (col & 0xffffff) | (code === MoveType.Extrude ? EXTRUDED + role[i] : code) << 24;
+  }
+}
+
+function vertexColor(d: PreviewData, c: ColorContext): (i: number) => number {
+  const s = d.states!, { ranges: r } = c;
+  const repeat = (value: (i: number) => number, color: (v: number) => number) => {
+    let was = NaN, col = 0;
+    return (i: number) => {
+      const v = value(i);
+      if (v !== was) { was = v; col = color(v); }
+      return col;
+    };
+  };
+  const ranged = (range: ColorRange, value: (i: number) => number) => repeat(value, range.packer());
+  const layered = (color: (layer: number) => number) => {
+    let end = 0, col = 0;
+    return (i: number) => {
+      if (i >= end) {
+        const at = d.layerAt(i);
+        end = d.layers[at + 1]?.first ?? Infinity;
+        col = color(at);
       }
-      default: col = packRGB(DUMMY_COLOR);
+      return col;
+    };
+  };
+  const { state, height, width, feed, mm3, actual, clearance, slope, cp, layerTimes } = d;
+  switch (c.view) {
+    case 'height': return ranged(r.height, (i) => height[i]);
+    case 'width': return ranged(r.width, (i) => width[i]);
+    case 'speed': return ranged(r.speed, (i) => feed[i]);
+    case 'actual_speed': return ranged(r.actualSpeed, actual.length ? (i) => actual[i] : () => 0);
+    case 'actual_flow': return ranged(r.actualFlow, actual.length ? (i) => mm3[i] * actual[i] : () => 0);
+    case 'flow': return ranged(r.flow, (i) => mm3[i] * feed[i]);
+    case 'acceleration': return ranged(r.acceleration, (i) => s.accel[state[i]]);
+    case 'jerk': return ranged(r.jerk, (i) => s.jerk[state[i]]);
+    case 'fan': return ranged(r.fan, (i) => s.fan[state[i]]);
+    case 'temperature': return ranged(r.temperature, (i) => s.temp[state[i]]);
+    case 'pressure_advance': return ranged(r.pa, (i) => s.pa[state[i]]);
+    case 'layer_time': { const at = r.layerTime.packer(); return layered((l) => at(layerTimes[l] ?? 0)); }
+    case 'layer_time_log': { const at = r.layerTimeLog.packer(); return layered((l) => at(layerTimes[l] ?? 0)); }
+    case 'clearance': {
+      const { margin, floor } = c.clearance ?? { margin: 0.3, floor: 1 }, none = packRGB(clearanceColor(NaN, margin, floor));
+      if (!clearance.length) return () => none;
+      const at = repeat((i) => clearance[i], (v) => packRGB(clearanceColor(v, margin, floor)));
+      return (i) => (Number.isNaN(clearance[i]) ? none : at(i));
     }
-    words[i] = col;
+    case 'filament': {
+      const pal = c.colorPrintColors.length ? c.colorPrintColors : c.extruderColors, dummy = packRGB(DUMMY_COLOR);
+      const tools = Array.from({ length: 256 }, (_, k) => packRGB(pal[k % Math.max(1, pal.length)] ?? DUMMY_COLOR));
+      const changed = layered((l) => (d.colorPrintOptionLayers.has(l) ? 1 : 0));
+      return (i) => (changed(i) ? dummy : tools[cp[i]]);
+    }
+    case 'nonplanar': {
+      const planar = packRGB(NONPLANAR_PLANAR_COLOR), curved = curvedColor();
+      return (i) => (s.shell[state[i]] === 0xff ? planar : curved(i));
+    }
+    default: return () => packRGB(DUMMY_COLOR);
+  }
+
+  function curvedColor(): (i: number) => number {
+    switch (c.nonplanar) {
+      case 'band': return repeat((i) => s.band[state[i]], (v) => packRGB(nonplanarIndexColor(v)));
+      case 'patch': return repeat((i) => s.patch[state[i]], (v) => packRGB(nonplanarIndexColor(v)));
+      case 'bead_height': return ranged(r.beadHeight, (i) => height[i]);
+      case 'slope': return ranged(r.slope, slope ? (i) => slope[i] : () => 0);
+      case 'curved': return () => packRGB(CURVED_COLOR);
+      default: return ranged(r.shell, (i) => s.shell[state[i]]);
+    }
   }
 }

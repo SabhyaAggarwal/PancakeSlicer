@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import { TEX_WIDTH, type PreviewData } from './data';
+import { TEX_WIDTH, type MergedMoves, type PreviewData } from './data';
+import { EXTRUDED, blankVertices, colorVertices, type ColorContext } from './colors';
 import { BLOCK, MoveType } from './format';
 
 const LOD_PIXEL = 0.2;
+const COARSE_PIXEL = 0.8;
 const TRAVEL_RADIUS = 0.1;
 const WIPE_RADIUS = 0.1;
+const PAINT_STEP = 1 << 16;
+const MERGED_ROOM = 1.15;
+const BATCH = 256;
+const scratch = new Uint32Array(PAINT_STEP);
 
 const SEGMENT_VS = `#version 300 es
 precision highp float;
@@ -23,15 +29,15 @@ const vec3 UP = vec3(0, 0, 1);
 uniform mat4 view_matrix;
 uniform mat4 projection_matrix;
 uniform vec3 camera_position;
-uniform sampler2D position_tex;   // x, y, z, 0
+uniform usampler2D position_tex;
 uniform sampler2D orientation_tex;
 uniform bool oriented;
 uniform bool table_rotary;
 uniform bool table_ac;
-uniform sampler2D attr_tex;       // height, width, type + 16 * role, 0
-uniform sampler2D color_tex;      // rgba8
+uniform sampler2D color_tex;
 uniform usampler2D lod_tex;       // merged segment: start vertex, end vertex
-uniform int first_instance;       // segment (or merged segment) of instance 0
+uniform int first_instance;
+uniform int last_segment;
 uniform bool lod;
 uniform bool ribbon;              // six corners of an eye-facing ribbon instead of the box's eight
 uniform ivec2 range;              // visible segments [x, y)
@@ -42,7 +48,7 @@ uniform int focus_mask;           // legend hover: roles drawn in full colour, t
 uniform bool diff_on;             // result diff: flagged segments in diff_color, the rest dimmed
 uniform usampler2D diff_tex;      // r8ui: 1 where the segment is new since the compared result
 uniform vec3 diff_color;
-in float corner;
+in uint vertex;
 out vec3 color;
 ivec2 tc(int id) { return ivec2(id % ${TEX_WIDTH}, id / ${TEX_WIDTH}); }
 vec3 nozzle_axis(int id) {
@@ -67,26 +73,28 @@ float direct_lighting(vec3 eye_position, vec3 eye_normal) {
   return top_diffuse + front_diffuse + top_specular;
 }
 void main() {
-  int vertex_id = int(corner);
+  int vertex_id = int(vertex & 7u), segment = first_instance + gl_InstanceID * ${BATCH} + int(vertex >> 3);
+  if (segment >= last_segment) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); color = vec3(0.0); return; }
   int id_a, id_b;
   if (lod) {
-    uvec2 p = texelFetch(lod_tex, tc(first_instance + gl_InstanceID), 0).xy;
+    uvec2 p = texelFetch(lod_tex, tc(segment), 0).xy;
     id_a = int(p.x); id_b = int(p.y);
   } else {
-    id_b = first_instance + gl_InstanceID;
+    id_b = segment;
     id_a = id_b - 1;
   }
-  vec4 attr = texelFetch(attr_tex, tc(id_b), 0);
-  int code = int(attr.z + 0.5);
-  int type = code & 15;
-  int role = code >> 4;
+  vec4 paint = texelFetch(color_tex, tc(id_b), 0);
+  int code = int(paint.a * 255.0 + 0.5);
+  int type = code < ${EXTRUDED} ? code : ${MoveType.Extrude};
+  int role = code < ${EXTRUDED} ? 0 : code - ${EXTRUDED};
   // vertex 0 is the processor's dummy: nothing is drawn from it
   bool visible = id_a >= 1 && id_b >= range.x && id_b < range.y && id_a + 1 >= range.x &&
     ((type_mask >> type) & 1) != 0 && (type != ${MoveType.Extrude} || ((role_mask >> role) & 1) != 0);
   if (!visible) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); color = vec3(0.0); return; }
-  vec2 hw = type == ${MoveType.Travel} ? vec2(radii.x) : type == ${MoveType.Wipe} ? vec2(radii.y) : attr.xy;
-  vec3 pos_a = texelFetch(position_tex, tc(id_a), 0).xyz;
-  vec3 pos_b = texelFetch(position_tex, tc(id_b), 0).xyz;
+  uvec4 to = texelFetch(position_tex, tc(id_b), 0);
+  vec2 hw = type == ${MoveType.Travel} ? vec2(radii.x) : type == ${MoveType.Wipe} ? vec2(radii.y) : unpackHalf2x16(to.w);
+  vec3 pos_a = uintBitsToFloat(texelFetch(position_tex, tc(id_a), 0).xyz);
+  vec3 pos_b = uintBitsToFloat(to.xyz);
   // extrusion vertices sit half a bead below the nozzle; wipes are biased up against z-fighting
   vec3 up_a = nozzle_axis(id_a), up_b = nozzle_axis(id_b);
   if (type == ${MoveType.Extrude}) { pos_a -= 0.5 * hw.x * up_a; pos_b -= 0.5 * hw.x * up_b; }
@@ -109,7 +117,7 @@ void main() {
     vec3 p = end_pos + s * half_extent * side;
     vec3 eye_p = (view_matrix * vec4(p, 1.0)).xyz;
     vec3 eye_n = mat3(view_matrix) * (s == 0.0 ? facing : s * side);
-    vec3 base = focused(texelFetch(color_tex, tc(id_b), 0).rgb, type, role, id_b);
+    vec3 base = focused(paint.rgb, type, role, id_b);
     color = base * (ambient + emission + direct_lighting(eye_p, eye_n));
     gl_Position = projection_matrix * vec4(eye_p, 1.0);
     return;
@@ -135,7 +143,7 @@ void main() {
     pos += (vertex_id == 2 ? -1.0 : 1.0) * line_dir * 0.5 * hw.y; // pointy caps
   vec3 eye_position = (view_matrix * vec4(pos, 1.0)).xyz;
   vec3 eye_normal = (view_matrix * vec4(normalize(pos - endpoint_pos), 0.0)).xyz;
-  vec3 color_base = focused(texelFetch(color_tex, tc(id_b), 0).rgb, type, role, id_b);
+  vec3 color_base = focused(paint.rgb, type, role, id_b);
   color = color_base * (ambient + emission + direct_lighting(eye_position, eye_normal));
   gl_Position = projection_matrix * vec4(eye_position, 1.0);
 }`;
@@ -154,8 +162,7 @@ precision highp usampler2D;
 uniform vec3 light_top_dir;
 uniform mat4 view_matrix;
 uniform mat4 projection_matrix;
-uniform sampler2D position_tex;
-uniform sampler2D attr_tex;
+uniform usampler2D position_tex;
 uniform sampler2D color_tex;
 uniform usampler2D option_tex;
 uniform ivec2 range;
@@ -166,16 +173,17 @@ out vec3 color;
 ivec2 tc(int id) { return ivec2(id % ${TEX_WIDTH}, id / ${TEX_WIDTH}); }
 void main() {
   int id = int(texelFetch(option_tex, tc(gl_InstanceID), 0).x);
-  vec4 attr = texelFetch(attr_tex, tc(id), 0);
-  int type = int(attr.z + 0.5) & 15;
+  vec4 paint = texelFetch(color_tex, tc(id), 0);
+  int type = int(paint.a * 255.0 + 0.5) & 15;
   if (id < range.x || id >= range.y || ((type_mask >> type) & 1) == 0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vec2 hw = max(attr.xy, vec2(0.2, 0.4)) * 1.5;
-  vec3 p = texelFetch(position_tex, tc(id), 0).xyz - vec3(0.0, 0.0, 0.5 * hw.x / 1.5);
+  uvec4 at = texelFetch(position_tex, tc(id), 0);
+  vec2 hw = max(unpackHalf2x16(at.w), vec2(0.2, 0.4)) * 1.5;
+  vec3 p = uintBitsToFloat(at.xyz) - vec3(0.0, 0.0, 0.5 * hw.x / 1.5);
   vec3 pos = p + in_position * vec3(hw.y, hw.y, hw.x);
   vec3 eye_position = (view_matrix * vec4(pos, 1.0)).xyz;
   vec3 eye_normal = normalize(mat3(view_matrix) * in_normal);
   float l = 0.6 * 0.8 * max(dot(eye_normal, light_top_dir), 0.0) + 0.6 * 0.3 * max(dot(eye_normal, vec3(0.6985074, 0.1397015, 0.6985074)), 0.0);
-  color = texelFetch(color_tex, tc(id), 0).rgb * (0.3 + 0.25 + l);
+  color = paint.rgb * (0.3 + 0.25 + l);
   gl_Position = projection_matrix * vec4(eye_position, 1.0);
 }`;
 
@@ -208,19 +216,10 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
   return p;
 }
 
-const f32 = new Float32Array(1);
-const u32 = new Uint32Array(f32.buffer);
-function half(v: number): number {
-  f32[0] = v;
-  const x = u32[0];
-  const sign = (x >>> 16) & 0x8000;
-  let exp = ((x >>> 23) & 0xff) - 127 + 15;
-  let mant = x & 0x7fffff;
-  if (exp <= 0) return sign;
-  if (exp >= 31) return sign | 0x7c00;
-  mant += 0x1000;
-  if (mant & 0x800000) { mant = 0; ++exp; }
-  return sign | (exp << 10) | (mant >> 13);
+function segmentIndices(corners: number[]) {
+  const out = new Uint16Array(BATCH * corners.length);
+  for (let i = 0, n = 0; i < BATCH; ++i) for (const c of corners) out[n++] = i * 8 + c;
+  return out;
 }
 
 export interface DrawState {
@@ -239,6 +238,8 @@ export interface FrameStats {
   segments: number;
   cpuMs: number;
 }
+
+interface MergedTexture { tex: WebGLTexture; rows: number; arrays: number; pairs: number }
 
 interface Block {
   first: number;
@@ -259,20 +260,18 @@ export class SegmentRenderer {
   private ou: Record<string, WebGLUniformLocation | null> = {};
   private posTex: WebGLTexture;
   private orientationTex: WebGLTexture;
-  private attrTex: WebGLTexture;
   private colorTex: WebGLTexture;
-  private lodTex: WebGLTexture;
+  private lod: MergedTexture;
+  private coarse: MergedTexture;
   private optTex: WebGLTexture;
   private diffTex: WebGLTexture;
   private hasDiff = false;
   private rows = 0;
-  private lodUploaded = 0;
-  private lodArrays = 0;
   private optCount = 0;
   private blocks: Block[] = [];
   private data: PreviewData | null = null;
-  private attr = new Uint16Array(0);
-  colors = new Uint8Array(0);
+  private diffRows = 0;
+  private optRows = 0;
   stats: FrameStats = { blocks: 0, culled: 0, lodBlocks: 0, segments: 0, cpuMs: 0 };
   lodEnabled = true;
   lodPixel = LOD_PIXEL;
@@ -282,34 +281,29 @@ export class SegmentRenderer {
     this.gl = gl;
     this.prog = compile(gl, SEGMENT_VS, FS);
     this.optProg = compile(gl, OPTION_VS, FS);
-    for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'camera_position', 'position_tex', 'attr_tex', 'color_tex',
-      'orientation_tex', 'oriented', 'table_rotary', 'table_ac', 'lod_tex', 'first_instance', 'lod', 'ribbon', 'range', 'role_mask', 'type_mask', 'radii', 'focus_mask', 'diff_on', 'diff_tex', 'diff_color'])
+    for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'camera_position', 'position_tex', 'color_tex',
+      'orientation_tex', 'oriented', 'table_rotary', 'table_ac', 'lod_tex', 'first_instance', 'last_segment', 'lod', 'ribbon', 'range', 'role_mask', 'type_mask', 'radii', 'focus_mask', 'diff_on', 'diff_tex', 'diff_color'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
-    for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'position_tex', 'attr_tex', 'color_tex', 'option_tex', 'range', 'type_mask'])
+    for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'position_tex', 'color_tex', 'option_tex', 'range', 'type_mask'])
       this.ou[n] = gl.getUniformLocation(this.optProg, n);
 
-    this.vao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.vao);
-    const vb = gl.createBuffer();
+    const vb = gl.createBuffer(), loc = gl.getAttribLocation(this.prog, 'vertex');
     gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 2, 3, 4, 5, 6, 7]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(this.prog, 'corner');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 1, gl.FLOAT, false, 0, 0);
-    const ib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1, 5, 4, 7, 5, 7, 6]), gl.STATIC_DRAW);
-
-    this.ribbonVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.ribbonVao);
-    const rb = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, rb);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 2, 3, 4, 5]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 1, gl.FLOAT, false, 0, 0);
-    const rib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4]), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, segmentIndices([0, 1, 2, 3, 4, 5, 6, 7]), gl.STATIC_DRAW);
+    const shape = (corners: number[]) => {
+      const vao = gl.createVertexArray()!, ib = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribIPointer(loc, 1, gl.UNSIGNED_SHORT, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, segmentIndices(corners), gl.STATIC_DRAW);
+      return [vao, ib] as const;
+    };
+    const [vao, ib] = shape([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1, 5, 4, 7, 5, 7, 6]);
+    const [ribbonVao, rib] = shape([0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4]);
+    this.vao = vao;
+    this.ribbonVao = ribbonVao;
 
     this.optVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.optVao);
@@ -328,14 +322,14 @@ export class SegmentRenderer {
     gl.enableVertexAttribArray(nl);
     gl.vertexAttribPointer(nl, 3, gl.FLOAT, false, 0, 0);
     this.optIndexCount = oct.getAttribute('position').count;
-    this.buffers = [vb, ib, rb, rib, ob, nb];
+    this.buffers = [vb, ib, rib, ob, nb];
     gl.bindVertexArray(null);
 
     this.posTex = gl.createTexture()!;
     this.orientationTex = gl.createTexture()!;
-    this.attrTex = gl.createTexture()!;
     this.colorTex = gl.createTexture()!;
-    this.lodTex = gl.createTexture()!;
+    this.lod = this.merged(0);
+    this.coarse = this.merged(0);
     this.optTex = gl.createTexture()!;
     this.diffTex = gl.createTexture()!;
     renderer.resetState();
@@ -371,10 +365,8 @@ export class SegmentRenderer {
 
   clear() {
     const gl = this.gl;
-    for (const texture of [this.posTex, this.orientationTex, this.attrTex, this.colorTex, this.lodTex, this.optTex, this.diffTex]) gl.deleteTexture(texture);
+    for (const texture of [this.posTex, this.orientationTex, this.colorTex, this.lod.tex, this.coarse.tex, this.optTex, this.diffTex]) gl.deleteTexture(texture);
     this.data = null;
-    this.attr = new Uint16Array(0);
-    this.colors = new Uint8Array(0);
     this.blocks = [];
   }
 
@@ -388,23 +380,19 @@ export class SegmentRenderer {
     this.hasDiff = false;
     this.posTex = gl.createTexture()!;
     this.orientationTex = gl.createTexture()!;
-    this.attrTex = gl.createTexture()!;
     this.colorTex = gl.createTexture()!;
-    this.lodTex = gl.createTexture()!;
     this.optTex = gl.createTexture()!;
     this.rows = d.rows;
-    this.alloc(this.posTex, gl.RGBA32F, this.rows);
+    this.lod = this.merged(Math.ceil(this.rows / 32));
+    this.coarse = this.merged(Math.ceil(this.rows / 32));
+    this.optRows = 1;
+    this.alloc(this.posTex, gl.RGBA32UI, this.rows);
     this.alloc(this.orientationTex, gl.RGB32F, d.orientation.length ? this.rows : 1);
-    this.alloc(this.attrTex, gl.RGBA16F, this.rows);
     this.alloc(this.colorTex, gl.RGBA8, this.rows);
-    this.alloc(this.lodTex, gl.RG32UI, this.rows);
-    this.alloc(this.optTex, gl.R32UI, this.rows);
-    this.alloc(this.diffTex, gl.R8UI, this.rows);
-    this.attr = new Uint16Array(d.n * 4);
-    this.colors = new Uint8Array(d.n * 4);
+    this.alloc(this.optTex, gl.R32UI, this.optRows);
+    this.alloc(this.diffTex, gl.R8UI, 1);
+    this.diffRows = 1;
     this.blocks = [];
-    this.lodUploaded = 0;
-    this.lodArrays = 0;
     this.optCount = 0;
     this.renderer.resetState();
   }
@@ -413,39 +401,36 @@ export class SegmentRenderer {
     const d = this.data!;
     const gl = this.gl;
     const end = start + count;
-    const a = this.attr;
-    for (let i = start; i < end; ++i) {
-      a[i * 4] = half(d.height[i]);
-      a[i * 4 + 1] = half(d.width[i]);
-      a[i * 4 + 2] = half((d.type[i] & 0x0f) + 16 * d.role[i]);
-    }
-    this.upload(this.posTex, gl.RGBA, gl.FLOAT, 4, d.pos, start, end);
+    this.upload(this.posTex, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 4, new Uint32Array(d.pos.buffer), start, end);
     if (d.orientation.length) this.upload(this.orientationTex, gl.RGB, gl.FLOAT, 3, d.orientation, start, end);
-    this.upload(this.attrTex, gl.RGBA, gl.HALF_FLOAT, 4, a, start, end);
+    const { pos, type, width } = d;
     for (let b = start, k = 0, e = start; b < end; b = e) {
       while (k < d.chunkEnds.length && d.chunkEnds[k] <= b) ++k;
       e = Math.min(end, b + BLOCK, d.chunkEnds[k] ?? end);
-      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-      let pad = 0;
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, pad = 0;
       for (let s = Math.max(1, b - 1); s < e; ++s) {
-        if ((d.type[s] & 0x7f) === MoveType.Noop) continue;
-        for (let c = 0; c < 3; ++c) {
-          const v = d.pos[s * 4 + c];
-          if (v < lo[c]) lo[c] = v;
-          if (v > hi[c]) hi[c] = v;
-        }
-        if (d.width[s] > pad) pad = d.width[s];
+        if ((type[s] & 0x7f) === MoveType.Noop) continue;
+        const x = pos[s * 4], y = pos[s * 4 + 1], z = pos[s * 4 + 2];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (z < z0) z0 = z;
+        if (z > z1) z1 = z;
+        if (width[s] > pad) pad = width[s];
       }
-      const box = new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
+      const box = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
       box.expandByScalar(3 * Math.min(pad, 2));
       this.blocks.push({ first: Math.max(1, b), end: e, box });
     }
-    for (; this.lodArrays < d.lod.length; ++this.lodArrays) {
-      const pairs = d.lod[this.lodArrays];
-      this.uploadOffset(this.lodTex, gl.RG_INTEGER, gl.UNSIGNED_INT, 2, pairs, this.lodUploaded);
-      this.lodUploaded += pairs.length / 2;
-    }
+    this.addMerged(this.lod, d.lod);
+    this.addMerged(this.coarse, d.coarse);
     if (d.optionIds.length > this.optCount) {
+      if (d.optionIds.length > this.optRows * TEX_WIDTH) {
+        this.optRows = Math.min(this.rows, Math.max(this.optRows * 2, Math.ceil(d.optionIds.length / TEX_WIDTH)));
+        this.optTex = this.regrow(this.optTex, gl.R32UI, this.optRows);
+        this.optCount = 0;
+      }
       const ids = Uint32Array.from(d.optionIds.slice(this.optCount));
       this.uploadOffset(this.optTex, gl.RED_INTEGER, gl.UNSIGNED_INT, 1, ids, this.optCount);
       this.optCount = d.optionIds.length;
@@ -453,23 +438,63 @@ export class SegmentRenderer {
     this.renderer.resetState();
   }
 
+  private merged(rows: number): MergedTexture {
+    const tex = this.gl.createTexture()!;
+    if (rows) this.alloc(tex, this.gl.RG32UI, rows);
+    return { tex, rows, arrays: 0, pairs: 0 };
+  }
+
+  private addMerged(m: MergedTexture, d: MergedMoves) {
+    const gl = this.gl;
+    if (d.count > m.rows * TEX_WIDTH) {
+      m.rows = Math.min(this.rows, Math.ceil((d.count * MERGED_ROOM * Math.max(1, this.data!.n / this.data!.loaded)) / TEX_WIDTH));
+      m.tex = this.regrow(m.tex, gl.RG32UI, m.rows);
+      m.arrays = m.pairs = 0;
+    }
+    for (; m.arrays < d.pairs.length; ++m.arrays) {
+      const pairs = d.pairs[m.arrays];
+      this.uploadOffset(m.tex, gl.RG_INTEGER, gl.UNSIGNED_INT, 2, pairs, m.pairs);
+      m.pairs += pairs.length / 2;
+    }
+  }
+
+  private regrow(old: WebGLTexture, internal: number, rows: number) {
+    this.gl.deleteTexture(old);
+    const tex = this.gl.createTexture()!;
+    this.alloc(tex, internal, rows);
+    return tex;
+  }
+
   private uploadOffset(tex: WebGLTexture, format: number, type: number, comps: number, src: Uint32Array, at: number) {
-    const n = src.length / comps;
-    if (!n) return;
-    const shifted = { subarray: (a: number, b: number) => src.subarray(a - at * comps, b - at * comps) } as unknown as Float32Array;
-    this.upload(tex, format, type, comps, shifted, at, at + n);
+    this.uploadAt(tex, format, type, comps, src, at, at + src.length / comps);
+  }
+
+  private uploadAt(tex: WebGLTexture, format: number, type: number, comps: number, src: Uint32Array | Uint8Array, from: number, to: number) {
+    if (to <= from) return;
+    const shifted = { subarray: (a: number, b: number) => src.subarray(a - from * comps, b - from * comps) } as unknown as Float32Array;
+    this.upload(tex, format, type, comps, shifted, from, to);
   }
 
   setDiff(flags: Uint8Array | null) {
     const gl = this.gl;
     this.hasDiff = !!flags && !!this.data;
     if (!this.hasDiff) return;
+    if (this.diffRows < this.rows) {
+      this.diffRows = this.rows;
+      this.diffTex = this.regrow(this.diffTex, gl.R8UI, this.rows);
+    }
     this.upload(this.diffTex, gl.RED_INTEGER, gl.UNSIGNED_BYTE, 1, flags!, 0, Math.min(flags!.length, this.data!.n));
     this.renderer.resetState();
   }
 
-  uploadColors(from: number, to: number) {
-    this.upload(this.colorTex, this.gl.RGBA, this.gl.UNSIGNED_BYTE, 4, this.colors, from, to);
+  paint(d: PreviewData, ctx: ColorContext | null, from: number, to: number) {
+    const { gl } = this, bytes = new Uint8Array(scratch.buffer);
+    for (let at = from; at < to; at += PAINT_STEP) {
+      const end = Math.min(to, at + PAINT_STEP);
+      if (ctx) colorVertices(d, ctx, scratch, at, end);
+      else blankVertices(d, scratch, at, end);
+      this.uploadAt(this.colorTex, gl.RGBA, gl.UNSIGNED_BYTE, 4, bytes, at, end);
+    }
     this.renderer.resetState();
   }
 
@@ -501,7 +526,7 @@ export class SegmentRenderer {
     return best;
   }
 
-  render(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, state: DrawState, viewportHeight: number) {
+  render(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, state: DrawState, viewportHeight: number, moving = false) {
     const d = this.data;
     if (!d || !this.blocks.length) return;
     const t0 = performance.now();
@@ -532,9 +557,9 @@ export class SegmentRenderer {
       gl.uniform1i(loc, unit);
     };
     bind(0, this.posTex, u.position_tex);
-    bind(1, this.attrTex, u.attr_tex);
     bind(2, this.colorTex, u.color_tex);
-    bind(3, this.lodTex, u.lod_tex);
+    bind(3, this.lod.tex, u.lod_tex);
+    if (moving) bind(4, this.coarse.tex, null);
     bind(6, this.orientationTex, u.orientation_tex);
     gl.uniform1i(u.oriented, d.orientation.length ? 1 : 0);
     gl.uniform1i(u.table_rotary, d.header?.tableRotary ? 1 : 0);
@@ -546,7 +571,7 @@ export class SegmentRenderer {
     const k = camera instanceof THREE.PerspectiveCamera ? (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, viewportHeight) : 0;
     const [r0, r1] = state.range;
     const stats: FrameStats = { blocks: 0, culled: 0, lodBlocks: 0, segments: 0, cpuMs: 0 };
-    let lodMode = false, ribbonMode = false;
+    let lodMode = false, ribbonMode = false, level = 3;
     gl.uniform1i(u.lod, 0);
     gl.uniform1i(u.ribbon, 0);
     const order = camera.getWorldDirection(new THREE.Vector3()).z < -0.3 ? -1 : 1;
@@ -558,8 +583,9 @@ export class SegmentRenderer {
       if (s0 >= s1) continue;
       if (!frustum.intersectsBox(b.box)) { ++stats.culled; continue; }
       ++stats.blocks;
-      const lodRange = d.lodBlocks.length > bi * 2 + 1 ? [d.lodBlocks[bi * 2], d.lodBlocks[bi * 2 + 1]] : null;
-      const far = this.lodEnabled && (camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / Math.max(1, viewportHeight) : b.box.distanceToPoint(camera.position) * k) >= this.lodPixel;
+      const pixel = camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / Math.max(1, viewportHeight) : b.box.distanceToPoint(camera.position) * k;
+      const far = this.lodEnabled && pixel >= this.lodPixel, coarse = moving && pixel >= COARSE_PIXEL, { blocks } = coarse ? d.coarse : d.lod;
+      const lodRange = blocks.length > bi * 2 + 1 ? [blocks[bi * 2], blocks[bi * 2 + 1]] : null;
       const merged = far && lodRange != null && s0 === b.first && s1 === b.end;
       if (far !== ribbonMode) {
         gl.bindVertexArray(far ? this.ribbonVao : this.vao);
@@ -567,10 +593,12 @@ export class SegmentRenderer {
         ribbonMode = far;
       }
       if (merged !== lodMode) { gl.uniform1i(u.lod, merged ? 1 : 0); lodMode = merged; }
+      if (merged && level !== (coarse ? 4 : 3)) gl.uniform1i(u.lod_tex, level = coarse ? 4 : 3);
       const first = merged ? lodRange![0] : s0;
       const cnt = merged ? lodRange![1] - lodRange![0] : s1 - s0;
       gl.uniform1i(u.first_instance, first);
-      gl.drawElementsInstanced(gl.TRIANGLES, far ? 12 : 24, gl.UNSIGNED_BYTE, 0, cnt);
+      gl.uniform1i(u.last_segment, first + cnt);
+      gl.drawElementsInstanced(gl.TRIANGLES, (far ? 12 : 24) * Math.min(cnt, BATCH), gl.UNSIGNED_SHORT, 0, Math.ceil(cnt / BATCH));
       stats.segments += cnt;
       if (far) ++stats.lodBlocks;
     }
@@ -585,7 +613,6 @@ export class SegmentRenderer {
       gl.uniform2i(o.range, state.range[0], state.range[1]);
       gl.uniform1i(o.type_mask, state.optionMask);
       bind(0, this.posTex, o.position_tex);
-      bind(1, this.attrTex, o.attr_tex);
       bind(2, this.colorTex, o.color_tex);
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, this.optTex);
@@ -601,7 +628,7 @@ export class SegmentRenderer {
   gpuBytes(): number {
     const d = this.data;
     if (!d) return 0;
-    return this.rows * TEX_WIDTH * (16 + 8 + 4 + 8 + 4 + (d.orientation.length ? 12 : 0));
+    return TEX_WIDTH * (this.rows * (16 + 4 + (d.orientation.length ? 12 : 0)) + (this.lod.rows + this.coarse.rows) * 8 + this.optRows * 4 + this.diffRows);
   }
 
   dispose() {

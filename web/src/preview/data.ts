@@ -1,9 +1,22 @@
 import { timeInteraction } from '../interaction-metrics';
 import { MoveType, ROLE_COUNT, putStates, readStatistics, type Header, type LayerRec, type MoveChunk, type States, type StreamMeta } from './format';
 import { updateCachedRanges } from './colors';
+import type { FinishedChunk, Merged } from './finish';
 import type { WorkerIn, WorkerOut } from './loader.worker';
 
 export const TEX_WIDTH = 4096;
+const MARK_BITS = 10, MARK = 1 << MARK_BITS;
+
+export class MergedMoves {
+  pairs: Uint32Array[] = [];
+  blocks: number[] = [];
+  count = 0;
+  add(m: Merged) {
+    for (let i = 0; i < m.blocks.length; ++i) this.blocks.push(this.count + m.blocks[i]);
+    this.pairs.push(m.pairs);
+    this.count += m.pairs.length / 2;
+  }
+}
 
 export class PreviewData {
   sourceUrl?: string;
@@ -28,9 +41,7 @@ export class PreviewData {
   role = new Uint8Array(0);
   extruder = new Uint8Array(0);
   cp = new Uint8Array(0);
-  de = new Float32Array(0);
   orientation = new Float32Array(0);
-  inverseTime = new Float32Array(0);
   actual = new Float32Array(0);
   clearance = new Float32Array(0);
   feed = new Float32Array(0);
@@ -38,16 +49,15 @@ export class PreviewData {
   height = new Float32Array(0);
   mm3 = new Float32Array(0);
   time = new Float32Array(0);
-  cumTime = new Float64Array(0);
-  state = new Uint32Array(0);
+  state: Uint16Array | Uint32Array = new Uint16Array(0);
   gcode = new Uint32Array(0);
-  layer = new Uint32Array(0);
+  private marks = new Float64Array(1);
+  private lastElapsed = 0;
   slope: Float32Array | null = null;
   private slopeLoaded = 0;
 
-  lod: Uint32Array[] = [];
-  lodBlocks: number[] = [];
-  lodCount = 0;
+  lod = new MergedMoves();
+  coarse = new MergedMoves();
   chunkEnds: number[] = [];
 
   roleTime = new Float64Array(ROLE_COUNT);
@@ -79,9 +89,7 @@ export class PreviewData {
     this.role = new Uint8Array(n);
     this.extruder = new Uint8Array(n);
     this.cp = new Uint8Array(n);
-    this.de = new Float32Array(n);
     this.orientation = new Float32Array(h.oriented ? n * 3 : 0);
-    this.inverseTime = new Float32Array(h.oriented ? n : 0);
     this.actual = new Float32Array(h.extended ? n : 0);
     this.clearance = new Float32Array(h.extended ? n : 0);
     this.feed = new Float32Array(n);
@@ -89,14 +97,13 @@ export class PreviewData {
     this.height = new Float32Array(n);
     this.mm3 = new Float32Array(n);
     this.time = new Float32Array(n);
-    this.cumTime = new Float64Array(n);
-    this.state = new Uint32Array(n);
+    this.state = h.stateCount > 65536 ? new Uint32Array(n) : new Uint16Array(n);
     this.gcode = new Uint32Array(n);
-    this.layer = new Uint32Array(n);
+    this.marks = new Float64Array((n >> MARK_BITS) + 1);
     if (restarted) updateCachedRanges(this);
   }
 
-  onChunk(c: MoveChunk, layers: LayerRec[], lod: Uint32Array, lodBlocks: Uint32Array) {
+  onChunk(c: MoveChunk, { layers, lod, coarse }: FinishedChunk) {
     const finishTiming = timeInteraction('preview-chunk');
     const s = c.start;
     this.pos.set(c.pos, s * 4);
@@ -104,8 +111,7 @@ export class PreviewData {
     this.role.set(c.role, s);
     this.extruder.set(c.extruder, s);
     this.cp.set(c.cp, s);
-    this.de.set(c.de, s);
-    if (c.orientation.length) { this.orientation.set(c.orientation, s * 3); this.inverseTime.set(c.inverseTime, s); }
+    if (c.orientation.length) this.orientation.set(c.orientation, s * 3);
     if (c.actual.length) {
       this.actual.set(c.actual, s);
       this.clearance.set(c.clearance, s);
@@ -117,40 +123,84 @@ export class PreviewData {
     this.time.set(c.time, s);
     this.state.set(c.state, s);
     this.gcode.set(c.gcode, s);
-    this.layer.set(c.layer, s);
     this.loaded = s + c.count;
     this.chunkEnds.push(this.loaded);
-    for (let i = 0; i < lodBlocks.length; ++i) this.lodBlocks.push(this.lodCount + lodBlocks[i]);
-    this.lod.push(lod);
-    this.lodCount += lod.length / 2;
+    this.lod.add(lod);
+    this.coarse.add(coarse);
     this.setLayers(layers);
-    for (let i = Math.max(1, s); i < this.loaded; ++i) {
-      this.cumTime[i] = this.cumTime[i - 1] + this.time[i];
-      const t = this.type[i] & 0x7f;
-      const lt = this.layer[i];
-      this.layerTimes[lt] = (this.layerTimes[lt] ?? 0) + this.time[i];
-      if (t === MoveType.Extrude) {
-        this.roleTime[this.role[i]] += this.time[i];
-        if (!(this.type[i] & 0x80)) {
-          this.roleFilament[this.role[i]] += this.de[i];
-          const e = this.extruder[i];
-          const roles = this.roleFilamentByExtruder[e] ??= new Float64Array(ROLE_COUNT);
-          roles[this.role[i]] += this.de[i];
-          this.filamentMm[e] = (this.filamentMm[e] ?? 0) + this.de[i];
-        }
-        for (let k = 0; k < 3; ++k) {
-          const v = this.pos[i * 4 + k];
-          if (v < this.bbox.min[k]) this.bbox.min[k] = v;
-          if (v > this.bbox.max[k]) this.bbox.max[k] = v;
-        }
-      } else if (t === MoveType.Travel) this.travelTime += this.time[i];
-      else if (t >= MoveType.Retract && t <= MoveType.CustomGCode) {
-        this.optionIds.push(i);
-        if (t === MoveType.PausePrint || t === MoveType.CustomGCode) this.colorPrintOptionLayers.add(lt);
-      }
-    }
+    this.tally(c);
     updateCachedRanges(this);
     finishTiming();
+  }
+
+  private tally(c: MoveChunk) {
+    const { type, role, extruder, time, layer, de, pos, start } = c, { marks, layerTimes, roleTime, roleFilament } = this, { min, max } = this.bbox;
+    let elapsed = this.lastElapsed, travel = this.travelTime, at = -1, layerTime = 0;
+    let x0 = min[0], y0 = min[1], z0 = min[2], x1 = max[0], y1 = max[1], z1 = max[2];
+    for (let i = start ? 0 : 1; i < c.count; ++i) {
+      const t = type[i] & 0x7f, dt = time[i];
+      elapsed += dt;
+      if (!((start + i) & (MARK - 1))) marks[(start + i) >> MARK_BITS] = elapsed;
+      if (layer[i] !== at) {
+        if (at >= 0) layerTimes[at] = layerTime;
+        at = layer[i];
+        layerTime = layerTimes[at] ?? 0;
+      }
+      layerTime += dt;
+      if (t === MoveType.Extrude) {
+        const r = role[i], x = pos[i * 4], y = pos[i * 4 + 1], z = pos[i * 4 + 2];
+        roleTime[r] += dt;
+        if (!(type[i] & 0x80)) {
+          const e = extruder[i];
+          roleFilament[r] += de[i];
+          (this.roleFilamentByExtruder[e] ??= new Float64Array(ROLE_COUNT))[r] += de[i];
+          this.filamentMm[e] = (this.filamentMm[e] ?? 0) + de[i];
+        }
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (z < z0) z0 = z;
+        if (z > z1) z1 = z;
+      } else if (t === MoveType.Travel) travel += dt;
+      else if (t >= MoveType.Retract && t <= MoveType.CustomGCode) {
+        this.optionIds.push(start + i);
+        if (t === MoveType.PausePrint || t === MoveType.CustomGCode) this.colorPrintOptionLayers.add(at);
+      }
+    }
+    if (at >= 0) layerTimes[at] = layerTime;
+    this.lastElapsed = elapsed;
+    this.travelTime = travel;
+    this.bbox = { min: [x0, y0, z0], max: [x1, y1, z1] };
+  }
+
+  elapsed(i: number): number {
+    const k = Math.max(0, Math.min(i, this.loaded - 1)) >> MARK_BITS;
+    let t = this.marks[k] ?? 0;
+    for (let v = k * MARK + 1; v <= i && v < this.loaded; ++v) t += this.time[v];
+    return t;
+  }
+
+  moveAt(t: number): number {
+    const last = Math.max(1, this.loaded - 1);
+    let lo = 0, hi = last >> MARK_BITS;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.marks[mid] < t) lo = mid; else hi = mid - 1;
+    }
+    let v = lo * MARK, sum = this.marks[lo];
+    while (v < last && (!v || sum < t)) sum += this.time[++v];
+    return v;
+  }
+
+  layerAt(i: number): number {
+    const { layers } = this;
+    let lo = 0, hi = layers.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (layers[mid].first <= i) lo = mid; else hi = mid - 1;
+    }
+    return lo;
   }
 
   setLayers(layers: LayerRec[]) {
@@ -253,12 +303,13 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
     queueMicrotask(() => on.error(d, d.error!));
     return { data: d, cancel() {} };
   }
-  let active = true;
+  let active = true, port: MessagePort | null = null;
   const wake = (e: Event) => { if (e.type === 'online' || !document.hidden) worker.postMessage({ kind: 'wake' }); };
   const cancel = () => {
     active = false;
     window.removeEventListener('online', wake);
     document.removeEventListener('visibilitychange', wake);
+    port?.close();
     worker.terminate();
   };
   window.addEventListener('online', wake);
@@ -272,17 +323,20 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
   worker.onerror = (e) => { e.preventDefault(); fail(e.message || 'Oops! The 3D preview worker stopped'); };
   worker.onmessageerror = () => fail('Oops! Couldn\'t load the preview data into the 3D viewer');
   let frameWork = 0, frameWatched = false;
-  worker.onmessage = (e: MessageEvent<WorkerOut>) => {
+  const receive = (e: MessageEvent<WorkerOut>) => {
     if (!active) return;
     try {
       const m = e.data;
       if (m.kind === 'header') {
+        port?.close();
+        port = m.port;
+        port.onmessage = receive;
         d.onHeader(m.header, m.states, m.bytesTotal);
         on.header(d);
       } else if (m.kind === 'chunk') {
         const t0 = performance.now();
         if (m.states) putStates(d.states!, m.states, m.statesAt);
-        d.onChunk(m.chunk, m.layers, m.lod, m.lodBlocks);
+        d.onChunk(m.chunk, m);
         d.bytes = m.bytes;
         on.chunk(d, m.chunk.start, m.chunk.count);
         frameWork += performance.now() - t0;
@@ -290,9 +344,10 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
           frameWatched = true;
           requestAnimationFrame(() => { frameWatched = false; frameWork = 0; });
         }
+        const from = port;
         let ready = false;
-        const ack = () => { if (active && !ready) { ready = true; worker.postMessage({ kind: 'ready' }); } };
-        if (frameWork < 8) setTimeout(ack, 0);
+        const ack = () => { if (active && !ready) { ready = true; from?.postMessage(m.chunk.buffer, [m.chunk.buffer]); } };
+        if (frameWork < 8 || document.hidden) ack();
         else {
           const timer = setTimeout(ack, 32);
           requestAnimationFrame(() => { clearTimeout(timer); ack(); });
@@ -311,6 +366,7 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
       }
     } catch (err) { fail(String(err instanceof Error ? err.message : err)); }
   };
+  worker.onmessage = receive;
   try { worker.postMessage(src); } catch (err) {
     queueMicrotask(() => fail(String(err instanceof Error ? err.message : err)));
   }
