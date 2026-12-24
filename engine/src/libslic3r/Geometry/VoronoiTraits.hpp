@@ -20,14 +20,14 @@ public:
     VoronoiInt() {}
     VoronoiInt(int32_t value) { assign(value); }
     VoronoiInt(int64_t value) { assign(value); }
-    VoronoiInt(const VoronoiInt &other) : m_count(other.m_count) { std::copy_n(other.m_limbs, other.limbs(), m_limbs); }
+    VoronoiInt(const VoronoiInt &other) : m_count(other.m_count) { copy_limbs(other); }
 
     VoronoiInt& operator=(int32_t value) { assign(value); return *this; }
     VoronoiInt& operator=(int64_t value) { assign(value); return *this; }
     VoronoiInt& operator=(const VoronoiInt &other)
     {
         m_count = other.m_count;
-        std::copy_n(other.m_limbs, other.limbs(), m_limbs);
+        copy_limbs(other);
         return *this;
     }
 
@@ -104,7 +104,15 @@ public:
     }
 
 private:
-    static constexpr int max_chunks = 64;
+    static constexpr int max_chunks   = 64;
+    static constexpr int inline_limbs = 4;
+
+    void copy_limbs(const VoronoiInt &other)
+    {
+        std::memcpy(m_limbs, other.m_limbs, inline_limbs * sizeof(uint64_t));
+        if (const int limbs = other.limbs(); limbs > inline_limbs)
+            std::copy_n(other.m_limbs + inline_limbs, limbs - inline_limbs, m_limbs + inline_limbs);
+    }
 
     int  limbs() const { return (size() + 1) >> 1; }
     bool single() const { return unsigned(m_count + 2) <= 4 && m_count != 0; }
@@ -244,13 +252,26 @@ private:
             multiply_truncated(l, r);
             return;
         }
-        uint64_t  carry = 0;
+        const int out_limbs = (size + 1) >> 1;
+        switch (r_limbs) {
+        case 1: multiply_limbs<1>(l, r, l_limbs, 1, out_limbs); break;
+        case 2: multiply_limbs<2>(l, r, l_limbs, 2, out_limbs); break;
+        case 3: multiply_limbs<3>(l, r, l_limbs, 3, out_limbs); break;
+        case 4: multiply_limbs<4>(l, r, l_limbs, 4, out_limbs); break;
+        default: multiply_limbs<0>(l, r, l_limbs, r_limbs, out_limbs); break;
+        }
+        set_count(size, (l.m_count > 0) != (r.m_count > 0));
+    }
+
+    template<int Fixed> void multiply_limbs(const VoronoiInt &l, const VoronoiInt &r, int l_limbs, int r_count, int out_limbs)
+    {
+        const int r_limbs = Fixed == 0 ? r_count : Fixed;
+        uint64_t  carry   = 0;
         for (int j = 0; j < r_limbs; ++j) {
             const unsigned __int128 total = (unsigned __int128) l.m_limbs[0] * r.m_limbs[j] + carry;
             m_limbs[j]                    = uint64_t(total);
             carry                         = uint64_t(total >> 64);
         }
-        const int out_limbs = (size + 1) >> 1;
         if (r_limbs < out_limbs)
             m_limbs[r_limbs] = carry;
         for (int i = 1; i < l_limbs; ++i) {
@@ -263,7 +284,6 @@ private:
             if (i + r_limbs < out_limbs)
                 m_limbs[i + r_limbs] = carry;
         }
-        set_count(size, (l.m_count > 0) != (r.m_count > 0));
     }
 
     void multiply_truncated(const VoronoiInt &l, const VoronoiInt &r)
