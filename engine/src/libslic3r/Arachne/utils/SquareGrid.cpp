@@ -95,6 +95,13 @@ bool SquareGrid::processLineCells(const std::pair<Point, Point> line, const std:
     return false;
 }
 
+std::pair<SquareGrid::GridPoint, SquareGrid::GridPoint> SquareGrid::nearbyCells(const Point &query_pt, coord_t radius) const
+{
+    const Point min_loc(query_pt.x() - radius, query_pt.y() - radius);
+    const Point max_loc(query_pt.x() + radius, query_pt.y() + radius);
+    return { toGridPoint(min_loc.cast<int64_t>()), toGridPoint(max_loc.cast<int64_t>()) };
+}
+
 bool SquareGrid::processNearby
 (
     const Point &query_pt,
@@ -102,11 +109,7 @@ bool SquareGrid::processNearby
     const std::function<bool (const GridPoint&)>& process_func
 ) const
 {
-    const Point min_loc(query_pt.x() - radius, query_pt.y() - radius);
-    const Point max_loc(query_pt.x() + radius, query_pt.y() + radius);
-
-    GridPoint min_grid = toGridPoint(min_loc.cast<int64_t>());
-    GridPoint max_grid = toGridPoint(max_loc.cast<int64_t>());
+    const auto [min_grid, max_grid] = nearbyCells(query_pt, radius);
 
     for (coord_t grid_y = min_grid.y(); grid_y <= max_grid.y(); ++grid_y)
     {

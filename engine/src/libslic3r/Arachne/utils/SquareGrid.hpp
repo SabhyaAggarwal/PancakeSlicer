@@ -30,6 +30,8 @@ public:
 
     bool processLineCells(const std::pair<Point, Point> line, const std::function<bool (GridPoint)>& process_cell_func) const;
 
+    std::pair<GridPoint, GridPoint> nearbyCells(const Point &query_pt, coord_t radius) const;
+
     bool processNearby(const Point &query_pt, coord_t radius, const std::function<bool(const GridPoint &)> &process_func) const;
 
     GridPoint toGridPoint(const Vec2i64 &point) const;

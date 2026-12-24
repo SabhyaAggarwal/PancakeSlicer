@@ -1,6 +1,7 @@
 // Copyright (c) 2022 Ultimaker B.V.
 // CuraEngine is released under the terms of the AGPLv3 or higher.
 
+#include <optional>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -230,10 +231,10 @@ void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
         const size_t pathlen = thiss[poly_idx].size();
         for (size_t point_idx = 0; point_idx < pathlen; ++point_idx) {
             Point &pt = thiss[poly_idx][point_idx];
-            for (const auto &line : query_grid->getNearby(pt, epsilon)) {
+            query_grid->processNearby(Point(pt), epsilon, [&](const PolygonsPointIndex &line) {
                 const size_t line_next_idx = (line.point_idx + 1) % thiss[line.poly_idx].size();
                 if (poly_idx == line.poly_idx && (point_idx == line.point_idx || point_idx == line_next_idx))
-                    continue;
+                    return true;
 
                 const Line segment(thiss[line.poly_idx][line.point_idx], thiss[line.poly_idx][line_next_idx]);
                 Point      segment_closest_point;
@@ -248,7 +249,8 @@ void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
                     pt.x() += (-vec.y() * move_dist) / len;
                     pt.y() += (vec.x() * move_dist) / len;
                 }
-            }
+                return true;
+            });
         }
     }
 }
@@ -726,28 +728,40 @@ WallToolPaths::ExtrusionLineSet WallToolPaths::getRegionOrder(const std::vector<
 
     for (const ExtrusionLine *line : input)
         for (const ExtrusionJunction &junction : *line) grid.insert(LineLoc{junction, line});
+    struct Neighbor
+    {
+        Point                p;
+        coord_t              w;
+        size_t               inset_idx;
+        const ExtrusionLine *line;
+    };
+    std::vector<Neighbor>                                                     neighbors;
+    std::optional<std::pair<SquareGrid::GridPoint, SquareGrid::GridPoint>>    neighbor_cells;
+    std::pair<const ExtrusionLine *, const ExtrusionLine *>                   last_requirement{ nullptr, nullptr };
     for (const std::pair<const SquareGrid::GridPoint, LineLoc> &pair : grid) {
         const LineLoc       &lineloc_here = pair.second;
         const ExtrusionLine *here         = lineloc_here.line;
-        Point                loc_here     = pair.second.j.p;
-        std::vector<LineLoc> nearby_verts = grid.getNearby(loc_here, searching_radius);
-        for (const LineLoc &lineloc_nearby : nearby_verts) {
-            const ExtrusionLine *nearby = lineloc_nearby.line;
-            if (nearby == here)
+        const Point          loc_here     = lineloc_here.j.p;
+        const size_t         here_inset   = here->inset_idx;
+        if (const auto cells = grid.nearbyCells(loc_here, searching_radius); !neighbor_cells || *neighbor_cells != cells) {
+            neighbor_cells = cells;
+            neighbors.clear();
+            grid.processNearby(loc_here, searching_radius, [&neighbors](const LineLoc &elem) {
+                neighbors.push_back({ elem.j.p, elem.j.w, elem.line->inset_idx, elem.line });
+                return true;
+            });
+        }
+        for (const Neighbor &neighbor : neighbors) {
+            const ExtrusionLine *nearby = neighbor.line;
+            if (nearby == here || neighbor.inset_idx == here_inset || neighbor.inset_idx > here_inset + 1 || here_inset > neighbor.inset_idx + 1)
                 continue;
-            if (nearby->inset_idx == here->inset_idx)
+            if (!shorter_then(loc_here - neighbor.p, (lineloc_here.j.w + neighbor.w) / 2 * diagonal_extension))
                 continue;
-            if (nearby->inset_idx > here->inset_idx + 1)
-                continue;
-            if (here->inset_idx > nearby->inset_idx + 1)
-                continue;
-            if (!shorter_then(loc_here - lineloc_nearby.j.p, (lineloc_here.j.w + lineloc_nearby.j.w) / 2 * diagonal_extension))
-                continue;
-            if ((nearby->inset_idx < here->inset_idx) == outer_to_inner) {
-                order_requirements.emplace(std::make_pair(nearby, here));
-            } else {
-                assert((nearby->inset_idx > here->inset_idx) == outer_to_inner);
-                order_requirements.emplace(std::make_pair(here, nearby));
+            assert((neighbor.inset_idx < here_inset) != (neighbor.inset_idx > here_inset));
+            const auto requirement = (neighbor.inset_idx < here_inset) == outer_to_inner ? std::make_pair(nearby, here) : std::make_pair(here, nearby);
+            if (requirement != last_requirement) {
+                order_requirements.emplace(requirement);
+                last_requirement = requirement;
             }
         }
     }
