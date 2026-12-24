@@ -8791,8 +8791,13 @@ void GCode::extrude_infill(std::string &gcode, const Print &print, const std::ve
                 if (!ironing && is_z_rivet_pour(*ee))
                     pours.emplace_back(ee);
                 else if ((ee->role() == erIroning) == ironing &&
-                    !(curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee)))
-                    extrusions.emplace_back(ee);
+                    !(curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee))) {
+                    const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(ee);
+                    if (fill != nullptr && !fill->no_sort && fill->role() == erInternalInfill)
+                        extrusions.insert(extrusions.end(), fill->entities.begin(), fill->entities.end());
+                    else
+                        extrusions.emplace_back(ee);
+                }
             if (! extrusions.empty()) {
                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());
                 const bool fallback = m_layer != nullptr && m_layer->object()->curved_fallback_zaa();

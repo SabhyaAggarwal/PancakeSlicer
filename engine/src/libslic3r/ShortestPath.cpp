@@ -940,6 +940,149 @@ std::vector<std::pair<size_t, bool>> chain_extrusion_entities(std::vector<Extrus
 	return chain_extrusion_entities_impl(entities, start_near);
 }
 
+struct ChainStop
+{
+    Vec2d  in;
+    Vec2d  out;
+    size_t idx        = 0;
+    bool   reversible = false;
+    bool   reversed   = false;
+};
+
+static bool hidden_fill_reversible(const ExtrusionEntity *entity)
+{
+    const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+    if (fill == nullptr || (fill->role() != erSolidInfill && fill->role() != erInternalBridgeInfill))
+        return false;
+    return std::all_of(fill->entities.begin(), fill->entities.end(), [](const ExtrusionEntity *ee) { return ee->can_reverse(); });
+}
+
+static void shorten_stops(std::vector<ChainStop> &stops, bool from_nozzle)
+{
+    constexpr size_t reach        = 64;
+    constexpr size_t longest_run  = 3;
+    constexpr int    max_passes   = 4;
+    const double     min_gain     = scale_(0.01);
+    const double     free_hop     = from_nozzle ? scale_(1.) : std::numeric_limits<double>::max();
+    const double     retract_cost = scale_(50.);
+    const size_t     count        = stops.size();
+
+    auto hop = [free_hop, retract_cost](size_t stop, const Vec2d &from, const Vec2d &to) {
+        const double length = (to - from).norm();
+        return stop == 0 && length > free_hop ? length + retract_cost : length;
+    };
+    auto hop_after = [&stops, &hop, count](size_t stop, const Vec2d &from, size_t at) {
+        return at + 1 < count ? hop(stop, from, stops[at + 1].in) : 0.;
+    };
+    auto turn_run = [&stops](size_t first, size_t last) {
+        std::reverse(stops.begin() + first, stops.begin() + last + 1);
+        for (size_t i = first; i <= last; ++i) {
+            std::swap(stops[i].in, stops[i].out);
+            stops[i].reversed = !stops[i].reversed;
+        }
+    };
+
+    for (int pass = 0; pass < max_passes; ++pass) {
+        bool improved = false;
+        for (size_t first = 1; first < count; ++first) {
+            const Vec2d &from      = stops[first - 1].out;
+            const double entry     = hop(first - 1, from, stops[first].in);
+            double       best_gain = min_gain;
+            size_t       best_last = count;
+            for (size_t last = first; last < std::min(count, first + reach) && stops[last].reversible; ++last) {
+                const double gain = entry + hop_after(last, stops[last].out, last) - hop(first - 1, from, stops[last].out) -
+                                    hop_after(last, stops[first].in, last);
+                if (gain > best_gain) {
+                    best_gain = gain;
+                    best_last = last;
+                }
+            }
+            if (best_last < count) {
+                turn_run(first, best_last);
+                improved = true;
+            }
+        }
+        for (size_t run = 1; run <= longest_run; ++run)
+            for (size_t first = 1; first + run <= count; ++first) {
+                const size_t last  = first + run - 1;
+                const Vec2d &in    = stops[first].in;
+                const Vec2d &out   = stops[last].out;
+                const Vec2d &from  = stops[first - 1].out;
+                const double saved = hop(first - 1, from, in) + hop_after(last, out, last) - hop_after(first - 1, from, last);
+                if (saved <= min_gain)
+                    continue;
+                const bool   turnable  = std::all_of(stops.begin() + first, stops.begin() + last + 1, [](const ChainStop &stop) { return stop.reversible; });
+                double       best_gain = min_gain;
+                size_t       best_at   = count;
+                bool         best_turn = false;
+                for (size_t at = first > reach ? first - reach : 0; at < std::min(count, last + reach); ++at) {
+                    if (at + 1 >= first && at <= last)
+                        continue;
+                    const Vec2d &before   = stops[at].out;
+                    const double open     = saved + hop_after(at, before, at);
+                    const double straight = open - hop(at, before, in) - hop_after(last, out, at);
+                    const double turned   = turnable ? open - hop(at, before, out) - hop_after(last, in, at) : 0.;
+                    if (std::max(straight, turned) > best_gain) {
+                        best_gain = std::max(straight, turned);
+                        best_at   = at;
+                        best_turn = turned > straight;
+                    }
+                }
+                if (best_at == count)
+                    continue;
+                if (best_turn)
+                    turn_run(first, last);
+                if (best_at > last)
+                    std::rotate(stops.begin() + first, stops.begin() + last + 1, stops.begin() + best_at + 1);
+                else
+                    std::rotate(stops.begin() + best_at + 1, stops.begin() + first, stops.begin() + last + 1);
+                improved = true;
+            }
+        if (!improved)
+            break;
+    }
+}
+
+template<typename EndPointFunc, typename ReversibleFunc>
+static void shorten_chain(std::vector<std::pair<size_t, bool>> &chain, const Point *start_near, EndPointFunc end_point, ReversibleFunc reversible)
+{
+    const size_t offset = start_near != nullptr ? 1 : 0;
+    if (chain.size() + offset < 2)
+        return;
+
+    std::vector<ChainStop> stops;
+    stops.reserve(chain.size() + offset);
+    if (start_near != nullptr)
+        stops.push_back({ start_near->cast<double>(), start_near->cast<double>() });
+    for (const auto &[idx, reversed] : chain)
+        stops.push_back({ end_point(idx, !reversed).template cast<double>(), end_point(idx, reversed).template cast<double>(), idx, reversible(idx), reversed });
+    shorten_stops(stops, start_near != nullptr);
+    for (size_t i = 0; i < chain.size(); ++i)
+        chain[i] = { stops[i + offset].idx, stops[i + offset].reversed };
+}
+
+template<typename EntityPtr>
+static std::vector<std::pair<size_t, bool>> chain_extrusion_entities_short(const std::vector<EntityPtr> &entities, const Point *start_near)
+{
+    std::vector<std::pair<size_t, bool>> chain = chain_extrusion_entities_impl(entities, start_near);
+    shorten_chain(chain, start_near,
+        [&entities](size_t idx, bool first) { return first ? entities[idx]->first_point() : entities[idx]->last_point(); },
+        [&entities](size_t idx) { return entities[idx]->is_loop() || entities[idx]->can_reverse() || hidden_fill_reversible(entities[idx]); });
+    for (auto &[idx, reversed] : chain)
+        reversed = reversed && !entities[idx]->is_loop();
+    return chain;
+}
+
+std::vector<std::pair<size_t, bool>> chain_line_ends(const std::vector<std::pair<Point, Point>> &ends)
+{
+    auto end_point = [&ends](size_t idx, bool first) -> const Point& { return first ? ends[idx].first : ends[idx].second; };
+    std::vector<std::pair<size_t, bool>> chain = chain_segments_greedy<Point, decltype(end_point)>(end_point, ends.size(), nullptr);
+    shorten_chain(chain, nullptr, end_point, [](size_t) { return true; });
+    for (auto &[idx, reversed] : chain)
+        reversed = reversed && (ends[idx].second - ends[idx].first).cast<double>().norm() > scale_(0.2);
+    return chain;
+}
+
 template<typename EntityPtr>
 static void remove_entities_without_endpoints(std::vector<EntityPtr> &entities)
 {
@@ -970,7 +1113,7 @@ void chain_and_reorder_extrusion_entities(std::vector<ExtrusionEntity*> &entitie
 void chain_and_reorder_extrusion_entities(std::vector<ExtrusionEntity*> &entities, const Point *start_near)
 {
     remove_entities_without_endpoints(entities);
-	reorder_extrusion_entities(entities, chain_extrusion_entities(entities, start_near));
+	reorder_extrusion_entities(entities, chain_extrusion_entities_short(entities, start_near));
 }
 
 void chain_and_reorder_extrusion_entities(std::vector<const ExtrusionEntity*> &entities, const Point &start_near,
@@ -979,7 +1122,7 @@ void chain_and_reorder_extrusion_entities(std::vector<const ExtrusionEntity*> &e
     remove_entities_without_endpoints(entities);
     std::vector<const ExtrusionEntity*> out;
     out.reserve(entities.size());
-    for (const auto &[idx, reverse] : chain_extrusion_entities_impl(entities, &start_near)) {
+    for (const auto &[idx, reverse] : chain_extrusion_entities_short(entities, &start_near)) {
         if (reverse) {
             ExtrusionEntity *clone = reversed_clones.emplace_back(entities[idx]->clone()).get();
             clone->reverse();
