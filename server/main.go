@@ -208,25 +208,27 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 			}
 		}
 	}
-	if err := checkEngineBuild(cfg); err != nil {
+	var options *cachedResponse
+	var catalog *resolve.Catalog
+	read := *cfg
+	if err := checkEngineBuild(cfg, func() (err error) {
+		if options, err = loadOptions(read); err != nil {
+			return err
+		}
+		if err = checkMethodModes(options); err != nil {
+			return err
+		}
+		if err = configureResolve(options.plain); err != nil {
+			return err
+		}
+		if catalog, err = loadCatalog(filepath.Join(read.Resources, "catalog")); err != nil {
+			return err
+		}
+		return checkStarters(catalog)
+	}); err != nil {
 		return nil, nil, err
 	}
-	if cfg.Options, err = loadOptions(*cfg); err != nil {
-		return nil, nil, err
-	}
-	if err := checkMethodModes(cfg.Options); err != nil {
-		return nil, nil, err
-	}
-	if err := configureResolve(cfg.Options.plain); err != nil {
-		return nil, nil, err
-	}
-	catalog, err := loadCatalog(filepath.Join(cfg.Resources, "catalog"))
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := checkStarters(catalog); err != nil {
-		return nil, nil, err
-	}
+	cfg.Options = options
 	log.Printf("catalog %s: %d printers, %d prints, %d filaments", catalog.Version, len(catalog.Printers), len(catalog.Prints), len(catalog.Filaments))
 	jobs, err := NewJobManager(*cfg)
 	if err != nil {

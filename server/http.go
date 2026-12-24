@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
@@ -906,7 +907,7 @@ func bundleFileHash(name string) (string, error) {
 }
 
 func bundleResourceHash(root string) (string, error) {
-	h := sha256.New()
+	var names []string
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -917,19 +918,35 @@ func bundleResourceHash(root string) (string, error) {
 		if !d.Type().IsRegular() {
 			return errors.New("nonregular resource")
 		}
-		digest, err := bundleFileHash(name)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, name)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(h, "%s\x00%s\n", filepath.ToSlash(relative), digest)
+		names = append(names, name)
 		return nil
 	})
 	if err != nil {
 		return "", err
+	}
+	digests, failures := make([]string, len(names)), make([]error, len(names))
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(16, 2*runtime.GOMAXPROCS(0)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for i := int(next.Add(1)) - 1; i < len(names); i = int(next.Add(1)) - 1 {
+				digests[i], failures[i] = bundleFileHash(names[i])
+			}
+		}()
+	}
+	workers.Wait()
+	h := sha256.New()
+	for i, name := range names {
+		if failures[i] != nil {
+			return "", failures[i]
+		}
+		relative, err := filepath.Rel(root, name)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%s\n", filepath.ToSlash(relative), digests[i])
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

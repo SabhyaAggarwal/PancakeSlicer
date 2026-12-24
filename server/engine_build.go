@@ -18,7 +18,7 @@ type EngineBuild struct {
 	Outputs     map[string]bool
 }
 
-func checkEngineBuild(c *Config) error {
+func checkEngineBuild(c *Config, load func() error) error {
 	if c.SurfaceManifest == "" {
 		return fmt.Errorf("no engine build manifest: start the service with -surface-manifest (ORCA_WEB_SURFACE_MANIFEST) naming the manifest shipped with engine %s", c.Tool)
 	}
@@ -38,12 +38,15 @@ func checkEngineBuild(c *Config) error {
 	if err != nil {
 		return fmt.Errorf("engine %s unreadable: %w", c.Tool, err)
 	}
-	resources, err := bundleResourceHash(c.Resources)
-	if err != nil {
-		return fmt.Errorf("engine resources %s unreadable: %w", c.Resources, err)
-	}
 	if binary != manifest.Binary {
 		return fmt.Errorf("engine %s is not the engine this service was built with (sha256 %s, manifest %s names %s for engine %s); install the engine from the same release as the service", c.Tool, binary, c.SurfaceManifest, manifest.Binary, manifest.Source)
+	}
+	loaded := make(chan error, 1)
+	go func() { loaded <- load() }()
+	resources, err := bundleResourceHash(c.Resources)
+	loadErr := <-loaded
+	if err != nil {
+		return fmt.Errorf("engine resources %s unreadable: %w", c.Resources, err)
 	}
 	if resources != manifest.Resources {
 		return fmt.Errorf("engine resources %s are not the ones this service was built with (sha256 %s, manifest %s names %s for engine %s); install the resources from the same release as the service", c.Resources, resources, c.SurfaceManifest, manifest.Resources, manifest.Source)
@@ -51,7 +54,7 @@ func checkEngineBuild(c *Config) error {
 	c.Engine = EngineBuild{Manifest: raw, Binary: binary, Resources: resources}
 	c.Engine.Outputs, c.Engine.Unqualified = qualifyEngine(c.ArtifactQualification, raw, binary, resources)
 	c.Engine.Qualified = c.Engine.Unqualified == ""
-	return nil
+	return loadErr
 }
 
 func qualifyEngine(path string, raw []byte, binary, resources string) (map[string]bool, string) {
