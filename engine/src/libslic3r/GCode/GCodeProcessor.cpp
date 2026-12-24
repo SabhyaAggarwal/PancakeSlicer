@@ -205,6 +205,18 @@ static float speed_from_distance(float initial_feedrate, float distance, float a
     return ::sqrt(value);
 }
 
+template<typename Coord>
+static bool longer_than(Coord x, Coord y, double limit)
+{
+    const double squared = double(x) * double(x) + double(y) * double(y);
+    const double limit_squared = limit * limit;
+    if (squared > limit_squared * 1.000001)
+        return true;
+    if (squared < limit_squared * 0.999999)
+        return false;
+    return std::hypot(x, y) > limit;
+}
+
 static float max_allowable_speed(float acceleration, float target_velocity, float distance)
 {
     const float value = std::max(0.0f, sqr(target_velocity) - 2.0f * acceleration * distance);
@@ -414,7 +426,8 @@ static void klipper_smooth_cruise(std::vector<GCodeProcessor::TimeBlock>& blocks
 {
     if (blocks.empty() || blocks.front().smooth_acceleration <= 0.0f)
         return;
-    std::vector<float> s2(blocks.size() + 1);
+    static thread_local std::vector<float> s2;
+    s2.resize(blocks.size() + 1);
     s2[0] = sqr(blocks.front().feedrate_profile.entry);
     for (size_t i = 0; i < blocks.size(); ++i) {
         const float limit = sqr(blocks[i].max_entry_speed);
@@ -572,8 +585,9 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
                                                             result.state(curr_move).temperature;
                     actual_speed_moves.push_back({
                         block.move_id,
-                        position,
+                        true,
                         block.trapezoid.cruise_feedrate,
+                        position,
                         delta_extruder,
                         feedrate,
                         width,
@@ -601,8 +615,9 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
                                                             result.state(curr_move).temperature;
                     actual_speed_moves.push_back({
                         block.move_id,
-                        position,
+                        true,
                         block.trapezoid.cruise_feedrate,
+                        position,
                         delta_extruder,
                         feedrate,
                         width,
@@ -617,15 +632,8 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
             const bool is_cruise_only = block.trapezoid.is_cruise_only(block.distance);
             actual_speed_moves.push_back({
                 block.move_id,
-                std::nullopt,
-                (is_cruise_only || !has_deceleration) ? block.trapezoid.cruise_feedrate : block.feedrate_profile.exit,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt
+                false,
+                (is_cruise_only || !has_deceleration) ? block.trapezoid.cruise_feedrate : block.feedrate_profile.exit
             });
         }
         g1_times_cache.push_back({ block.g1_line_id, block.remaining_internal_g1_lines, float(time) });
@@ -4904,7 +4912,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if ((!m_marlin_junctions || bambu) &&
             (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f) &&
-            std::hypot(time_delta[X], time_delta[Y]) > 1e-4) {
+            longer_than(time_delta[X], time_delta[Y], 1e-4)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
             v1.normalize();
@@ -5289,7 +5297,7 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
         if ((!m_marlin_junctions || bambu) &&
             (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f) &&
-            std::hypot(delta_pos[X], delta_pos[Y]) > 1e-4) {
+            longer_than(delta_pos[X], delta_pos[Y], 1e-4)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
             v1.normalize();
@@ -6859,8 +6867,9 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
     const GCodeProcessorResult::ObjectMass::Sum sum{ mass, double(volume), 0.5 * mass * (start + end),
                                                      mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)) };
     BoundingBoxf3 extent;
-    extent.merge(start.cwiseMin(end) - half_height);
-    extent.merge(start.cwiseMax(end) + half_height);
+    extent.min     = start.cwiseMin(end) - half_height;
+    extent.max     = start.cwiseMax(end) + half_height;
+    extent.defined = true;
     const bool   part  = role != erBrim && !is_support(role);
     const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
 
@@ -7242,12 +7251,13 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
 
 void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type, bool is_final)
 {
-    std::vector<TimeMachine::ActualSpeedMove> actual_speed_moves;
+    std::vector<TimeMachine::ActualSpeedMove>& actual_speed_moves = m_actual_speed_moves;
+    actual_speed_moves.clear();
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         TimeMachine& machine = m_time_processor.machines[i];
         machine.calculate_time(m_result, static_cast<PrintEstimatedStatistics::ETimeMode>(i), keep_last_n_blocks, additional_time, target_move_type, is_final);
         if (static_cast<PrintEstimatedStatistics::ETimeMode>(i) == PrintEstimatedStatistics::ETimeMode::Normal)
-            actual_speed_moves = std::move(machine.actual_speed_moves);
+            std::swap(actual_speed_moves, machine.actual_speed_moves);
     }
 
     assert(&result == &m_result);
@@ -7258,7 +7268,7 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
     size_t kept                              = 0;
     size_t group_start                       = 0;
     for (size_t i = 0; i < actual_speed_moves.size(); ++i) {
-        if (actual_speed_moves[i].position.has_value())
+        if (actual_speed_moves[i].inserted)
             continue;
         const unsigned int move_id = actual_speed_moves[i].move_id;
         if (move_id < moves.size() && (kept == 0 || move_id > actual_speed_moves[kept - 1].move_id)) {
@@ -7295,20 +7305,20 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
         if (with_joints)
             joints[write] = block_joints;
         m_actual_speed_id_map.emplace_back(block_id, (unsigned int)write);
-        for (; entry > 0 && actual_speed_moves[entry - 1].position.has_value(); --entry) {
+        for (; entry > 0 && actual_speed_moves[entry - 1].inserted; --entry) {
             const TimeMachine::ActualSpeedMove& it = actual_speed_moves[entry - 1];
             GCodeProcessorResult::MoveVertex new_move = block_move;
             new_move.time = { 0.0f, 0.0f };
-            new_move.position = *it.position;
+            new_move.position = it.position;
             new_move.actual_feedrate = it.actual_feedrate;
-            new_move.delta_extruder = *it.delta_extruder;
-            new_move.feedrate = *it.feedrate;
-            new_move.width = *it.width;
-            new_move.height = *it.height;
-            new_move.mm3_per_mm = *it.mm3_per_mm;
+            new_move.delta_extruder = it.delta_extruder;
+            new_move.feedrate = it.feedrate;
+            new_move.width = it.width;
+            new_move.height = it.height;
+            new_move.mm3_per_mm = it.mm3_per_mm;
             GCodeProcessorResult::MoveState state = result.state(block_move);
-            state.fan_speed = *it.fan_speed;
-            state.temperature = *it.temperature;
+            state.fan_speed = it.fan_speed;
+            state.temperature = it.temperature;
             new_move.state = intern_move_state(state);
             new_move.internal_only = true;
             new_move.timing_only = true;

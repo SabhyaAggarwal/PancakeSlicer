@@ -693,15 +693,16 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             struct ActualSpeedMove
             {
                 unsigned int move_id{ 0 };
-                std::optional<Vec3f> position;
+                bool inserted{ false };
                 float actual_feedrate{ 0.0f };
-                std::optional<float> delta_extruder;
-                std::optional<float> feedrate;
-                std::optional<float> width;
-                std::optional<float> height;
-                std::optional<float> mm3_per_mm;
-                std::optional<float> fan_speed;
-                std::optional<float> temperature;
+                Vec3f position{ Vec3f::Zero() };
+                float delta_extruder{ 0.0f };
+                float feedrate{ 0.0f };
+                float width{ 0.0f };
+                float height{ 0.0f };
+                float mm3_per_mm{ 0.0f };
+                float fan_speed{ 0.0f };
+                float temperature{ 0.0f };
             };
 
             bool enabled;
@@ -1208,6 +1209,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         EProducer m_producer;
 
         TimeProcessor m_time_processor;
+        std::vector<TimeMachine::ActualSpeedMove> m_actual_speed_moves;
         std::vector<std::pair<unsigned int, unsigned int>> m_actual_speed_id_map;
         UsedFilaments m_used_filaments;
 
