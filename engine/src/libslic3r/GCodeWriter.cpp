@@ -1160,6 +1160,21 @@ std::string GCodeWriter::extrude_to_xy(const Vec2d &point, double dE, const std:
 
 void GCodeWriter::extrude_to_xy(std::string &out, const Vec2d &point, double dE, const std::string &comment, bool force_no_extrusion)
 {
+    GCodeG1Formatter w;
+    format_extrude_to_xy(w, point, dE, force_no_extrusion);
+    w.emit_comment(GCodeWriter::full_gcode_comment, comment);
+    w.append_to(out);
+}
+
+char *GCodeWriter::extrude_to_xy(char *out, const Vec2d &point, double dE, bool force_no_extrusion)
+{
+    GCodeG1Formatter w(out);
+    format_extrude_to_xy(w, point, dE, force_no_extrusion);
+    return w.finish();
+}
+
+void GCodeWriter::format_extrude_to_xy(GCodeG1Formatter &w, const Vec2d &point, double dE, bool force_no_extrusion)
+{
     m_pos(0) = point(0);
     m_pos(1) = point(1);
     if(std::abs(dE) <= std::numeric_limits<double>::epsilon())
@@ -1170,7 +1185,6 @@ void GCodeWriter::extrude_to_xy(std::string &out, const Vec2d &point, double dE,
 
     Vec2d point_on_plate = { point(0) - m_x_offset, point(1) - m_y_offset };
 
-    GCodeG1Formatter w;
     if (has_axis_remap()) {
         Vec3d machine = apply_axis_remap(Vec3d(point_on_plate.x(), point_on_plate.y(), m_pos.z()));
         w.emit_xyz(machine);
@@ -1179,8 +1193,6 @@ void GCodeWriter::extrude_to_xy(std::string &out, const Vec2d &point, double dE,
     }
     if (!force_no_extrusion)
         w.emit_e(filament()->E());
-    w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    w.append_to(out);
 }
 
 void GCodeWriter::extrude_arc_as_polyline(std::string &out, const Vec2d &point, const Vec2d &center_offset,

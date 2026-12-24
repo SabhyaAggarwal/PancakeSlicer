@@ -194,6 +194,24 @@ static float get_option_value(const ConfigOptionFloats& option, size_t id)
         ((id < option.values.size()) ? static_cast<float>(option.values[id]) : static_cast<float>(option.values.front()));
 }
 
+template<typename Word>
+static void copy_words(void *to, const void *from, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        Word word;
+        std::memcpy(&word, static_cast<const Word*>(from) + i, sizeof(Word));
+#if defined(__GNUC__) || defined(__clang__)
+        asm("" : "+r"(word));
+#endif
+        std::memcpy(static_cast<Word*>(to) + i, &word, sizeof(Word));
+    }
+}
+
+static void copy_axes(std::array<double, 4> &to, const std::array<double, 4> &from)
+{
+    copy_words<uint64_t>(to.data(), from.data(), from.size());
+}
+
 static float estimated_acceleration_distance(float initial_rate, float target_rate, float acceleration)
 {
     return (acceleration == 0.0f) ? 0.0f : (sqr(target_rate) - sqr(initial_rate)) / (2.0f * acceleration);
@@ -338,6 +356,18 @@ void GCodeProcessor::TimeBlock::calculate_trapezoid()
 
     trapezoid.accelerate_until = accelerate_distance;
     trapezoid.decelerate_after = accelerate_distance + cruise_distance;
+}
+
+void GCodeProcessor::TimeMachine::State::assign(const State& other)
+{
+    copy_words<uint32_t>(&feedrate, &other.feedrate, 1);
+    copy_words<uint32_t>(&safe_feedrate, &other.safe_feedrate, 1);
+    copy_words<uint32_t>(rotary_feedrate.data(), other.rotary_feedrate.data(), rotary_feedrate.size());
+    copy_axes(axis_feedrate, other.axis_feedrate);
+    copy_axes(abs_axis_feedrate, other.abs_axis_feedrate);
+    copy_words<uint32_t>(enter_direction.data(), other.enter_direction.data(), 3);
+    copy_words<uint32_t>(exit_direction.data(), other.exit_direction.data(), 3);
+    copy_words<uint32_t>(jd_unit_vec.data(), other.jd_unit_vec.data(), 4);
 }
 
 void GCodeProcessor::TimeMachine::State::reset()
@@ -3729,10 +3759,10 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
-std::vector<GCodeProcessor::ExtrudedMass> GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
+GCodeProcessor::ExtrudedMasses GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
 {
-    std::vector<ExtrudedMass> masses;
-    masses.reserve(buffer.lines.size());
+    ExtrudedMasses masses;
+    masses.moves.reserve(buffer.lines.size());
     const ScopeGuard direct_masses([this]() { m_deferred_masses = nullptr; });
     m_deferred_masses = &masses;
     GCodeReader::replay(buffer,
@@ -3740,7 +3770,7 @@ std::vector<GCodeProcessor::ExtrudedMass> GCodeProcessor::process_parsed(const G
             if (m_tool_kinematics)
                 return false;
             ++m_line_id;
-            m_start_position = m_end_position;
+            copy_axes(m_start_position, m_end_position);
             process_G1({ line.value(X), line.value(Y), line.value(Z), line.value(E) }, line.value(F));
             return true;
         },
@@ -3748,15 +3778,10 @@ std::vector<GCodeProcessor::ExtrudedMass> GCodeProcessor::process_parsed(const G
     return masses;
 }
 
-void GCodeProcessor::add_object_masses(const std::vector<ExtrudedMass> &extruded)
-{
-    for (const ExtrudedMass &mass : extruded)
-        add_object_mass(mass);
-}
-
 void GCodeProcessor::finalize(bool post_process)
 {
     m_result.z_offset = m_z_offset;
+    m_result.moves.drop_spare_chunks();
     finalize_object_masses();
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_result.moves.size(), 262144), [this](const tbb::blocked_range<size_t>& range) {
@@ -5104,7 +5129,9 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
                                  static_cast<float>(time_delta[Z]),
                                  static_cast<float>(time_delta[E])).normalized();
 
-        TimeBlock block;
+        const bool has_prev_block = !blocks.empty();
+        blocks.emplace_back();
+        TimeBlock& block = blocks.back();
         block.move_type = type;
         block.skippable_type = m_skippable_type;
         block.role = (type != EMoveType::Travel || m_extrusion_role == erCustom) ? m_extrusion_role : erNone;
@@ -5196,11 +5223,11 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
                                                                    (1.0f - m_klipper_min_cruise_ratio));
 
         static const float PREVIOUS_FEEDRATE_THRESHOLD = 0.0001f;
-        const bool has_prev_move = !blocks.empty() && prev.feedrate > PREVIOUS_FEEDRATE_THRESHOLD;
+        const bool has_prev_move = has_prev_block && prev.feedrate > PREVIOUS_FEEDRATE_THRESHOLD;
 
         const float vmax_junction_jd = calc_vmax_junction_deviation(block, prev, curr, has_prev_move,
                                                                     static_cast<PrintEstimatedStatistics::ETimeMode>(i),
-                                                                    blocks.empty() ? nullptr : &blocks.back());
+                                                                    has_prev_block ? &block - 1 : nullptr);
         const bool use_junction_deviation = vmax_junction_jd >= 0.0f;
 
         curr.safe_feedrate = use_junction_deviation ? 0.0f : block.feedrate_profile.cruise;
@@ -5323,11 +5350,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         block.flags.recalculate = true;
         block.safe_feedrate = curr.safe_feedrate;
 
-        block.calculate_trapezoid();
-
-        prev = curr;
-
-        blocks.push_back(block);
+        prev.assign(curr);
     }
 
     if (m_time_processor.machines[0].blocks.size() > TimeProcessor::Planner::refresh_threshold)
@@ -7020,19 +7043,35 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         ? m_first_layer_height
         : m_end_position[Z] - m_z_offset;
 
-    GCodeProcessorResult::MoveState state;
-    state.fan_speed = m_fan_speed;
-    state.temperature = m_extruder_temps[filament_id];
-    state.pressure_advance = m_pressure_advance;
-    state.acceleration = move_acceleration;
-    state.jerk = move_jerk;
-    state.print_z = m_print_z;
-    state.object_label_id = m_object_label_id;
-    state.nonplanar_patch_shell = m_nonplanar_patch_shell;
-    state.nonplanar_band = m_nonplanar_band;
-    state.nonplanar_patch = m_nonplanar_patch;
-    state.wave_object = m_wave_object;
-    state.native_road_id = m_native_road_id;
+    const GCodeProcessorResult::MoveState &recent = m_result.move_states[m_recent_move_states[0]];
+    const auto same = [](const auto &l, const auto &r) {
+        static_assert(sizeof(l) == sizeof(r) && sizeof(l) <= sizeof(uint32_t));
+        uint32_t a = 0, b = 0;
+        std::memcpy(&a, &l, sizeof(l));
+        std::memcpy(&b, &r, sizeof(r));
+        return a == b;
+    };
+    unsigned int state_id = m_recent_move_states[0];
+    if (!(same(recent.fan_speed, m_fan_speed) && same(recent.temperature, m_extruder_temps[filament_id]) && same(recent.pressure_advance, m_pressure_advance) &&
+          same(recent.acceleration, move_acceleration) && same(recent.jerk, move_jerk) && same(recent.print_z, m_print_z) &&
+          same(recent.object_label_id, m_object_label_id) && same(recent.nonplanar_patch_shell, m_nonplanar_patch_shell) &&
+          same(recent.nonplanar_band, m_nonplanar_band) && same(recent.nonplanar_patch, m_nonplanar_patch) &&
+          same(recent.wave_object, m_wave_object) && same(recent.native_road_id, m_native_road_id))) {
+        GCodeProcessorResult::MoveState state;
+        state.fan_speed = m_fan_speed;
+        state.temperature = m_extruder_temps[filament_id];
+        state.pressure_advance = m_pressure_advance;
+        state.acceleration = move_acceleration;
+        state.jerk = move_jerk;
+        state.print_z = m_print_z;
+        state.object_label_id = m_object_label_id;
+        state.nonplanar_patch_shell = m_nonplanar_patch_shell;
+        state.nonplanar_band = m_nonplanar_band;
+        state.nonplanar_patch = m_nonplanar_patch;
+        state.wave_object = m_wave_object;
+        state.native_road_id = m_native_road_id;
+        state_id = intern_move_state(state);
+    }
 
     m_result.moves.push_back({
         m_last_line_id,
@@ -7049,7 +7088,7 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         m_mm3_per_mm,
         { 0.0f, 0.0f },
         std::max<unsigned int>(1, m_layer_id) - 1,
-        intern_move_state(state),
+        state_id,
         internal_only
     });
     m_result.moves.back().clearance_pose_known = !m_tool_kinematics || m_rotary_position_known_axes == 7;
@@ -7092,22 +7131,59 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
     if (volume <= 0.f || role == erNone || role == erSkirt || role == erWipeTower || role == erCustom || role == erMixed)
         return;
 
-    const bool   has_density = size_t(filament_id) < m_result.filament_densities.size() && m_result.filament_densities[filament_id] > 0.f;
-    const double mass        = double(volume) * (has_density ? m_result.filament_densities[filament_id] : DEFAULT_FILAMENT_DENSITY);
-    const Vec3d half_height = 0.5 * double(m_height) * Vec3d::UnitZ();
-    const Vec3d offset      = Vec3d(m_x_offset, m_y_offset, -m_z_offset) - half_height + m_extruder_offsets[filament_id].cast<double>();
-    const Vec3d start       = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
-    const Vec3d end         = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
-    const ExtrudedMass extruded{ start, end, half_height, mass, volume, role, std::max<unsigned int>(1, m_layer_id) - 1 };
-    if (m_deferred_masses != nullptr)
-        m_deferred_masses->push_back(extruded);
-    else
-        add_object_mass(extruded);
+    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    const auto   make_style = [this, filament_id, role, layer]() {
+        const bool  has_density = size_t(filament_id) < m_result.filament_densities.size() && m_result.filament_densities[filament_id] > 0.f;
+        const Vec3d half_height = 0.5 * double(m_height) * Vec3d::UnitZ();
+        const Vec3d offset      = Vec3d(m_x_offset, m_y_offset, -m_z_offset) - half_height + m_extruder_offsets[filament_id].cast<double>();
+        return ExtrudedMasses::Style{ offset, half_height, has_density ? m_result.filament_densities[filament_id] : DEFAULT_FILAMENT_DENSITY,
+                                      m_height, filament_id, role, layer };
+    };
+    if (m_deferred_masses == nullptr) {
+        const ExtrudedMasses::Style style = make_style();
+        add_object_mass(style, Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + style.offset,
+                        Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + style.offset, volume);
+        return;
+    }
+    ExtrudedMasses &masses = *m_deferred_masses;
+    bool same_style = !masses.runs.empty();
+    if (same_style) {
+        const ExtrudedMasses::Style &style = masses.styles.back();
+        same_style = style.height == m_height && style.filament_id == filament_id && style.role == role && style.layer == layer;
+    }
+    if (!same_style)
+        masses.styles.push_back(make_style());
+    bool same_run = same_style;
+    if (same_run) {
+        const ExtrudedMasses::Run  &run  = masses.runs.back();
+        const ExtrudedMasses::Move &last = masses.moves.back();
+        same_run = last.x == m_start_position[X] && last.y == m_start_position[Y] && run.end_z == m_start_position[Z] && run.end_z == m_end_position[Z];
+    }
+    if (!same_run)
+        masses.runs.push_back({ m_start_position[X], m_start_position[Y], m_start_position[Z], m_end_position[Z], masses.styles.size() - 1, 0 });
+    ++masses.runs.back().count;
+    masses.moves.push_back({ m_end_position[X], m_end_position[Y], volume });
 }
 
-void GCodeProcessor::add_object_mass(const ExtrudedMass &extruded)
+void GCodeProcessor::add_object_masses(const ExtrudedMasses &extruded)
 {
-    const auto &[start, end, half_height, mass, volume, role, layer] = extruded;
+    auto move = extruded.moves.begin();
+    for (const ExtrudedMasses::Run &run : extruded.runs) {
+        const ExtrudedMasses::Style &style = extruded.styles[run.style];
+        Vec3d start = Vec3d(run.start_x, run.start_y, run.start_z) + style.offset;
+        for (const auto last = move + run.count; move != last; ++move) {
+            const Vec3d end = Vec3d(move->x, move->y, run.end_z) + style.offset;
+            add_object_mass(style, start, end, move->volume);
+            start = end;
+        }
+    }
+}
+
+void GCodeProcessor::add_object_mass(const ExtrudedMasses::Style &style, const Vec3d &start, const Vec3d &end, float volume)
+{
+    const double  mass        = double(volume) * style.density;
+    const Vec3d  &half_height = style.half_height;
+    const ExtrusionRole role  = style.role;
     const GCodeProcessorResult::ObjectMass::Sum sum{ mass, double(volume), 0.5 * mass * (start + end),
                                                      mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)) };
     BoundingBoxf3 extent;
@@ -7116,15 +7192,15 @@ void GCodeProcessor::add_object_mass(const ExtrudedMass &extruded)
     extent.defined = true;
     const bool part = role != erBrim && !is_support(role);
 
-    m_result.plate_mass.add(sum, extent, layer);
+    m_result.plate_mass.add(sum, extent, style.layer);
     if (role == erBrim || !m_mass_locator)
         return;
-    const auto add = [&sum, &extent, &extruded](std::vector<GCodeProcessorResult::ObjectMass> &masses, int index) {
+    const auto add = [&sum, &extent, &style](std::vector<GCodeProcessorResult::ObjectMass> &masses, int index) {
         if (index < 0)
             return;
         if (masses.size() <= size_t(index))
             masses.resize(index + 1);
-        masses[index].add(sum, extent, extruded.layer);
+        masses[index].add(sum, extent, style.layer);
     };
     const MassLocation location = m_mass_locator(0.5 * (start + end) + half_height, !part);
     if (part) {

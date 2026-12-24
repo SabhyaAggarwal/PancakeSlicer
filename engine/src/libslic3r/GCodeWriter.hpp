@@ -24,6 +24,8 @@
 namespace Slic3r {
 
 
+class GCodeG1Formatter;
+
 class GCodeWriter {
 public:
     GCodeConfig config;
@@ -99,6 +101,7 @@ public:
     std::string extrude_to_xyz(const Vec3d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false,
                                bool keep_tiny_e = true);
     void        set_speed(std::string &out, double F, const std::string &comment = std::string(), const std::string &cooling_marker = std::string());
+    char *extrude_to_xy(char *out, const Vec2d &point, double dE, bool force_no_extrusion);
     void        extrude_to_xy(std::string &out, const Vec2d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false);
     void        extrude_arc_to_xy(std::string &out, const Vec2d &point, const Vec2d &center_offset, double dE, const bool is_ccw, const std::string &comment = std::string(), bool force_no_extrusion = false);
     void        extrude_to_xyz(std::string &out, const Vec3d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false,
@@ -259,6 +262,7 @@ private:
     std::string _spiral_travel_to_z(double z, const Vec2d &ij_offset, const std::string &comment);
     const Polygon *active_printable_area() const;
     bool spiral_lift_fits_printable_area(const Vec2d &center, double radius) const;
+    void format_extrude_to_xy(GCodeG1Formatter &w, const Vec2d &point, double dE, bool force_no_extrusion);
     std::string _retract(double length, double restart_extra, const std::string &comment);
     std::string set_acceleration_internal(Acceleration type, unsigned int acceleration);
 
@@ -266,6 +270,8 @@ private:
 
 class GCodeFormatter {
 public:
+    static constexpr const size_t   buflen = 256;
+
     GCodeFormatter() {
         this->buf_end = buf + buflen;
         this->ptr_err.ptr = this->buf;
@@ -340,8 +346,12 @@ public:
         out.append(this->buf, ptr_err.ptr - buf);
     }
 
+    char *finish() {
+        *ptr_err.ptr ++ = '\n';
+        return ptr_err.ptr;
+    }
+
 protected:
-    static constexpr const size_t   buflen = 256;
     char                            buf[buflen];
     char* buf_end;
     std::to_chars_result            ptr_err;
@@ -354,6 +364,13 @@ public:
         this->buf[1] = '1';
         this->buf_end = buf + buflen;
         this->ptr_err.ptr = this->buf + 2;
+    }
+
+    explicit GCodeG1Formatter(char *out) {
+        out[0] = 'G';
+        out[1] = '1';
+        this->buf_end = out + buflen;
+        this->ptr_err.ptr = out + 2;
     }
 
     GCodeG1Formatter(const GCodeG1Formatter&) = delete;

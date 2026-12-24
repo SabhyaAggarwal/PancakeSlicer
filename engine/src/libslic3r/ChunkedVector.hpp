@@ -129,25 +129,39 @@ public:
     }
     void clear()
     {
+        m_spares.clear();
         m_chunks.clear();
         m_chunks.shrink_to_fit();
         m_size = 0;
     }
     void shrink_to_fit()
     {
+        m_spares.clear();
         m_chunks.resize((m_size + chunk_size - 1) >> ChunkBits);
         m_chunks.shrink_to_fit();
     }
+
+    using Chunk = std::unique_ptr<T[]>;
+    static Chunk make_chunk() { return Chunk(new T[chunk_size]()); }
+    size_t       spare_chunks() const { return m_spares.size(); }
+    void         add_spare_chunk(Chunk &&chunk) { m_spares.emplace_back(std::move(chunk)); }
+    void         drop_spare_chunks() { m_spares.clear(); }
 
 private:
     void grow(size_t n)
     {
         while (capacity() < n)
-            m_chunks.emplace_back(new T[chunk_size]());
+            if (m_spares.empty())
+                m_chunks.emplace_back(make_chunk());
+            else {
+                m_chunks.emplace_back(std::move(m_spares.back()));
+                m_spares.pop_back();
+            }
     }
 
-    std::vector<std::unique_ptr<T[]>> m_chunks;
-    size_t                            m_size{ 0 };
+    std::vector<Chunk> m_chunks;
+    std::vector<Chunk> m_spares;
+    size_t             m_size{ 0 };
 };
 
 }

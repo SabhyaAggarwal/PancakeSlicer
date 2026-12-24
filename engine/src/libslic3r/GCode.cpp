@@ -142,6 +142,7 @@
 
 #include "SVG.hpp"
 
+#include <tbb/concurrent_queue.h>
 #include <tbb/parallel_for.h>
 #include <vector>
 #include "calib.hpp"
@@ -4872,10 +4873,15 @@ template<typename OutputStream>
 static auto output_filters(OutputStream &output_stream)
 {
     using Parsed = GCodeReader::ParsedBuffer;
-    using Masses = std::vector<GCodeProcessor::ExtrudedMass>;
+    using Masses = GCodeProcessor::ExtrudedMasses;
+    using Moves  = GCodeProcessorResult::Moves;
+    constexpr size_t max_spare_chunks = 6;
+    const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
-               [](std::string gcode) -> Parsed {
+               [spare_chunks](std::string gcode) -> Parsed {
                    CNumericLocalesSetter locales_setter;
+                   while (spare_chunks->unsafe_size() < max_spare_chunks)
+                       spare_chunks->push(Moves::make_chunk());
                    return GCodeReader::parse(std::move(gcode));
                }) &
            tbb::make_filter<Parsed, Parsed>(slic3r_tbb_filtermode::serial_in_order,
@@ -4884,7 +4890,10 @@ static auto output_filters(OutputStream &output_stream)
                    return gcode;
                }) &
            tbb::make_filter<Parsed, Masses>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream](Parsed gcode) -> Masses { return output_stream.process(gcode); }) &
+               [&output_stream, spare_chunks](Parsed gcode) -> Masses {
+                   output_stream.take_spare_move_chunks(max_spare_chunks, [&spare_chunks](Moves::Chunk &chunk) { return spare_chunks->try_pop(chunk); });
+                   return output_stream.process(gcode);
+               }) &
            tbb::make_filter<Masses, void>(slic3r_tbb_filtermode::serial_in_order,
                [&output_stream](const Masses &extruded) { output_stream.add_object_masses(extruded); });
 }
@@ -11810,6 +11819,26 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                                                      GCodeWriter::full_gcode_comment ? description : "", path.is_force_no_extrusion());
                     prev3 = p3;
                 }
+            } else if ((!m_config.enable_arc_fitting || path.polyline.fitting_result.empty() || m_config.spiral_mode || this->should_disable_arc_fitting()) &&
+                       sloped == nullptr && !path.z_contoured && !belt_band_tags && !GCodeWriter::full_gcode_comment && !m_farthest_point_timelapse.enabled) {
+                std::array<char, 16 * GCodeFormatter::buflen> lines;
+                char      *lines_end         = lines.data();
+                const auto append_lines      = [&gcode, &lines, &lines_end]() { gcode.append(lines.data(), std::exchange(lines_end, lines.data()) - lines.data()); };
+                const bool compensate        = _needSAFC(path);
+                const bool no_extrusion      = path.is_force_no_extrusion();
+                for (size_t point_idx = 1; point_idx < path.polyline.points.size(); ++point_idx) {
+                    const Line3 line(path.polyline.points[point_idx - 1], path.polyline.points[point_idx]);
+                    const double line_length = line.length() * SCALING_FACTOR;
+                    if (line_length < EPSILON)
+                        continue;
+                    auto dE = e_per_mm * line_length;
+                    if (compensate)
+                        dE = m_small_area_infill_flow_compensator->modify_flow(line_length, dE, path.role());
+                    if (lines_end + GCodeFormatter::buflen > lines.data() + lines.size())
+                        append_lines();
+                    lines_end = m_writer.extrude_to_xy(lines_end, this->point_to_gcode(line.b.to_point()), dE, no_extrusion);
+                }
+                append_lines();
             } else if (!m_config.enable_arc_fitting || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
                 double path_length = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
