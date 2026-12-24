@@ -514,7 +514,7 @@ func (h *sendHistory) writeLocked() {
 }
 
 func sendStem(name string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(filepath.Base(name), ".3mf"), ".gcode")
+	return strings.ReplaceAll(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(name), ".3mf"), ".gcode"), " ", "_")
 }
 
 func (h *sendHistory) confirmStarted(st PrinterStatus) bool {

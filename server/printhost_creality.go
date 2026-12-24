@@ -510,33 +510,35 @@ func (crealityDriver) send(ctx context.Context, u *upload) (string, error) {
 	if err := ws.sendJSON(cmd); err != nil {
 		return "", netError(err, "the printer")
 	}
-	if err := ws.awaitStart(before.errCode); err != nil {
+	if started, err := ws.awaitStart(before.errCode); err != nil {
 		return "", err
+	} else if !started {
+		return u.unconfirmed(), nil
 	}
 	return "Uploaded " + safeName + " to " + u.printer.Name + " and started printing.", nil
 }
 
-func (c *crealityWS) awaitStart(oldCode int) error {
+func (c *crealityWS) awaitStart(oldCode int) (bool, error) {
 	c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	repeated := false
 	for {
 		raw, err := c.readMessage()
 		if err != nil {
 			if repeated {
-				return crealityStartRefused(oldCode)
+				return false, crealityStartRefused(oldCode)
 			}
-			return nil
+			return false, nil
 		}
 		var pkt crealityPacket
 		if decodeLoose(raw, &pkt) != nil || pkt.State == nil {
 			continue
 		}
 		if *pkt.State == 1 {
-			return nil
+			return true, nil
 		}
 		if *pkt.State == 0 && pkt.Err != nil && pkt.Err.ErrCode != 0 {
 			if code := int(pkt.Err.ErrCode); code != oldCode {
-				return crealityStartRefused(code)
+				return false, crealityStartRefused(code)
 			}
 			repeated = true
 		}

@@ -742,6 +742,13 @@ func (u *upload) placed() string {
 	return "Uploaded " + u.filename + " to " + u.printer.Name
 }
 
+var errUnanswered = errors.New("the printer didn't answer after the upload")
+
+func (u *upload) unconfirmed() string {
+	u.outcome = "unconfirmed"
+	return u.placed() + ", though " + u.printer.Name + " hasn't said it started printing yet—check its screen before sending again."
+}
+
 func (u *upload) done() string {
 	text := "Uploaded " + u.filename + " to " + u.printer.Name
 	if u.start {
@@ -782,6 +789,9 @@ func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j 
 	}
 	if err == nil {
 		message, err = p.driver().send(ctx, u)
+		if errors.Is(err, errUnanswered) {
+			message, err = u.unconfirmed(), nil
+		}
 	}
 	cancelled := false
 	if err != nil {
@@ -799,7 +809,7 @@ func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j 
 	switch {
 	case cancelled:
 		t.Outcome = "failed"
-		t.Error = map[bool]string{true: "Canceled after the file reached the printer—check the printer before starting it.", false: "Canceled before the file reached the printer."}[t.State == TransferStarting]
+		t.Error = map[bool]string{true: "Canceled after the file reached the printer—check the printer before starting it.", false: "Canceled before the file reached the printer."}[t.State == TransferStarting || t.sent.Load() >= t.Total]
 		t.to(TransferCancelled)
 	case err != nil:
 		t.Error = redact(err.Error(), u.secret)

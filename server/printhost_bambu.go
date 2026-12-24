@@ -563,7 +563,7 @@ func mqttProjectFile(ctx context.Context, u *upload, plate, md5sum string) (stri
 	for start.state == StartSending {
 		kind, body, err := mqttRead(r)
 		if err != nil {
-			if os.IsTimeout(err) && ctx.Err() == nil {
+			if ctx.Err() == nil {
 				start.to(StartUnconfirmed, nil)
 			} else {
 				start.to(StartFailed, err)
@@ -608,8 +608,7 @@ func mqttProjectFile(ctx context.Context, u *upload, plate, md5sum string) (stri
 		u.outcome = "printing"
 		return u.placed() + " and started printing.", nil
 	case StartUnconfirmed:
-		u.outcome = "unconfirmed"
-		return u.placed() + ", though " + p.Name + " hasn't said it started printing yet—check its screen before sending again.", nil
+		return u.unconfirmed(), nil
 	}
 	return fail(start.err)
 }
