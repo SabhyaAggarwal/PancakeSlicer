@@ -478,6 +478,9 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "wait_slicing_finish_before")
 		return
 	}
+	if s.refuseOtherModel(w, j, p) {
+		return
+	}
 	sliced, err := readBambuJobMapping(j.OutputPath("gcode.3mf"))
 	if err != nil {
 		fail(w, 422, "couldnt_read_nozzle_assignment", err.Error())
@@ -498,6 +501,24 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, plan)
+}
+
+func (s *Server) refuseOtherModel(w http.ResponseWriter, j *Job, p *PrinterConfig) bool {
+	sliced, _ := variantOf(s.catalog, j.Request.Printer)
+	if sliced == nil {
+		return false
+	}
+	lib, err := s.libraryDocument()
+	if err != nil {
+		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
+		return true
+	}
+	target := lib.Printers[p.Printer]
+	if target == nil || target.Model == sliced.ID {
+		return false
+	}
+	fail(w, 409, "sliced_for_other_printer", sliced.ID, cmpOr(p.Name, target.Name), target.Model)
+	return true
 }
 
 func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
@@ -569,6 +590,9 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if refusal := j.curveRefusal(); refusal != "" {
 		writeJSON(w, 409, map[string]string{"error": refusal, "code": "could_not_curve"})
+		return
+	}
+	if s.refuseOtherModel(w, j, p) {
 		return
 	}
 	if j.Request.Output != caps.output && !(j.Request.Output == "gcode" && !start) {
