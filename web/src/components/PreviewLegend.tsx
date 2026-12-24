@@ -15,6 +15,7 @@ import { ROLE_NAMES, spacedTime, type PrintStatistics } from '../preview/format'
 import type { PreviewScene } from '../preview/PreviewScene';
 import { canExtend, type PreviewUi } from './PreviewView';
 import { clearanceScale } from '../preview/clearance';
+import { objectTotals } from '../preview/by-object';
 import { BP } from '../breakpoints';
 import { phoneSheetQuery } from '../workspace-sheet';
 import { Sep } from '../separator';
@@ -24,6 +25,7 @@ const css = (c: RGB) => `rgb(${c[0]},${c[1]},${c[2]})`;
 
 const SHOW_STATS = new URLSearchParams(location.search).has('stats');
 
+const lineWeight = (g = 0) => g >= 0.05 ? spacedWeight(g) : '';
 const spacedWeight = (g: number) => g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${g.toFixed(1)} g`;
 
 function compactWeight(g: number): string {
@@ -33,7 +35,7 @@ function compactWeight(g: number): string {
 }
 
 
-const folds: Record<string, boolean> = { key: true, curved: true, show: false };
+const folds: Record<string, boolean> = { key: true, curved: true, objects: true, show: false };
 
 export function Fold({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   const [open, setOpen] = useState(folds[id] ?? true);
@@ -131,7 +133,7 @@ export const Legend = memo(function Legend(props: {
     if (el.parentElement) ro.observe(el.parentElement);
     return () => { ro.disconnect(); views.setInsets(0, 0); };
   }, [open, props.scene]);
-  const total = d.totalTime(0);
+  const total = d.totalTime(0), prepare = d.meta.estimated_times?.[0]?.prepare_time ?? 0;
   const state = getState();
   const record = d.sourceUrl && state.job.id && d.sourceUrl === state.api?.movesUrl(state.job.id)
     ? state.job.status?.record : undefined;
@@ -142,6 +144,8 @@ export const Legend = memo(function Legend(props: {
     ? [...printStats.per_extruder].sort((a, b) => a.extruder_id - b.extruder_id)
       .map((f) => ({ id: f.extruder_id, mm: f.used_filament_mm, grams: f.used_filament_g }))
     : fil.map((f, id) => ({ ...f, id }));
+  const gramsPerMm = fil.map((f) => f.mm > 0 ? f.grams / f.mm : 0);
+  const roleGrams = d.roleFilamentByExtruder.reduce<number[]>((sum, roles, e) => { roles?.forEach((mm, r) => { sum[r] = (sum[r] ?? 0) + mm * (gramsPerMm[e] ?? 0); }); return sum; }, []);
   const filG = fil.reduce((a, f) => a + f.grams, 0);
   const toggle = (k: keyof PreviewUi['vis']) => setUi((u) => ({ ...u, vis: { ...u.vis, [k]: !u.vis[k] } }));
   const toggleRole = (r: number) =>
@@ -164,9 +168,15 @@ export const Legend = memo(function Legend(props: {
             {ROLE_NAMES.map((name, r) => (d.roleTime[r] > 0 || d.roleFilament[r] > 0) && (
               <button key={r} type="button" className="lg-role-row" aria-pressed={!ui.vis.hiddenRoles.has(r)} onClick={() => toggleRole(r)}
                 onMouseEnter={() => focusRole(r)} onMouseLeave={() => focusRole(null)} onFocus={() => focusRole(r)} onBlur={() => focusRole(null)}>
-                <Swatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span>
+                <Swatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{lineWeight(roleGrams[r])}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span>
               </button>
             ))}
+            {d.travelTime > 0 && (
+              <button type="button" className="lg-role-row" aria-pressed={ui.vis.travel} onClick={() => toggle('travel')}>
+                <Swatch c={OPTION_COLORS.travel} /><span className="lg-role-name">Travel</span><span /><span className="lg-role-time">{spacedTime(d.travelTime)}</span>
+              </button>
+            )}
+            {prepare > 0 && <div className="lg-role-row fixed"><span /><span className="lg-role-name">Prepare</span><span /><span className="lg-role-time">{spacedTime(prepare)}</span></div>}
           </div>
         );
       case 'height': return <RangeRows range={ranges?.height} decimals={2} />;
@@ -216,7 +226,7 @@ export const Legend = memo(function Legend(props: {
   };
 
   const options: [keyof PreviewUi['vis'], string, RGB][] = [
-    ['travel', 'Travel', OPTION_COLORS.travel],
+    ...(ui.view === 'feature' ? [] : [['travel', 'Travel', OPTION_COLORS.travel] as [keyof PreviewUi['vis'], string, RGB]]),
     ['wipe', 'Wipe', OPTION_COLORS.wipe],
     ['retract', 'Retract', OPTION_COLORS.retract],
     ['unretract', 'Unretract', OPTION_COLORS.unretract],
@@ -224,6 +234,7 @@ export const Legend = memo(function Legend(props: {
   ];
   const stats = props.scene?.lastFrame;
   const totalG = printStats?.total_weight_g ?? filG;
+  const objects = objectTotals(d, record, gramsPerMm, total, totalG);
   const totalMm = totalsByExtruder.reduce((a, f) => a + f.mm, 0);
   return (
     <div ref={panel} className={open ? 'legend' : 'legend closed'} aria-label="Legend">
@@ -245,7 +256,10 @@ export const Legend = memo(function Legend(props: {
           {!props.explainOnly && (
             <>
               <div className="lg-body">{body()}</div>
-              <Fold id="show" title="Travel, seams and shells">
+              {objects.length > 0 && <Fold id="objects" title="Objects">
+                <div className="lg-objects">{objects.map((o, i) => <div key={i} className="lg-object-row"><span className="lg-role-name">{o.name}</span><span className="lg-role-time">{lineWeight(o.grams)}</span><span className="lg-role-time">{spacedTime(o.timeS)}</span></div>)}</div>
+              </Fold>}
+              <Fold id="show" title={ui.view === 'feature' ? 'Seams, retracts and shells' : 'Travel, seams and shells'}>
                 <div className="lg-options">
                   {options.map(([k, label, c]) => (
                     <label key={k} className="lg-opt">

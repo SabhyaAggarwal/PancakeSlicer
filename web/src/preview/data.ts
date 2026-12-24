@@ -54,6 +54,7 @@ export class PreviewData {
   roleFilament = new Float64Array(ROLE_COUNT);
   roleFilamentByExtruder: Float64Array[] = [];
   travelTime = 0;
+  private printing = false;
   filamentMm: number[] = [];
   bbox = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   optionIds: number[] = [];
@@ -130,6 +131,7 @@ export class PreviewData {
       const lt = this.layer[i];
       this.layerTimes[lt] = (this.layerTimes[lt] ?? 0) + this.time[i];
       if (t === MoveType.Extrude) {
+        if (this.role[i] !== 0 && this.role[i] !== 18) this.printing = true;
         this.roleTime[this.role[i]] += this.time[i];
         if (!(this.type[i] & 0x80)) {
           this.roleFilament[this.role[i]] += this.de[i];
@@ -143,7 +145,7 @@ export class PreviewData {
           if (v < this.bbox.min[k]) this.bbox.min[k] = v;
           if (v > this.bbox.max[k]) this.bbox.max[k] = v;
         }
-      } else if (t === MoveType.Travel) this.travelTime += this.time[i];
+      } else if (t === MoveType.Travel) { if (this.printing) this.travelTime += this.time[i]; }
       else if (t >= MoveType.Retract && t <= MoveType.CustomGCode) {
         this.optionIds.push(i);
         if (t === MoveType.PausePrint || t === MoveType.CustomGCode) this.colorPrintOptionLayers.add(lt);

@@ -3,7 +3,7 @@ import { phoneSheetQuery } from '../workspace-sheet';
 import { Skeleton } from './Skeleton';
 import { loadSource, noteViewerProgress, viewerFirstMoves, viewerReady, viewerError, scrubViewer } from '../flow/viewer';
 import { Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { getState, printerPreset, setState, subscribeStore, useStore } from '../state/store';
+import { getState, printerPreset, setState, subscribeStore, toast, useStore } from '../state/store';
 import { layerOfMove, peekJump, setGcodeListener, setJumpListener, setLoadedStream, takeGcode, takeJump } from '../preview/jump';
 import { setCompareWanted, useCompareWanted, useStandardData } from '../compare';
 import { wholePartLayers } from '../preview/explain-record';
@@ -23,6 +23,7 @@ import { toggleViewOption, useViewOptions } from '../plater/viewOptions';
 import { filamentColor } from '../plater/filamentColor';
 import { setVisibleToolpaths } from '../preview/visible';
 import { preloadable } from '../preloadable';
+import { filamentTicks, moveAtLine, nextStop, previewStops, type StopKind } from '../preview/stops';
 import './preview.css';
 import { slotFilaments } from '../profiles/slots';
 
@@ -324,6 +325,13 @@ export function PreviewView() {
     setGcodeListener((file) => setDropped(file));
     return () => setGcodeListener(null);
   }, []);
+  const jumpToStop = (kind: StopKind, forward: boolean) => {
+    if (!data?.done) return;
+    const move = nextStop(previewStops(data)[kind], topFirst + pos - 1, forward);
+    if (move === null) return toast(kind === 'pause' ? 'no_pauses_in_print' : 'no_filament_changes_in_print');
+    scrubViewer(move, layerOfMove(data, move) ?? 0);
+    seekOrder(move);
+  };
   const [jumpTick, setJumpTick] = useState(0);
   useEffect(() => {
     setJumpListener(() => setJumpTick((n) => n + 1));
@@ -390,9 +398,9 @@ export function PreviewView() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (ownsKeys(e) || e.ctrlKey || e.metaKey || e.altKey || getState().tab !== 'preview') return;
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) scrubViewer(topFirst + pos - 1, hi);
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        const d = e.key === 'ArrowUp' ? 1 : -1;
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) scrubViewer(topFirst + pos - 1, hi);
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
+        const d = (e.key.endsWith('Up') ? 1 : -1) * (e.key.startsWith('Page') ? 10 : e.shiftKey ? 5 : 1);
         setLayers(([a, b]) => [a, Math.max(a, Math.min(layerCount - 1, Math.min(b, layerCount - 1) + d))]);
         setMovePos(null);
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -401,6 +409,8 @@ export function PreviewView() {
       } else if (e.key === 'c' || e.key === 'C') toggleViewOption('gcodeWindow');
       else if (e.key === 'l' || e.key === 'L') toggleOneLayer();
       else if (e.key === 'G' && e.shiftKey) jumpToLayer();
+      else if (e.key.toLowerCase() === 'p') jumpToStop('pause', !e.shiftKey);
+      else if (e.key.toLowerCase() === 't') jumpToStop('filament', !e.shiftKey);
       else if (e.key === 'Home') setMovePos(1);
       else if (e.key === 'End') setMovePos(null);
       else return;
@@ -408,8 +418,9 @@ export function PreviewView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [layerCount, topMoves, oneLayer, layers, hi]);
+  }, [layerCount, topMoves, oneLayer, layers, hi, topFirst, pos, data]);
 
+  const ticks = useMemo(() => { const own = data?.layers.length ? eventTicks(events, data.layers) : []; return data ? [...own, ...filamentTicks(data, own)] : own; }, [events, data, data?.done, layerCount]);
   const record = ownStatus?.record;
   const comparing = !!compare && !!record && !job.stale;
   comparingRef.current = comparing;
@@ -471,6 +482,12 @@ export function PreviewView() {
         onPointerMove={(e) => {
           if (e.pointerType !== 'mouse') return e.buttons && tip && setTip(null);
           showTip(e, e.buttons !== 0);
+        }}
+        onDoubleClick={(e) => {
+          const move = data?.header ? sceneRef.current?.pick(e.clientX, e.clientY) : null;
+          if (move == null) return;
+          scrubViewer(move, layerOfMove(data!, move) ?? 0);
+          seekOrder(move);
         }}
         onPointerDown={(e) => (tapAt.current = { x: e.clientX, y: e.clientY })}
         onPointerUp={(e) => {
@@ -540,7 +557,7 @@ export function PreviewView() {
             setLayers(oneLayer ? ([x]) => [x, b] : [a, b]);
             setMovePos(null);
           }}
-          ticks={eventTicks(events, data!.layers)}
+          ticks={ticks}
           onPlus={(anchor) => setEventMenu({ anchor, layer: hi })}
         />
       )}
@@ -569,7 +586,7 @@ export function PreviewView() {
         <Suspense fallback={null}><ToolPosition data={data!} at={topFirst + pos - 1} view={ui.view} /></Suspense>
       )}
       {gcodeWindow && layerCount > 0 && topMoves > 0 && (
-        <Suspense fallback={null}><GcodeWindow line={data!.gcode[topFirst + pos - 1]} file={dropped} onClose={() => toggleViewOption('gcodeWindow')} /></Suspense>
+        <Suspense fallback={null}><GcodeWindow line={data!.gcode[topFirst + pos - 1]} file={dropped} onLine={(line) => { const move = moveAtLine(data!, line); scrubViewer(move, layerOfMove(data!, move) ?? 0); seekOrder(move); }} onClose={() => toggleViewOption('gcodeWindow')} /></Suspense>
       )}
     </div>
   );
