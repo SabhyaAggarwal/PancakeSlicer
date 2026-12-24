@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cassert>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -56,7 +57,7 @@ template<typename PointsType> inline void clip_clipper_polygon_with_subject_bbox
 
     enum class Side { Left = 1, Right = 2, Top = 4, Bottom = 8 };
 
-    auto sides = [bbox](const PointType &p) {
+    auto sides = [&bbox](const PointType &p) {
         return int(p.x() < bbox.min.x()) * int(Side::Left) + int(p.x() > bbox.max.x()) * int(Side::Right) + int(p.y() < bbox.min.y()) * int(Side::Bottom) +
                int(p.y() > bbox.max.y()) * int(Side::Top);
     };
@@ -65,26 +66,42 @@ template<typename PointsType> inline void clip_clipper_polygon_with_subject_bbox
     int          sides_this = sides(src.front());
     const size_t last       = cnt - 1;
     for (size_t i = 0; i < last; ++i) {
+        if (const int common = sides_prev & sides_this; common != 0) {
+            size_t next = i + 1;
+            if (common & int(Side::Left))
+                while (next <= last && src[next].x() < bbox.min.x()) ++next;
+            else if (common & int(Side::Right))
+                while (next <= last && src[next].x() > bbox.max.x()) ++next;
+            else if (common & int(Side::Bottom))
+                while (next <= last && src[next].y() < bbox.min.y()) ++next;
+            else
+                while (next <= last && src[next].y() > bbox.max.y()) ++next;
+            if (next > i + 1) {
+                i          = next - 1;
+                sides_this = sides(src[i]);
+                if (i == last)
+                    break;
+            }
+        }
         int sides_next = sides(src[i + 1]);
         if (
             sides_this == 0 ||
             (sides_prev & sides_this & sides_next) == 0) {
+            if (get_entire_polygons) {
+                out = src;
+                return;
+            }
             out.emplace_back(src[i]);
             sides_prev = sides_this;
-        } else {
         }
         sides_this = sides_next;
     }
 
     if (!out.empty()) {
-        if (get_entire_polygons) {
-            out=src;
-        } else {
-            if (int sides_next = sides(out.front());
+        if (int sides_next = sides(out.front());
             sides_this == 0 ||
             (sides_prev & sides_this & sides_next) == 0)
             out.emplace_back(src.back());
-        }
     }
 }
 
@@ -135,7 +152,7 @@ void clip_clipper_polygon_with_subject_bbox(const Polygon &src, const BoundingBo
     out.reserve(number_polygons(src));
     for (const ExPolygon &p : src) {
         Polygons temp = clip_clipper_polygons_with_subject_bbox(p, bbox, get_entire_polygons);
-        out.insert(out.end(), temp.begin(), temp.end());
+        out.insert(out.end(), std::make_move_iterator(temp.begin()), std::make_move_iterator(temp.end()));
     }
 
     out.erase(std::remove_if(out.begin(), out.end(), [](const Polygon &polygon) {return polygon.empty(); }), out.end());
