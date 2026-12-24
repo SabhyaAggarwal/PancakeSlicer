@@ -1,5 +1,5 @@
 import { appUrl } from '../app-url';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SEP } from '../separator';
 import { openLibrary } from '../navigation';
 import { useStore } from '../state/store';
@@ -13,6 +13,7 @@ import { responseError } from '../api/access';
 import { controlPrinter, deviceWebUi, presenceStatus, statusLine, type PrinterConnection, type PrinterStatus, type StatusTone } from './connections';
 import { printerCapabilities } from './capabilities';
 import { DeviceCamera } from './DeviceCamera';
+import { Card, ControlError, ControlRow } from './DeviceRows';
 import { Dropdown } from '../components/Dropdown';
 import { Skeleton } from '../components/Skeleton';
 import { outcomeLabel, outcomeTone } from './sendOutcome';
@@ -24,17 +25,6 @@ import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { RecordProblem } from '../profiles/RecordProblem';
-
-function Card({ title, action, className = '', children }: { title: string; action?: ReactNode; className?: string; children: ReactNode }) {
-  return <section className={`device-card ${className}`}>{action ? <div className="device-card-head"><h2>{title}</h2>{action}</div> : <h2>{title}</h2>}{children}</section>;
-}
-
-function ControlRow({ label, children }: { label: string; children(labelId: string): ReactNode }) {
-  const id = useId();
-  return <div className="device-row" role="group" aria-labelledby={id}><span id={id} className="device-row-label">{label}</span>{children(id)}</div>;
-}
-
-const ControlError = ({ error }: { error: string | null }) => error ? <span className="control-error device-control-error" role="status">{error}</span> : null;
 
 function TemperatureRow({ printer, command, label, actual, target, min = 0, max, editable, offline }: { printer: string; command: DeviceCommand; label: string; actual: number; target?: number; min?: number; max: number; editable: boolean; offline: boolean }) {
   const ctl = useDeviceControl(printer, command, target);
