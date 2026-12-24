@@ -247,32 +247,44 @@ orientation_of_two_edges(const VD::edge_type &edge_a, const VD::edge_type &edge_
     return orientation;
 }
 
-template<typename SegmentIterator>
-static typename boost::polygon::enable_if<
-    typename boost::polygon::gtl_if<typename boost::polygon::is_segment_concept<
-        typename boost::polygon::geometry_concept<typename std::iterator_traits<SegmentIterator>::value_type>::type>::type>::type,
-    bool>::type
-check_if_three_edges_are_ccw(const VD::edge_type  &edge_first,
-                             const VD::edge_type  &edge_second,
-                             const VD::edge_type  &edge_third,
-                             const SegmentIterator segment_begin,
-                             const SegmentIterator segment_end)
+class EdgeOrientations
 {
-    assert(is_equal(*edge_first.vertex0(), *edge_second.vertex0()) && is_equal(*edge_second.vertex0(), *edge_third.vertex0()));
-
-    CGAL::Orientation orientation = orientation_of_two_edges(edge_first, edge_second, segment_begin, segment_end);
-    if (orientation == CGAL::Orientation::COLLINEAR) {
-        return orientation_of_two_edges(edge_first, edge_third, segment_begin, segment_end) == CGAL::Orientation::RIGHT_TURN;
-    } else if (orientation == CGAL::Orientation::LEFT_TURN) {
-        CGAL::Orientation orientation1 = orientation_of_two_edges(edge_first, edge_third, segment_begin, segment_end);
-        CGAL::Orientation orientation2 = orientation_of_two_edges(edge_second, edge_third, segment_begin, segment_end);
-        return (orientation1 != CGAL::Orientation::LEFT_TURN || orientation2 != CGAL::Orientation::RIGHT_TURN);
-    } else {
-        assert(orientation == CGAL::Orientation::RIGHT_TURN);
-        CGAL::Orientation orientation1 = orientation_of_two_edges(edge_first, edge_third, segment_begin, segment_end);
-        CGAL::Orientation orientation2 = orientation_of_two_edges(edge_second, edge_third, segment_begin, segment_end);
-        return (orientation1 == CGAL::Orientation::RIGHT_TURN || orientation2 == CGAL::Orientation::LEFT_TURN);
+public:
+    void reset(size_t count)
+    {
+        m_count = count;
+        m_known.assign(count * count, false);
+        m_values.resize(count * count);
     }
+
+    template<typename Evaluate> CGAL::Orientation get(size_t a, size_t b, const Evaluate &evaluate)
+    {
+        const size_t index = a * m_count + b;
+        if (!m_known[index]) {
+            const size_t mirrored = b * m_count + a;
+            m_values[index]    = evaluate(a, b);
+            m_values[mirrored] = CGAL::opposite(m_values[index]);
+            m_known[index] = m_known[mirrored] = true;
+        }
+        return m_values[index];
+    }
+
+private:
+    size_t                         m_count{0};
+    std::vector<char>              m_known;
+    std::vector<CGAL::Orientation> m_values;
+};
+
+template<typename OrientationOf>
+static bool check_if_three_edges_are_ccw(size_t first, size_t second, size_t third, const OrientationOf &orientation_of)
+{
+    const CGAL::Orientation orientation = orientation_of(first, second);
+    if (orientation == CGAL::Orientation::COLLINEAR)
+        return orientation_of(first, third) == CGAL::Orientation::RIGHT_TURN;
+    if (orientation == CGAL::Orientation::LEFT_TURN)
+        return orientation_of(first, third) != CGAL::Orientation::LEFT_TURN || orientation_of(second, third) != CGAL::Orientation::RIGHT_TURN;
+    assert(orientation == CGAL::Orientation::RIGHT_TURN);
+    return orientation_of(first, third) == CGAL::Orientation::RIGHT_TURN || orientation_of(second, third) == CGAL::Orientation::LEFT_TURN;
 }
 
 template<typename SegmentIterator>
@@ -284,8 +296,14 @@ VoronoiUtilsCgal::is_voronoi_diagram_planar_angle(const VD             &voronoi_
                                                   const SegmentIterator segment_begin,
                                                   const SegmentIterator segment_end)
 {
+    std::vector<const VD::edge_type *> edges;
+    EdgeOrientations                   orientations;
+    const auto                         evaluate = [&edges, segment_begin, segment_end](size_t a, size_t b) {
+        return orientation_of_two_edges(*edges[a], *edges[b], segment_begin, segment_end);
+    };
+    const auto                         orientation_of = [&orientations, &evaluate](size_t a, size_t b) { return orientations.get(a, b, evaluate); };
     for (const VD::vertex_type &vertex : voronoi_diagram.vertices()) {
-        std::vector<const VD::edge_type *> edges;
+        edges.clear();
         const VD::edge_type               *edge = vertex.incident_edge();
 
         do {
@@ -296,14 +314,11 @@ VoronoiUtilsCgal::is_voronoi_diagram_planar_angle(const VD             &voronoi_
         } while (edge != vertex.incident_edge());
 
         if (edges.size() > 2) {
-            for (auto edge_it = edges.begin() ; edge_it != edges.end(); ++edge_it) {
-                const VD::edge_type *prev_edge = edge_it == edges.begin() ? edges.back() : *std::prev(edge_it);
-                const VD::edge_type *curr_edge = *edge_it;
-                const VD::edge_type *next_edge = std::next(edge_it) == edges.end() ? edges.front() : *std::next(edge_it);
-
-                if (!check_if_three_edges_are_ccw(*prev_edge, *curr_edge, *next_edge, segment_begin, segment_end))
+            const size_t count = edges.size();
+            orientations.reset(count);
+            for (size_t i = 0; i < count; ++i)
+                if (!check_if_three_edges_are_ccw(i == 0 ? count - 1 : i - 1, i, i + 1 == count ? 0 : i + 1, orientation_of))
                     return false;
-            }
         }
     }
 
