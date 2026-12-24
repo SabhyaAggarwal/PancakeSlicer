@@ -26,7 +26,7 @@
 :where(.orca-parity) .pj-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1); min-width: 0; margin-right: auto; color: var(--muted); }
 :where(.orca-parity) .pj-crumbs > span { display: inline-flex; align-items: center; gap: var(--s-1); min-width: 0; }
 :where(.orca-parity) .pj-crumbs h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; }
-:where(.orca-parity) .pj-search.text { width: 220px; min-width: 0; }
+:where(.orca-parity) .pj-search.text { flex: 0 1 304px; min-width: 0; margin-right: auto; }
 :where(.orca-parity) .pj-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
 :where(.orca-parity) .pj-sort { min-width: 128px; }
 :where(.orca-parity) .pj-view > button { display: inline-flex; align-items: center; }
@@ -77,7 +77,7 @@
 :where(.orca-parity) .pj-thumb .pj-check { position: absolute; top: var(--s-3); left: var(--s-3); padding: var(--s-2); border-radius: var(--r-1); background: var(--panel); }
 :where(.orca-parity) .pj-overlay { position: absolute; top: var(--s-2); right: var(--s-2); display: flex; gap: var(--s-2); }
 :where(.orca-parity) .pj-overlay .pj-icon { background: var(--panel); }
-:where(.orca-parity) .pj-meta { display: flex; flex-direction: column; gap: 2px; padding: var(--s-3) var(--s-2) var(--s-2); min-width: 0; }
+:where(.orca-parity) .pj-meta { display: flex; flex-direction: column; gap: 2px; padding: var(--s-3) 0 var(--s-2); min-width: 0; }
 :where(.orca-parity) .pj-sub { display: flex; align-items: center; gap: var(--s-2); min-width: 0; color: var(--label); font: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 :where(.orca-parity) .pj-sub { display: block; text-overflow: ellipsis; }
 :where(.orca-parity) .pj-sub > * + *::before { content: '|'; margin: 0 var(--s-2); color: var(--muted); }
