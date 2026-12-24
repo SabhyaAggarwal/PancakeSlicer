@@ -817,14 +817,29 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
     ExPolygons normal_fill_areas_ex = union_safety_offset_ex(normal_fill_areas);
     ExPolygons narrow_fill_areas    = diff_ex(fill.expolygons, normal_fill_areas_ex);
 
+    auto outline_bbox = [](const ExPolygon &expolygon) {
+        BoundingBox out = get_extents(expolygon.contour);
+        out.merge(get_extents(expolygon.holes));
+        return out;
+    };
+    std::vector<BoundingBox> normal_fill_bboxes;
+    normal_fill_bboxes.reserve(normal_fill_areas_ex.size());
+    for (const ExPolygon &expolygon : normal_fill_areas_ex)
+        normal_fill_bboxes.emplace_back(outline_bbox(expolygon));
+
     for (auto iter = narrow_fill_areas.begin(); iter != narrow_fill_areas.end();) {
         auto shrinked_expoly = offset_ex(*iter, -scaled_spacing * 0.5);
         if (shrinked_expoly.empty()) {
             auto     expanede_exploy          = offset_ex(*iter, scaled_spacing * 0.3);
-            Polygons normal_fill_area_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(normal_fill_areas_ex, get_extents(expanede_exploy));
+            Polygons normal_fill_area_clipped;
+            const BoundingBox expanded_bbox = get_extents(expanede_exploy);
+            for (size_t i = 0; i < normal_fill_areas_ex.size(); ++i)
+                if (normal_fill_bboxes[i].overlap(expanded_bbox))
+                    append(normal_fill_area_clipped, ClipperUtils::clip_clipper_polygons_with_subject_bbox(normal_fill_areas_ex[i], expanded_bbox));
             auto     touch_check              = intersection_ex(normal_fill_area_clipped, expanede_exploy);
             if (!touch_check.empty()) {
                 normal_fill_areas_ex.emplace_back(*iter);
+                normal_fill_bboxes.emplace_back(outline_bbox(*iter));
                 iter = narrow_fill_areas.erase(iter);
                 continue;
             }
