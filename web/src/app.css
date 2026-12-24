@@ -244,7 +244,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 
 :where(.orca-parity) .select-list { padding: 8px 14px; overflow: auto; max-height: 60vh; display: flex; flex-direction: column; gap: 2px; }
 :where(.orca-parity) .select-row { display: flex; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; }
-:where(.orca-parity) .ol-badge { font: var(--t-small); color: var(--ink-3); border: 1px solid var(--line); border-radius: var(--r-1); padding: 0 4px; margin-left: 4px; }
+:where(.orca-parity) .ol-badge { margin-left: var(--s-2); color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .ol-meta { margin-left: auto; font: var(--t-small); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .ol-record { border-top: 1px solid var(--line); margin-top: 4px; }
 
@@ -575,7 +575,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .rail-edit-row :is(.preset-combo, .pk-slot) { display: contents; }
 :where(.orca-parity) .rail-edit-row .pk-trigger { grid-column: 2; width: 100%; min-width: 0; }
 :where(.orca-parity) .rail-edit-row .color-trigger.color-trigger { width: 28px; height: 28px; font-size: 0; }
-:where(.orca-parity) .rail-slot-name { overflow: hidden; color: var(--ink-3); font: var(--t-small); white-space: nowrap; text-overflow: ellipsis; }
 :where(.orca-parity) .rail-mix-parts { overflow: hidden; color: var(--ink-2); font: var(--t-body); white-space: nowrap; text-overflow: ellipsis; }
 :where(.orca-parity) .rail-edit-row > .rail-tail { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-1); min-width: 0; margin-right: -6px; }
 :where(.orca-parity) .rail-edit-row > .rail-tail .icon-btn { width: 28px; height: 28px; min-width: 0; min-height: 0; color: var(--ink-3); }

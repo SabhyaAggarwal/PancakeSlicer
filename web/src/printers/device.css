@@ -151,7 +151,6 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
 .device-tile-gauge > span { display: block; height: 100%; background: var(--ink-3); }
 .device-bar { display: flex; flex-direction: column; gap: var(--s-3); box-sizing: border-box; margin-top: var(--s-4); font: var(--t-body); }
 .device-bar-row { display: flex; align-items: center; gap: var(--s-3); }
-.device-bar-where { flex: none; width: 92px; height: 16px; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .device-bar-report { display: flex; flex: 1 1 0; align-items: center; gap: var(--s-2); min-width: 0; color: var(--ink-3); white-space: nowrap; }
 .device-bar-report > span:not(.device-bar-chip) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .device-bar-chip { flex: none; width: 10px; height: 10px; box-shadow: inset 0 0 0 1px var(--swatch-ring); }
