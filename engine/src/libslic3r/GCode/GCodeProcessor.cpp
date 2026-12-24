@@ -57,6 +57,8 @@
 #include <limits>
 #include <fstream>
 #include <regex>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_reduce.h>
 #include <set>
 #include <sstream>
 #include <charconv>
@@ -2599,22 +2601,36 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
         BoundingBox extents;
         float       max_print_z{ 0.f };
     };
-    std::map<int, std::map<int, GCodePosInfo>> gcode_path_pos;
-    GCodePosInfo *info = nullptr;
-    int           info_object = 0, info_extruder = 0;
-    for (const GCodeProcessorResult::MoveVertex &move : m_result.moves) {
-        if (move.type != EMoveType::Extrude || move.extrusion_role == ExtrusionRole::erCustom)
-            continue;
-        const GCodeProcessorResult::MoveState &state = m_result.state(move);
-        if (info == nullptr || info_object != state.object_label_id || info_extruder != int(move.extruder_id)) {
-            info_object   = state.object_label_id;
-            info_extruder = int(move.extruder_id);
-            info          = &gcode_path_pos[info_object][info_extruder];
-        }
-        const Vec3d cp = compare_pos(move);
-        info->extents.merge(to_2d(cp));
-        info->max_print_z = std::max(info->max_print_z, machine_frame_active ? float(cp.z()) : state.print_z);
-    }
+    using GCodePathPos = std::map<int, std::map<int, GCodePosInfo>>;
+    const GCodePathPos gcode_path_pos = tbb::parallel_reduce(tbb::blocked_range<size_t>(0, m_result.moves.size(), 65536), GCodePathPos(),
+        [&](const tbb::blocked_range<size_t> &range, GCodePathPos path_pos) {
+            GCodePosInfo *info = nullptr;
+            int           info_object = 0, info_extruder = 0;
+            for (size_t i = range.begin(); i < range.end(); ++i) {
+                const GCodeProcessorResult::MoveVertex &move = m_result.moves[i];
+                if (move.type != EMoveType::Extrude || move.extrusion_role == ExtrusionRole::erCustom)
+                    continue;
+                const GCodeProcessorResult::MoveState &state = m_result.state(move);
+                if (info == nullptr || info_object != state.object_label_id || info_extruder != int(move.extruder_id)) {
+                    info_object   = state.object_label_id;
+                    info_extruder = int(move.extruder_id);
+                    info          = &path_pos[info_object][info_extruder];
+                }
+                const Vec3d cp = compare_pos(move);
+                info->extents.merge(to_2d(cp));
+                info->max_print_z = std::max(info->max_print_z, machine_frame_active ? float(cp.z()) : state.print_z);
+            }
+            return path_pos;
+        },
+        [](GCodePathPos left, const GCodePathPos &right) {
+            for (const auto &[object, extruders] : right)
+                for (const auto &[extruder, info] : extruders) {
+                    GCodePosInfo &merged = left[object][extruder];
+                    merged.extents.merge(info.extents);
+                    merged.max_print_z = std::max(merged.max_print_z, info.max_print_z);
+                }
+            return left;
+        });
 
     bool valid = true;
     Point plate_offset = Point(scale_(m_x_offset), scale_(m_y_offset));
