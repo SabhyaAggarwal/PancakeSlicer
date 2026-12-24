@@ -1819,6 +1819,7 @@ void Layer::make_ironing()
 			}
             double ironing_areas_offset = ironing_params.inset == 0 ? float(scale_(0.5 * nozzle_dmr)) : scale_(ironing_params.inset);
 			ironing_areas = intersection_ex(polys, offset(this->lslices, - ironing_areas_offset));
+			ironing_areas = opening_ex(ironing_areas, float(scale_(0.5 * nozzle_dmr)));
 		}
 
         f->spacing = ironing_params.line_spacing;
