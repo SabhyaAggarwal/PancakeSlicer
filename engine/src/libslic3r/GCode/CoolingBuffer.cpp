@@ -20,6 +20,8 @@
 #include <cstdio>
 #include <iostream>
 #include <float.h>
+#include <limits>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -52,6 +54,10 @@ void CoolingBuffer::reset(const Vec3d &position)
     m_fan_speed = -1;
     m_additional_fan_speed = -1;
     m_current_fan_speed = -1;
+    m_wall_speed_limits.assign(m_extruder_ids.size(), std::numeric_limits<float>::infinity());
+    m_wall_lengths.assign(m_extruder_ids.size(), 0.f);
+    m_fan_layer_time = std::numeric_limits<float>::infinity();
+    m_min_layer_time = 0.f;
 }
 
 struct CoolingLine
@@ -306,24 +312,194 @@ finished:
 	return new_feedrate;
 }
 
-std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush)
+struct CoolingBuffer::PendingLayer
+{
+    std::string                         gcode;
+    size_t                              layer_id;
+    float                               layer_time;
+    std::vector<PerExtruderAdjustments> adjustments;
+    std::vector<float>                  wall_speed_limits;
+    std::vector<float>                  wall_lengths;
+};
+
+static constexpr float  smoothed_range       = 10.f;
+static constexpr size_t max_layers_lookahead = 32;
+static constexpr float  min_stretched_speed  = 10.f;
+static constexpr float  max_wall_size_change = 2.f;
+
+CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_parsed_extruder(0), m_current_nozzle(0)
+{
+    m_wall_speed_ratio = 1.f + 0.01f * float(m_config.max_outer_wall_speed_change.value);
+    m_layer_time_ratio = 1.f + 0.01f * float(m_config.max_layer_time_change.value);
+    m_lookahead        = 0;
+    for (const float ratio : {m_wall_speed_ratio, m_layer_time_ratio})
+        if (ratio > 1.f)
+            m_lookahead = std::max(m_lookahead, size_t(std::min(std::ceil(std::log(smoothed_range) / std::log(ratio)), float(max_layers_lookahead))));
+
+    const std::vector<Extruder> &extruders = gcodegen.writer().extruders();
+    m_extruder_ids.reserve(extruders.size());
+    for (const Extruder &ex : extruders) {
+        m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
+        m_extruder_ids.emplace_back(ex.id());
+    }
+    this->reset(gcodegen.writer().get_position());
+}
+
+CoolingBuffer::~CoolingBuffer() = default;
+
+static float cooled_wall_speed(const PerExtruderAdjustments &adjustment)
+{
+    float speed = 0.f;
+    for (const CoolingLine &line : adjustment.lines)
+        if (line.slowdown && (line.type & CoolingLine::TYPE_EXTERNAL_PERIMETER))
+            speed = std::max(speed, line.feedrate);
+    return speed > 0.f ? speed : std::numeric_limits<float>::infinity();
+}
+
+static float wall_length(const PerExtruderAdjustments &adjustment)
+{
+    float length = 0.f;
+    for (const CoolingLine &line : adjustment.lines)
+        if (line.type & CoolingLine::TYPE_EXTERNAL_PERIMETER)
+            length += line.length;
+    return length;
+}
+
+static float allowed_change(float ratio, float length, float other_length)
+{
+    const float shorter = std::min(length, other_length);
+    const float longer  = std::max(length, other_length);
+    return shorter > 0.f && longer < max_wall_size_change * shorter ? ratio * longer / shorter : std::numeric_limits<float>::infinity();
+}
+
+static float limit_wall_speed(PerExtruderAdjustments &adjustment, float limit)
+{
+    float added = 0.f;
+    for (CoolingLine &line : adjustment.lines)
+        if ((line.type & CoolingLine::TYPE_ADJUSTABLE) && (line.type & CoolingLine::TYPE_EXTERNAL_PERIMETER) && line.feedrate > limit) {
+            const float time = line.time * line.feedrate / limit;
+            added += time - line.time;
+            line.time     = time;
+            line.feedrate = limit;
+            line.slowdown = true;
+        }
+    return added;
+}
+
+static float stretch_inner_lines(std::vector<PerExtruderAdjustments> &adjustments, float need)
+{
+    std::vector<CoolingLine *> lines;
+    float                      fast = min_stretched_speed;
+    for (PerExtruderAdjustments &adjustment : adjustments)
+        if (adjustment.cooling_slow_down_enabled)
+            for (CoolingLine &line : adjustment.lines)
+                if (line.adjustable(false) && line.feedrate > min_stretched_speed) {
+                    lines.emplace_back(&line);
+                    fast = std::max(fast, line.feedrate);
+                }
+    auto time_at = [](const CoolingLine &line, float speed) {
+        return line.feedrate > speed ? std::min(line.time_max, line.time * line.feedrate / speed) : line.time;
+    };
+    auto stretched = [&lines, &time_at](float speed) {
+        float added = 0.f;
+        for (const CoolingLine *line : lines)
+            added += time_at(*line, speed) - line->time;
+        return added;
+    };
+    float slow = min_stretched_speed;
+    if (stretched(slow) < need)
+        fast = slow;
+    for (int iter = 0; iter < 20 && fast - slow > 0.1f; ++iter) {
+        const float speed = 0.5f * (slow + fast);
+        (stretched(speed) < need ? fast : slow) = speed;
+    }
+    const float added = stretched(slow);
+    for (CoolingLine *line : lines)
+        if (const float time = time_at(*line, slow); time > line->time) {
+            line->feedrate *= line->time / time;
+            line->time     = time;
+            line->slowdown = true;
+        }
+    return added;
+}
+
+std::string CoolingBuffer::release_layer()
+{
+    PendingLayer layer = std::move(m_pending.front());
+    m_pending.erase(m_pending.begin());
+
+    auto smoothed = [this](float value, float previous, float previous_length, float length, auto next_value, auto next_length) {
+        value       = std::min(value, previous * allowed_change(m_wall_speed_ratio, previous_length, length));
+        float ratio = 1.f;
+        for (const PendingLayer &next : m_pending) {
+            ratio *= allowed_change(m_wall_speed_ratio, length, next_length(next));
+            if (!std::isfinite(ratio))
+                break;
+            value  = std::min(value, next_value(next) * ratio);
+            length = next_length(next);
+        }
+        return value;
+    };
+
+    if (m_wall_speed_ratio > 1.f)
+        for (size_t i = 0; i < layer.adjustments.size(); ++i) {
+            m_wall_speed_limits[i] = smoothed(layer.wall_speed_limits[i], m_wall_speed_limits[i], m_wall_lengths[i], layer.wall_lengths[i],
+                                              [i](const PendingLayer &next) { return next.wall_speed_limits[i]; },
+                                              [i](const PendingLayer &next) { return next.wall_lengths[i]; });
+            layer.layer_time += limit_wall_speed(layer.adjustments[i], m_wall_speed_limits[i]);
+        }
+    if (m_layer_time_ratio > 1.f && layer.layer_id > 0) {
+        float time  = std::max(layer.layer_time, m_min_layer_time / m_layer_time_ratio);
+        float ratio = m_layer_time_ratio;
+        for (const PendingLayer &next : m_pending) {
+            time = std::max(time, next.layer_time / ratio);
+            ratio *= m_layer_time_ratio;
+        }
+        m_min_layer_time = time;
+        if (time > layer.layer_time)
+            layer.layer_time += stretch_inner_lines(layer.adjustments, time - layer.layer_time);
+    }
+    float fan_time = layer.layer_time;
+    if (m_wall_speed_ratio > 1.f) {
+        auto total_length = [](const std::vector<float> &lengths) { return std::accumulate(lengths.begin(), lengths.end(), 0.f); };
+        fan_time          = smoothed(fan_time, m_fan_layer_time, total_length(m_wall_lengths), total_length(layer.wall_lengths),
+                                     [](const PendingLayer &next) { return next.layer_time; },
+                                     [&total_length](const PendingLayer &next) { return total_length(next.wall_lengths); });
+        m_fan_layer_time  = fan_time;
+    }
+    m_wall_lengths = std::move(layer.wall_lengths);
+
+    std::string out = this->apply_zaa_feed_limits(this->apply_layer_cooldown(layer.gcode, layer.layer_id, fan_time, layer.adjustments));
+    m_spare_gcode = std::exchange(layer.gcode, {});
+    for (size_t i = 0; i < layer.adjustments.size(); ++i)
+        m_spare_lines->by_extruder[i] = std::move(layer.adjustments[i].lines);
+    return out;
+}
+
+std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush, bool last_layer)
 {
     if (m_gcode.empty())
         m_gcode = std::move(gcode);
     else
         m_gcode += gcode;
 
-    std::string out;
-    if (flush) {
-        std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos, m_inverse_time);
-        float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
-        layer_time_stretched += this->apply_nonplanar_pass_time(per_extruder_adjustments);
-        out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
-        out = this->apply_zaa_feed_limits(std::move(out));
-        m_spare_gcode = std::exchange(m_gcode, {});
-        for (size_t i = 0; i < per_extruder_adjustments.size(); ++i)
-            m_spare_lines->by_extruder[i] = std::move(per_extruder_adjustments[i].lines);
+    if (flush || (last_layer && !m_gcode.empty())) {
+        PendingLayer layer;
+        layer.layer_id    = layer_id;
+        layer.adjustments = this->parse_layer_gcode(m_gcode, m_current_pos, m_inverse_time, m_parsed_extruder);
+        layer.layer_time  = this->calculate_layer_slowdown(layer.adjustments);
+        layer.layer_time += this->apply_nonplanar_pass_time(layer.adjustments);
+        for (const PerExtruderAdjustments &adjustment : layer.adjustments) {
+            layer.wall_speed_limits.emplace_back(cooled_wall_speed(adjustment));
+            layer.wall_lengths.emplace_back(wall_length(adjustment));
+        }
+        layer.gcode = std::move(m_gcode);
+        m_gcode.clear();
+        m_pending.emplace_back(std::move(layer));
     }
+    std::string out;
+    while (m_pending.size() > (last_layer ? 0 : m_lookahead))
+        out += this->release_layer();
     return out;
 }
 
@@ -392,7 +568,7 @@ std::string CoolingBuffer::apply_zaa_feed_limits(std::string &&gcode)
     return out;
 }
 
-std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time)
+std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time, unsigned int &current_extruder)
 {
     std::vector<PerExtruderAdjustments> per_extruder_adjustments(m_extruder_ids.size());
     m_spare_lines->by_extruder.resize(m_extruder_ids.size());
@@ -410,7 +586,6 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
         map_extruder_to_per_extruder_adjustment[extruder_id] = i;
     }
 
-    unsigned int      current_extruder  = m_current_extruder;
     PerExtruderAdjustments *adjustment  = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
     const char       *line_start = gcode.c_str();
     const char *const gcode_end  = line_start + std::strlen(line_start);
@@ -857,7 +1032,7 @@ static void append_without_tags(std::string &out, std::string_view text, size_t 
 std::string CoolingBuffer::apply_layer_cooldown(
     const std::string                      &gcode,
     size_t                                  layer_id,
-    float                                   layer_time,
+    float                                   fan_layer_time,
     std::vector<PerExtruderAdjustments>    &per_extruder_adjustments)
 {
     std::vector<const CoolingLine*> &lines = m_spare_lines->sorted;
@@ -888,7 +1063,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  ironing_fan_speed   = 0;
     int  np_fan_target = 0;
     int  np_hold_fan   = 0;
-    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    auto change_extruder_set_fan = [ this, layer_id, layer_time = fan_layer_time, &new_gcode, part_cooling_fan_min_pwm,
         &np_fan_target, &np_hold_fan,
         &overhang_fan_control, &overhang_fan_speed,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,

@@ -21,20 +21,32 @@ class CoolingBuffer {
 public:
     static constexpr const char *ZaaMaxFeedTag = ";_ZAA_MAX_FEED:";
     CoolingBuffer(GCode &gcodegen);
+    ~CoolingBuffer();
     void        reset(const Vec3d &position);
-    void        set_current_extruder(unsigned int extruder_id, unsigned int nozzle_id) { m_current_extruder = extruder_id; m_current_nozzle = nozzle_id; }
-    std::string process_layer(std::string &&gcode, size_t layer_id, bool flush);
+    void        set_current_extruder(unsigned int extruder_id, unsigned int nozzle_id) { m_current_extruder = m_parsed_extruder = extruder_id; m_current_nozzle = nozzle_id; }
+    std::string process_layer(std::string &&gcode, size_t layer_id, bool flush, bool last_layer);
 
 private:
 	CoolingBuffer& operator=(const CoolingBuffer&) = delete;
-    std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time);
+    struct PendingLayer;
+    std::string release_layer();
+    std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time, unsigned int &current_extruder);
     float       calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     float       apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
-    std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float fan_layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
 
     std::string apply_zaa_feed_limits(std::string &&gcode);
     double m_nominal_feed = 0.;
     double m_emitted_feed = 0.;
+
+    float                       m_wall_speed_ratio;
+    float                       m_layer_time_ratio;
+    size_t                      m_lookahead;
+    std::vector<PendingLayer>   m_pending;
+    std::vector<float>          m_wall_speed_limits;
+    std::vector<float>          m_wall_lengths;
+    float                       m_fan_layer_time;
+    float                       m_min_layer_time;
 
     std::string                 m_gcode;
     std::string                 m_spare_gcode;
@@ -50,6 +62,7 @@ private:
     const PrintConfig          &m_config;
     const GCode                &m_gcodegen;
     unsigned int                m_current_extruder;
+    unsigned int                m_parsed_extruder;
     unsigned int                m_current_nozzle;
     int                         m_current_fan_speed;
     bool                        m_belt_band_active = false;

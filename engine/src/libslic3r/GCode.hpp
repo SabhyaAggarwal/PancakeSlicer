@@ -214,6 +214,7 @@ struct LayerResult {
     bool        spiral_vase_enable { false };
     bool        cooling_buffer_flush { false };
     bool        nop_layer_result { false };
+    bool        last_layer { false };
     std::shared_ptr<const Nonplanar::WaveVase> wave_vase {};
     SpiralVase::WaveLimits wave_limits {};
 

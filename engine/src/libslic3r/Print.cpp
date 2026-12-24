@@ -214,6 +214,8 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "filament_flow_ratio",
         "reduce_fan_stop_start_freq",
         "dont_slow_down_outer_wall",
+        "max_outer_wall_speed_change",
+        "max_layer_time_change",
         "fan_cooling_layer_time",
         "full_fan_speed_layer",
         "initial_layer_fan_speed",

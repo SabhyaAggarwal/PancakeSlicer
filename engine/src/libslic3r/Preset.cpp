@@ -1336,6 +1336,8 @@ static std::vector<std::string> s_Preset_print_options{
     "support_interface_flow_ratio",
     "role_based_wipe_speed",
     "wipe_speed",
+    "max_outer_wall_speed_change",
+    "max_layer_time_change",
     "accel_to_decel_enable",
     "accel_to_decel_factor",
     "wipe_on_loops",

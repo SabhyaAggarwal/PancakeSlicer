@@ -2949,6 +2949,28 @@ void PrintConfigDef::init_fff_params()
                      "3. To avoid printing at speeds which cause VFAs (fine artifacts) on the external walls");
     def->set_default_value(new ConfigOptionBools { false });
 
+    def = this->add("max_outer_wall_speed_change", coPercent);
+    def->label = L("Outer wall speed change per layer");
+    def->category = L("Speed");
+    def->tooltip = L("Limits how much the outer wall speed and the fan speed may change from one layer to the next when layers are slowed down for cooling. "
+                     "This avoids shiny and matte bands where a solid floor sits between sparse layers. Set to 0 to disable.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(10));
+
+    def = this->add("max_layer_time_change", coPercent);
+    def->label = L("Layer time change per layer");
+    def->category = L("Speed");
+    def->tooltip = L("Limits how much shorter a layer may be than its neighbors by slowing down infill and inner walls. "
+                     "This evens out shrinkage around solid floors and increases print time. Set to 0 to disable.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
     def = this->add("fan_cooling_layer_time", coFloats);
     def->label = L("Layer time");
     def->tooltip = L("The part cooling fan will be enabled for layers where the estimated time is shorter than this value. Fan speed is interpolated between the minimum and maximum fan speeds according to layer printing time.");
