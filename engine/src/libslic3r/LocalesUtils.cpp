@@ -44,6 +44,11 @@ CNumericLocalesSetter::CNumericLocalesSetter()
     std::setlocale(LC_NUMERIC, "C");
 #elif __APPLE__
     m_original_locale = uselocale((locale_t)0);
+    if (const lconv *numbers = localeconv_l(m_original_locale); strcmp(numbers->decimal_point, ".") == 0 && *numbers->thousands_sep == '\0') {
+        m_nested = true;
+        ++ s_numeric_locale_depth;
+        return;
+    }
     m_new_locale = newlocale(LC_NUMERIC_MASK, "C", m_original_locale);
     uselocale(m_new_locale);
 #else
@@ -74,9 +79,13 @@ CNumericLocalesSetter::~CNumericLocalesSetter()
 
 bool is_decimal_separator_point()
 {
+#ifdef __APPLE__
+    return *localeconv_l(uselocale((locale_t)0))->decimal_point == '.';
+#else
     char str[5] = "";
     sprintf(str, "%.1f", 0.5f);
     return str[1] == '.';
+#endif
 }
 
 
