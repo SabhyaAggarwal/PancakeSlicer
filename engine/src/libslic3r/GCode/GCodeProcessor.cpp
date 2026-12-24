@@ -194,24 +194,6 @@ static float get_option_value(const ConfigOptionFloats& option, size_t id)
         ((id < option.values.size()) ? static_cast<float>(option.values[id]) : static_cast<float>(option.values.front()));
 }
 
-template<typename Word>
-static void copy_words(void *to, const void *from, size_t count)
-{
-    for (size_t i = 0; i < count; ++i) {
-        Word word;
-        std::memcpy(&word, static_cast<const Word*>(from) + i, sizeof(Word));
-#if defined(__GNUC__) || defined(__clang__)
-        asm("" : "+r"(word));
-#endif
-        std::memcpy(static_cast<Word*>(to) + i, &word, sizeof(Word));
-    }
-}
-
-static void copy_axes(std::array<double, 4> &to, const std::array<double, 4> &from)
-{
-    copy_words<uint64_t>(to.data(), from.data(), from.size());
-}
-
 static float estimated_acceleration_distance(float initial_rate, float target_rate, float acceleration)
 {
     return (acceleration == 0.0f) ? 0.0f : (sqr(target_rate) - sqr(initial_rate)) / (2.0f * acceleration);
@@ -356,18 +338,6 @@ void GCodeProcessor::TimeBlock::calculate_trapezoid()
 
     trapezoid.accelerate_until = accelerate_distance;
     trapezoid.decelerate_after = accelerate_distance + cruise_distance;
-}
-
-void GCodeProcessor::TimeMachine::State::assign(const State& other)
-{
-    copy_words<uint32_t>(&feedrate, &other.feedrate, 1);
-    copy_words<uint32_t>(&safe_feedrate, &other.safe_feedrate, 1);
-    copy_words<uint32_t>(rotary_feedrate.data(), other.rotary_feedrate.data(), rotary_feedrate.size());
-    copy_axes(axis_feedrate, other.axis_feedrate);
-    copy_axes(abs_axis_feedrate, other.abs_axis_feedrate);
-    copy_words<uint32_t>(enter_direction.data(), other.enter_direction.data(), 3);
-    copy_words<uint32_t>(exit_direction.data(), other.exit_direction.data(), 3);
-    copy_words<uint32_t>(jd_unit_vec.data(), other.jd_unit_vec.data(), 4);
 }
 
 void GCodeProcessor::TimeMachine::State::reset()
@@ -3770,7 +3740,7 @@ GCodeProcessor::ExtrudedMasses GCodeProcessor::process_parsed(const GCodeReader:
             if (m_tool_kinematics)
                 return false;
             ++m_line_id;
-            copy_axes(m_start_position, m_end_position);
+            m_start_position = m_end_position;
             process_G1({ line.value(X), line.value(Y), line.value(Z), line.value(E) }, line.value(F));
             return true;
         },
@@ -5350,7 +5320,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         block.flags.recalculate = true;
         block.safe_feedrate = curr.safe_feedrate;
 
-        prev.assign(curr);
+        prev = curr;
     }
 
     if (m_time_processor.machines[0].blocks.size() > TimeProcessor::Planner::refresh_threshold)

@@ -19,6 +19,7 @@
 #include "libslic3r/GCode/ClearanceVerifier.hpp"
 #include "libslic3r/Nonplanar/Report.hpp"
 
+#include <ankerl/unordered_dense.h>
 #include <atomic>
 #include <cstddef>
 #include <cassert>
@@ -671,7 +672,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 Vec3f exit_direction;
                 Vec4f jd_unit_vec;
 
-                void assign(const State& other);
                 void reset();
             };
 
@@ -1144,7 +1144,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 return h;
             }
         };
-        std::unordered_map<GCodeProcessorResult::MoveState, unsigned int, MoveStateHash> m_move_state_ids;
+        ankerl::unordered_dense::map<GCodeProcessorResult::MoveState, unsigned int, MoveStateHash> m_move_state_ids;
         std::array<unsigned int, 2> m_recent_move_states{ 0, 0 };
         float                           m_nonplanar_feed_interval{ 0.f };
         float                           m_klipper_min_cruise_ratio{ 0.5f };
