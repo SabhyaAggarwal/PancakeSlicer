@@ -9,6 +9,9 @@ import (
 	"math"
 	"math/bits"
 	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -89,15 +92,24 @@ func (p *packPick) learn(k, miss int) {
 	p.cost[k] += (bits.Len32(uint32(miss))<<7 - p.cost[k]) >> 2
 }
 
-type movePacker struct {
+type moveCoder struct {
 	out   []byte
 	low   uint64
 	width uint32
 	cache byte
 	carry int
-
 	probs []uint32
-	ctx   struct {
+}
+
+type packPast struct {
+	x, y, z, de              int32
+	flags, feed, width       uint32
+	height, line, mm3, _, __ uint32
+}
+
+type movePacker struct {
+	moveCoder
+	ctx struct {
 		match, flags, tool, major, minor, z, layer, line               int
 		stateSame, stateKey, stateNew, stateRecent, defSame, defRecent int
 		defWhole, defNum                                               int
@@ -105,29 +117,24 @@ type movePacker struct {
 		capped, capNum                                                 int
 		deMatch, de, wipe, retract, retractNum                         int
 		flow, flowSkew, flowKept, flowRecent                           int
-		speed, idle, kind, cruise, placed, inner, place, time          int
-		clearSame, clearNone, clearNum                                 int
 		layerID, layerFirst, layerWhole, layerZ, meta                  int
 	}
 
-	mode     int
 	defs     [][8]uint32
 	stateIDs []int32
 	states   int
 
 	rows                     int
-	hx, hy, hz, hde          []int32
-	hflags, hfeed, hw, hh    []uint32
-	hline, hmm3, hv          []uint32
+	past                     []packPast
 	sequences, corners       []int32
 	match, matched, trail    int
 	near                     [3]int
-	prev, before             moveRow
+	prev                     moveRow
+	before                   uint32
 	d                        [4][3]int
 	lastZ                    int
 	xyPick                   [16]packPick
 	minorPick                [16]packPick
-	twinPick                 packPick
 	zPick                    [32]packPick
 	flagsRecent, stateRecent packRecent
 	defRecent                [8]packRecent
@@ -138,70 +145,100 @@ type movePacker struct {
 	caps                     [2]float64
 	flow                     [32]float64
 	area                     float64
-	jx, jz, je, zAccel       float64
-	last                     packPlan
-	v                        int
-	late                     float64
-	clear, lastClear         int
-	plans                    []packPlan
-	limits, energy           []float64
-	missed                   int
 }
 
-func newMovePacker(mode int, defs [][8]uint32) *movePacker {
-	m := &movePacker{mode: mode, defs: defs, stateIDs: make([]int32, len(defs)), match: -1, area: 2.405281875, jx: 9, zAccel: 1e9, clear: noClearance}
-	for i := range m.stateIDs {
-		m.stateIDs[i] = -1
+type moveTimer struct {
+	moveCoder
+	ctx struct {
+		speed, idle, kind, cruise, placed, inner, place, time int
+		clearSame, clearNone, clearNum                        int
 	}
+
+	mode               int
+	defs               [][8]uint32
+	rows               int
+	hv                 []uint32
+	twinPick           packPick
+	jx, jz, je, zAccel float64
+	last               packPlan
+	v                  int
+	late               float64
+	clear, lastClear   int
+	plans              []packPlan
+	limits, energy     []float64
+	missed             int
+}
+
+func (m *moveCoder) contexts(lay func(at func(size int) int)) {
 	n := 0
-	at := func(size int) int {
+	lay(func(size int) int {
 		n += size
 		return n - size
-	}
-	c := &m.ctx
-	c.match = at(64)
-	c.flags, c.tool = at(256*64), at(16)
-	c.major = at(9 * 16 * packNum)
-	c.minor = at(5 * 32 * packNum)
-	c.z = at(64 * packNum)
-	c.layer = at(2 * packNum)
-	c.line = at(16 * 64 * packNum)
-	c.stateSame, c.stateKey, c.stateNew = at(64), at(2), at(2)
-	c.stateRecent = at(64)
-	c.defSame, c.defRecent, c.defWhole, c.defNum = at(8), at(8*64), at(8), at(8*packNum)
-	c.valueSame, c.valueRecent, c.valueWhole, c.valueNum = at(3*256), at(3*2*64), at(3), at(3*packNum)
-	c.capped, c.capNum = at(2), at(packNum)
-	c.deMatch, c.de, c.wipe = at(17*packNum), at(16*packNum), at(2*packNum)
-	c.retract, c.retractNum = at(256*64), at(16*packNum)
-	c.flow, c.flowSkew, c.flowKept, c.flowRecent = at(3), at(packNum), at(16), at(64)
-	c.speed, c.idle = at(2048*packNum), at(16*packNum)
-	c.kind, c.cruise, c.placed, c.inner, c.place = at(16), at(packNum), at(1), at(packNum), at(packNum)
-	c.time = at(16 * packNum)
-	c.clearSame, c.clearNone, c.clearNum = at(64), at(1), at(2*packNum)
-	c.layerID, c.layerFirst, c.layerWhole, c.layerZ, c.meta = at(packNum), at(packNum), at(1), at(packNum), at(256)
+	})
 	m.probs = make([]uint32, n)
 	for i := range m.probs {
 		m.probs[i] = 32768 << 4
 	}
-	for _, h := range []*[]int32{&m.hx, &m.hy, &m.hz, &m.hde} {
-		*h = make([]int32, movePackHistory)
+	m.start()
+}
+
+func newMovePacker(defs [][8]uint32) *movePacker {
+	m := &movePacker{defs: defs, stateIDs: make([]int32, len(defs)), match: -1, area: 2.405281875}
+	for i := range m.stateIDs {
+		m.stateIDs[i] = -1
 	}
-	for _, h := range []*[]uint32{&m.hflags, &m.hfeed, &m.hw, &m.hh, &m.hline, &m.hmm3, &m.hv} {
-		*h = make([]uint32, movePackHistory)
-	}
+	m.contexts(func(at func(size int) int) {
+		c := &m.ctx
+		c.match = at(64)
+		c.flags, c.tool = at(256*64), at(16)
+		c.major = at(9 * 16 * packNum)
+		c.minor = at(5 * 32 * packNum)
+		c.z = at(64 * packNum)
+		c.layer = at(2 * packNum)
+		c.line = at(16 * 64 * packNum)
+		c.stateSame, c.stateKey, c.stateNew = at(64), at(2), at(2)
+		c.stateRecent = at(64)
+		c.defSame, c.defRecent, c.defWhole, c.defNum = at(8), at(8*64), at(8), at(8*packNum)
+		c.valueSame, c.valueRecent, c.valueWhole, c.valueNum = at(3*256), at(3*2*64), at(3), at(3*packNum)
+		c.capped, c.capNum = at(2), at(packNum)
+		c.deMatch, c.de, c.wipe = at(17*packNum), at(16*packNum), at(2*packNum)
+		c.retract, c.retractNum = at(256*64), at(16*packNum)
+		c.flow, c.flowSkew, c.flowKept, c.flowRecent = at(3), at(packNum), at(16), at(64)
+		c.layerID, c.layerFirst, c.layerWhole, c.layerZ, c.meta = at(packNum), at(packNum), at(1), at(packNum), at(256)
+	})
+	m.past = make([]packPast, movePackHistory)
 	m.sequences, m.corners = make([]int32, 1<<18), make([]int32, 1<<18)
 	for i := range m.keyed {
 		m.keyed[i] = make([]uint32, 1<<16)
 	}
-	m.start()
 	return m
 }
 
-func (m *movePacker) start() {
-	m.out, m.low, m.width, m.cache, m.carry = m.out[:0], 0, math.MaxUint32, 0, 1
+func newMoveTimer(mode int, defs [][8]uint32) *moveTimer {
+	m := &moveTimer{mode: mode, defs: defs, hv: make([]uint32, movePackHistory), jx: 9, zAccel: 1e9, clear: noClearance}
+	m.contexts(func(at func(size int) int) {
+		c := &m.ctx
+		c.speed, c.idle = at(2048*packNum), at(16*packNum)
+		c.kind, c.cruise, c.placed, c.inner, c.place = at(16), at(packNum), at(1), at(packNum), at(packNum)
+		c.time = at(16 * packNum)
+		c.clearSame, c.clearNone, c.clearNum = at(64), at(1), at(2*packNum)
+	})
+	return m
 }
 
-func (m *movePacker) shift() {
+func (m *moveCoder) start() {
+	m.restart(m.out[:0])
+}
+
+func (m *moveCoder) restart(out []byte) {
+	m.out, m.low, m.width, m.cache, m.carry = out, 0, math.MaxUint32, 0, 1
+}
+
+func (m *moveCoder) resume(from *moveCoder) {
+	m.out, m.low, m.width, m.cache, m.carry = from.out, from.low, from.width, from.cache, from.carry
+}
+
+func (m *moveCoder) shift() {
 	if m.low < 0xff000000 || m.low > math.MaxUint32 {
 		over := byte(m.low >> 32)
 		for ; m.carry > 0; m.carry-- {
@@ -214,14 +251,14 @@ func (m *movePacker) shift() {
 	m.low = m.low & 0xffffff << 8
 }
 
-func (m *movePacker) finish() []byte {
+func (m *moveCoder) finish() []byte {
 	for i := 0; i < 5; i++ {
 		m.shift()
 	}
 	return m.out[1:]
 }
 
-func (m *movePacker) bit(at, b int) {
+func (m *moveCoder) bit(at, b int) {
 	s := m.probs[at]
 	p, n := s>>4, s&15
 	bound := (m.width >> 12) * max(p>>4, 1)
@@ -243,7 +280,7 @@ func (m *movePacker) bit(at, b int) {
 	}
 }
 
-func (m *movePacker) flag(at int, b bool) bool {
+func (m *moveCoder) flag(at int, b bool) bool {
 	if b {
 		m.bit(at, 1)
 	} else {
@@ -252,7 +289,7 @@ func (m *movePacker) flag(at int, b bool) bool {
 	return b
 }
 
-func (m *movePacker) raw(n int, v uint32) {
+func (m *moveCoder) raw(n int, v uint32) {
 	if n > 12 {
 		m.raw(n-12, v>>12)
 		n = 12
@@ -269,7 +306,7 @@ func (m *movePacker) raw(n int, v uint32) {
 	}
 }
 
-func (m *movePacker) tree(at, n, v int) {
+func (m *moveCoder) tree(at, n, v int) {
 	node := 1
 	for i := n - 1; i >= 0; i-- {
 		b := v >> i & 1
@@ -278,7 +315,7 @@ func (m *movePacker) tree(at, n, v int) {
 	}
 }
 
-func (m *movePacker) num(at, signed int) {
+func (m *moveCoder) num(at, signed int) {
 	v := uint32(signed)<<1 ^ uint32(int32(signed)>>31)
 	if v == 0 {
 		m.bit(at, 0)
@@ -325,17 +362,19 @@ func (m *movePacker) held(i int) int {
 	return 0
 }
 
-func (m *movePacker) geometry(r *moveRow) {
-	c, pr := &m.ctx, &m.prev
+func (m *movePacker) geometry(pr, r *moveRow) {
+	c := &m.ctx
 	const mask = movePackHistory - 1
 	d := [3]int{r.x - pr.x, r.y - pr.y, r.z - pr.z}
-	t, pt, bt := int(r.flags&15), int(pr.flags&15), int(m.before.flags&15)
-	same, q, o := 0, 0, 0
+	t, pt, bt := int(r.flags&15), int(pr.flags&15), int(m.before&15)
+	same, q := 0, 0
+	var from, twin *packPast
 	m.near = [3]int{}
 	if m.match >= 0 {
-		q, o = m.match&mask, (m.match-1)&mask
-		m.near = [3]int{int(m.hx[q] - m.hx[o]), int(m.hy[q] - m.hy[o]), int(m.hz[q] - m.hz[o])}
-		same = one(m.near == d && uint16(m.hflags[q]) == uint16(r.flags))
+		q = m.match & mask
+		twin, from = &m.past[q], &m.past[(m.match-1)&mask]
+		m.near = [3]int{int(twin.x - from.x), int(twin.y - from.y), int(twin.z - from.z)}
+		same = one(m.near == d && uint16(twin.flags) == uint16(r.flags))
 		m.bit(c.match+m.trail*8+min(bits.Len(uint(m.matched)), 7), same)
 		m.trail = (m.trail<<1 | same) & 7
 		if same == 1 {
@@ -356,7 +395,7 @@ func (m *movePacker) geometry(r *moveRow) {
 	}
 	r.twin = -1
 	if same == 0 {
-		m.shape(d, t)
+		m.shape(pr, d, t)
 	} else {
 		r.twin = q
 	}
@@ -366,10 +405,10 @@ func (m *movePacker) geometry(r *moveRow) {
 	changed := one(r.flags != pr.flags)
 	m.num(c.layer+changed*packNum, int(r.layer)-int(pr.layer))
 	key := int(r.flags&15 | r.flags>>8&31<<4 | r.flags>>16&7<<9)
-	m.state(r, key, t, changed, same)
+	m.state(pr, r, key, t, changed, same)
 	var qv, ov [3]uint32
 	if same == 1 {
-		qv, ov = [3]uint32{m.hw[q], m.hh[q], m.hfeed[q]}, [3]uint32{m.hw[o], m.hh[o], m.hfeed[o]}
+		qv, ov = [3]uint32{twin.width, twin.height, twin.feed}, [3]uint32{from.width, from.height, from.feed}
 	}
 	bead := float64(float(r.height) * (float(r.width) - float64(float(r.height)*beadCorner)))
 	now, was := [3]uint32{r.width, r.height, r.feed}, [3]uint32{pr.width, pr.height, pr.feed}
@@ -379,7 +418,7 @@ func (m *movePacker) geometry(r *moveRow) {
 	diff := one(r.width != pr.width) | one(r.height != pr.height)<<1 | one(r.feed != pr.feed)<<2 | one(r.state != pr.state)<<3
 	step := 1
 	if same == 1 {
-		step = int(m.hline[q]) - int(m.hline[o])
+		step = int(twin.line) - int(from.line)
 	}
 	m.num(c.line+(t*64+diff*4+changed*2+same)*packNum, int(r.line)-int(pr.line)-step)
 	l := length(float64(d[0]), float64(d[1]), float64(d[2])) / 1000
@@ -390,8 +429,8 @@ func (m *movePacker) geometry(r *moveRow) {
 			bead = 1
 		}
 		if same == 1 {
-			m.num(c.deMatch+16*packNum, r.de-int(m.hde[q]))
-			kept = float(m.hmm3[q])
+			m.num(c.deMatch+16*packNum, r.de-int(twin.de))
+			kept = float(twin.mm3)
 		} else {
 			m.num(c.de+(changed*8+min(bits.Len32(uint32(round(l*1000)))/2, 7))*packNum, r.de-m.extrusion(m.flow[role]*bead*l/m.area*1e5))
 		}
@@ -422,7 +461,7 @@ func (m *movePacker) geometry(r *moveRow) {
 		m.flow[role] = mm3 / bead
 	} else {
 		if same == 1 {
-			m.num(c.deMatch+t*packNum, r.de-int(m.hde[q]))
+			m.num(c.deMatch+t*packNum, r.de-int(twin.de))
 		} else if t == 9 && l > 0 {
 			guess := 0
 			if p := length(float64(m.d[0][0]), float64(m.d[0][1]), 0); p > 0 && pt == 9 {
@@ -448,7 +487,7 @@ func (m *movePacker) geometry(r *moveRow) {
 	}
 	r.mm3 = math.Float32bits(float32(mm3))
 	m.remember(r, d)
-	m.before, m.prev = m.prev, *r
+	m.before = pr.flags
 }
 
 func (m *movePacker) extrusion(v float64) int {
@@ -458,8 +497,8 @@ func (m *movePacker) extrusion(v float64) int {
 	return round(v)
 }
 
-func (m *movePacker) shape(d [3]int, t int) {
-	c, pr := &m.ctx, &m.prev
+func (m *movePacker) shape(pr *moveRow, d [3]int, t int) {
+	c := &m.ctx
 	const mask = movePackHistory - 1
 	cell := packHash(pr.x>>8, pr.y>>8)
 	var guess [9][2]int
@@ -474,8 +513,9 @@ func (m *movePacker) shape(d [3]int, t int) {
 	}
 	if j := m.held(int(m.corners[cell])); j > 0 {
 		j, i := j&mask, (j-1)&mask
-		guess[5] = [2]int{int(m.hx[j]) - pr.x, int(m.hy[j]) - pr.y}
-		near = [2]int{int(m.hx[j] - m.hx[i]), int(m.hy[j] - m.hy[i])}
+		at, was := &m.past[j], &m.past[i]
+		guess[5] = [2]int{int(at.x) - pr.x, int(at.y) - pr.y}
+		near = [2]int{int(at.x - was.x), int(at.y - was.y)}
 	}
 	guess[6], guess[7], guess[8] = [2]int{-d3[0], -d3[1]}, [2]int{d3[0], d3[1]}, [2]int{m.near[0], m.near[1]}
 	pick := &m.xyPick[t]
@@ -518,12 +558,12 @@ func (m *movePacker) shape(d [3]int, t int) {
 	m.corners[cell] = int32(m.rows)
 }
 
-func (m *movePacker) state(r *moveRow, key, t, changed, same int) {
+func (m *movePacker) state(pr, r *moveRow, key, t, changed, same int) {
 	c := &m.ctx
 	if m.stateIDs[r.state] < 0 {
 		m.stateIDs[r.state] = int32(m.states)
 	}
-	id, was := uint32(m.stateIDs[r.state]), uint32(max(m.stateIDs[m.prev.state], 0))
+	id, was := uint32(m.stateIDs[r.state]), uint32(max(m.stateIDs[pr.state], 0))
 	if m.rows == 0 {
 		was = 0
 	}
@@ -549,7 +589,7 @@ func (m *movePacker) state(r *moveRow, key, t, changed, same int) {
 	m.states++
 	var old [8]uint32
 	if id > 0 {
-		old = m.defs[m.prev.state]
+		old = m.defs[pr.state]
 	}
 	for k, v := range def {
 		if !m.flag(c.defSame+k, v != old[k]) {
@@ -630,11 +670,8 @@ func (m *movePacker) value(k int, v, was, qv, ov uint32, key, at, changed, same 
 }
 
 func (m *movePacker) remember(r *moveRow, d [3]int) {
-	const mask = movePackHistory - 1
-	i := m.rows & mask
-	m.hx[i], m.hy[i], m.hz[i], m.hde[i] = int32(r.x), int32(r.y), int32(r.z), int32(r.de)
-	m.hflags[i], m.hfeed[i], m.hw[i], m.hh[i] = r.flags, r.feed, r.width, r.height
-	m.hline[i], m.hmm3[i] = r.line, r.mm3
+	m.past[m.rows&(movePackHistory-1)] = packPast{x: int32(r.x), y: int32(r.y), z: int32(r.z), de: int32(r.de),
+		flags: r.flags, feed: r.feed, width: r.width, height: r.height, line: r.line, mm3: r.mm3}
 	m.d[3], m.d[2], m.d[1], m.d[0] = m.d[2], m.d[1], m.d[0], d
 	m.rows++
 	if m.match >= 0 {
@@ -657,7 +694,7 @@ func (m *movePacker) remember(r *moveRow, d [3]int) {
 	m.sequences[h] = int32(m.rows)
 }
 
-func (m *movePacker) plan(rows []moveRow, from moveRow) {
+func (m *moveTimer) plan(rows []moveRow, from *moveRow) {
 	if cap(m.plans) < len(rows) {
 		m.plans, m.limits, m.energy = make([]packPlan, movePackBlock), make([]float64, movePackBlock), make([]float64, movePackBlock)
 	}
@@ -665,7 +702,7 @@ func (m *movePacker) plan(rows []moveRow, from moveRow) {
 	for i := range rows {
 		r, p := &rows[i], &m.plans[i]
 		dx, dy, dz := float64(r.x-from.x), float64(r.y-from.y), float64(r.z-from.z)
-		from = *r
+		from = r
 		def := &m.defs[r.state]
 		accel, jerk := float(def[3]), float(def[4])
 		*p = packPlan{speed: float(r.feed), accel: accel}
@@ -752,7 +789,7 @@ func (m *movePacker) plan(rows []moveRow, from moveRow) {
 	}
 }
 
-func (m *movePacker) smoothCruise() {
+func (m *moveTimer) smoothCruise() {
 	at, from := m.energy[:len(m.plans)], float64(float64(m.v)/100*float64(m.v)/100)
 	was := from
 	for i := range m.plans {
@@ -778,7 +815,7 @@ func (m *movePacker) smoothCruise() {
 	}
 }
 
-func (m *movePacker) junction(p, q *packPlan) float64 {
+func (m *moveTimer) junction(p, q *packPlan) float64 {
 	if m.mode&planCorner != 0 {
 		return packCorner(p, q)
 	}
@@ -842,8 +879,9 @@ func packMotion(p *packPlan, v0, v1, top float64, moving bool) (at [2]float64, n
 	return
 }
 
-func (m *movePacker) motion(rows []moveRow) {
-	c, base := &m.ctx, m.rows-len(rows)
+func (m *moveTimer) motion(rows []moveRow) {
+	c, base := &m.ctx, m.rows
+	m.rows += len(rows)
 	missed := 0
 	for i := range rows {
 		r, p := &rows[i], &m.plans[i]
@@ -970,7 +1008,6 @@ type moveSource struct {
 	buf      []byte
 	have     int
 	left     int
-	rows     []moveRow
 }
 
 func openMoveSource(src io.Reader) (*moveSource, error) {
@@ -1013,72 +1050,80 @@ func openMoveSource(src io.Reader) (*moveSource, error) {
 
 var errUnpackable = errors.New("move stream has no packed form")
 
-func (s *moveSource) block(size int) ([]moveRow, int, error) {
+type rawMove []byte
+
+func (r rawMove) word(k int) uint32 { return binary.LittleEndian.Uint32(r[k*4:]) }
+
+func (r rawMove) val(k int) float64 { return float(r.word(k)) }
+
+func (r rawMove) clear() int {
+	if v := r.val(14); v == v {
+		return round(v * 500)
+	}
+	return noClearance
+}
+
+func (s *moveSource) move(i int) rawMove { return s.buf[i*extMoveStride:][:extMoveStride] }
+
+func (s *moveSource) state(r rawMove) uint32 {
+	if id := int(r.word(12)); id < len(s.stateIDs) {
+		return s.stateIDs[id]
+	}
+	return s.stateIDs[0]
+}
+
+func (s *moveSource) block(rows []moveRow, size int) ([]moveRow, int, error) {
 	n := min(size-s.have, s.left)
 	if _, err := io.ReadFull(s.r, s.buf[s.have*extMoveStride:(s.have+n)*extMoveStride]); err != nil {
 		return nil, 0, fmt.Errorf("move stream moves: %w", err)
 	}
 	s.left -= n
 	n += s.have
-	le := binary.LittleEndian
-	word := func(i, k int) uint32 { return le.Uint32(s.buf[i*extMoveStride+k*4:]) }
-	val := func(i, k int) float64 { return float(word(i, k)) }
-	clear := func(i int) int {
-		if v := val(i, 14); v == v {
-			return round(v * 500)
-		}
-		return noClearance
-	}
-	s.rows = s.rows[:0]
+	rows = rows[:0]
 	i := 0
 	for i < n {
-		k := i
-		for k < n && k-i < 3 && word(k, 1)&0x80 != 0 {
-			k++
+		k, flags := i, s.move(i).word(1)
+		for k-i < 3 && flags&0x80 != 0 {
+			if k++; k == n {
+				break
+			}
+			flags = s.move(k).word(1)
 		}
 		if k == n && s.left > 0 && i > 0 {
 			break
 		}
-		if k == n || k-i > 2 || word(k, 1)&0x7f < 8 || word(k, 1)&0x7f > 10 || !s.inside(word, val, i, k) {
+		if k == n || k-i > 2 || flags&0x7f < 8 || flags&0x7f > 10 || !s.inside(i, k) {
 			k = i
 		}
-		id := word(k, 12)
-		if int(id) >= len(s.stateIDs) {
-			id = 0
+		m, first := s.move(k), s.move(i)
+		rows = append(rows, moveRow{line: m.word(0), flags: m.word(1), layer: m.word(11), state: s.state(m),
+			feed: packNear(m.word(6), 1000, feedUnit), width: packNear(m.word(7), 1e5, 1), height: packNear(m.word(8), 1e5, 1), mm3: m.word(9),
+			x: round(m.val(2) * 1000), y: round(m.val(3) * 1000), z: round(m.val(4) * 1000), de: round(m.val(5) * 1e5),
+			v: round(m.val(13) * 100), time: m.val(10), inner: k - i, cruise: first.val(13)})
+		r := &rows[len(rows)-1]
+		for j := i; j < k; j++ {
+			p := s.move(j)
+			r.clear[j-i], r.at[j-i] = p.clear(), [3]float64{p.val(2), p.val(3), p.val(4)}
 		}
-		r := moveRow{line: word(k, 0), flags: word(k, 1), layer: word(k, 11), state: s.stateIDs[id],
-			feed: packNear(word(k, 6), 1000, feedUnit), width: packNear(word(k, 7), 1e5, 1), height: packNear(word(k, 8), 1e5, 1), mm3: word(k, 9),
-			x: round(val(k, 2) * 1000), y: round(val(k, 3) * 1000), z: round(val(k, 4) * 1000), de: round(val(k, 5) * 1e5),
-			v: round(val(k, 13) * 100), time: val(k, 10), inner: k - i, cruise: val(i, 13)}
-		for j := i; j <= k; j++ {
-			r.clear[j-i] = clear(j)
-			if j < k {
-				r.at[j-i] = [3]float64{val(j, 2), val(j, 3), val(j, 4)}
-			}
-		}
-		s.rows = append(s.rows, r)
+		r.clear[k-i] = m.clear()
 		i = k + 1
 	}
 	s.have = copy(s.buf, s.buf[i*extMoveStride:n*extMoveStride]) / extMoveStride
-	return s.rows, i, nil
+	return rows, i, nil
 }
 
-func (s *moveSource) inside(word func(i, k int) uint32, val func(i, k int) float64, i, k int) bool {
-	id := func(j int) uint32 {
-		if v := int(word(j, 12)); v < len(s.stateIDs) {
-			return s.stateIDs[v]
-		}
-		return 0
-	}
+func (s *moveSource) inside(i, k int) bool {
 	if k == i {
 		return true
 	}
-	if !(val(k, 6) > 0) || val(k, 13) < 0 {
+	end, first := s.move(k), s.move(i)
+	if !(end.val(6) > 0) || end.val(13) < 0 {
 		return false
 	}
 	for j := i; j < k; j++ {
-		if word(j, 1) != word(k, 1)|0x80 || word(j, 0) != word(k, 0) || word(j, 6) != word(k, 6) || word(j, 9) != word(k, 9) ||
-			word(j, 11) != word(k, 11) || id(j) != id(k) || val(j, 10) != 0 || word(j, 13) != word(i, 13) || !(val(j, 13) > 0) {
+		p := s.move(j)
+		if p.word(1) != end.word(1)|0x80 || p.word(0) != end.word(0) || p.word(6) != end.word(6) || p.word(9) != end.word(9) ||
+			p.word(11) != end.word(11) || s.state(p) != s.state(end) || p.val(10) != 0 || p.word(13) != first.word(13) || !(p.val(13) > 0) {
 			return false
 		}
 	}
@@ -1100,21 +1145,21 @@ func packMode(f io.ReadSeeker) (int, error) {
 	}
 	s.r.Reset(f)
 	s.left -= int(skip)
-	rows, _, err := s.block(movePackBlock)
+	rows, _, err := s.block(nil, movePackBlock)
 	if err != nil {
 		return 0, err
 	}
 	best, fewest := 0, math.MaxInt
 	tried := make([]moveRow, len(rows))
-	m := newMovePacker(0, s.defs)
+	m := newMoveTimer(0, s.defs)
 	for _, mode := range planModes {
 		copy(tried, rows)
 		for i := range tried {
 			tried[i].twin = -1
 		}
-		m.mode, m.v, m.rows, m.missed, m.last = mode, tried[0].v, len(tried), 0, packPlan{}
+		m.mode, m.v, m.rows, m.missed, m.last = mode, tried[0].v, 0, 0, packPlan{}
 		m.start()
-		m.plan(tried, tried[0])
+		m.plan(tried, &tried[0])
 		m.motion(tried)
 		if m.missed < fewest {
 			best, fewest = mode, m.missed
@@ -1123,13 +1168,88 @@ func packMode(f io.ReadSeeker) (int, error) {
 	return best, nil
 }
 
-func (m *movePacker) encode(rows []moveRow) {
-	from := m.prev
-	for i := range rows {
-		m.geometry(&rows[i])
+type packJob struct {
+	rows  []moveRow
+	moves int
+	from  moveRow
+	coder moveCoder
+}
+
+func packRecover(err *error) {
+	if p := recover(); p != nil {
+		*err = fmt.Errorf("encoder stopped: %v", p)
 	}
-	m.plan(rows, from)
-	m.motion(rows)
+}
+
+func (s *moveSource) encode(m *movePacker, t *moveTimer, frame func(coder *moveCoder, a, b int) error) error {
+	free, parsed, shaped := make(chan *packJob, 3), make(chan *packJob, 1), make(chan *packJob, 1)
+	for range cap(free) {
+		free <- &packJob{}
+	}
+	stop := make(chan struct{})
+	var work sync.WaitGroup
+	defer work.Wait()
+	defer close(stop)
+	work.Add(2)
+	send := func(to chan *packJob, job *packJob) bool {
+		select {
+		case to <- job:
+			return true
+		case <-stop:
+			return false
+		}
+	}
+	var parseErr, shapeErr error
+	go func() {
+		defer work.Done()
+		defer close(parsed)
+		defer packRecover(&parseErr)
+		for k, done := 0, 0; done < s.moves; k++ {
+			var job *packJob
+			select {
+			case job = <-free:
+			case <-stop:
+				return
+			}
+			if job.rows, job.moves, parseErr = s.block(job.rows, int(transferBlockSize(k))); parseErr != nil {
+				return
+			}
+			done += job.moves
+			if !send(parsed, job) {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer work.Done()
+		defer close(shaped)
+		defer packRecover(&shapeErr)
+		for job := range parsed {
+			m.restart(job.coder.out[:0])
+			job.from = m.prev
+			from := &job.from
+			for i := range job.rows {
+				m.geometry(from, &job.rows[i])
+				from = &job.rows[i]
+			}
+			m.prev = *from
+			job.coder.resume(&m.moveCoder)
+			if !send(shaped, job) {
+				return
+			}
+		}
+	}()
+	for job := range shaped {
+		t.resume(&job.coder)
+		t.plan(job.rows, &job.from)
+		t.motion(job.rows)
+		if err := frame(&t.moveCoder, job.moves, len(job.rows)); err != nil {
+			return err
+		}
+		job.coder.out = t.out
+		free <- job
+	}
+	return errors.Join(parseErr, shapeErr)
 }
 
 func packable(path string) error {
@@ -1142,25 +1262,52 @@ func packable(path string) error {
 	if err != nil {
 		return err
 	}
-	le := binary.LittleEndian
-	limits := [15]float64{2: 1e4, 3: 1e4, 4: 1e4, 5: 5e3, 9: 1e6, 10: 5e4, 13: 1e5}
-	for n := 0; s.left > 0; s.left -= n {
-		n = min(s.left, movePackBlock)
-		if _, err := io.ReadFull(s.r, s.buf[:n*extMoveStride]); err != nil {
-			return fmt.Errorf("move stream moves: %w", err)
-		}
-		for b := s.buf[:n*extMoveStride]; len(b) > 0; b = b[extMoveStride:] {
-			for _, k := range [...]int{2, 3, 4, 5, 9, 10, 13} {
-				if !(math.Abs(float(le.Uint32(b[k*4:]))) < limits[k]) {
-					return errUnpackable
+	workers := min(4, runtime.GOMAXPROCS(0))
+	at, left := int64(movesHeaderMin)+int64(len(s.stateIDs))*32, atomic.Int64{}
+	left.Store(int64(s.moves))
+	found := make(chan error, workers)
+	for range workers {
+		go func() {
+			buf := make([]byte, movePackBlock*extMoveStride)
+			for {
+				end := left.Add(-movePackBlock) + movePackBlock
+				if end <= 0 {
+					found <- nil
+					return
+				}
+				n := min(end, movePackBlock)
+				if _, err := f.ReadAt(buf[:n*extMoveStride], at+(end-n)*extMoveStride); err != nil {
+					found <- fmt.Errorf("move stream moves: %w", err)
+					return
+				}
+				if !packableMoves(buf[:n*extMoveStride]) {
+					left.Store(0)
+					found <- errUnpackable
+					return
 				}
 			}
-			if v := float(le.Uint32(b[56:])); v == v && !(math.Abs(v) < 1e5) || le.Uint32(b) >= 1<<29 || le.Uint32(b[44:]) >= 1<<29 {
-				return errUnpackable
+		}()
+	}
+	for range workers {
+		err = errors.Join(err, <-found)
+	}
+	return err
+}
+
+func packableMoves(b []byte) bool {
+	limits := [15]float64{2: 1e4, 3: 1e4, 4: 1e4, 5: 5e3, 9: 1e6, 10: 5e4, 13: 1e5}
+	for ; len(b) > 0; b = b[extMoveStride:] {
+		m := rawMove(b[:extMoveStride])
+		for _, k := range [...]int{2, 3, 4, 5, 9, 10, 13} {
+			if !(math.Abs(m.val(k)) < limits[k]) {
+				return false
 			}
 		}
+		if v := m.val(14); v == v && !(math.Abs(v) < 1e5) || m.word(0) >= 1<<29 || m.word(11) >= 1<<29 {
+			return false
+		}
 	}
-	return nil
+	return true
 }
 
 func encodeMovePack(src io.Reader, dst io.Writer, flush func() error) error {
@@ -1187,31 +1334,23 @@ func encodeMovePack(src io.Reader, dst io.Writer, flush func() error) error {
 	if err := writeAll(dst, s.head); err != nil {
 		return err
 	}
-	m := newMovePacker(mode, s.defs)
-	frame := func(a, b int) error {
-		body := m.finish()
+	frame := func(coder *moveCoder, a, b int) error {
+		body := coder.finish()
 		head := le.AppendUint32(le.AppendUint32(le.AppendUint32(nil, uint32(a)), uint32(b)), uint32(len(body)))
 		if err := writeAll(dst, append(head, body...)); err != nil {
 			return err
 		}
-		m.start()
 		return flush()
 	}
-	for k, done := 0, 0; done < s.moves; k++ {
-		rows, n, err := s.block(int(transferBlockSize(k)))
-		if err != nil {
-			return err
-		}
-		m.encode(rows)
-		if err := frame(n, len(rows)); err != nil {
-			return err
-		}
-		done += n
+	m := newMovePacker(s.defs)
+	if err := s.encode(m, newMoveTimer(mode, s.defs), frame); err != nil {
+		return err
 	}
+	m.start()
 	return m.tail(s, frame)
 }
 
-func (m *movePacker) tail(s *moveSource, frame func(a, b int) error) error {
+func (m *movePacker) tail(s *moveSource, frame func(coder *moveCoder, a, b int) error) error {
 	c, le := &m.ctx, binary.LittleEndian
 	table := make([]byte, s.layers*16+s.meta)
 	if _, err := io.ReadFull(s.r, table); err != nil {
@@ -1236,5 +1375,5 @@ func (m *movePacker) tail(s *moveSource, frame func(a, b int) error) error {
 	for _, b := range table[s.layers*16:] {
 		m.tree(c.meta, 8, int(b))
 	}
-	return frame(s.layers, s.meta)
+	return frame(&m.moveCoder, s.layers, s.meta)
 }
