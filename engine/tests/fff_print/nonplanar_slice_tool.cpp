@@ -125,6 +125,7 @@
 #include <vector>
 
 #include <stdio.h>
+#include <tbb/parallel_for.h>
 #include <tbb/parallel_invoke.h>
 #ifdef _WIN32
 #include <boost/nowide/convert.hpp>
@@ -968,13 +969,17 @@ std::map<std::string, double> feature_times(const GCodeProcessorResult &result)
 
 indexed_triangle_set plate_mesh(const Model &model)
 {
-    indexed_triangle_set out;
+    std::vector<const ModelInstance *> instances;
     for (const ModelObject *object : model.objects)
-        for (const ModelInstance *instance : object->instances) {
-            indexed_triangle_set its = object->raw_indexed_triangle_set();
-            its_transform(its, instance->get_matrix(), true);
-            its_merge(out, its);
-        }
+        instances.insert(instances.end(), object->instances.begin(), object->instances.end());
+    std::vector<indexed_triangle_set> parts(instances.size());
+    tbb::parallel_for(size_t(0), parts.size(), [&](size_t i) {
+        parts[i] = instances[i]->get_object()->raw_indexed_triangle_set();
+        its_transform(parts[i], instances[i]->get_matrix(), true);
+    });
+    indexed_triangle_set out;
+    for (const indexed_triangle_set &part : parts)
+        its_merge(out, part);
     return out;
 }
 
@@ -4026,14 +4031,16 @@ int main(int argc, char **argv)
         const auto   t_export = std::chrono::steady_clock::now();
         const double c_export = process_cpu_seconds();
         GCodeProcessorResult result;
-        const indexed_triangle_set mesh = plate_mesh(model);
+        std::optional<indexed_triangle_set> mesh;
         std::vector<std::array<double, 7>> planned;
         if (!args.planned_out.empty())
             GCodeWriter::planned_moves = &planned;
-        print.export_gcode(args.output, &result, [&mesh, &config](const ThumbnailsParams &params) {
+        print.export_gcode(args.output, &result, [&model, &mesh, &config](const ThumbnailsParams &params) {
             ThumbnailsList list;
+            if (!mesh && !params.sizes.empty())
+                mesh = plate_mesh(model);
             for (const Vec2d &size : params.sizes)
-                list.push_back(render_thumbnail(mesh, unsigned(size.x()), unsigned(size.y()), false,
+                list.push_back(render_thumbnail(*mesh, unsigned(size.x()), unsigned(size.y()), false,
                     config.option<ConfigOptionStrings>("filament_colour")->get_at(0)));
             return list;
         }, args.verify || !args.json.empty());
