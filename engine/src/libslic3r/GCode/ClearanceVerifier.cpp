@@ -2886,7 +2886,7 @@ NonplanarMode print_clearance_mode(const Print &print)
     };
     if (any([](NonplanarMode m) { return curved_tops_mode(m); }))
         return NonplanarMode::NonplanarTop;
-    for (const NonplanarMode m : { NonplanarMode::SmoothMorph, NonplanarMode::ConformalLayers, NonplanarMode::Slant, NonplanarMode::OneShot,
+    for (const NonplanarMode m : { NonplanarMode::SmoothMorph, NonplanarMode::Stress, NonplanarMode::ConformalLayers, NonplanarMode::Slant, NonplanarMode::OneShot,
                                    NonplanarMode::Auto })
         if (any([m](NonplanarMode o) { return o == m; }))
             return m;

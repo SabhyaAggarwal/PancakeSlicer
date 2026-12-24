@@ -7795,8 +7795,12 @@ void GCode::append_full_config(const Print &print, std::string &str)
                 return true;
         return false;
     });
-    auto is_banned = [&cfg, curved_tops, z_rivets](const std::string &key) {
+    const bool stress = std::any_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) {
+        return object->config().nonplanar_mode.value == NonplanarMode::Stress;
+    });
+    auto is_banned = [&cfg, curved_tops, stress, z_rivets](const std::string &key) {
         if (key.compare(0, 17, "nonplanar_curved_") == 0 && !curved_tops) return true;
+        if (key.compare(0, 17, "nonplanar_stress_") == 0 && !stress) return true;
         if (key.compare(0, 7, "z_rivet") == 0 && !z_rivets) return true;
         if (key == "nonplanar_adaptive_bands")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
@@ -10430,7 +10434,7 @@ void GCode::emit_conformal_moves(std::string &gcode, const ExtrusionPathConforma
     params.clearance = this->nozzle_clearance();
     params.nominal_speed = speed;
     params.speed_scale   = std::min(1., speed_scale);
-    const bool full_ends = m_config.nonplanar_mode.value == NonplanarMode::SmoothMorph && m_config.gcode_flavor.value == gcfKlipper &&
+    const bool full_ends = morph_mode(m_config.nonplanar_mode.value) && m_config.gcode_flavor.value == gcfKlipper &&
                            this->conformal_pressure_advance().value > 0.;
     params.ramp_length   = m_conformal_ramp && !full_ends ? StartRamp : 0.;
     params.taper_length  = full_ends ? 0. : EndTaper;
@@ -10446,7 +10450,7 @@ void GCode::emit_conformal_moves(std::string &gcode, const ExtrusionPathConforma
     const bool patch_top = path.role() == erTopSolidInfill && (path.patch_id >= 0 ||
         (m_layer != nullptr && Nonplanar::wave_enabled(*m_layer->object())));
     if (patch_top || (path.role() == erTopSolidInfill &&
-                      (mode == NonplanarMode::SmoothMorph || mode == NonplanarMode::ConformalLayers || mode == NonplanarMode::Slant)))
+                      (morph_mode(mode) || mode == NonplanarMode::ConformalLayers || mode == NonplanarMode::Slant)))
         params.e_per_mm3 *= m_config.nonplanar_top_finish_flow.value;
     if (patch_top) {
         if (m_conformal_surface != nullptr && !m_config.nonplanar_flow_mod.value) {

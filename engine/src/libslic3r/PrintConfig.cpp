@@ -814,7 +814,8 @@ static const t_config_enum_values s_keys_map_NonplanarMode = {
     { "smooth_morph", int(NonplanarMode::SmoothMorph) },
     { "nonplanar_top", int(NonplanarMode::NonplanarTop) },
     { "slant", int(NonplanarMode::Slant) },
-    { "conformal_layers", int(NonplanarMode::ConformalLayers) }
+    { "conformal_layers", int(NonplanarMode::ConformalLayers) },
+    { "stress", int(NonplanarMode::Stress) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(NonplanarMode)
 
@@ -5687,6 +5688,8 @@ void PrintConfigDef::init_fff_params()
                       "Conformal layers (experimental): top shells follow every top up to 20° at a steady thickness, "
                       "each top one whole layer sliced right on the model; flat layers elsewhere, printed in bands "
                       "the head clears.\n"
+                      "Stress-aligned: bends every layer to run along the main stress of an FEA result, so loads pull "
+                      "along the lines instead of peeling layers apart (needs a CalculiX .frd file).\n"
                       "Default: Flat layers. Unit: unitless choice. Auto is picked explicitly by a process or object "
                       "and won't overwrite your stored mode.");
     def->enum_keys_map = &ConfigOptionEnum<NonplanarMode>::get_enum_values();
@@ -5700,6 +5703,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("nonplanar_top");
     def->enum_values.push_back("slant");
     def->enum_values.push_back("conformal_layers");
+    def->enum_values.push_back("stress");
     def->enum_labels.push_back(L("Flat layers"));
     def->enum_labels.push_back(L("Auto"));
     def->enum_labels.push_back(L("Manual"));
@@ -5710,6 +5714,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Curved tops"));
     def->enum_labels.push_back(L("Slant"));
     def->enum_labels.push_back(L("Conformal layers"));
+    def->enum_labels.push_back(L("Stress-aligned"));
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionEnum<NonplanarMode>(NonplanarMode::Off));
 
@@ -5816,6 +5821,40 @@ void PrintConfigDef::init_fff_params()
     def->max = 9999;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(1));
+
+    def = this->add("nonplanar_stress_file", coString);
+    def->label = L("Stress result file");
+    def->category = L("Quality");
+    def->tooltip = L("ASCII CalculiX result (.frd) with stress output for this part, meshed with tetrahedra in millimetres.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("nonplanar_stress_threshold", coFloat);
+    def->label = L("Loaded zone threshold");
+    def->category = L("Quality");
+    def->tooltip = L("Share of the part's reference stress (95th percentile) from which layers follow the load.");
+    def->min = 0.05;
+    def->max = 0.95;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.30));
+
+    def = this->add("nonplanar_stress_tension_ratio", coFloat);
+    def->label = L("Tension preference");
+    def->category = L("Quality");
+    def->tooltip = L("Layers follow tension where it reaches this share of the compression at the same spot, and compression elsewhere. "
+                     "0 always follows tension where there is any.");
+    def->min = 0;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.5));
+
+    def = this->add("nonplanar_stress_align_infill", coBool);
+    def->label = L("Align infill to stress");
+    def->category = L("Quality");
+    def->tooltip = L("Runs solid and sparse infill along the main stress on every layer instead of alternating ±45°. "
+                     "Sparse infill prints as Aligned Rectilinear.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("nonplanar_conformal_rounding", coFloat);
     def->label = L("Shell rounding");

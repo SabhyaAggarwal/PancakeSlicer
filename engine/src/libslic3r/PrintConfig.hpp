@@ -262,8 +262,9 @@ enum class NonplanarCollisionCheck : unsigned char { Off, Warn, Block };
 enum class NonplanarWave : unsigned char { Off, Top, Whole, Infill };
 enum class NonplanarWavePattern : unsigned char { Waves, Ripple, Crosshatch };
 enum class NonplanarGrain : unsigned char { Off, Wood, Strata };
-enum class NonplanarMode : unsigned char { Off, Auto, Manual, Multiplanar, Field, OneShot, CurvedTops, SmoothMorph, NonplanarTop, Slant, ConformalLayers };
+enum class NonplanarMode : unsigned char { Off, Auto, Manual, Multiplanar, Field, OneShot, CurvedTops, SmoothMorph, NonplanarTop, Slant, ConformalLayers, Stress };
 inline bool curved_tops_mode(NonplanarMode mode) { return mode == NonplanarMode::NonplanarTop; }
+inline bool morph_mode(NonplanarMode mode) { return mode == NonplanarMode::SmoothMorph || mode == NonplanarMode::Stress; }
 enum class NonplanarRegionSource : unsigned char { Auto, PaintOnly };
 enum class NonplanarDeform : unsigned char { Off, Auto, On, QuickCurve, Conical, Optimized };
 
@@ -1290,6 +1291,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, nonplanar_grain_scale))
     ((ConfigOptionPercent, nonplanar_grain_strength))
     ((ConfigOptionInt, nonplanar_grain_seed))
+    ((ConfigOptionString, nonplanar_stress_file))
+    ((ConfigOptionFloat, nonplanar_stress_threshold))
+    ((ConfigOptionFloat, nonplanar_stress_tension_ratio))
+    ((ConfigOptionBool, nonplanar_stress_align_infill))
     ((ConfigOptionFloat, nonplanar_conformal_rounding))
     ((ConfigOptionFloat, nonplanar_conformal_fallback_angle))
     ((ConfigOptionInt, nonplanar_conformal_ramp_layers))

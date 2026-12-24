@@ -874,13 +874,18 @@ void PrintObject::nonplanar_shells()
         std::string why;
         if (Nonplanar::build_deform_slice(*this, *conformal, &why)) {
             if (!why.empty())
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "smooth_morph_limited", warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                              WarningCode{ m_config.nonplanar_mode.value == NonplanarMode::Stress ? "stress_limited" : "smooth_morph_limited",
+                                                           warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
             m_conformal = std::move(conformal);
             record_apply_inputs();
             m_print->throw_if_canceled();
             this->set_done(posNonplanar);
             return;
         }
+        if (m_config.nonplanar_mode.value == NonplanarMode::Stress)
+            throw Slic3r::SlicingError(Slic3r::format(L("%1%: Stress-aligned layers could not slice this part (%2%)."),
+                                                    this->model_object()->name, why));
         if (m_config.nonplanar_mode.value == NonplanarMode::SmoothMorph)
             throw Slic3r::SlicingError(Slic3r::format(L("%1%: Smooth morph could not slice this part (%2%)."),
                                                     this->model_object()->name, why));
@@ -2434,6 +2439,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "nonplanar_top_direction"
             || opt_key == "nonplanar_morph_layers"
             || opt_key.rfind("nonplanar_grain", 0) == 0
+            || opt_key.rfind("nonplanar_stress", 0) == 0
             || opt_key == "nonplanar_conformal_rounding"
             || opt_key == "nonplanar_conformal_fallback_angle"
             || opt_key == "nonplanar_conformal_ramp_layers") {

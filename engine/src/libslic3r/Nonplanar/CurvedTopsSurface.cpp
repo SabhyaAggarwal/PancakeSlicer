@@ -318,7 +318,7 @@ void throw_nonplanar_internal(const std::string &where, const std::string &detai
 
 bool curved_cone_allowance(NonplanarMode mode)
 {
-    return curved_tops_mode(mode) || mode == NonplanarMode::SmoothMorph || mode == NonplanarMode::ConformalLayers || mode == NonplanarMode::Slant;
+    return curved_tops_mode(mode) || morph_mode(mode) || mode == NonplanarMode::ConformalLayers || mode == NonplanarMode::Slant;
 }
 
 double curved_cone_tolerance(NonplanarMode mode)

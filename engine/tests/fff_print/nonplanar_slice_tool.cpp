@@ -10,6 +10,7 @@
 #include "libslic3r/Nonplanar/Report.hpp"
 #include "libslic3r/Nonplanar/Rests.hpp"
 #include "libslic3r/Nonplanar/StageCache.hpp"
+#include "libslic3r/Nonplanar/StressField.hpp"
 #include "libslic3r/Nonplanar/ShellBase.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintBase.hpp"
@@ -195,6 +196,8 @@ struct Args
     std::string fold_candidates;
     bool        verbose_flatten = false;
     std::string detect_regions;
+    std::string inspect_frd;
+    double      stress_threshold = 0.3, stress_tension_ratio = 0.5;
     std::string plan_tops;
     std::string printer, process, datadir, output, model, config_out, paint, gcode_3mf, json, plate, project_out, head_out, layer_profile, project, save_3mf,
                 tip_out, planned_out, verify_gcode, field_file, dump_field, move_times, calib, calib_head, calib_picks, calib_params, moves_out, dump_options,
@@ -295,6 +298,7 @@ Model read_input(const std::string &file)
     std::cerr << "error: " << error << "\n"
               << "usage: nonplanar_slice_tool --printer VARIANT --process PRINT --filament FILAMENT [--catalog DIR]\n"
                  "       --detect-regions OUT.json MODEL [--printer VARIANT] (no slicing)\n"
+                 "       nonplanar_slice_tool --inspect-frd FILE.frd [--stress-threshold F] [--stress-tension-ratio R]   (stress vectors as JSON, no slice)\n"
                  "       --plan-tops OUT.json: with the print arguments and no -o, the curved tops plan per detected region\n"
                  "       [--profiles DIR] [--datadir DIR] [--bed-type NAME] [--set key=value]... [--set-file PAIRS.json] [--center X,Y]\n"
                  "       [--config-out FILE] [--project-out FILE] [--head-out FILE] [--gcode-3mf FILE] [--json FILE]\n"
@@ -573,6 +577,16 @@ Args parse_args(int argc, char **argv)
         else if (arg == "--plate") a.plate = next();
         else if (arg == "--project") a.project = next();
         else if (arg == "--detect-regions") a.detect_regions = next();
+        else if (arg == "--inspect-frd") a.inspect_frd = next();
+        else if (arg == "--stress-threshold" || arg == "--stress-tension-ratio") {
+            const std::string value = next();
+            char             *end   = nullptr;
+            const double      v     = std::strtod(value.c_str(), &end);
+            const bool        share = arg == "--stress-threshold";
+            if (value.empty() || *end != '\0' || !(v >= (share ? 0.05 : 0.)) || !(v <= (share ? 0.95 : 5.)))
+                usage(arg + (share ? " expects a number from 0.05 to 0.95" : " expects a number from 0 to 5"));
+            (share ? a.stress_threshold : a.stress_tension_ratio) = v;
+        }
         else if (arg == "--plan-tops") a.plan_tops = next();
         else if (arg == "--save-3mf") a.save_3mf = next();
         else if (arg == "--tip-out") a.tip_out = next();
@@ -758,6 +772,7 @@ Args parse_args(int argc, char **argv)
         if (a.model.empty()) usage("--orient-scores needs a model");
         return a;
     }
+    if (!a.inspect_frd.empty()) return a;
     if (!a.detect_regions.empty()) {
         if (a.model.empty()) usage("--detect-regions OUT.json needs a model");
         return a;
@@ -3659,6 +3674,7 @@ int main(int argc, char **argv)
             set_logging_level(unsigned(std::atoi(level)));
         if (!args.dump_options.empty()) dump_options(args.dump_options);
         if (!args.dump_options.empty()) return 0;
+        if (!args.inspect_frd.empty()) { std::cout << Nonplanar::inspect_frd_json(args.inspect_frd, args.stress_threshold, args.stress_tension_ratio) << "\n"; return 0; }
         if (args.orient_scores) { print_stock_orient_scores(args); return 0; }
         if (! args.json.empty()) slice_json_record(record, args);
         auto progress = [&args](const char *stage, int percent) {

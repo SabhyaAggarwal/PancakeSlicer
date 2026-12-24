@@ -121,6 +121,8 @@ set(nonplanar_sources
     Nonplanar/StageCache.hpp
     Nonplanar/StrengthRoads.cpp
     Nonplanar/StrengthRoads.hpp
+    Nonplanar/StressField.cpp
+    Nonplanar/StressField.hpp
     Nonplanar/SubLayerWalls.cpp
     Nonplanar/SubLayerWalls.hpp
     Nonplanar/SurfaceClip.cpp
