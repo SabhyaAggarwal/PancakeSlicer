@@ -362,17 +362,17 @@ private:
 template<int Dim, class PointsType>
 PointsType douglas_peucker(const PointsType &pts, const double tolerance)
 {
-    PointsType result_pts;
+    thread_local PointsType          result_pts;
+    thread_local std::vector<size_t> dpStack;
     const double tolerance_sq = tolerance * tolerance;
+    result_pts.clear();
+    dpStack.clear();
     if (! pts.empty()) {
         size_t anchor_idx  = 0;
         size_t floater_idx = pts.size() - 1;
-        result_pts.reserve(pts.size());
         result_pts.emplace_back(pts.front());
         if (anchor_idx != floater_idx) {
             const PolylineBlocks<Dim> blocks(pts, tolerance);
-            std::vector<size_t> dpStack;
-            dpStack.reserve(pts.size());
             dpStack.emplace_back(floater_idx);
             for (;;) {
                 const auto [max_dist_sq, furthest_idx] = blocks.furthest(pts, anchor_idx, floater_idx);
