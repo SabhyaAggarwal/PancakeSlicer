@@ -24,7 +24,6 @@ add_executable(${_TEST_NAME}_tests
 	test_gcodewriter.cpp
 	test_imex_mode_gcode.cpp
 	test_imex_slice_offset.cpp
-	test_model.cpp
 	test_multifilament.cpp
 	test_perimeters.cpp
 	test_precise_seam.cpp

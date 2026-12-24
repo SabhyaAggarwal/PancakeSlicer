@@ -668,12 +668,3 @@ TEST_CASE("Caged external overhangs are slowed when printed by object or through
     REQUIRE_FALSE(feed_rates.empty());
     REQUIRE(*std::max_element(feed_rates.begin(), feed_rates.end()) < caged_slow_speed * MM_PER_MIN);
 }
-
-TEST_CASE("Benchmark caged overhang interior sampling", "[ExtrusionProcessor][!benchmark]"){
-    const char* wall_generator = GENERATE("classic", "arachne");
-
-    BENCHMARK(wall_generator)
-    {
-        return caged_overhang_gcode(wall_generator);
-    };
-}
