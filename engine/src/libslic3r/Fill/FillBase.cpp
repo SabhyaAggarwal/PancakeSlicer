@@ -13,6 +13,7 @@
 #include <utility>
 #include "../ClipperUtils.hpp"
 #include "../EdgeGrid.hpp"
+#include "../FloatLanes.hpp"
 #include "../Geometry.hpp"
 #include "../Geometry/Circle.hpp"
 #include "../Point.hpp"
@@ -915,15 +916,42 @@ void mark_boundary_segments_touching_infill(
     Polylines perimeter_overlaps;
 #endif
 
+    if (std::all_of(boundary_intersections.begin(), boundary_intersections.end(), [](const auto &points) { return points.empty(); }))
+        return;
+
 	EdgeGrid::Grid grid;
 	grid.set_bbox(boundary_bbox.inflated(distance_colliding * 1.43));
 	grid.create(boundary, coord_t(std::max(clip_distance, distance_colliding) + scale_(10.)));
 
 	struct Visitor {
+        struct Boxes { FloatLanes min_x, max_x, min_y, max_y; };
+
 		Visitor(const EdgeGrid::Grid &grid,
                 const std::vector<Points> &boundary, const std::vector<std::vector<double>> &boundary_parameters, std::vector<std::vector<ContourIntersectionPoint*>> &boundary_intersections,
                 const double radius) :
-			grid(grid), boundary(boundary), boundary_parameters(boundary_parameters), boundary_intersections(boundary_intersections), radius(radius), trim_l_threshold(0.5 * radius) {}
+			grid(grid), boundary(boundary), boundary_parameters(boundary_parameters), boundary_intersections(boundary_intersections), radius(radius), trim_l_threshold(0.5 * radius)
+        {
+            this->first_boxes.reserve(grid.rows() * grid.cols() + 1);
+            this->first_boxes.emplace_back(0);
+            for (coord_t iy = 0; iy < coord_t(grid.rows()); ++ iy)
+                for (coord_t ix = 0; ix < coord_t(grid.cols()); ++ ix) {
+                    const auto cell = grid.cell_data_range(iy, ix);
+                    for (auto it = cell.first; it != cell.second; ++ it) {
+                        const size_t lane = (it - cell.first) & 3;
+                        if (lane == 0)
+                            this->boxes.push_back({ FloatLanes::Constant(FLT_MAX), FloatLanes::Constant(-FLT_MAX), FloatLanes::Constant(FLT_MAX), FloatLanes::Constant(-FLT_MAX) });
+                        if (boundary_intersections[it->first].empty())
+                            continue;
+                        const auto segment = grid.segment(*it);
+                        Boxes &box = this->boxes.back();
+                        box.min_x[lane] = float_below(std::min(segment.first.x(), segment.second.x()));
+                        box.max_x[lane] = float_above(std::max(segment.first.x(), segment.second.x()));
+                        box.min_y[lane] = float_below(std::min(segment.first.y(), segment.second.y()));
+                        box.max_y[lane] = float_above(std::max(segment.first.y(), segment.second.y()));
+                    }
+                    this->first_boxes.emplace_back(this->boxes.size());
+                }
+        }
 
 		void init(const Vec2d &infill_pt1, const Vec2d &infill_pt2) {
 			this->infill_pt1 = &infill_pt1;
@@ -932,21 +960,34 @@ void mark_boundary_segments_touching_infill(
             this->infill_bbox.merge(infill_pt1);
             this->infill_bbox.merge(infill_pt2);
             this->infill_bbox.offset(this->radius + SCALED_EPSILON);
+            this->infill_lanes = { FloatLanes::Constant(float_below(this->infill_bbox.min.x())), FloatLanes::Constant(float_above(this->infill_bbox.max.x())),
+                               FloatLanes::Constant(float_below(this->infill_bbox.min.y())), FloatLanes::Constant(float_above(this->infill_bbox.max.y())) };
         }
 
 		bool operator()(coord_t iy, coord_t ix) {
-			auto cell_data_range = this->grid.cell_data_range(iy, ix);
-			for (auto it_contour_and_segment = cell_data_range.first; it_contour_and_segment != cell_data_range.second; ++ it_contour_and_segment) {
+			const auto   cell_data = this->grid.cell_data_range(iy, ix).first;
+            const size_t cell      = size_t(iy) * this->grid.cols() + ix;
+            for (size_t first_box = this->first_boxes[cell], i = first_box; i < this->first_boxes[cell + 1]; ++ i) {
+                const Boxes &box = this->boxes[i];
+                const unsigned overlaps = lanes_at_most(this->infill_lanes.min_x, box.max_x) & lanes_at_most(box.min_x, this->infill_lanes.max_x) &
+                                          lanes_at_most(this->infill_lanes.min_y, box.max_y) & lanes_at_most(box.min_y, this->infill_lanes.max_y);
+                for (size_t lane = 0; overlaps >> lane != 0; ++ lane)
+                    if (overlaps >> lane & 1)
+                        this->visit_segment(cell_data + (i - first_box) * 4 + lane);
+            }
+            return true;
+        }
+
+        void visit_segment(std::vector<std::pair<size_t, size_t>>::const_iterator it_contour_and_segment) {
+            {
 				auto segment = this->grid.segment(*it_contour_and_segment);
                 std::vector<ContourIntersectionPoint*> &intersections = boundary_intersections[it_contour_and_segment->first];
-                if (intersections.empty())
-                    continue;
 				const Vec2d seg_pt1 = segment.first.cast<double>();
 				const Vec2d seg_pt2 = segment.second.cast<double>();
                 std::pair<double, double> interval;
                 if (std::max(seg_pt1.x(), seg_pt2.x()) < this->infill_bbox.min.x() || std::min(seg_pt1.x(), seg_pt2.x()) > this->infill_bbox.max.x() ||
                     std::max(seg_pt1.y(), seg_pt2.y()) < this->infill_bbox.min.y() || std::min(seg_pt1.y(), seg_pt2.y()) > this->infill_bbox.max.y())
-                    continue;
+                    return;
 #ifdef INFILL_DEBUG_OUTPUT
 #endif
                 if (line_rounded_thick_segment_collision(seg_pt1, seg_pt2, *this->infill_pt1, *this->infill_pt2, this->radius, interval)) {
@@ -1005,7 +1046,6 @@ void mark_boundary_segments_touching_infill(
 #endif
 				}
 			}
-			return true;
 		}
 
 		const EdgeGrid::Grid 			   			        &grid;
@@ -1018,6 +1058,9 @@ void mark_boundary_segments_touching_infill(
 		const Vec2d 								        *infill_pt1;
 		const Vec2d 								        *infill_pt2;
         BoundingBoxf                                         infill_bbox;
+        Boxes                                                infill_lanes;
+        std::vector<Boxes>                                   boxes;
+        std::vector<size_t>                                  first_boxes;
 
 #ifdef INFILL_DEBUG_OUTPUT
         Polylines                                            perimeter_overlaps;
