@@ -8,6 +8,7 @@
 #include "ConformalCooling.hpp"
 #include "libslic3r/Nonplanar/LoopPile.hpp"
 #include <algorithm>
+#include <array>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/log/trivial.hpp>
@@ -312,14 +313,39 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
         float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
         layer_time_stretched += this->apply_nonplanar_pass_time(per_extruder_adjustments);
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
-        out = this->apply_zaa_feed_limits(out);
+        out = this->apply_zaa_feed_limits(std::move(out));
         m_gcode.clear();
     }
     return out;
 }
 
-std::string CoolingBuffer::apply_zaa_feed_limits(const std::string &gcode)
+std::string CoolingBuffer::apply_zaa_feed_limits(std::string &&gcode)
 {
+    const auto is_move = [](std::string_view line) { return line.size() > 2 && line[0] == 'G' && line[1] >= '0' && line[1] <= '3' && line[2] == ' '; };
+    if ((m_nominal_feed <= 0. || m_nominal_feed == m_emitted_feed) && gcode.find(ZaaMaxFeedTag) == std::string::npos) {
+        const std::string_view text(gcode);
+        bool                   found = false;
+        for (size_t f = text.rfind(" F"); f != std::string_view::npos;) {
+            const size_t           before = text.rfind('\n', f);
+            const size_t           start  = before == std::string_view::npos ? 0 : before + 1;
+            const std::string_view line   = text.substr(start, text.find('\n', f) - start);
+            if (const size_t first = line.find(" F"); is_move(line) && line.find(';') > first) {
+                const double feed = atof_decimal_point(line.substr(first + 2));
+                if (!found)
+                    m_nominal_feed = feed;
+                found = true;
+                if (feed > 0.) {
+                    m_emitted_feed = feed;
+                    break;
+                }
+            }
+            if (start == 0)
+                break;
+            f = text.rfind(" F", start - 1);
+        }
+        return std::move(gcode);
+    }
+
     std::string out;
     out.reserve(gcode.size());
     double cap = 0.;
@@ -331,7 +357,7 @@ std::string CoolingBuffer::apply_zaa_feed_limits(const std::string &gcode)
             cap = atof_decimal_point(line.c_str() + std::strlen(ZaaMaxFeedTag));
             continue;
         }
-        if (line.size() > 2 && line[0] == 'G' && line[1] >= '0' && line[1] <= '3' && line[2] == ' ') {
+        if (is_move(line)) {
             const size_t comment = line.find(';');
             const size_t f = line.find(" F");
             const bool has_f = f != std::string::npos && (comment == std::string::npos || f < comment);
@@ -382,28 +408,30 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     bool layer_had_extrusion = false;
     const bool rotary_printer  = m_config.nonplanar_kinematics.value != RotaryLayout::None;
     bool       nonplanar_block = false;
+    std::string sline;
 
     for (; *line_start != 0; line_start = line_end)
     {
         while (*line_end != '\n' && *line_end != 0)
             ++ line_end;
-        std::string sline(line_start, line_end);
+        sline.assign(line_start, line_end);
+        const auto starts_with = [&sline](std::string_view prefix) { return sline.compare(0, prefix.size(), prefix) == 0; };
         if (*line_end == '\n')
             ++ line_end;
         CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
-        if (boost::starts_with(sline, "G0 "))
-            line.type = CoolingLine::TYPE_G0;
-        else if (boost::starts_with(sline, "G1 "))
+        if (starts_with("G1 "))
             line.type = CoolingLine::TYPE_G1;
-        else if (boost::starts_with(sline, "G92 "))
+        else if (starts_with("G0 "))
+            line.type = CoolingLine::TYPE_G0;
+        else if (starts_with("G92 "))
             line.type = CoolingLine::TYPE_G92;
-        else if (boost::starts_with(sline, "G2 "))
+        else if (starts_with("G2 "))
             line.type = CoolingLine::TYPE_G2;
-        else if (boost::starts_with(sline, "G3 "))
+        else if (starts_with("G3 "))
             line.type = CoolingLine::TYPE_G3;
-        if (boost::starts_with(sline, "G93"))
+        else if (starts_with("G93"))
             inverse_time = true;
-        else if (boost::starts_with(sline, "G94"))
+        else if (starts_with("G94"))
             inverse_time = false;
         else if (boost::starts_with(sline, ";_NONPLANAR_BEGIN"))
             nonplanar_block = true;
@@ -412,7 +440,9 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
         if (line.type) {
             if (m_config.use_relative_e_distances.value)
                 current_pos[3] = 0.f;
-            std::vector<float> new_pos(current_pos);
+            std::array<float, 7> new_pos;
+            assert(current_pos.size() == new_pos.size());
+            std::copy_n(current_pos.begin(), new_pos.size(), new_pos.begin());
             const char *c = sline.data() + 3;
             bool  rotary = false;
             float inline_f = 0.f;
@@ -449,28 +479,30 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     line.time = 60.f * Vec3f(new_pos[0] - current_pos[0], new_pos[1] - current_pos[1], new_pos[2] - current_pos[2]).norm() / feed;
                 line.time_max = line.time;
                 new_pos[4]    = current_pos[4];
-                current_pos   = std::move(new_pos);
+                std::copy(new_pos.begin(), new_pos.end(), current_pos.begin());
                 if (!layer_had_extrusion)
                     line.time = line.time_max = 0;
                 adjustment->lines.emplace_back(std::move(line));
                 continue;
             }
-            bool external_perimeter = boost::contains(sline, ";_EXTERNAL_PERIMETER");
-            bool wipe               = boost::contains(sline, ";_WIPE");
+            const bool tagged       = sline.find(";_") != std::string::npos;
+            bool external_perimeter = tagged && boost::contains(sline, ";_EXTERNAL_PERIMETER");
+            bool wipe               = tagged && boost::contains(sline, ";_WIPE");
+            const bool set_speed    = tagged && boost::contains(sline, ";_EXTRUDE_SET_SPEED");
             if (external_perimeter)
                 line.type |= CoolingLine::TYPE_EXTERNAL_PERIMETER;
             if (wipe)
                 line.type |= CoolingLine::TYPE_WIPE;
 
-            if (boost::contains(sline, ";_EXTRUDE_SET_SPEED"))
+            if (set_speed)
                 layer_had_extrusion = true;
             
             bool adjust_external = true;
             if(adjustment->dont_slow_down_outer_wall && external_perimeter) adjust_external = false;
             
-            if ((line.type & CoolingLine::TYPE_HAS_F) && ! boost::contains(sline, ";_EXTRUDE_SET_SPEED"))
+            if ((line.type & CoolingLine::TYPE_HAS_F) && ! set_speed)
                 active_speed_modifier = size_t(-1);
-            if (boost::contains(sline, ";_EXTRUDE_SET_SPEED") && ! wipe && adjust_external) {
+            if (set_speed && ! wipe && adjust_external) {
                 line.type |= CoolingLine::TYPE_ADJUSTABLE;
                 active_speed_modifier = adjustment->lines.size();
             }
@@ -519,7 +551,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     line.type = 0;
                 }
             }
-            current_pos = std::move(new_pos);
+            std::copy(new_pos.begin(), new_pos.end(), current_pos.begin());
         } else if (boost::starts_with(sline, ";_EXTRUDE_END")) {
             line.type = CoolingLine::TYPE_EXTRUDE_END;
             active_speed_modifier = size_t(-1);
@@ -799,7 +831,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
         for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
             for (const CoolingLine &line : adj.lines)
                 lines.emplace_back(&line);
-        std::sort(lines.begin(), lines.end(), [](const CoolingLine *ln1, const CoolingLine *ln2) { return ln1->line_start < ln2->line_start; } );
+        const auto ascending = [](const CoolingLine *ln1, const CoolingLine *ln2) { return ln1->line_start < ln2->line_start; };
+        if (std::adjacent_find(lines.begin(), lines.end(), [&ascending](const CoolingLine *ln1, const CoolingLine *ln2) { return ! ascending(ln1, ln2); }) != lines.end())
+            std::sort(lines.begin(), lines.end(), ascending);
     }
     std::string new_gcode;
     new_gcode.reserve(gcode.size() * 2);

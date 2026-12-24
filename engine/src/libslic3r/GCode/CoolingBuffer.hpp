@@ -30,7 +30,7 @@ private:
     float       apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
 
-    std::string apply_zaa_feed_limits(const std::string &gcode);
+    std::string apply_zaa_feed_limits(std::string &&gcode);
     double m_nominal_feed = 0.;
     double m_emitted_feed = 0.;
 
