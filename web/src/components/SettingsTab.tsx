@@ -54,6 +54,9 @@ export interface ProfileFields { readOnlyKeys?: ReadonlySet<string>; name: strin
   sources?: Record<string, SettingSource>; sourceText?: Record<string, string>; resetToBase?(key: string): void;
   overridden?(key: string): boolean | undefined }
 export interface Aux { label: string; icon?: string; content: React.ReactNode; modified?: boolean; initial?: boolean }
+const longWords = (text: string): string[] => text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+const sharesWord = (a: string, b: string) => longWords(a).some((w) => longWords(b).includes(w));
+
 export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overrides, readOnly = false, auxiliary }: { type: PresetType; slot?: number; compact?: boolean; hidePreset?: boolean; editor?: ProfileFields;
   overrides?: ObjectOverrides | null; readOnly?: boolean; auxiliary?: Aux | Aux[] }) {
   const { desc, error } = useTab(TAB_OF[type]);
@@ -128,7 +131,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
     return OPTIONS[key] && rank && !isHidden(key) && modeVisible(rank, uiMode) && (type === 'machine' || hiddenReason(k, getState(), type, slot) !== 'not applicable') && (overrides ? overrides.keys.has(key) : type !== 'process' || !TOP_METHOD_KEYS.has(key)) && isMethodSettingSupported(key,config,availability);
   };
   const focusKey = useStore((s) => (s.settingsFocus?.type === type ? s.settingsFocus.key : null));
-  const pages = useMemo(() => (desc?.pages ?? []).filter((p) => !p.condition || condition(p.condition, env) !== false)
+  const ownPages = useMemo(() => (desc?.pages ?? []).filter((p) => !p.condition || condition(p.condition, env) !== false)
     .map((p) => ({ ...p, groups: p.groups.filter((g) => (!g.condition || condition(g.condition, env) !== false) && !(type === 'process' && !overrides && RETIRED_GROUPS.has(g.title)))
       .map((g) => ({ ...g, lines: g.lines.filter((line) =>
         line.options.some((k) => splitKey(k)[0] === focusKey) || !line.options.some((k) => states[splitKey(k)[0]]?.visible === false) && !(line.options.length && line.options.every((k) => states[splitKey(k)[0]]?.enabled === false)))
@@ -136,6 +139,11 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
         .filter((line, _, all) => line.options.length || (customRow(line) && all.some((l) => l.options.includes('nonplanar_head')))) }))
       .filter((g) => g.lines.length) }))
     .filter((p) => p.groups.length), [desc, env, states, uiMode, config, availability, type, focusKey, overrides?.keys]);
+  const pages = useMemo((): (typeof ownPages[number] & { holds?: string })[] => {
+    const extruder = ownPages.findIndex((p) => p.title === 'Extruder'), [first] = ownPages;
+    if (!editor || type !== 'machine' || extruder < 1 || first.groups.flatMap((g) => g.lines).length > 2) return ownPages;
+    return [{ ...first, groups: [...first.groups, ...ownPages[extruder].groups], holds: 'Extruder' }, ...ownPages.filter((_, i) => i && i !== extruder)];
+  }, [ownPages, !!editor, type]);
   const legacyKeys = useMemo(() => type !== 'process' || overrides ? [] : (desc?.pages ?? []).flatMap((p) => p.groups).filter((g) => RETIRED_GROUPS.has(g.title))
     .flatMap((g) => g.lines.filter((line) => !line.options.some((k) => states[splitKey(k)[0]]?.visible === false)).flatMap((line) => line.options.filter((k) => {
       const key = splitKey(k)[0], rank = lineMode(line, k);
@@ -204,7 +212,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   }, [!!editor, rowKeys, auxiliaryOn, pageIdx, !!env.silent_mode]);
   useEffect(() => {
     if (!focus || !desc) return;
-    const i = pages.findIndex((p) => p.title === focus.page);
+    const i = pages.findIndex((p) => p.title === focus.page || p.holds === focus.page);
     if (i >= 0) setPageIdx(i);
     const holder = pages[i]?.groups.find((g) => g.lines.some((l) => l.options.some((k) => splitKey(k)[0] === focus.key)));
     if (holder) setGroupOpen(groupId(pages[i].title, holder.title), true);
@@ -238,7 +246,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
       <Tabs.Content forceMount value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx,pages.length-1))} className="page-body" ref={body}>
         {aux ? aux.content : <><div className="page-flow">
         {type === 'machine' && !editor && <NozzleField />}
-        {type === 'machine' && !overrides && page?.title === 'Extruder' && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}
+        {type === 'machine' && !overrides && (page?.title === 'Extruder' || page?.holds === 'Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}
         {!valuesReady && (answer.state === 'failed'
           ? <div className="settings-load" role="alert"><span>{answer.error ?? 'Hmm, we couldn\'t resolve these settings.'}</span></div>
           : <div className="settings-load" role="status"><span>Resolving…</span></div>)}
@@ -269,9 +277,11 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
               hideLabel={hide || g.lines.length === 1 && keys.length === 1 && !!OPTIONS[key]?.multiline && (line.label ?? OPTIONS[key]?.label ?? '').trim().toLowerCase() === g.title.trim().toLowerCase()}
               overriddenBy={overriddenBy[key]?.join(', ')} tooltip={tooltip} />;
           };
-          const own = groupSwitch(g), ownLine = own >= 0 ? g.lines[own] : undefined, fixed = !!ownLine && g.lines.length === 1;
+          const own = groupSwitch(g), ownLine = own >= 0 ? g.lines[own] : undefined;
           const sub = (l: TabLine, k: string) => l.overrides?.[splitKey(k)[0]]?.label ?? OPTIONS[splitKey(k)[0]]?.label ?? '';
           const perExtruder = !overrides && g.lines.some((l) => l.options.some((k) => variantKeys.has(splitKey(k)[0])));
+          const only = g.lines.length === 1 && g.lines[0].options.length === 1 ? g.lines[0] : undefined;
+          const fixed = !!only && (!!ownLine || !perExtruder && !single && sharesWord(g.title, only.label ?? OPTIONS[splitKey(only.options[0])[0]]?.label ?? ''));
           const pairable = g.lines.length > 0 && own < 0 && g.lines.every((l) => l.options.length === 2 && !l.index_labels && !l.indexed_columns && !customRow(l));
           const pairs = pairable && sub(g.lines[0], g.lines[0].options[0]) && g.lines.every((l) => sub(l, l.options[0]) === sub(g.lines[0], g.lines[0].options[0]) && sub(l, l.options[1]) === sub(g.lines[0], g.lines[0].options[1]))
             ? [sub(g.lines[0], g.lines[0].options[0]), sub(g.lines[0], g.lines[0].options[1])] : null;

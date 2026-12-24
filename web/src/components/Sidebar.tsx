@@ -237,7 +237,6 @@ export function Sidebar() {
   const ready = useStore(hasPrinter), process = useStore(s => s.process), processName = useStore(s => presetName('process', s.process));
   const loading = useStore(s => !s.api || s.profileLibraryLoad.state === 'loading');
   const cached = useStore(libraryCached);
-  const editing = useStore(s => s.tab === 'prepare' && s.slideOut?.type === 'process');
   const opening = useMachine(project, (p) => p.value === 'blank' || p.value === 'opening') && !!urlProject();
   const aside = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -259,7 +258,7 @@ export function Sidebar() {
       <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailAction glyph="settings" label="Edit print settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
         <div className="rail-row rail-row-wide"><PresetCombo type="process"/></div>
         <AutoInputs/>
-        {!editing && <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>}
+        <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>
       </RailSection>
       <SliceSummary/>
     </>}

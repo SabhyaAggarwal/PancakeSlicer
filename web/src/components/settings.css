@@ -11,7 +11,7 @@
 :where(.orca-parity) .optgroup-aside .opt-line { display: flex; align-items: center; gap: var(--s-3); min-height: 0; padding: 0; }
 :where(.orca-parity) .optgroup-aside .opt-undo { width: var(--opt-end, 20px); }
 :where(.orca-parity) .optgroup:has(> .optgroup-headrow:only-child) { padding-bottom: 0; }
-:where(.orca-parity) .optgroup[data-lone] { padding-block: var(--s-2); }
+:where(.orca-parity) .optgroup[data-lone] { padding-block: 0; }
 :where(.orca-parity) .optgroup-title { margin: 0; padding: 0; border: 0; background: none; color: var(--text); font: var(--t-body); font-weight: 600; }
 :where(.orca-parity) .optgroup-head { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 40px; margin: 0; padding: 0 var(--space-section, var(--s-5)); border: 0; border-radius: 0; background: none; color: var(--text); font: var(--t-body); font-weight: 600; text-align: left; cursor: pointer; }
 :where(.orca-parity) .optgroup-head:hover { background: none; color: var(--text); }
@@ -45,7 +45,7 @@
 :where(.orca-parity) .opt-line.full .opt-label { grid-column: 1 / -1; }
 :where(.orca-parity) .opt-label { display: flex; align-items: center; min-width: 0; color: var(--label); font: var(--t-body); cursor: default; }
 :where(.orca-parity) .opt-label-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-:where(.orca-parity) .opt-label > .nullable-toggle { margin-right: 6px; }
+:where(.orca-parity) .opt-label > .nullable-toggle { order: 1; margin-left: auto; }
 :where(.orca-parity) .opt-label.modified .opt-label-text { color: var(--changed); }
 :where(.orca-parity) .opt-line.is-switch .opt-label { cursor: pointer; }
 :where(.orca-parity) fieldset.opt-field { display: flex; align-items: center; gap: var(--s-2); min-width: 0; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
@@ -66,7 +66,8 @@
 :where(.orca-parity) .orca-switch[data-state=checked] .orca-switch-thumb { transform: translateX(14px); background: var(--on-accent); }
 :where(.orca-parity) .orca-switch:disabled { cursor: default; opacity: .5; }
 
-:where(.orca-parity) .optgroup:not([data-collapsed]) + .optgroup { margin-top: var(--s-3); }
+:where(.orca-parity) .optgroup + .optgroup { margin-top: var(--s-3); }
+:where(.orca-parity) .optgroup[data-lone] + .optgroup[data-lone] { margin-top: 0; }
 :where(.orca-parity) .optgroup:not([data-collapsed]):has(> :is(.optgroup-title, .optgroup-headrow) + *), :where(.orca-parity) .surface-settings { padding-bottom: var(--s-3); }
 :where(.orca-parity) .surface-settings { padding-top: 0; }
 :where(.orca-parity) .optgroup:not([data-collapsed]) > :is(.optgroup-title, .optgroup-headrow) + * { margin-top: var(--s-1); }
@@ -170,8 +171,11 @@
 :where(.orca-parity) .dropdown .menu-note { display: none; }
 :where(.orca-parity) .surface-settings .surface-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin: 0; padding: 0 var(--space-section, var(--s-5)) var(--s-2); color: var(--warn); font: var(--t-small); }
 :where(.orca-parity) .opt-undo:has(> .source-glyph) { justify-content: flex-start; overflow: visible; }
-:where(.orca-parity) .opt-field .control-number > .control-unit:has(> .source-glyph) { overflow: visible; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
-:where(.orca-parity) .control-unit > .source-glyph { flex: none; }
+:where(.orca-parity) .opt-field .control-number > .control-unit:has(> .source-glyph) { position: static; overflow: visible; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
+:root.orca-parity .control-number { isolation: isolate; }
+:root.orca-parity .control-number::before { z-index: -1; }
+:root.orca-parity .control-number > .control-unit:has(> .source-glyph) { position: static; }
+:where(.orca-parity) .control-unit > .source-glyph { position: absolute; left: 6px; flex: none; }
 :where(.orca-parity) .source-glyph { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--ink-3); font-size: 13px; line-height: 1; cursor: default; }
 :where(.orca-parity) .source-glyph:hover { color: var(--accent-text); }
 
