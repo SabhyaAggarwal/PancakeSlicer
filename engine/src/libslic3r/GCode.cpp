@@ -107,6 +107,7 @@
 #include <deque>
 #include <chrono>
 #include <iomanip>
+#include <mutex>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -4881,8 +4882,38 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                });
 }
 
+class RecycledBuffers
+{
+public:
+    using Lines = std::vector<GCodeReader::ParsedBuffer::Line>;
+
+    std::string text() { return this->take(m_texts); }
+    Lines       lines() { return this->take(m_lines); }
+    void        give(GCodeReader::ParsedBuffer buffer)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_texts.emplace_back(std::move(buffer.text));
+        m_lines.emplace_back(std::move(buffer.lines));
+    }
+
+private:
+    template<class Buffer> Buffer take(std::vector<Buffer> &buffers)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (buffers.empty())
+            return {};
+        Buffer buffer = std::move(buffers.back());
+        buffers.pop_back();
+        return buffer;
+    }
+
+    std::mutex               m_mutex;
+    std::vector<std::string> m_texts;
+    std::vector<Lines>       m_lines;
+};
+
 template<typename OutputStream>
-static auto output_filters(OutputStream &output_stream)
+static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycled)
 {
     using Parsed = GCodeReader::ParsedBuffer;
     using Masses = GCodeProcessor::ExtrudedMasses;
@@ -4890,11 +4921,11 @@ static auto output_filters(OutputStream &output_stream)
     constexpr size_t max_spare_chunks = 3;
     const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
-               [spare_chunks](std::string gcode) -> Parsed {
+               [spare_chunks, &recycled](std::string gcode) -> Parsed {
                    CNumericLocalesSetter locales_setter;
                    while (spare_chunks->unsafe_size() < max_spare_chunks)
                        spare_chunks->push(Moves::make_chunk());
-                   return GCodeReader::parse(std::move(gcode));
+                   return GCodeReader::parse(std::move(gcode), recycled.lines());
                }) &
            tbb::make_filter<Parsed, Parsed>(slic3r_tbb_filtermode::serial_in_order,
                [&output_stream](Parsed gcode) -> Parsed {
@@ -4902,9 +4933,11 @@ static auto output_filters(OutputStream &output_stream)
                    return gcode;
                }) &
            tbb::make_filter<Parsed, Masses>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream, spare_chunks](Parsed gcode) -> Masses {
+               [&output_stream, &recycled, spare_chunks](Parsed gcode) -> Masses {
                    output_stream.take_spare_move_chunks(max_spare_chunks, [&spare_chunks](Moves::Chunk &chunk) { return spare_chunks->try_pop(chunk); });
-                   return output_stream.process(gcode);
+                   Masses extruded = output_stream.process(gcode);
+                   recycled.give(std::move(gcode));
+                   return extruded;
                }) &
            tbb::make_filter<Masses, void>(slic3r_tbb_filtermode::serial_in_order,
                [&output_stream](const Masses &extruded) { output_stream.add_object_masses(extruded); });
@@ -4922,12 +4955,13 @@ void GCode::process_layers(
     const std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>>   &layers_to_print,
     GCodeOutputStream                                                   &output_stream)
 {
+    RecycledBuffers recycled;
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &recycled](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             const std::pair<coordf_t, std::vector<LayerToPrint>>& layer = layers_to_print[precomputed.index];
@@ -4938,6 +4972,7 @@ void GCode::process_layers(
             check_placeholder_parser_failed();
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
+            m_gcode_buffer = recycled.text();
             return this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder(), size_t(-1));
         });
     if (m_spiral_vase) {
@@ -4972,7 +5007,7 @@ void GCode::process_layers(
             }
         );
     
-    const auto output = output_filters(output_stream);
+    const auto output = output_filters(output_stream, recycled);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -5013,12 +5048,13 @@ void GCode::process_layers(
     GCodeOutputStream                       &output_stream,
     const bool                               prime_extruder)
 {
+    RecycledBuffers recycled;
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder, &recycled](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             LayerToPrint &layer = layers_to_print[precomputed.index];
@@ -5032,6 +5068,7 @@ void GCode::process_layers(
                 tools.wipe_tower_partitions = std::max(size_t(1), tools.wipe_tower_partitions);
                 m_wipe_tower->next_layer();
             }
+            m_gcode_buffer = recycled.text();
             return this->process_layer(print, { std::move(layer) }, tools, &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
         });
     if (m_spiral_vase) {
@@ -5065,7 +5102,7 @@ void GCode::process_layers(
         }
     );
     
-    const auto output = output_filters(output_stream);
+    const auto output = output_filters(output_stream, recycled);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -6173,7 +6210,8 @@ LayerResult GCode::process_layer(
         m_enable_loop_clipping = !enable;
     }
 
-    std::string gcode;
+    std::string gcode = std::move(m_gcode_buffer);
+    gcode.clear();
     gcode.reserve(m_layer_gcode_size + m_layer_gcode_size / 8);
     assert(is_decimal_separator_point());
     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";

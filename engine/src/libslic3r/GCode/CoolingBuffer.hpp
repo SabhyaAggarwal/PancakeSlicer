@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <cfloat>
+#include <memory>
 #include <vector>
 
 namespace Slic3r {
@@ -16,6 +17,7 @@ class PrintConfig;
 struct PerExtruderAdjustments;
 
 class CoolingBuffer {
+    struct SpareLines;
 public:
     static constexpr const char *ZaaMaxFeedTag = ";_ZAA_MAX_FEED:";
     CoolingBuffer(GCode &gcodegen);
@@ -25,7 +27,7 @@ public:
 
 private:
 	CoolingBuffer& operator=(const CoolingBuffer&) = delete;
-    std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time) const;
+    std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time);
     float       calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     float       apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
@@ -35,6 +37,8 @@ private:
     double m_emitted_feed = 0.;
 
     std::string                 m_gcode;
+    std::string                 m_spare_gcode;
+    std::shared_ptr<SpareLines> m_spare_lines;
     std::vector<char>           m_axis;
     std::vector<float>          m_current_pos;
     bool                        m_inverse_time = false;

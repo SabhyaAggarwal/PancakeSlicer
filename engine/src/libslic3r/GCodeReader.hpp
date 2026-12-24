@@ -115,7 +115,7 @@ public:
         std::vector<Line> lines;
     };
 
-    static ParsedBuffer parse(std::string text);
+    static ParsedBuffer parse(std::string text, std::vector<ParsedBuffer::Line> lines = {});
 
     template<typename MoveCallback, typename Callback>
     static void replay(const ParsedBuffer &buffer, MoveCallback process_move, Callback callback)

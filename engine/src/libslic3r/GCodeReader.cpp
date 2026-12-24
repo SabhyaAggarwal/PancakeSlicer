@@ -105,10 +105,12 @@ const char* GCodeReader::parse_words(const char *ptr, const char *end, float *ax
     return c;
 }
 
-GCodeReader::ParsedBuffer GCodeReader::parse(std::string text)
+GCodeReader::ParsedBuffer GCodeReader::parse(std::string text, std::vector<ParsedBuffer::Line> lines)
 {
     ParsedBuffer out;
     out.text        = std::move(text);
+    out.lines       = std::move(lines);
+    out.lines.clear();
     out.text.resize(strlen(out.text.c_str()));
     out.lines.reserve(out.text.size() / 24);
     const char *const begin = out.text.c_str(), *const end = begin + out.text.size();

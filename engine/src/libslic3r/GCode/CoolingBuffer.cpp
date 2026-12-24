@@ -40,19 +40,6 @@
 
 namespace Slic3r {
 
-CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_current_nozzle(0)
-{
-    this->reset(gcodegen.writer().get_position());
-
-    const std::vector<Extruder> &extruders = gcodegen.writer().extruders();
-    m_extruder_ids.reserve(extruders.size());
-    for (const Extruder &ex : extruders) {
-        m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
-        m_extruder_ids.emplace_back(ex.id());
-    }
-
-}
-
 void CoolingBuffer::reset(const Vec3d &position)
 {
     m_nominal_feed = m_emitted_feed = 0.;
@@ -251,6 +238,25 @@ struct PerExtruderAdjustments
     size_t                      idx_line_end        = 0;
 };
 
+struct CoolingBuffer::SpareLines
+{
+    std::vector<std::vector<CoolingLine>> by_extruder;
+    std::vector<const CoolingLine *>      sorted;
+};
+
+CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_current_nozzle(0), m_spare_lines(std::make_shared<SpareLines>())
+{
+    this->reset(gcodegen.writer().get_position());
+
+    const std::vector<Extruder> &extruders = gcodegen.writer().extruders();
+    m_extruder_ids.reserve(extruders.size());
+    for (const Extruder &ex : extruders) {
+        m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
+        m_extruder_ids.emplace_back(ex.id());
+    }
+
+}
+
 float new_feedrate_to_reach_time_stretch(
     std::vector<PerExtruderAdjustments*>::const_iterator it_begin, std::vector<PerExtruderAdjustments*>::const_iterator it_end,
     float min_feedrate, float time_stretch, size_t max_iter = 20)
@@ -314,7 +320,9 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
         layer_time_stretched += this->apply_nonplanar_pass_time(per_extruder_adjustments);
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
         out = this->apply_zaa_feed_limits(std::move(out));
-        m_gcode.clear();
+        m_spare_gcode = std::exchange(m_gcode, {});
+        for (size_t i = 0; i < per_extruder_adjustments.size(); ++i)
+            m_spare_lines->by_extruder[i] = std::move(per_extruder_adjustments[i].lines);
     }
     return out;
 }
@@ -384,13 +392,16 @@ std::string CoolingBuffer::apply_zaa_feed_limits(std::string &&gcode)
     return out;
 }
 
-std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time) const
+std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time)
 {
     std::vector<PerExtruderAdjustments> per_extruder_adjustments(m_extruder_ids.size());
+    m_spare_lines->by_extruder.resize(m_extruder_ids.size());
     std::vector<size_t>                 map_extruder_to_per_extruder_adjustment(m_num_extruders, 0);
     for (size_t i = 0; i < m_extruder_ids.size(); ++ i) {
         PerExtruderAdjustments &adj         = per_extruder_adjustments[i];
         unsigned int            extruder_id = m_extruder_ids[i];
+        adj.lines = std::move(m_spare_lines->by_extruder[i]);
+        adj.lines.clear();
         adj.extruder_id               = extruder_id;
         adj.cooling_slow_down_enabled = m_config.slow_down_for_layer_cooling.get_at(extruder_id);
         adj.slow_down_layer_time = float(m_config.slow_down_layer_time.get_at(extruder_id));
@@ -752,15 +763,14 @@ float CoolingBuffer::apply_nonplanar_pass_time(std::vector<PerExtruderAdjustment
 {
     if (!m_config.nonplanar_road_cooling.value)
         return 0.f;
-    std::vector<std::pair<CoolingLine *, PerExtruderAdjustments *>> lines;
-    bool any_hold = false;
-    for (PerExtruderAdjustments &adj : per_extruder_adjustments)
-        for (CoolingLine &line : adj.lines) {
-            lines.emplace_back(&line, &adj);
-            any_hold |= (line.type & CoolingLine::TYPE_NP_PASS_HOLD) != 0;
-        }
-    if (!any_hold)
+    if (std::none_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(), [](const PerExtruderAdjustments &adj) {
+            return std::any_of(adj.lines.begin(), adj.lines.end(), [](const CoolingLine &line) { return (line.type & CoolingLine::TYPE_NP_PASS_HOLD) != 0; });
+        }))
         return 0.f;
+    std::vector<std::pair<CoolingLine *, PerExtruderAdjustments *>> lines;
+    for (PerExtruderAdjustments &adj : per_extruder_adjustments)
+        for (CoolingLine &line : adj.lines)
+            lines.emplace_back(&line, &adj);
     std::sort(lines.begin(), lines.end(), [](const auto &l1, const auto &l2) { return l1.first->line_start < l2.first->line_start; });
 
     float  added = 0.f;
@@ -850,7 +860,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
     float                                   layer_time,
     std::vector<PerExtruderAdjustments>    &per_extruder_adjustments)
 {
-    std::vector<const CoolingLine*> lines;
+    std::vector<const CoolingLine*> &lines = m_spare_lines->sorted;
+    lines.clear();
     {
         size_t n_lines = 0;
         for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
@@ -863,8 +874,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
         if (std::adjacent_find(lines.begin(), lines.end(), [&ascending](const CoolingLine *ln1, const CoolingLine *ln2) { return ! ascending(ln1, ln2); }) != lines.end())
             std::sort(lines.begin(), lines.end(), ascending);
     }
-    std::string new_gcode;
-    new_gcode.reserve(gcode.size() * 2);
+    std::string new_gcode = std::move(m_spare_gcode);
+    new_gcode.clear();
+    new_gcode.reserve(gcode.size() + gcode.size() / 16);
     const unsigned int part_cooling_fan_min_pwm = static_cast<unsigned int>(std::max(0, m_config.part_cooling_fan_min_pwm.value));
     bool overhang_fan_control= false;
     int  overhang_fan_speed   = 0;

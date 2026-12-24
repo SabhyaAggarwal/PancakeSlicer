@@ -600,6 +600,7 @@ protected:
 
     std::set<ObjectInstanceID>      m_objsWithBrim;
     SeamPlacer                          m_seam_placer;
+    std::string                         m_gcode_buffer;
 
     struct InstanceVisit
     {
