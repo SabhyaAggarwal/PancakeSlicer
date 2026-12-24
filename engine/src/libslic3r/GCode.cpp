@@ -729,6 +729,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             : gcodegen.config().nozzle_temperature.get_at(fi);
     }
     
+    static constexpr double min_wipe_speed = 10.;
+
     Wipe::RetractionValues Wipe::calculateWipeRetractionLengths(GCode& gcodegen, bool toolchange) {
         auto& writer = gcodegen.writer();
         auto& config = gcodegen.config();
@@ -754,8 +756,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (retraction_length_remaining <= EPSILON) 
             return { retraction_length_before_wipe, 0., retraction_length_after_wipe };
         
-        double wipe_speed = config.role_based_wipe_speed ? writer.get_current_speed() / 60.0 : config.get_abs_value("wipe_speed", gcodegen.config().travel_speed.get_at(gcodegen.get_nozzle_config_index(gcodegen.writer().filament()->id())));
-        wipe_speed = std::max(wipe_speed, 10.0);
+        const double wipe_speed = config.role_based_wipe_speed ? min_wipe_speed :
+            std::max(config.get_abs_value("wipe_speed", gcodegen.config().travel_speed.get_at(gcodegen.get_nozzle_config_index(gcodegen.writer().filament()->id()))), min_wipe_speed);
 
         double wipe_dist = scale_(config.wipe_distance.get_at(extruder->config_index()));
         Polyline wipe_path = {last_pos};
@@ -851,8 +853,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         double _wipe_speed = gcodegen.config().get_abs_value("wipe_speed", gcodegen.config().travel_speed.get_at(gcodegen.get_nozzle_config_index(gcodegen.writer().filament()->id())));
         if(gcodegen.config().role_based_wipe_speed)
             _wipe_speed = gcodegen.writer().get_current_speed() / 60.0;
-        if(_wipe_speed < 10)
-            _wipe_speed = 10;
+        if(_wipe_speed < min_wipe_speed)
+            _wipe_speed = min_wipe_speed;
 
 
         if (length >= 0)
@@ -873,6 +875,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                     wipe_dist = wipe_path.length();
                     wipe_dist = wipe_dist < EPSILON ? EPSILON : wipe_dist;
                 }
+
+                if (length > EPSILON && gcodegen.config().role_based_wipe_speed)
+                    _wipe_speed = std::clamp(gcodegen.config().retraction_speed.get_at(gcodegen.writer().filament()->config_index()) *
+                                                 unscale_(wipe_dist) / length, min_wipe_speed, _wipe_speed);
 
                 gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start) + "\n";
                 std::string cooling_mark = "";
