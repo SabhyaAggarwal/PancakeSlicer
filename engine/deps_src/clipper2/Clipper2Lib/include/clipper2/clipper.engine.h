@@ -253,6 +253,7 @@ namespace Clipper2Lib {
 		std::vector<int64_t> scanline_list_;
 		LocalMinimaList::const_iterator scanline_locmin_iter_;
 		std::vector<Active*> ending_edges_;
+		size_t ending_count_ = 0;
 		bool beam_sorted_ = false;
 		NodeArena active_nodes_{ sizeof(Active), alignof(Active) };
 		NodeArena outpt_nodes_{ sizeof(OutPt), alignof(OutPt) };

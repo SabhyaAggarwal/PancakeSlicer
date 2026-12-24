@@ -175,11 +175,16 @@ namespace Clipper2Lib {
 
   inline int64_t TopX(const Active& ae, const int64_t currentY)
   {
+#if defined(__aarch64__)
+    const int64_t sloped = ae.bot.x + RoundNearest(ae.dx * (currentY - ae.bot.y));
+    return ((currentY == ae.top.y) | (ae.top.x == ae.bot.x)) ? ae.top.x : sloped;
+#else
     if ((currentY == ae.top.y) || (ae.top.x == ae.bot.x)) return ae.top.x;
     else if (currentY == ae.bot.y) return ae.bot.x;
     else return ae.bot.x + RoundNearest(ae.dx * (currentY - ae.bot.y));
     // nb: std::nearbyint (or std::round) substantially *improves* performance here
     // as it greatly improves the likelihood of edge adjacency in ProcessIntersectList().
+#endif
   }
 
 
@@ -801,7 +806,7 @@ namespace Clipper2Lib {
     actives_ = nullptr;
     active_nodes_.Reset();
     scanline_list_.clear();
-    ending_edges_.clear();
+    ending_count_ = 0;
     intersect_nodes_.clear();
     DisposeAllOutRecs();
     outpt_nodes_.Reset();
@@ -898,7 +903,12 @@ namespace Clipper2Lib {
     auto it = scanline_list_.end();
     for (int step = 0; step < 8 && it != scanline_list_.begin() && *(it - 1) >= y; ++step) --it;
     if (it != scanline_list_.begin() && *(it - 1) >= y)
-      it = std::lower_bound(scanline_list_.begin(), it, y);
+    {
+      auto first = scanline_list_.begin();
+      for (size_t count = it - first; count > 0; count /= 2)
+        first += first[(count - 1) / 2] < y ? (count + 1) / 2 : 0;
+      it = first;
+    }
     if (*it != y) scanline_list_.insert(it, y);
   }
 
@@ -2164,14 +2174,16 @@ namespace Clipper2Lib {
   {
     bool sorted = true;
     int64_t prev_x = std::numeric_limits<int64_t>::min();
-    ending_edges_.clear();
+    ending_count_ = 0;
     for (Active* e = actives_; e; e = e->next_in_ael)
     {
       // it is safe to ignore 'joined' edges here because
       // if necessary they will be split in IntersectEdges()
       const int64_t x = TopX(*e, top_y);
       e->curr_x = x;
-      if (e->top.y == top_y) ending_edges_.push_back(e);
+      if (ending_count_ == ending_edges_.size()) ending_edges_.resize(2 * ending_count_ + 16);
+      ending_edges_[ending_count_] = e;
+      ending_count_ += e->top.y == top_y;
       if (prev_x > x) sorted = false;
       prev_x = x;
     }
@@ -2782,7 +2794,7 @@ namespace Clipper2Lib {
     sel_ = nullptr;  // sel_ is reused to flag horizontals (see PushHorz below)
     if (beam_sorted_)
     {
-      for (size_t i = 0; i < ending_edges_.size(); ++i)
+      for (size_t i = 0; i < ending_count_; ++i)
       {
         Active* edge = ending_edges_[i];
         if (!edge) continue;
@@ -2790,7 +2802,7 @@ namespace Clipper2Lib {
         {
           if (!IsOpenEnd(*edge))
             if (Active* pair = GetMaximaPair(*edge))
-              for (size_t j = i + 1; j < ending_edges_.size(); ++j)
+              for (size_t j = i + 1; j < ending_count_; ++j)
                 if (ending_edges_[j] == pair)
                 {
                   ending_edges_[j] = nullptr;
