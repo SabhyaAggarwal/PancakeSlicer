@@ -54,10 +54,10 @@
       if (open != 0) {
         float entered[width];
         enter.store(entered);
-        Entry inner[width];
+        Entry *const inner = stack + top;
         int inner_count = 0;
         for (; open != 0; open &= open - 1) {
-          const int i = lowest_bit(open);
+          const int i = lowest_lane(open);
           const float t_enter = entered[i];
           if (t_enter > best.limit)
             continue;
@@ -69,11 +69,10 @@
           } else {
             const Leaf &leaf = m_leaves[~child];
             for (unsigned left = candidates(leaf, origin, ray, best.distance); left != 0; left &= left - 1)
-              confirm(leaf.face[lowest_bit(left)], leaf.order[lowest_bit(left)], view.origin, dir, best);
+              confirm(leaf.face[lowest_lane(left)], leaf.order[lowest_lane(left)], view.origin, dir, best);
           }
         }
-        for (int i = 0; i < inner_count; ++i)
-          stack[top++] = inner[i];
+        top += inner_count;
       }
       if (++group < view.groups.size()) {
         next = &view.groups[group];

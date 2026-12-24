@@ -62,13 +62,14 @@ public:
             const FloatLanes  y = (node.min[1] - high_y).max(low_y - node.max[1]).max(FloatLanes::Zero());
             const FloatLanes  squared = x * x + y * y;
             const int   first = top;
-            for (unsigned open = lanes_at_most(squared, FloatLanes::Constant(limit)).bits(), i = 0; int(i) < node.count; ++i)
-                if (open >> i & 1) {
-                    int at = top++;
-                    for (; at > first && stack[at - 1].squared < squared[i]; --at)
-                        stack[at] = stack[at - 1];
-                    stack[at] = {squared[i], node.child[i]};
-                }
+            for (unsigned open = lanes_at_most(squared, FloatLanes::Constant(limit)).bits() & ((1u << node.count) - 1u); open != 0; open &= open - 1) {
+                const int   i   = lowest_lane(open);
+                const float gap = squared[i];
+                int         at  = top++;
+                for (; at > first && stack[at - 1].squared < gap; --at)
+                    stack[at] = stack[at - 1];
+                stack[at] = {gap, node.child[i]};
+            }
         }
         const double distance = std::sqrt(best);
         return SIGNED_DISTANCE ? distance * outside(point) : distance;
@@ -111,10 +112,9 @@ private:
         stack[top++] = 0;
         while (top > 0) {
             const Node &node = m_nodes[stack[--top]];
-            const unsigned crossed = (lanes_at_most(node.min[other], high) & lanes_at_most(low, node.max[other])).bits();
-            for (int i = 0; i < node.count; ++i) {
-                if ((crossed >> i & 1) == 0)
-                    continue;
+            const LaneMask crossed = lanes_at_most(node.min[other], high) & lanes_at_most(low, node.max[other]);
+            for (unsigned open = crossed.bits() & ((1u << node.count) - 1u); open != 0; open &= open - 1) {
+                const int i = lowest_lane(open);
                 if (node.child[i] >= 0) {
                     stack[top++] = node.child[i];
                     continue;

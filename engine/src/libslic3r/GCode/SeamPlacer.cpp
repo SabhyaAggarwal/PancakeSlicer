@@ -208,14 +208,16 @@ public:
       return;
     const float behind = normal.dot(origin) - m_margin;
     const int far_side[3] = { normal.x() > 0.f, normal.y() > 0.f, normal.z() > 0.f };
+    const Lanes facing[3] = { Lanes::all(normal.x()), Lanes::all(normal.y()), Lanes::all(normal.z()) }, limit = Lanes::all(behind);
     int pending[max_groups];
     int top = 0;
     pending[top++] = 0;
     while (top > 0) {
       const Node &node = m_nodes[pending[--top]];
-      for (int i = 0; i < node.count; ++i) {
-        if (node.side[far_side[0]][0][i] * normal.x() + node.side[far_side[1]][1][i] * normal.y() + node.side[far_side[2]][2][i] * normal.z() < behind)
-          continue;
+      const Lanes reach = Lanes::load(node.side[far_side[0]][0]) * facing[0] + Lanes::load(node.side[far_side[1]][1]) * facing[1] +
+                          Lanes::load(node.side[far_side[2]][2]) * facing[2];
+      for (unsigned open = ~Lanes::bits(reach.below(limit)) & ((1u << node.count) - 1u); open != 0; open &= open - 1) {
+        const int i = lowest_lane(open);
         bool around = node.child[i] >= 0 && int(view.groups.size()) + top < max_groups;
         for (int axis = 0; axis < 3; ++axis)
           around = around && origin[axis] >= node.side[0][axis][i] && origin[axis] <= node.side[1][axis][i];
@@ -327,17 +329,6 @@ private:
 
 #endif
 
-  static SEAM_TREE_INLINE int lowest_bit(unsigned mask) {
-#if defined(__GNUC__) || defined(__clang__)
-    return __builtin_ctz(mask);
-#else
-    int bit = 0;
-    for (; (mask & 1) == 0; mask >>= 1)
-      ++bit;
-    return bit;
-#endif
-  }
-
 #define SEAM_TREE_LANES Lanes
 #define SEAM_TREE_TARGET
 #define SEAM_TREE_TRACE trace
@@ -353,7 +344,7 @@ private:
   static void sort_far_first(Entry *begin, Entry *end) { std::sort(begin, end, [](const Entry &l, const Entry &r) { return l.t > r.t; }); }
 
   SEAM_TREE_NOINLINE void confirm(int face, int order, const Vec3f &origin, const Vec3f &dir, Best &best) const {
-    const Vec3d origin_d = origin.cast<double>(), dir_d = dir.cast<double>(), inv_d = dir_d.cwiseInverse();
+    const Vec3d origin_d = origin.cast<double>(), dir_d = dir.cast<double>();
     const auto &triangle = m_its.indices[face];
     const stl_vertex &a = m_its.vertices[triangle(0)], &b = m_its.vertices[triangle(1)], &c = m_its.vertices[triangle(2)];
     double t, u, v;
@@ -361,7 +352,7 @@ private:
       return;
     const float distance = float(t);
     if (!(distance < best.distance || (distance == best.distance && order < best.order)) ||
-        !AABBTreeIndirect::detail::ray_box_intersect_invdir(origin_d, inv_d, m_boxes[order].template cast<double>(), 0., std::numeric_limits<double>::infinity()))
+        !AABBTreeIndirect::detail::ray_box_intersect_invdir(origin_d, dir_d.cwiseInverse(), m_boxes[order].template cast<double>(), 0., std::numeric_limits<double>::infinity()))
       return;
     best.distance = distance;
     best.limit = std::min(distance * 1.000001f, std::numeric_limits<float>::max());

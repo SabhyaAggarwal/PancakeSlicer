@@ -4,12 +4,16 @@
 #include <Eigen/Core>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
 #endif
 
 namespace Slic3r {
@@ -56,6 +60,17 @@ inline unsigned lane_bits(const LaneMask &low, const LaneMask &high)
 #endif
 }
 
+inline int lowest_lane(unsigned mask)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    unsigned long lane;
+    _BitScanForward(&lane, mask);
+    return int(lane);
+#else
+    return __builtin_ctz(mask);
+#endif
+}
+
 inline LaneMask lanes_below(const FloatLanes &l, const FloatLanes &r)
 {
 #if defined(__SSE2__) || defined(_M_X64)
@@ -81,7 +96,14 @@ inline LaneMask lanes_at_most(const FloatLanes &l, const FloatLanes &r)
 inline float float_below(double value)
 {
     const float out = float(value);
-    return double(out) > value ? std::nextafter(out, -std::numeric_limits<float>::infinity()) : out;
+    if (!(double(out) > value))
+        return out;
+    uint32_t bits;
+    std::memcpy(&bits, &out, sizeof(bits));
+    bits = out == 0.f ? 0x80000001u : out > 0.f ? bits - 1 : bits + 1;
+    float next;
+    std::memcpy(&next, &bits, sizeof(next));
+    return next;
 }
 
 inline float float_above(double value) { return -float_below(-value); }
