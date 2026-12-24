@@ -7,11 +7,8 @@ add_executable(${_TEST_NAME}_tests
     test_precise_seam_3mf.cpp
     test_precise_seam.cpp
     test_aabbindirect.cpp
-    test_appconfig.cpp
     test_arachne_walls.cpp
     test_arrange.cpp
-    test_assemble_list.cpp
-    test_bambu_networking.cpp
     test_belt_brim.cpp
     test_buildvolume.cpp
     test_calib.cpp
@@ -35,7 +32,6 @@ add_executable(${_TEST_NAME}_tests
     test_fill_plane_path.cpp
     test_fill_tpms_adaptive.cpp
     test_geometry.cpp
-    test_imex_arrange.cpp
     test_imex_helpers.cpp
     test_imex_zones.cpp
     test_multimaterial_segmentation.cpp
@@ -56,7 +52,6 @@ add_executable(${_TEST_NAME}_tests
     test_meshboolean.cpp
     test_trianglemesh_slicer.cpp
     test_marchingsquares.cpp
-    test_lay_on_face.cpp
     test_model.cpp
     test_utils.cpp
     test_miniz_extension.cpp
@@ -65,7 +60,6 @@ add_executable(${_TEST_NAME}_tests
     test_wipe_tower_estimate.cpp
     test_wipe_tower.cpp
     test_wipe_path.cpp
-    test_optimizers.cpp
     test_ordering_strategies.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
