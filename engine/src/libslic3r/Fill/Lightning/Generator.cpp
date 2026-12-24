@@ -12,6 +12,7 @@
 #include "libslic3r/Fill/Lightning/Layer.hpp"
 #include "libslic3r/EdgeGrid.hpp"
 #include "TreeNode.hpp"
+#include "DistanceField.hpp"
 
 #include "../../ClipperUtils.hpp"
 #include "../../Layer.hpp"
@@ -206,8 +207,9 @@ void Generator::generateTrees(const PrintObject &print_object, const std::functi
         outlines_locator.create(below_outlines, _locator_cell_size);
 
         std::vector<NodeSPtr>& lower_trees = m_lightning_layers[layer_id - 1].tree_roots;
+        const OutlineBlocks below_blocks(below_outlines);
         for (auto& tree : current_lightning_layer.tree_roots)
-            tree->propagateToNextLayer(lower_trees, below_outlines, outlines_locator, m_prune_length, m_straightening_max_distance, _locator_cell_size / 2);
+            tree->propagateToNextLayer(lower_trees, below_blocks, outlines_locator, m_prune_length, m_straightening_max_distance, _locator_cell_size / 2);
     }
 }
 
@@ -251,8 +253,9 @@ void Generator::generateTreesforSupport(std::vector<Polygons>& contours, const s
         outlines_locator.create(below_outlines, _locator_cell_size);
 
         std::vector<NodeSPtr>& lower_trees = m_lightning_layers[layer_id - 1].tree_roots;
+        const OutlineBlocks below_blocks(below_outlines);
         for (auto& tree : current_lightning_layer.tree_roots)
-            tree->propagateToNextLayer(lower_trees, below_outlines, outlines_locator, m_prune_length, m_straightening_max_distance, _locator_cell_size / 2);
+            tree->propagateToNextLayer(lower_trees, below_blocks, outlines_locator, m_prune_length, m_straightening_max_distance, _locator_cell_size / 2);
     }
 }
 
