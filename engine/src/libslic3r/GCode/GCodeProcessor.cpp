@@ -770,7 +770,7 @@ struct ExportBlock
         bool   special;
     };
 
-    static constexpr size_t Read_Size      = 1 << 20;
+    static constexpr size_t Read_Size      = 1 << 19;
     static constexpr size_t Max_Span_Lines = 512;
 
     std::string           text;

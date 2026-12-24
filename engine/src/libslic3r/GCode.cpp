@@ -4887,7 +4887,7 @@ static auto output_filters(OutputStream &output_stream)
     using Parsed = GCodeReader::ParsedBuffer;
     using Masses = GCodeProcessor::ExtrudedMasses;
     using Moves  = GCodeProcessorResult::Moves;
-    constexpr size_t max_spare_chunks = 6;
+    constexpr size_t max_spare_chunks = 3;
     const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
                [spare_chunks](std::string gcode) -> Parsed {

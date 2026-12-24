@@ -1,6 +1,9 @@
 #include "LocalesUtils.hpp"
 #include <locale.h>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string_view>
 #include <cstddef>
 #include <string>
