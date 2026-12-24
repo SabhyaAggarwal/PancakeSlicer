@@ -12,7 +12,7 @@
 :where(.orca-parity) .field-mixed-values { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.orca-parity) .range-editor { display: grid; gap: var(--s-2); padding: var(--s-2) var(--space-section) var(--s-3); }
 :where(.orca-parity) .range-tools { display: flex; gap: var(--s-2); }
-:where(.orca-parity) .ol-settings { border-top: 1px solid var(--line); padding: var(--s-1) 0 var(--s-2); }
+:where(.orca-parity) .ol-settings { padding: var(--s-1) 0 0; }
 :where(.orca-parity) .ol-settings-head { display: flex; align-items: center; gap: var(--s-2); min-height: 28px; padding: 0 var(--s-2) 0 var(--s-3); color: var(--ink-2); font: var(--t-small); }
 :where(.orca-parity) .ol-settings-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.orca-parity) .ol-settings .opt-line { --ctl-w: 120px; padding-inline: var(--s-3); }

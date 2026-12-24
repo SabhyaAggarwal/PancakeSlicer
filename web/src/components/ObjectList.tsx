@@ -129,7 +129,6 @@ const ObjectRows = memo(function ObjectRows({ o, label, selected, linkedInstance
           ) : (
             <span className="ol-expand" />
           )}
-          <Icon name="obj_printable" size={14} />
           {renaming === o.id ? (
             <input className="ol-rename" aria-label="Object name" defaultValue={o.name} autoFocus
               onFocus={(e) => e.target.select()}

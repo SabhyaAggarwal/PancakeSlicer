@@ -163,7 +163,7 @@ export function plateResults(s: State): PlateResult[] {
   if (kept && kept.record === record && kept.objects === s.objects && kept.rec === s.recommendedStyle) return kept.out;
   if (record && !explain) return NONE;
   const results = explain?.objectResults(record) ?? [];
-  const bare = (n: string) => n.replace(/\.(stl|obj|3mf|step|stp)$/i, '');
+  const bare = (n: string) => n.replace(/\.(stl|obj|3mf|step|stp|drc)$/i, '');
   const process = effectiveConfig(s, 'process');
   const out = results.flatMap((r) => {
     const o = s.objects.length === 1 && results.length === 1 ? s.objects[0] : s.objects.find((p) => bare(p.name) === bare(r.name));

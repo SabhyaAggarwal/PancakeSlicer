@@ -88,6 +88,7 @@ export function CanvasToolbar() {
   usePageLeave(() => setArranging(false));
   const arrangeAt = useRef<HTMLSpanElement>(null);
   const rare: MenuEntry[] = [
+    {label: 'Plate settings…', icon: menuGlyph('plate_settings'), action: () => setState({appDialog: 'plate'}), disabled: !meshPlates},
     {label: 'Auto orient', shortcut: 'Q', icon: menuGlyph('toolbar_orient'), action: () => toolbarOperation('orient'), disabled: !hasObjects || project},
     {label: 'Add plate', icon: menuGlyph('toolbar_add_plate'), action: addPlate, disabled: !meshPlates},
     {label: 'Add instance', shortcut: '+', icon: menuGlyph('instance_add'), action: addInstance, disabled: !edit || project, tip: locked || undefined},
@@ -363,7 +364,7 @@ export function SliceNotification() {
       {busy && (
         <div className="notification running">
           <div className="notif-text">
-            {slicingText(job, plateIndex)}
+            <span>{slicingText(job, plateIndex)}</span>
             <button className="notif-cancel icon-btn" aria-label="Cancel slicing" onClick={cancelSlice}>
               <Glyph name="close" size={14} />
             </button>

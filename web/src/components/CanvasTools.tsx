@@ -3,8 +3,13 @@ import { useSyncExternalStore } from 'react';
 import { alignSection, sectionView, setSection, subscribeSection } from '../plater/section';
 import { SURFACE_LEGEND, toggleTopSurfaces, useSurfaceSource, useTopSurfaces } from '../top-surfaces';
 import { IconButton } from './Icon';
+import { Glyph, type GlyphName } from './Glyph';
 
 let lastRatio = 0.5;
+
+function ViewTool({ glyph, label, on, busy, onClick }: { glyph: GlyphName; label: string; on?: boolean; busy?: boolean; onClick(): void }) {
+  return <button type="button" className={`icon-btn view-tool${busy ? ' loading' : ''}`} aria-label={label} title={label} aria-pressed={on} onClick={onClick}><Glyph name={glyph}/></button>;
+}
 
 export default function CanvasTools() {
   const s = useSyncExternalStore(subscribeSection, sectionView);
@@ -25,11 +30,10 @@ export default function CanvasTools() {
       )}
       <span onContextMenu={(e) => { e.preventDefault(); toggle(); }} onWheel={(e) => setSection({ ratio: s.ratio + (e.deltaY > 0 ? -0.01 : 0.01) })}
         onAuxClick={(e) => e.button === 1 && alignSection()}>
-        <IconButton icon={active ? 'canvas_section_active' : 'canvas_section'} size={28} title="Section view" active={s.open} onClick={() => setSection({ open: !s.open })} />
+        <ViewTool glyph="section" label="Section view" on={s.open || active} onClick={() => setSection({ open: !s.open })} />
       </span>
       <span className="canvas-surfaces">
-        <IconButton icon={surfaces === 'off' ? 'canvas_top_surfaces' : 'canvas_top_surfaces_active'} size={28} title="Top surfaces" active={surfaces !== 'off'}
-          className={surfaces === 'loading' ? 'loading' : ''} onClick={() => toggleTopSurfaces()} />
+        <ViewTool glyph="surface" label="Top surfaces" on={surfaces !== 'off'} busy={surfaces === 'loading'} onClick={() => toggleTopSurfaces()} />
         {surfaces !== 'off' && (
           <span className="canvas-surface-legend" role="status">
             {SURFACE_LEGEND.map(([colour, label]) => <span key={label}><i style={{ background: colour }} />{label}</span>)}
@@ -37,7 +41,7 @@ export default function CanvasTools() {
           </span>
         )}
       </span>
-      <IconButton icon="canvas_zoom" size={28} title="Fit camera to the plate or selected object" onClick={() => window.dispatchEvent(new CustomEvent('camera-fit'))} />
+      <ViewTool glyph="fit" label="Fit view" onClick={() => window.dispatchEvent(new CustomEvent('camera-fit'))} />
     </div>
   );
 }
