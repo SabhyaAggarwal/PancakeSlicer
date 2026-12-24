@@ -110,6 +110,21 @@ namespace Clipper2Lib {
   struct is_round_invocable<T, std::void_t<decltype(std::round(std::declval<T>()))>> : std::true_type {};
 
 
+  template <typename T, typename T2>
+  inline T RoundAway(const T2 value)
+  {
+#if defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64)
+    if constexpr (std::is_same_v<T, int64_t> && std::is_same_v<T2, double>)
+      if (std::fabs(value) < 4e18)
+      {
+        const T whole = static_cast<T>(value);
+        const double rest = value - static_cast<double>(whole);
+        return whole + static_cast<T>(rest >= 0.5) - static_cast<T>(rest <= -0.5);
+      }
+#endif
+    return static_cast<T>(std::round(value));
+  }
+
   //By far the most widely used filling rules for polygons are EvenOdd
   //and NonZero, sometimes called Alternate and Winding respectively.
   //https://en.wikipedia.org/wiki/Nonzero-rule
@@ -134,8 +149,8 @@ namespace Clipper2Lib {
       if constexpr (std::is_integral_v<T> &&
         is_round_invocable<T2>::value && !std::is_integral_v<T2>)
       {
-        x = static_cast<T>(std::round(x_));
-        y = static_cast<T>(std::round(y_));
+        x = RoundAway<T>(x_);
+        y = RoundAway<T>(y_);
         z = z_;
       }
       else
@@ -188,8 +203,8 @@ namespace Clipper2Lib {
       if constexpr (std::is_integral_v<T> &&
         is_round_invocable<T2>::value && !std::is_integral_v<T2>)
       {
-        x = static_cast<T>(std::round(x_));
-        y = static_cast<T>(std::round(y_));
+        x = RoundAway<T>(x_);
+        y = RoundAway<T>(y_);
       }
       else
       {
