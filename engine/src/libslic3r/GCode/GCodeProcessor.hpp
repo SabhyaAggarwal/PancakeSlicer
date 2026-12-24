@@ -812,15 +812,29 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 static constexpr size_t refresh_threshold = queue_size * 4;
             };
 
+            struct CachedLimits
+            {
+                float max_speed[2][4]{};
+                float max_acceleration[2][4]{};
+                float max_jerk[2][4]{};
+                float junction_deviation[2]{};
+                float min_extruding_rate[2]{};
+                float min_travel_rate[2]{};
+                bool  has_min_extruding_rate{ false };
+                bool  has_min_travel_rate{ false };
+            };
+
             bool extruder_unloaded;
             bool machine_envelope_processing_enabled;
             MachineEnvelopeConfig machine_limits;
+            CachedLimits cached_limits;
             float filament_load_times;
             float filament_unload_times;
             float machine_tool_change_time;
 
             std::array<TimeMachine, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)> machines;
 
+            void cache_limits();
             void reset();
         };
 

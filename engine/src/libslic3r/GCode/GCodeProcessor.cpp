@@ -58,6 +58,7 @@
 #include <fstream>
 #include <regex>
 #include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
 #include <set>
 #include <sstream>
@@ -670,11 +671,33 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
     }
 }
 
+void GCodeProcessor::TimeProcessor::cache_limits()
+{
+    const MachineEnvelopeConfig& l = machine_limits;
+    cached_limits.has_min_extruding_rate = !l.machine_min_extruding_rate.empty();
+    cached_limits.has_min_travel_rate    = !l.machine_min_travel_rate.empty();
+    for (size_t mode = 0; mode < 2; ++mode) {
+        const auto cache_axes = [mode](float (&out)[2][4], const auto& x, const auto& y, const auto& z, const auto& e) {
+            out[mode][0] = get_option_value(x, mode);
+            out[mode][1] = get_option_value(y, mode);
+            out[mode][2] = get_option_value(z, mode);
+            out[mode][3] = get_option_value(e, mode);
+        };
+        cache_axes(cached_limits.max_speed, l.machine_max_speed_x, l.machine_max_speed_y, l.machine_max_speed_z, l.machine_max_speed_e);
+        cache_axes(cached_limits.max_acceleration, l.machine_max_acceleration_x, l.machine_max_acceleration_y, l.machine_max_acceleration_z, l.machine_max_acceleration_e);
+        cache_axes(cached_limits.max_jerk, l.machine_max_jerk_x, l.machine_max_jerk_y, l.machine_max_jerk_z, l.machine_max_jerk_e);
+        cached_limits.junction_deviation[mode] = get_option_value(l.machine_max_junction_deviation, mode);
+        cached_limits.min_extruding_rate[mode] = get_option_value(l.machine_min_extruding_rate, mode);
+        cached_limits.min_travel_rate[mode]    = get_option_value(l.machine_min_travel_rate, mode);
+    }
+}
+
 void GCodeProcessor::TimeProcessor::reset()
 {
     extruder_unloaded = true;
     machine_envelope_processing_enabled = false;
     machine_limits = MachineEnvelopeConfig();
+    cache_limits();
     filament_load_times = 0.0f;
     filament_unload_times = 0.0f;
     machine_tool_change_time = 0.0f;
@@ -832,7 +855,7 @@ private:
 
     std::deque<LineData> m_lines;
     size_t               m_added_lines_counter{0};
-    std::vector<std::pair<size_t, size_t>> m_gcode_lines_map;
+    std::vector<unsigned int> m_gcode_lines_map;
 
     size_t m_times_cache_id{0};
 
@@ -850,7 +873,8 @@ public:
         unsigned int update(const std::string& line, size_t lines_counter, size_t g1_lines_counter)
     {
         unsigned int ret = 0;
-        m_gcode_lines_map.push_back({lines_counter, 0});
+        assert(lines_counter == m_gcode_lines_map.size() + 1);
+        m_gcode_lines_map.push_back(0);
 
         if (GCodeReader::GCodeLine::cmd_is(line, "G0") || GCodeReader::GCodeLine::cmd_is(line, "G1") ||
             GCodeReader::GCodeLine::cmd_is(line, "G2") || GCodeReader::GCodeLine::cmd_is(line, "G3") ||
@@ -905,7 +929,7 @@ public:
         ++m_added_lines_counter;
         if (!ignore_from_move) {
             assert(!m_gcode_lines_map.empty());
-            m_gcode_lines_map.back().second = m_added_lines_counter;
+            m_gcode_lines_map.back() = static_cast<unsigned int>(m_added_lines_counter);
         }
     }
 
@@ -913,8 +937,8 @@ public:
 
     void append_move(std::string_view line, size_t line_id)
     {
-        assert(writes_directly() && line.back() == '\n');
-        m_gcode_lines_map.push_back({line_id, ++m_added_lines_counter});
+        assert(writes_directly() && line.back() == '\n' && line_id == m_gcode_lines_map.size() + 1);
+        m_gcode_lines_map.push_back(static_cast<unsigned int>(++m_added_lines_counter));
         m_writer.append_line(line);
     }
 
@@ -962,7 +986,7 @@ public:
 #endif
                 m_size += out_line.length();
                 for (auto map_it = m_gcode_lines_map.rbegin(); map_it != m_gcode_lines_map.rbegin() + rev_it_dist - 1; ++map_it) {
-                    ++map_it->second;
+                    ++*map_it;
                 }
 
                 ++m_added_lines_counter;
@@ -1001,25 +1025,16 @@ public:
 
     void synchronize_moves(GCodeProcessorResult& result) const
     {
-        auto it = m_gcode_lines_map.begin();
-        for (GCodeProcessorResult::MoveVertex& move : result.moves) {
-            while (it != m_gcode_lines_map.end() && it->first < move.gcode_id) {
-                ++it;
-            }
-            if (it != m_gcode_lines_map.end() && it->first == move.gcode_id)
-                move.gcode_id = it->second;
-        }
+        assert(std::is_sorted(result.moves.begin(), result.moves.end(), [](const auto& l, const auto& r) { return l.gcode_id < r.gcode_id; }));
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, result.moves.size(), 262144), [this, &result](const tbb::blocked_range<size_t>& range) {
+            for (size_t i = range.begin(); i < range.end(); ++i)
+                result.moves[i].gcode_id = remap_gcode_id(result.moves[i].gcode_id);
+        });
     }
 
     unsigned int remap_gcode_id(unsigned int gcode_id) const
     {
-        if (gcode_id == static_cast<unsigned int>(-1))
-            return gcode_id;
-        auto it = std::lower_bound(m_gcode_lines_map.begin(), m_gcode_lines_map.end(), static_cast<size_t>(gcode_id),
-            [](const std::pair<size_t, size_t>& e, size_t v) { return e.first < v; });
-        if (it != m_gcode_lines_map.end() && it->first == static_cast<size_t>(gcode_id))
-            return static_cast<unsigned int>(it->second);
-        return gcode_id;
+        return gcode_id > 0 && gcode_id <= m_gcode_lines_map.size() ? m_gcode_lines_map[gcode_id - 1] : gcode_id;
     }
 
     size_t get_size() const { return m_size; }
@@ -1579,12 +1594,13 @@ void GCodeProcessor::run_post_process()
             bool eof       = cnt_read == 0;
             auto it        = buffer.begin();
             auto it_bufend = buffer.begin() + cnt_read;
+            const bool plain = memchr(buffer.data(), '\r', cnt_read) == nullptr && memchr(buffer.data(), '@', cnt_read) == nullptr;
             while (it != it_bufend || (eof && ! gcode_line.empty())) {
-                if (const size_t left = it_bufend - it; gcode_line.empty() && left > 3 && it[0] == 'G' && it[1] == '1' && it[2] == ' ' && export_line.writes_directly()) {
+                if (const size_t left = it_bufend - it; gcode_line.empty() && left > 3 && it[0] == 'G' && (it[1] == '0' || it[1] == '1') && it[2] == ' ' && export_line.writes_directly()) {
                     const char* const begin = &*it;
                     if (const char* const end = static_cast<const char*>(memchr(begin, '\n', left)); end != nullptr) {
                         const std::string_view line(begin, end + 1 - begin);
-                        if (memchr(begin, '\r', line.size()) == nullptr && memchr(begin, '@', line.size()) == nullptr) {
+                        if (plain || (memchr(begin, '\r', line.size()) == nullptr && memchr(begin, '@', line.size()) == nullptr)) {
                             export_line.append_move(line, ++line_id);
                             process_line_move(g1_lines_counter++);
                             it += line.size();
@@ -2838,6 +2854,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
             m_time_processor.machine_limits.machine_min_extruding_rate.values.assign(m_time_processor.machine_limits.machine_min_extruding_rate.size(), 0.);
         }
     }
+    m_time_processor.cache_limits();
 
     m_time_processor.filament_load_times = static_cast<float>(config.machine_load_filament_time.value);
     m_time_processor.filament_unload_times = static_cast<float>(config.machine_unload_filament_time.value);
@@ -3252,6 +3269,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
         if (machine_min_travel_rate != nullptr)
             m_time_processor.machine_limits.machine_min_travel_rate.values = machine_min_travel_rate->values;
     }
+    m_time_processor.cache_limits();
 
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         float max_acceleration = get_option_value(m_time_processor.machine_limits.machine_max_acceleration_extruding, i);
@@ -3541,7 +3559,16 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
 
 void GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
 {
-    GCodeReader::replay(buffer, [this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+    GCodeReader::replay(buffer,
+        [this](const GCodeReader::ParsedBuffer::Line& line) {
+            if (m_tool_kinematics)
+                return false;
+            ++m_line_id;
+            m_start_position = m_end_position;
+            process_G1({ line.value(X), line.value(Y), line.value(Z), line.value(E) }, line.value(F));
+            return true;
+        },
+        [this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
 }
 
 void GCodeProcessor::finalize(bool post_process)
@@ -3549,12 +3576,13 @@ void GCodeProcessor::finalize(bool post_process)
     m_result.z_offset = m_z_offset;
     finalize_object_masses();
 
-    for (GCodeProcessorResult::MoveVertex& move : m_result.moves) {
-        if (move.type == EMoveType::Wipe) {
-            move.width = Wipe_Width;
-            move.height = Wipe_Height;
-        }
-    }
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, m_result.moves.size(), 262144), [this](const tbb::blocked_range<size_t>& range) {
+        for (size_t i = range.begin(); i < range.end(); ++i)
+            if (GCodeProcessorResult::MoveVertex& move = m_result.moves[i]; move.type == EMoveType::Wipe) {
+                move.width = Wipe_Width;
+                move.height = Wipe_Height;
+            }
+    });
 
     calculate_time(m_result, 0, 0.0f, EMoveType::Noop, true);
 
@@ -6064,6 +6092,7 @@ void GCodeProcessor::process_M201(const GCodeReader::GCodeLine& line)
             if (line.has_e()) set_all_slots(m_time_processor.machine_limits.machine_max_acceleration_e, i, line.e() * factor);
         }
     }
+    m_time_processor.cache_limits();
 }
 
 void GCodeProcessor::process_M203(const GCodeReader::GCodeLine& line)
@@ -6092,6 +6121,7 @@ void GCodeProcessor::process_M203(const GCodeReader::GCodeLine& line)
                 set_all_slots(m_time_processor.machine_limits.machine_max_speed_e, i, line.e() * factor);
         }
     }
+    m_time_processor.cache_limits();
 }
 
 void GCodeProcessor::process_M204(const GCodeReader::GCodeLine& line)
@@ -6154,6 +6184,7 @@ void GCodeProcessor::process_M205(const GCodeReader::GCodeLine& line)
                 set_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, i, value);
         }
     }
+    m_time_processor.cache_limits();
 }
 
 static std::optional<std::string> velocity_limit_value(const std::string& line, std::string_view key)
@@ -6220,6 +6251,7 @@ void GCodeProcessor::process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& li
                 m_klipper_min_cruise_ratio = std::clamp(1.0f - std::stof(*decel) / accel, 0.0f, 0.99f);
         }
     } catch (...) {}
+    m_time_processor.cache_limits();
 }
 
 void GCodeProcessor::process_M221(const GCodeReader::GCodeLine& line)
@@ -6318,6 +6350,7 @@ void GCodeProcessor::process_M566(const GCodeReader::GCodeLine& line)
         if (line.has_e())
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_e, i, line.e() * MMMIN_TO_MMSEC);
     }
+    m_time_processor.cache_limits();
 }
 
 void GCodeProcessor::process_M702(const GCodeReader::GCodeLine& line)
@@ -6756,23 +6789,16 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         (type == EMoveType::Travel) ? get_travel_acceleration(normal_mode) :
         ((type == EMoveType::Retract || type == EMoveType::Unretract) ? get_retract_acceleration(normal_mode) :
                                                                     get_acceleration(normal_mode));
-    const float junction_deviation = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, normal_mode_id);
+    const float junction_deviation = m_time_processor.cached_limits.junction_deviation[normal_mode_id];
     const bool use_jd_jerk = (m_flavor == gcfMarlinFirmware && junction_deviation > 0.0f);
     const auto axis_jerk_for_preview = [this, use_jd_jerk, move_acceleration](Axis axis) {
         return use_jd_jerk ? get_axis_max_jerk_with_jd(normal_mode, axis, move_acceleration) : get_axis_max_jerk(normal_mode, axis);
     };
-    const float jerk_x = axis_jerk_for_preview(X);
-    const float jerk_y = axis_jerk_for_preview(Y);
-    const float jerk_z = axis_jerk_for_preview(Z);
-    const float jerk_e = axis_jerk_for_preview(E);
     const float move_jerk =
-        (has_e && !has_x && !has_y && !has_z) ? jerk_e :
-        (has_z && !has_x && !has_y) ? jerk_z :
-        (has_x && has_y) ? std::min(jerk_x, jerk_y) :
-        has_x ? jerk_x :
-        has_y ? jerk_y :
-        has_z ? jerk_z :
-                std::min(jerk_x, jerk_y);
+        (has_e && !has_x && !has_y && !has_z) ? axis_jerk_for_preview(E) :
+        (has_z && !has_x && !has_y) ? axis_jerk_for_preview(Z) :
+        has_x != has_y ? axis_jerk_for_preview(has_x ? X : Y) :
+                         std::min(axis_jerk_for_preview(X), axis_jerk_for_preview(Y));
     m_last_line_id = (type == EMoveType::Color_change || type == EMoveType::Pause_Print || type == EMoveType::Custom_GCode) ?
         m_line_id + 1 :
         ((type == EMoveType::Seam) ? m_last_line_id : m_line_id);
@@ -6928,18 +6954,18 @@ void GCodeProcessor::set_skippable_type(const std::string_view type)
 
 float GCodeProcessor::minimum_feedrate(PrintEstimatedStatistics::ETimeMode mode, float feedrate) const
 {
-    if (m_time_processor.machine_limits.machine_min_extruding_rate.empty())
+    if (!m_time_processor.cached_limits.has_min_extruding_rate)
         return feedrate;
 
-    return std::max(feedrate, get_option_value(m_time_processor.machine_limits.machine_min_extruding_rate, static_cast<size_t>(mode)));
+    return std::max(feedrate, m_time_processor.cached_limits.min_extruding_rate[static_cast<size_t>(mode)]);
 }
 
 float GCodeProcessor::minimum_travel_feedrate(PrintEstimatedStatistics::ETimeMode mode, float feedrate) const
 {
-    if (m_time_processor.machine_limits.machine_min_travel_rate.empty())
+    if (!m_time_processor.cached_limits.has_min_travel_rate)
         return feedrate;
 
-    return std::max(feedrate, get_option_value(m_time_processor.machine_limits.machine_min_travel_rate, static_cast<size_t>(mode)));
+    return std::max(feedrate, m_time_processor.cached_limits.min_travel_rate[static_cast<size_t>(mode)]);
 }
 
 int GCodeProcessor::get_machine_config_idx() const
@@ -6963,6 +6989,8 @@ float GCodeProcessor::get_axis_max_feedrate(PrintEstimatedStatistics::ETimeMode 
 
 float GCodeProcessor::get_axis_max_feedrate(PrintEstimatedStatistics::ETimeMode mode, Axis axis, int machine_idx) const
 {
+    if (machine_idx == 0 && axis >= X && axis <= E)
+        return m_time_processor.cached_limits.max_speed[static_cast<size_t>(mode)][axis];
     const size_t pos = static_cast<size_t>(machine_idx) * 2 + static_cast<size_t>(mode);
     switch (axis)
     {
@@ -6981,6 +7009,8 @@ float GCodeProcessor::get_axis_max_acceleration(PrintEstimatedStatistics::ETimeM
 
 float GCodeProcessor::get_axis_max_acceleration(PrintEstimatedStatistics::ETimeMode mode, Axis axis, int machine_idx) const
 {
+    if (machine_idx == 0 && axis >= X && axis <= E)
+        return m_time_processor.cached_limits.max_acceleration[static_cast<size_t>(mode)][axis];
     const size_t pos = static_cast<size_t>(machine_idx) * 2 + static_cast<size_t>(mode);
     switch (axis)
     {
@@ -6998,7 +7028,7 @@ float GCodeProcessor::get_axis_max_jerk_with_jd(PrintEstimatedStatistics::ETimeM
         return 0.0f;
 
     const size_t id = static_cast<size_t>(mode);
-    const float jd = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
+    const float jd = m_time_processor.cached_limits.junction_deviation[id];
     if (jd <= 0.0f)
         return 0.0f;
 
@@ -7024,14 +7054,14 @@ float GCodeProcessor::get_junction_deviation(PrintEstimatedStatistics::ETimeMode
     const size_t id = static_cast<size_t>(mode);
 
     if (m_flavor == gcfKlipper) {
-        const float scv = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id);
+        const float scv = m_time_processor.cached_limits.max_jerk[id][X];
         if (scv <= 0.0f || acceleration <= 0.0f)
             return 0.0f;
         return sqr(scv) * (std::sqrt(2.0f) - 1.0f) / acceleration;
     }
 
     if (m_flavor == gcfMarlinFirmware)
-        return get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
+        return m_time_processor.cached_limits.junction_deviation[id];
 
     return 0.0f;
 }
@@ -7068,19 +7098,25 @@ float GCodeProcessor::calc_vmax_junction_deviation(const TimeBlock& block, const
     junction_cos_theta = std::max(junction_cos_theta, -0.999999f);
 
     const float sin_theta_d2 = std::sqrt(0.5f * (1.0f - junction_cos_theta));
-    const Vec4f junction_vec = curr.jd_unit_vec - prev.jd_unit_vec;
-    const float junction_vec_norm = junction_vec.norm();
-    const Vec4f junction_unit_vec = (junction_vec_norm > 0.0f) ? Vec4f(junction_vec / junction_vec_norm)
-                                                               : Vec4f(0.0f, 0.0f, 0.0f, 0.0f);
-    const float junction_acceleration = calc_junction_acceleration(block, junction_unit_vec, mode);
+    const bool  klipper = m_flavor == gcfKlipper && prev_block != nullptr;
+    const float scv = m_time_processor.cached_limits.max_jerk[static_cast<size_t>(mode)][X];
+    const float toolhead_accel = std::max(get_acceleration(mode), block.acceleration);
+    const float cos_theta_d2 = std::sqrt(0.5f * (1.0f + junction_cos_theta));
+    const bool  klipper_corner = klipper && scv > 0.0f && toolhead_accel > 0.0f && cos_theta_d2 > 0.0f;
 
-    float vmax_junction_sqr = (junction_acceleration * junction_deviation * sin_theta_d2) / (1.0f - sin_theta_d2);
+    float junction_acceleration = 0.0f;
+    float vmax_junction_sqr = 0.0f;
+    if (!klipper_corner) {
+        const Vec4f junction_vec = curr.jd_unit_vec - prev.jd_unit_vec;
+        const float junction_vec_norm = junction_vec.norm();
+        const Vec4f junction_unit_vec = (junction_vec_norm > 0.0f) ? Vec4f(junction_vec / junction_vec_norm)
+                                                                   : Vec4f(0.0f, 0.0f, 0.0f, 0.0f);
+        junction_acceleration = calc_junction_acceleration(block, junction_unit_vec, mode);
+        vmax_junction_sqr = (junction_acceleration * junction_deviation * sin_theta_d2) / (1.0f - sin_theta_d2);
+    }
 
-    if (m_flavor == gcfKlipper && prev_block != nullptr) {
-        const float scv = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, static_cast<size_t>(mode));
-        const float toolhead_accel = std::max(get_acceleration(mode), block.acceleration);
-        const float cos_theta_d2 = std::sqrt(0.5f * (1.0f + junction_cos_theta));
-        if (scv > 0.0f && toolhead_accel > 0.0f && cos_theta_d2 > 0.0f) {
+    if (klipper) {
+        if (klipper_corner) {
             const float jd     = sqr(scv) * (std::sqrt(2.0f) - 1.0f) / toolhead_accel;
             const float r_jd   = sin_theta_d2 / (1.0f - sin_theta_d2);
             const float accel  = std::min(block.acceleration, prev_block->acceleration);
@@ -7111,17 +7147,17 @@ float GCodeProcessor::calc_vmax_junction_deviation(const TimeBlock& block, const
 float GCodeProcessor::get_axis_max_jerk(PrintEstimatedStatistics::ETimeMode mode, Axis axis) const
 {
     const size_t id = static_cast<size_t>(mode);
-    const float jd = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
+    const float jd = m_time_processor.cached_limits.junction_deviation[id];
     if (m_flavor == gcfMarlinFirmware && jd > 0.0f) {
         return get_axis_max_jerk_with_jd(mode, axis);
     }
 
     switch (axis)
     {
-    case X: { return get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id); }
-    case Y: { return get_option_value(m_time_processor.machine_limits.machine_max_jerk_y, id); }
-    case Z: { return get_option_value(m_time_processor.machine_limits.machine_max_jerk_z, id); }
-    case E: { return get_option_value(m_time_processor.machine_limits.machine_max_jerk_e, id); }
+    case X: { return m_time_processor.cached_limits.max_jerk[id][X]; }
+    case Y: { return m_time_processor.cached_limits.max_jerk[id][Y]; }
+    case Z: { return m_time_processor.cached_limits.max_jerk[id][Z]; }
+    case E: { return m_time_processor.cached_limits.max_jerk[id][E]; }
     default: { return 0.0f; }
     }
 }
@@ -7132,13 +7168,13 @@ Vec3f GCodeProcessor::get_xyz_max_jerk(PrintEstimatedStatistics::ETimeMode mode)
     float jx = 0.0f;
     float jy = 0.0f;
     float jz = 0.0f;
-    const float jd = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
+    const float jd = m_time_processor.cached_limits.junction_deviation[id];
 
     if (m_flavor != gcfMarlinFirmware || jd <= 0.0f)
     {
-        jx = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id);
-        jy = get_option_value(m_time_processor.machine_limits.machine_max_jerk_y, id);
-        jz = get_option_value(m_time_processor.machine_limits.machine_max_jerk_z, id);
+        jx = m_time_processor.cached_limits.max_jerk[id][X];
+        jy = m_time_processor.cached_limits.max_jerk[id][Y];
+        jz = m_time_processor.cached_limits.max_jerk[id][Z];
     }
     else
     {
@@ -7316,10 +7352,13 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
             new_move.width = it.width;
             new_move.height = it.height;
             new_move.mm3_per_mm = it.mm3_per_mm;
-            GCodeProcessorResult::MoveState state = result.state(block_move);
-            state.fan_speed = it.fan_speed;
-            state.temperature = it.temperature;
-            new_move.state = intern_move_state(state);
+            if (const GCodeProcessorResult::MoveState& block_state = result.state(block_move);
+                block_state.fan_speed != it.fan_speed || block_state.temperature != it.temperature) {
+                GCodeProcessorResult::MoveState state = block_state;
+                state.fan_speed = it.fan_speed;
+                state.temperature = it.temperature;
+                new_move.state = intern_move_state(state);
+            }
             new_move.internal_only = true;
             new_move.timing_only = true;
             moves[--write] = new_move;

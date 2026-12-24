@@ -118,6 +118,7 @@ GCodeReader::ParsedBuffer GCodeReader::parse(std::string text)
         line.mask = 0;
         memset(line.axis, 0, sizeof(line.axis));
         const char *c = parse_words(ptr, end, line.axis, line.mask, command);
+        line.move     = command.second - command.first == 2 && command.first[0] == 'G' && (command.first[1] == '0' || command.first[1] == '1');
         for (; ! is_end_of_line(*c); ++ c);
         line.begin = ptr - begin;
         line.size  = c - ptr;

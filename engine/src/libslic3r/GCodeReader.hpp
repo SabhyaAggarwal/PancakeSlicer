@@ -8,6 +8,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -105,7 +106,10 @@ public:
             size_t   begin;
             size_t   size;
             uint32_t mask;
+            bool     move;
             float    axis[NUM_AXES];
+
+            std::optional<double> value(Axis a) const { return (mask >> int(a) & 1) != 0 ? std::optional<double>(axis[a]) : std::nullopt; }
         };
         std::string       text;
         std::vector<Line> lines;
@@ -113,11 +117,13 @@ public:
 
     static ParsedBuffer parse(std::string text);
 
-    template<typename Callback>
-    static void replay(const ParsedBuffer &buffer, Callback callback)
+    template<typename MoveCallback, typename Callback>
+    static void replay(const ParsedBuffer &buffer, MoveCallback process_move, Callback callback)
     {
         GCodeLine gline;
         for (const ParsedBuffer::Line &line : buffer.lines) {
+            if (line.move && process_move(line))
+                continue;
             gline.m_raw.assign(buffer.text, line.begin, line.size);
             gline.m_mask = line.mask;
             memcpy(gline.m_axis, line.axis, sizeof(gline.m_axis));
