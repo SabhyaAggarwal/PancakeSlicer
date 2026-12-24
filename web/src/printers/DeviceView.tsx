@@ -196,6 +196,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
     {capabilities.chamber && readings?.chamber && <TemperatureRow label="Chamber" actual={readings.chamber.actual} target={readings.controls?.chamber ? readings.chamber.target : undefined} min={readings.controls?.chamber?.min} max={readings.controls?.chamber?.max ?? 60} editable={(bambu || moonraker) && !!readings.controls?.chamber} offline={offline} printer={connection.printer} command={{ control: 'chamber' }} />}</>;
   const phrase = !live ? 'Reconnecting…' : canStop ? status?.state === 'paused' ? 'Paused' : status?.state === 'busy' ? 'Printer busy' : 'Printing' : end.label;
   const tone = !live ? 'offline' : canStop ? status?.state === 'busy' ? undefined : 'printing' : end.tone;
+  const idle = live && !canStop && status?.state !== 'finished' && !end.tone && !status?.file;
   const jobDuration = moonraker ? preciseDuration : duration;
   const progress = canStop ? status?.progress : status?.state === 'finished' && filename ? 1 : undefined;
   const ams = bambu && trays.length > 0 && <AmsCard printer={connection.printer} model={model} trays={trays} busy={busy} idle={!canStop} act={act} />;
@@ -224,13 +225,13 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
         <section className="device-job" aria-label="Print job">
           {status?.job?.thumbnail && !thumbnailFailed && <div className="device-job-art"><img src={appUrl(status.job.thumbnail)} alt={`Plate ${status.job.plate}`} onError={() => failThumbnail(true)} /></div>}
           <div className="device-job-content">
-            <strong className="device-job-name">{waiting ? <Skeleton width={'45%'} height={16} style={{ margin: '3px 0' }}/> : filename ? jobName(filename) : 'No active print'}</strong>
-            <span className="device-job-state">{status?.job && filename && <span>Plate {status.job.plate}</span>}<span className="status-text" data-tone={tone}>{phrase}</span>{!canStop && live && end.reason && <span>{end.reason}</span>}</span>
+            <strong className="device-job-name">{waiting ? <Skeleton width={'45%'} height={16} style={{ margin: '3px 0' }}/> : filename && !idle ? jobName(filename) : phrase}</strong>
+            <span className="device-job-state">{status?.job && filename && <span>Plate {status.job.plate}</span>}{(!idle && !!filename) && <span className="status-text" data-tone={tone}>{phrase}</span>}{!canStop && live && end.reason && <span>{end.reason}</span>}</span>
             {progress != null && <div className="device-job-progress"><progress max="1" value={progress} aria-label="Print progress" /><strong>{moonraker ? Math.floor(progress * 100) : Math.round(progress * 100)}<small>%</small></strong></div>}
             {canStop && moonraker && <div className="device-job-meta">
               {status?.elapsed_s != null && <span>Elapsed {preciseDuration(status.elapsed_s)}</span>}
-              <span>File estimate {status?.file_estimate_s != null ? preciseDuration(status.file_estimate_s) : '–'}</span>
-              <span>Slicer estimate {status?.slicer_estimate_s != null ? preciseDuration(status.slicer_estimate_s) : '–'}</span>
+              {status?.file_estimate_s != null && <span>File estimate {preciseDuration(status.file_estimate_s)}</span>}
+              {status?.slicer_estimate_s != null && <span>Slicer estimate {preciseDuration(status.slicer_estimate_s)}</span>}
             </div>}
             {canStop && <div className="device-job-meta">{status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` / ${status.layers}`}</span>}{status?.remaining_s != null && <span>{jobDuration(status.remaining_s)} left</span>}{eta && <span>ETA {eta}</span>}</div>}
           </div>
