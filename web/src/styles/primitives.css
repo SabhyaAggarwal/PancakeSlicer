@@ -33,13 +33,11 @@
 :where(.orca-parity) .seg > button:disabled { color: var(--ink-3); background: none; cursor: not-allowed; }
 :where(.orca-parity) .seg.num > button { font: var(--t-num); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 34px; padding: 0 var(--s-3); }
 @media (pointer: coarse) { :where(.orca-parity) .seg:not(.slant-seg) { --seg-h: 46px; } }
-:where(.orca-parity) .seg-unit { font: var(--t-small); color: var(--ink-3); margin-left: var(--s-2); }
 
 :where(.orca-parity) .chip { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 30px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-small); white-space: nowrap; cursor: pointer; }
 :where(.orca-parity) .chip:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 :where(.orca-parity) .chip:is([aria-pressed=true], [aria-checked=true], [data-state=on]) { border-color: var(--segment-active); background: var(--segment-active); color: var(--on-accent); }
 :where(.orca-parity) .chip:disabled { color: var(--ink-3); cursor: not-allowed; }
-:where(.orca-parity) .chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 
 :where(.orca-parity) :is(.slant, .seg.slant-seg > button) { --slant-bg: var(--slant-fill); --slant-line: var(--slant-border); position: relative; isolation: isolate; border: 0; border-radius: 0; background: none; }
 :where(.orca-parity) :is(.slant, .seg.slant-seg > button)::before { content: ''; position: absolute; inset: var(--slant-inset, 0px) 0; z-index: -1; box-sizing: border-box;

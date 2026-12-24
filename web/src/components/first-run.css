@@ -2,16 +2,6 @@
 :where(.orca-parity) .fr-card { min-height: 0; overflow: auto; display: flex; flex-direction: column; background: var(--panel); color: var(--ink);
   border: 1px solid var(--line-strong); border-radius: var(--r-3); font: var(--t-body); }
 
-:where(.orca-parity) .fr-printer { padding: var(--s-4) var(--s-4) var(--s-4); border-bottom: 1px solid var(--line); }
-:where(.orca-parity) .fr-label { margin-bottom: var(--s-3); }
-:where(.orca-parity) .fr-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: var(--s-2); }
-:where(.orca-parity) .fr-model { display: flex; flex-direction: column; align-items: center; gap: var(--s-1); padding: var(--s-3) var(--s-1) var(--s-2); background: none; color: var(--ink-2);
-  border: 1px solid transparent; border-radius: var(--r-2); cursor: pointer; font: var(--t-small); transition: background var(--dur-1) var(--ease); }
-:where(.orca-parity) .fr-model img { width: 52px; height: 52px; object-fit: contain; }
-:where(.orca-parity) .fr-model:hover { background: var(--sunken); color: var(--ink); }
-:where(.orca-parity) .fr-model.active { border-color: var(--ink); color: var(--ink); font-weight: 600; }
-:where(.orca-parity) .fr-nozzles { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-4); }
-
 :where(.orca-parity) .fr-drop { display: flex; flex-direction: column; align-items: center; padding: var(--s-6) var(--s-5) var(--s-5); text-align: center; }
 :where(.orca-parity) .fr-drop-title { font: var(--t-title); }
 :where(.orca-parity) .fr-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-3); margin-top: var(--s-5); }
@@ -25,8 +15,6 @@
 
 :where(.orca-parity) .canvas-area.drag-over .fr-card { border-color: var(--accent-text); }
 :where(.orca-parity) .canvas-area.drag-over .fr-drop { background: var(--selection-fill); }
-
-:where(.orca-parity) .setup-wizard-body { display: grid; padding: 0; overflow: auto; }
 
 :root.orca-parity[data-nudge='slice'] .tabbar-actions > button:first-child:not(:disabled) { animation: fr-nudge 1.2s var(--ease) 0.3s 3; }
 @keyframes fr-nudge { 50% { outline: 2px solid var(--accent); outline-offset: 3px; } }
