@@ -552,6 +552,7 @@ static std::vector<Lines> filter_vibrating_extrusions(const std::vector<Lines> &
     }
 
     const auto MAX_LINE_LENGTH_TO_FILTER = _MAX_LINE_LENGTH_TO_FILTER();
+    size_t     touched_sections_end      = 0;
     for (size_t initial_line_section_idx = 0; initial_line_section_idx < line_nodes_sections.size(); ++initial_line_section_idx) {
         for (LineNode &initial_line : line_nodes_sections[initial_line_section_idx]) {
             if (initial_line.is_removed || initial_line.line.length() >= MAX_LINE_LENGTH_TO_FILTER)
@@ -564,6 +565,16 @@ static std::vector<Lines> filter_vibrating_extrusions(const std::vector<Lines> &
         }
 
         for (size_t propagation_line_section_idx = initial_line_section_idx; propagation_line_section_idx < line_nodes_sections.size(); ++propagation_line_section_idx) {
+            const LineNodes &propagation_section = line_nodes_sections[propagation_line_section_idx];
+            if (std::none_of(propagation_section.begin(), propagation_section.end(), [](const LineNode &node) { return !node.is_removed && node.state.initialized; })) {
+                for (size_t section_idx = propagation_line_section_idx + 1; section_idx < touched_sections_end; ++section_idx)
+                    for (LineNode &node : line_nodes_sections[section_idx])
+                        node.state.reset();
+                touched_sections_end = std::min(touched_sections_end, propagation_line_section_idx + 1);
+                break;
+            }
+
+            touched_sections_end = std::max(touched_sections_end, std::min(propagation_line_section_idx + 2, line_nodes_sections.size()));
             if (propagation_line_section_idx + 1 < line_nodes_sections.size()) {
                 for (LineNode &propagation_line : line_nodes_sections[propagation_line_section_idx + 1]) {
                     propagation_line.state.reset();
