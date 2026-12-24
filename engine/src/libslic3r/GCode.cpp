@@ -4872,6 +4872,7 @@ template<typename OutputStream>
 static auto output_filters(OutputStream &output_stream)
 {
     using Parsed = GCodeReader::ParsedBuffer;
+    using Masses = std::vector<GCodeProcessor::ExtrudedMass>;
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
                [](std::string gcode) -> Parsed {
                    CNumericLocalesSetter locales_setter;
@@ -4882,8 +4883,10 @@ static auto output_filters(OutputStream &output_stream)
                    output_stream.write_file(gcode.text);
                    return gcode;
                }) &
-           tbb::make_filter<Parsed, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream](Parsed gcode) { output_stream.process(gcode); });
+           tbb::make_filter<Parsed, Masses>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](Parsed gcode) -> Masses { return output_stream.process(gcode); }) &
+           tbb::make_filter<Masses, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](const Masses &extruded) { output_stream.add_object_masses(extruded); });
 }
 
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
@@ -6150,6 +6153,7 @@ LayerResult GCode::process_layer(
     }
 
     std::string gcode;
+    gcode.reserve(m_layer_gcode_size + m_layer_gcode_size / 8);
     assert(is_decimal_separator_point());
     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
     char buf[80];
@@ -7448,6 +7452,7 @@ LayerResult GCode::process_layer(
     if (result.spiral_vase_enable && object_layer != nullptr && Nonplanar::WaveVase::requested(*object_layer->object()))
         this->plan_wave_vase(print, *object_layer, result);
 
+    m_layer_gcode_size = gcode.size();
     result.gcode = std::move(gcode);
     result.cooling_buffer_flush = object_layer || raft_layer || last_layer;
     return result;
@@ -11034,6 +11039,15 @@ ConfigOptionFloatsOrPercents GCode::overhang_speed_table(double ref_speed) const
                                              FloatOrPercent{NOZZLE_CONFIG(bridge_speed) * 100 / ref_speed, true}});
 }
 
+static void append_general_tag(std::string &gcode, GCodeProcessor::ETags tag, float value)
+{
+    char number[32];
+    gcode += ';';
+    gcode += GCodeProcessor::reserved_tag(tag);
+    gcode.append(number, format_general(number, value) - number);
+    gcode += '\n';
+}
+
 std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed)
 {
     if (m_layer != nullptr && dynamic_cast<const ExtrusionPathConformal *>(&path) == nullptr) {
@@ -11069,6 +11083,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         return out;
     }
     std::string gcode;
+    gcode.reserve(256 + 32 * path.polyline.points.size());
     if (!path.continuous_top && path.polyline.length() < scale_(0.05) &&
         (path.z_contoured || (path.role() == erTopSolidInfill && Nonplanar::requests_conformal_shells(*m_print))))
         return gcode;
@@ -11596,14 +11611,12 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
 
     if (last_was_wipe_tower || m_last_width != path.width) {
         m_last_width = path.width;
-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width).c_str(), m_last_width);
-        gcode += buf;
+        append_general_tag(gcode, GCodeProcessor::ETags::Width, m_last_width);
     }
 
     if (last_was_wipe_tower || std::abs(m_last_height - effective_height) > EPSILON) {
         m_last_height = effective_height;
-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), m_last_height);
-        gcode += buf;
+        append_general_tag(gcode, GCodeProcessor::ETags::Height, m_last_height);
     }
     
     if (evaluate_adaptive_pa) {
@@ -11803,7 +11816,8 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                 double saved_z      = m_writer.get_position().z();
 
                 const double contoured_feed = m_writer.get_current_speed();
-                for (const Line3& line : path.polyline.lines()) {
+                for (size_t point_idx = 1; point_idx < path.polyline.points.size(); ++point_idx) {
+                    const Line3 line(path.polyline.points[point_idx - 1], path.polyline.points[point_idx]);
                     std::string flow_description;
                     const double line_length = path.z_contoured
                         ? Nonplanar::charge_length(line.a.cast<double>(), line.b.cast<double>()) * SCALING_FACTOR

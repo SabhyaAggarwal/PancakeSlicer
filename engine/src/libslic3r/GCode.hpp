@@ -376,7 +376,8 @@ protected:
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
         void write_file(const std::string& gcode) { fwrite(gcode.data(), 1, gcode.size(), this->f); }
-        void process(const GCodeReader::ParsedBuffer& gcode) { m_processor.process_parsed(gcode); }
+        std::vector<GCodeProcessor::ExtrudedMass> process(const GCodeReader::ParsedBuffer& gcode) { return m_processor.process_parsed(gcode); }
+        void add_object_masses(const std::vector<GCodeProcessor::ExtrudedMass>& extruded) { m_processor.add_object_masses(extruded); }
 
         void writeln(const std::string& what);
 
@@ -844,6 +845,7 @@ protected:
         std::vector<bool>        sorted;
     };
     OverhangLayers m_overhang_layers;
+    size_t         m_layer_gcode_size{0};
 
     std::optional<coordf_t> m_belt_brim_z;
     const PrintObject *m_belt_floor_object{nullptr};

@@ -57,8 +57,12 @@
 #include <limits>
 #include <fstream>
 #include <regex>
+#include <atomic>
+#include <limits>
+
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_pipeline.h>
 #include <tbb/parallel_reduce.h>
 #include <set>
 #include <sstream>
@@ -749,6 +753,84 @@ template<typename T>
 }
 
 namespace {
+struct ExportBlock
+{
+    enum class Kind : unsigned char { Special, Copied, Move };
+    struct Span
+    {
+        size_t count;
+        size_t moves;
+        bool   special;
+    };
+
+    static constexpr size_t Read_Size      = 1 << 20;
+    static constexpr size_t Max_Span_Lines = 512;
+
+    std::string           text;
+    std::vector<uint32_t> ends;
+    std::vector<Kind>     kinds;
+    std::vector<Span>     spans;
+
+    std::string_view lines(size_t first, size_t count) const
+    {
+        const size_t begin = first == 0 ? 0 : ends[first - 1];
+        return { text.data() + begin, ends[first + count - 1] - begin };
+    }
+};
+
+ExportBlock::Kind classify_export_line(std::string_view line, bool plain)
+{
+    using ETags = GCodeProcessor::ETags;
+    using Kind  = ExportBlock::Kind;
+    if (line.size() < 4 || line.back() != '\n' || (!plain && line.find_first_of("\r@") != std::string_view::npos))
+        return Kind::Special;
+    const char first = line.front();
+    if (first == 'G')
+        return (line[1] == '0' || line[1] == '1') && line[2] == ' ' ? Kind::Move : Kind::Special;
+    if (first != ';' && (first < 'A' || first > 'Z'))
+        return Kind::Special;
+    const std::string_view tag = line.substr(1, line.size() - 2);
+    for (const ETags special : { ETags::First_Line_M73_Placeholder, ETags::Last_Line_M73_Placeholder, ETags::Estimated_Printing_Time_Placeholder,
+                                 ETags::Total_Layer_Number_Placeholder })
+        if (tag == GCodeProcessor::reserved_tag(special))
+            return Kind::Special;
+    if (first == ';' && (tag == GCodeProcessor::reserved_tag(ETags::Layer_Change) || tag == GCodeProcessor::Skippable_Start_Tag ||
+                         tag == GCodeProcessor::Skippable_End_Tag || (tag[0] == ' ' && (tag[1] == 'f' || tag[1] == 't'))))
+        return Kind::Special;
+    return Kind::Copied;
+}
+
+ExportBlock split_export_lines(std::string text, bool copy_lines)
+{
+    ExportBlock out;
+    out.text = std::move(text);
+    out.ends.reserve(out.text.size() / 24);
+    out.kinds.reserve(out.text.size() / 24);
+    const char *const begin = out.text.data(), *const end = begin + out.text.size();
+    const bool returns = memchr(begin, '\r', out.text.size()) != nullptr;
+    const bool plain   = !returns && memchr(begin, '@', out.text.size()) == nullptr;
+    for (const char *line = begin; line != end;) {
+        const char *next = static_cast<const char *>(memchr(line, '\n', end - line));
+        next = next == nullptr ? end : next + 1;
+        if (returns)
+            if (const char *carriage = static_cast<const char *>(memchr(line, '\r', next - line)); carriage != nullptr) {
+                next = carriage + 1;
+                if (next != end && *next == '\n')
+                    ++next;
+            }
+        const ExportBlock::Kind kind    = copy_lines ? classify_export_line({ line, size_t(next - line) }, plain) : ExportBlock::Kind::Special;
+        const bool              special = kind == ExportBlock::Kind::Special;
+        if (out.spans.empty() || special || out.spans.back().special || out.spans.back().count == ExportBlock::Max_Span_Lines)
+            out.spans.push_back({ 0, 0, special });
+        ++out.spans.back().count;
+        out.spans.back().moves += kind == ExportBlock::Kind::Move;
+        out.ends.emplace_back(uint32_t(next - begin));
+        out.kinds.emplace_back(kind);
+        line = next;
+    }
+    return out;
+}
+
 class GCodeFileWriter
 {
 public:
@@ -757,45 +839,81 @@ public:
     {}
     ~GCodeFileWriter() { assert(m_buffer.empty() || std::uncaught_exceptions() > 0); }
 
+    void collect_blocks(bool collect) { m_collect_blocks = collect; }
+
     void append(std::string_view text)
     {
+        finish_run();
         const size_t text_pos = m_file_pos + m_buffer.size();
         for (size_t i = text.find('\n'); i != std::string_view::npos; i = text.find('\n', i + 1))
             m_lines_ends.emplace_back(text_pos + i + 1);
         m_buffer += text;
-        if (m_buffer.size() >= GCodeProcessor::Output_Block_Size)
-            flush();
+        flush_full_buffer();
     }
 
-    void append_line(std::string_view line)
+    void append_lines(const ExportBlock& block, size_t first, size_t count)
     {
-        m_lines_ends.emplace_back(m_file_pos + m_buffer.size() + line.size());
-        m_buffer += line;
-        if (m_buffer.size() >= GCodeProcessor::Output_Block_Size)
-            flush();
+        const std::string_view text = block.lines(first, count);
+        if (m_run.data() + m_run.size() != text.data())
+            finish_run();
+        const size_t text_pos = m_file_pos + m_buffer.size() + m_run.size() - (text.data() - block.text.data());
+        for (size_t i = first; i < first + count; ++i)
+            m_lines_ends.emplace_back(text_pos + block.ends[i]);
+        m_run = m_run.empty() ? text : std::string_view(m_run.data(), m_run.size() + text.size());
+    }
+
+    std::string take_block(ExportBlock&& block)
+    {
+        if (m_buffer.empty() && m_run.data() == block.text.data() && m_run.size() == block.text.size()) {
+            m_buffer = std::move(block.text);
+            m_run    = {};
+        }
+        finish_run();
+        m_file_pos += m_buffer.size();
+        return std::exchange(m_buffer, {});
+    }
+
+    void write(const std::string& text)
+    {
+        fwrite(text.data(), 1, text.size(), m_out.f);
+        if (ferror(m_out.f)) {
+            m_out.close();
+            boost::nowide::remove(m_out_path.c_str());
+            throw Slic3r::RuntimeError(m_error_message);
+        }
     }
 
     void flush()
     {
         if (m_buffer.empty())
             return;
-        fwrite(m_buffer.data(), 1, m_buffer.size(), m_out.f);
-        if (ferror(m_out.f)) {
-            m_out.close();
-            boost::nowide::remove(m_out_path.c_str());
-            throw Slic3r::RuntimeError(m_error_message);
-        }
+        write(m_buffer);
         m_file_pos += m_buffer.size();
         m_buffer.clear();
     }
 
 private:
+    void finish_run()
+    {
+        m_buffer += m_run;
+        m_run = {};
+        flush_full_buffer();
+    }
+
+    void flush_full_buffer()
+    {
+        if (!m_collect_blocks && m_buffer.size() >= GCodeProcessor::Output_Block_Size)
+            flush();
+    }
+
     FilePtr&             m_out;
     const std::string&   m_out_path;
     std::vector<size_t>& m_lines_ends;
     const char*          m_error_message;
     std::string          m_buffer;
+    std::string_view     m_run;
     size_t               m_file_pos{0};
+    bool                 m_collect_blocks{false};
 };
 }
 class ExportLines
@@ -935,11 +1053,12 @@ public:
 
     bool writes_directly() const { return m_write_type == EWriteType::BySize; }
 
-    void append_move(std::string_view line, size_t line_id)
+    void append_lines(const ExportBlock& block, size_t first, size_t count)
     {
-        assert(writes_directly() && line.back() == '\n' && line_id == m_gcode_lines_map.size() + 1);
-        m_gcode_lines_map.push_back(static_cast<unsigned int>(++m_added_lines_counter));
-        m_writer.append_line(line);
+        assert(writes_directly());
+        for (size_t i = 0; i < count; ++i)
+            m_gcode_lines_map.push_back(static_cast<unsigned int>(++m_added_lines_counter));
+        m_writer.append_lines(block, first, count);
     }
 
     void insert_lines(const Backtrace&                                                    backtrace,
@@ -1327,8 +1446,12 @@ void GCodeProcessor::run_post_process()
     for (const auto& machine : m_time_processor.machines)
         g1_times_cache_it.emplace_back(machine.g1_times_cache.begin());
 
+    auto main_export = [time_in_minutes](const TimeMachine& machine, const TimeMachine::G1LinesCacheItem& item) {
+        return std::pair<int, int>(int(100.0f * item.elapsed_time / machine.time), time_in_minutes(machine.time - item.elapsed_time));
+    };
+
     auto process_line_move = [
-        time_in_minutes, format_time_float, format_line_M73_main, format_line_M73_stop_int, format_line_M73_stop_float, time_in_last_minute,
+        main_export, time_in_minutes, format_time_float, format_line_M73_main, format_line_M73_stop_int, format_line_M73_stop_float, time_in_last_minute,
         &self = std::as_const(m_time_processor),
         &g1_times_cache_it, &last_exported_main, &last_exported_stop,
         &export_line]
@@ -1340,8 +1463,7 @@ void GCodeProcessor::run_post_process()
                 while (it != machine.g1_times_cache.end() && it->id < g1_lines_counter)
                     ++it;
                 if (it != machine.g1_times_cache.end() && it->id == g1_lines_counter) {
-                    std::pair<int, int> to_export_main = { int(100.0f * it->elapsed_time / machine.time),
-                                                            time_in_minutes(machine.time - it->elapsed_time) };
+                    const std::pair<int, int> to_export_main = main_export(machine, *it);
 
                     if (last_exported_main[i] != to_export_main) {
                         export_line.append_line(format_line_M73_main(machine.line_m73_main_mask.c_str(),
@@ -1584,99 +1706,149 @@ void GCodeProcessor::run_post_process()
         }
     };
 
-    {
-        std::vector<char> buffer(65536 * 10, 0);
-        assert(gcode_line.empty());
+    auto process_special_line = [&](std::string& gcode_line) {
+        ++line_id;
+        const unsigned int internal_g1_lines_counter = export_line.update(gcode_line, line_id, g1_lines_counter);
+        if (gcode_line.size() > 1 && gcode_line.front() == ';') {
+            std::string_view tag_line(gcode_line);
+            while (!tag_line.empty() && (tag_line.back() == '\n' || tag_line.back() == '\r'))
+                tag_line.remove_suffix(1);
+            tag_line.remove_prefix(1);
+            if (tag_line == reserved_tag(ETags::Layer_Change))
+                ++current_layer_id;
+            else if (tag_line == Skippable_Start_Tag)
+                m_skippable_blocks.emplace_back(line_id, 0);
+            else if (tag_line == Skippable_End_Tag && !m_skippable_blocks.empty())
+                m_skippable_blocks.back().second = line_id;
+        }
+        if (m_enable_pre_heating)
+            build_usage_blocks(gcode_line, line_id);
+        bool processed = process_placeholders(gcode_line);
+        if (processed)
+            gcode_line.clear();
+        if (!processed)
+            processed = process_used_filament(gcode_line);
+        if (!gcode_line.empty())
+            process_inline_placeholders(gcode_line);
+        if (!processed && !is_temporary_decoration(gcode_line)) {
+            if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G0") || GCodeReader::GCodeLine::cmd_is(gcode_line, "G1")) {
+                export_line.append_line(gcode_line);
+                process_line_move(g1_lines_counter++);
+                gcode_line.clear();
+            }
+            else if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G2") || GCodeReader::GCodeLine::cmd_is(gcode_line, "G3")) {
+                export_line.append_line(gcode_line);
+                process_line_move(g1_lines_counter + internal_g1_lines_counter);
+                g1_lines_counter += (1 + internal_g1_lines_counter);
+                gcode_line.clear();
+            }
+            else if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G28")) {
+                ++g1_lines_counter;
+            }
+            else if (m_result.backtrace_enabled && GCodeReader::GCodeLine::cmd_starts_with(gcode_line, "T")) {
+                process_line_T(gcode_line, g1_lines_counter, backtrace_T);
+                max_backtrace_time = std::max(max_backtrace_time, backtrace_T.time);
+            }
+        }
+
+        if (!gcode_line.empty())
+            export_line.append_line(gcode_line);
+        export_line.write(1.1f * max_backtrace_time);
+        gcode_line.clear();
+    };
+
+    const bool ordered_times = std::all_of(m_time_processor.machines.begin(), m_time_processor.machines.end(), [](const TimeMachine& machine) {
+        if (!machine.enabled)
+            return true;
+        std::atomic<bool> ordered{ machine.stop_times.empty() };
+        const std::vector<TimeMachine::G1LinesCacheItem>& times = machine.g1_times_cache;
+        if (ordered && !times.empty())
+            tbb::parallel_for(tbb::blocked_range<size_t>(1, times.size(), 65536), [&times, &ordered](const tbb::blocked_range<size_t>& range) {
+                for (size_t i = range.begin(); i < range.end(); ++i)
+                    if (!(times[i - 1].elapsed_time <= times[i].elapsed_time))
+                        ordered = false;
+            });
+        return ordered.load();
+    });
+    auto find_next_main_export = [this, main_export, ordered_times, &g1_times_cache_it, &last_exported_main]() {
+        size_t next = ordered_times ? std::numeric_limits<size_t>::max() : 0;
+        for (size_t i = 0; ordered_times && i < m_time_processor.machines.size(); ++i)
+            if (const TimeMachine& machine = m_time_processor.machines[i]; machine.enabled) {
+                auto& it = g1_times_cache_it[i];
+                it = std::partition_point(it, machine.g1_times_cache.end(),
+                    [&](const TimeMachine::G1LinesCacheItem& item) { return main_export(machine, item) == last_exported_main[i]; });
+                if (it != machine.g1_times_cache.end())
+                    next = std::min<size_t>(next, it->id);
+            }
+        return next;
+    };
+    auto   searched_main_export = last_exported_main;
+    size_t next_main_export     = find_next_main_export();
+
+    std::string unread;
+    bool        read_all = false;
+    auto read_block = [&in, &unread, &read_all](tbb::flow_control& control) {
+        std::string text = std::exchange(unread, {});
+        if (read_all) {
+            control.stop();
+            return text;
+        }
         for (;;) {
-            size_t cnt_read = ::fread(buffer.data(), 1, buffer.size(), in.f);
+            const size_t size = text.size();
+            text.resize(size + ExportBlock::Read_Size);
+            const size_t count = ::fread(text.data() + size, 1, ExportBlock::Read_Size, in.f);
             if (::ferror(in.f))
                 throw Slic3r::RuntimeError(std::string("GCode processor post process export failed.\nError while reading from file.\n"));
-            bool eof       = cnt_read == 0;
-            auto it        = buffer.begin();
-            auto it_bufend = buffer.begin() + cnt_read;
-            const bool plain = memchr(buffer.data(), '\r', cnt_read) == nullptr && memchr(buffer.data(), '@', cnt_read) == nullptr;
-            while (it != it_bufend || (eof && ! gcode_line.empty())) {
-                if (const size_t left = it_bufend - it; gcode_line.empty() && left > 3 && it[0] == 'G' && (it[1] == '0' || it[1] == '1') && it[2] == ' ' && export_line.writes_directly()) {
-                    const char* const begin = &*it;
-                    if (const char* const end = static_cast<const char*>(memchr(begin, '\n', left)); end != nullptr) {
-                        const std::string_view line(begin, end + 1 - begin);
-                        if (plain || (memchr(begin, '\r', line.size()) == nullptr && memchr(begin, '@', line.size()) == nullptr)) {
-                            export_line.append_move(line, ++line_id);
-                            process_line_move(g1_lines_counter++);
-                            it += line.size();
-                            continue;
-                        }
-                    }
-                }
-                bool eol    = false;
-                auto it_end = it;
-                for (; it_end != it_bufend && ! (eol = *it_end == '\r' || *it_end == '\n'); ++ it_end) ;
-                eol |= eof && it_end == it_bufend;
-                gcode_line.insert(gcode_line.end(), it, it_end);
-
-                it = it_end;
-                if (it != it_bufend && *it == '\r') {
-                    gcode_line += *it++;
-                }
-                if (it != it_bufend && *it == '\n') {
-                    gcode_line += *it++;
-                }
-
-                if (eol) {
-                    ++line_id;
-                    const unsigned int internal_g1_lines_counter = export_line.update(gcode_line, line_id, g1_lines_counter);
-                    if (gcode_line.size() > 1 && gcode_line.front() == ';') {
-                        std::string_view tag_line(gcode_line);
-                        while (!tag_line.empty() && (tag_line.back() == '\n' || tag_line.back() == '\r'))
-                            tag_line.remove_suffix(1);
-                        tag_line.remove_prefix(1);
-                        if (tag_line == reserved_tag(ETags::Layer_Change))
-                            ++current_layer_id;
-                        else if (tag_line == Skippable_Start_Tag)
-                            m_skippable_blocks.emplace_back(line_id, 0);
-                        else if (tag_line == Skippable_End_Tag && !m_skippable_blocks.empty())
-                            m_skippable_blocks.back().second = line_id;
-                    }
-                    if (m_enable_pre_heating)
-                        build_usage_blocks(gcode_line, line_id);
-                    bool processed = process_placeholders(gcode_line);
-                    if (processed)
-                        gcode_line.clear();
-                    if (!processed)
-                        processed = process_used_filament(gcode_line);
-                    if (!gcode_line.empty())
-                        process_inline_placeholders(gcode_line);
-                    if (!processed && !is_temporary_decoration(gcode_line)) {
-                        if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G0") || GCodeReader::GCodeLine::cmd_is(gcode_line, "G1")) {
-                            export_line.append_line(gcode_line);
-                            process_line_move(g1_lines_counter++);
-                            gcode_line.clear();
-                        }
-                        else if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G2") || GCodeReader::GCodeLine::cmd_is(gcode_line, "G3")) {
-                            export_line.append_line(gcode_line);
-                            process_line_move(g1_lines_counter + internal_g1_lines_counter);
-                            g1_lines_counter += (1 + internal_g1_lines_counter);
-                            gcode_line.clear();
-                        }
-                        else if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G28")) {
-                            ++g1_lines_counter;
-                        }
-                        else if (m_result.backtrace_enabled && GCodeReader::GCodeLine::cmd_starts_with(gcode_line, "T")) {
-                            process_line_T(gcode_line, g1_lines_counter, backtrace_T);
-                            max_backtrace_time = std::max(max_backtrace_time, backtrace_T.time);
-                        }
-                    }
-
-                    if (!gcode_line.empty())
-                        export_line.append_line(gcode_line);
-                    export_line.write(1.1f * max_backtrace_time);
-                    gcode_line.clear();
-                }
+            text.resize(size + count);
+            read_all = count < ExportBlock::Read_Size;
+            const size_t last_line = text.rfind('\n');
+            if (!read_all && last_line == std::string::npos)
+                continue;
+            if (!read_all) {
+                unread.assign(text, last_line + 1, std::string::npos);
+                text.resize(last_line + 1);
             }
-            if (eof)
-                break;
+            return text;
         }
-    }
+    };
+    auto process_block = [&](ExportBlock block) {
+        CNumericLocalesSetter locales_setter;
+        size_t line = 0;
+        for (const ExportBlock::Span& span : block.spans) {
+            if (searched_main_export != last_exported_main) {
+                searched_main_export = last_exported_main;
+                next_main_export     = find_next_main_export();
+            }
+            if (span.special)
+                for (size_t i = 0; i < span.count; ++i) {
+                    gcode_line = block.lines(line + i, 1);
+                    process_special_line(gcode_line);
+                }
+            else if (span.moves == 0 || g1_lines_counter + span.moves <= next_main_export) {
+                export_line.append_lines(block, line, span.count);
+                line_id += span.count;
+                g1_lines_counter += span.moves;
+            } else
+                for (size_t i = line; i < line + span.count; ++i) {
+                    export_line.append_lines(block, i, 1);
+                    ++line_id;
+                    if (block.kinds[i] == ExportBlock::Kind::Move)
+                        process_line_move(g1_lines_counter++);
+                }
+            line += span.count;
+        }
+        return writer.take_block(std::move(block));
+    };
+
+    const bool copy_lines = export_line.writes_directly() && !m_enable_pre_heating;
+    writer.collect_blocks(true);
+    tbb::parallel_pipeline(8,
+        tbb::make_filter<void, std::string>(tbb::filter_mode::serial_in_order, read_block) &
+        tbb::make_filter<std::string, ExportBlock>(tbb::filter_mode::parallel,
+            [copy_lines](std::string text) { return split_export_lines(std::move(text), copy_lines); }) &
+        tbb::make_filter<ExportBlock, std::string>(tbb::filter_mode::serial_in_order, process_block) &
+        tbb::make_filter<std::string, void>(tbb::filter_mode::serial_in_order, [&writer](const std::string& text) { writer.write(text); }));
+    writer.collect_blocks(false);
 
     if (m_enable_pre_heating) {
         if (!m_filament_blocks.empty())
@@ -3557,8 +3729,12 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
-void GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
+std::vector<GCodeProcessor::ExtrudedMass> GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
 {
+    std::vector<ExtrudedMass> masses;
+    masses.reserve(buffer.lines.size());
+    const ScopeGuard direct_masses([this]() { m_deferred_masses = nullptr; });
+    m_deferred_masses = &masses;
     GCodeReader::replay(buffer,
         [this](const GCodeReader::ParsedBuffer::Line& line) {
             if (m_tool_kinematics)
@@ -3569,6 +3745,13 @@ void GCodeProcessor::process_parsed(const GCodeReader::ParsedBuffer &buffer)
             return true;
         },
         [this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+    return masses;
+}
+
+void GCodeProcessor::add_object_masses(const std::vector<ExtrudedMass> &extruded)
+{
+    for (const ExtrudedMass &mass : extruded)
+        add_object_mass(mass);
 }
 
 void GCodeProcessor::finalize(bool post_process)
@@ -6915,24 +7098,33 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
     const Vec3d offset      = Vec3d(m_x_offset, m_y_offset, -m_z_offset) - half_height + m_extruder_offsets[filament_id].cast<double>();
     const Vec3d start       = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
     const Vec3d end         = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
+    const ExtrudedMass extruded{ start, end, half_height, mass, volume, role, std::max<unsigned int>(1, m_layer_id) - 1 };
+    if (m_deferred_masses != nullptr)
+        m_deferred_masses->push_back(extruded);
+    else
+        add_object_mass(extruded);
+}
+
+void GCodeProcessor::add_object_mass(const ExtrudedMass &extruded)
+{
+    const auto &[start, end, half_height, mass, volume, role, layer] = extruded;
     const GCodeProcessorResult::ObjectMass::Sum sum{ mass, double(volume), 0.5 * mass * (start + end),
                                                      mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)) };
     BoundingBoxf3 extent;
     extent.min     = start.cwiseMin(end) - half_height;
     extent.max     = start.cwiseMax(end) + half_height;
     extent.defined = true;
-    const bool   part  = role != erBrim && !is_support(role);
-    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    const bool part = role != erBrim && !is_support(role);
 
     m_result.plate_mass.add(sum, extent, layer);
     if (role == erBrim || !m_mass_locator)
         return;
-    const auto add = [&sum, &extent, layer](std::vector<GCodeProcessorResult::ObjectMass> &masses, int index) {
+    const auto add = [&sum, &extent, &extruded](std::vector<GCodeProcessorResult::ObjectMass> &masses, int index) {
         if (index < 0)
             return;
         if (masses.size() <= size_t(index))
             masses.resize(index + 1);
-        masses[index].add(sum, extent, layer);
+        masses[index].add(sum, extent, extruded.layer);
     };
     const MassLocation location = m_mass_locator(0.5 * (start + end) + half_height, !part);
     if (part) {

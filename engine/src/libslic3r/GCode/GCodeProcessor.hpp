@@ -1078,6 +1078,16 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             int body{ -1 };
         };
         using MassLocator = std::function<MassLocation(const Vec3d &point, bool support)>;
+        struct ExtrudedMass
+        {
+            Vec3d         start;
+            Vec3d         end;
+            Vec3d         half_height;
+            double        mass;
+            float         volume;
+            ExtrusionRole role;
+            size_t        layer;
+        };
 
     private:
         CommandProcessor m_command_processor;
@@ -1132,6 +1142,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         SkipType m_skippable_type{SkipType::stNone};
         int m_object_label_id{-1};
         MassLocator m_mass_locator;
+        std::vector<ExtrudedMass> *m_deferred_masses{ nullptr };
         float m_print_z{0.0f};
         std::vector<float> m_remaining_volume;
         ExtruderTemps m_filament_nozzle_temp;
@@ -1279,7 +1290,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer);
-        void process_parsed(const GCodeReader::ParsedBuffer& buffer);
+        std::vector<ExtrudedMass> process_parsed(const GCodeReader::ParsedBuffer& buffer);
+        void add_object_masses(const std::vector<ExtrudedMass> &extruded);
         void finalize(bool post_process);
 
         float get_time(PrintEstimatedStatistics::ETimeMode mode) const;
@@ -1438,6 +1450,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state);
         bool keep_joints() const { return m_tool_kinematics != nullptr || m_keep_tips; }
         void add_object_mass(int filament_id, float volume);
+        void add_object_mass(const ExtrudedMass &extruded);
         void finalize_object_masses();
 
         void set_extrusion_role(ExtrusionRole role);
