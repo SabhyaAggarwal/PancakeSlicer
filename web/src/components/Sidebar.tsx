@@ -9,6 +9,7 @@ import { HeldText } from './Skeleton';
 import { railWidthNow } from '../sidebar';
 import { SidebarSkeleton } from './SidebarSkeleton';
 import { toggleSidebar } from '../sidebar';
+import { useOverlayRail } from '../workspace-sheet';
 import { SettingsSkeleton } from './SettingsSkeleton';
 import { feedOf, nozzleFor, unitsOf } from '../printers/feeds';
 import { slotName, tileGroups } from './slot-tiles';
@@ -78,13 +79,12 @@ function PrinterSection() {
   const machine = useStore(printerPreset), name = useStore(s => s.printer), ready = useStore(hasPrinter);
   const [failedCover, setFailedCover] = useState<string>();
   const cover = ready && machine ? printerCover(machine.vendor, machine.config, machine.model) : undefined;
-  return <RailSection title="Printer" summary={<PrinterSummary/>} meta={ready && <PrinterChangesMark/>} actions={<>
+  return <RailSection title="Printer" summary={<PrinterSummary/>} meta={ready && <><PrinterLive/><PrinterChangesMark/></>} actions={<>
     <RailAction glyph="settings" label="Edit printer" disabled={!ready} onClick={() => edit('machine', name)}/>
     {ready && <SlotMenu/>}
-    <RailAction glyph="back" label="Hide sidebar (Ctrl+\\)" onClick={() => toggleSidebar(true)}/>
   </>}>
     <div className="rail-row rail-printer">
-      <div className="rail-lead">{cover && failedCover !== cover ? <img className="rail-cover" src={cover} alt="" loading="lazy" width={40} height={40} onError={() => setFailedCover(cover)}/> : <span className="rail-cover" aria-hidden="true"/>}<PrinterLive/></div>
+      <div className="rail-lead">{cover && failedCover !== cover ? <img className="rail-cover" src={cover} alt="" loading="lazy" width={40} height={40} onError={() => setFailedCover(cover)}/> : <span className="rail-cover" aria-hidden="true"/>}</div>
       <div className="rail-printer-controls"><PresetCombo type="machine"/>{ready && <PlateTypeField bare/>}<RecordProblem kind="machine" id={name}/></div>
     </div>
     {ready && <SlotRows/>}
@@ -166,6 +166,8 @@ function SlotRows() {
     group.current?.querySelector<HTMLElement>(`.rail-tile[data-slot="${next}"]`)?.focus();
   };
   const r = reportOf(at), note = mix ? null : noteOf(at), loaded = loadedColour(at), held = awaiting && !mix && (bootSlots ? bootSlots[at]?.report : true);
+  const differs = (i: number) => { const t = reportOf(i), tray = loadedColour(i); return !!noteOf(i) || !!inTray[i] || (!!slots[i] && !!t && !t.tray.type) || (!!tray && !!slots[i] && tray !== colours[i]?.toUpperCase()); };
+  const showLoaded = live && slots.some((_, i) => differs(i));
   const report = mix ? '' : r ? reportText(r).replace(/^Printer: /, '').replace(/^empty\b/, 'Empty') : 'Empty';
   return <div ref={group} className="rail-slots" role="group" aria-label="Slots" style={kept ? { minHeight: kept } : undefined} data-kept={kept ? '' : undefined}><ProjectSlotsChoice/>
     {cfs && <div className="rail-edit-row"><button type="button" className="btn" style={{ gridColumn: '1 / -1', justifySelf: 'start' }} disabled={syncing} onClick={() => void syncCFS()}>{syncing ? 'Reading CFS…' : 'Sync from CFS'}</button></div>}
@@ -177,7 +179,6 @@ function SlotRows() {
     </div>
     <div className="rail-slot-edit">
       <div className="rail-edit-row">
-        <span className="rail-slot-name" title={name}>{name}</span>
         {mix ? <>
           <span className="color-trigger" data-ink={inkOn(colours[at])} style={{ backgroundColor: colours[at], cursor: 'default' }} aria-hidden="true">{at + 1}</span>
           <span className="rail-mix-parts">Slots {mix.components.join(' + ')}</span>
@@ -188,12 +189,11 @@ function SlotRows() {
           {removable && <RailAction glyph="trash" label={`Remove ${name}`} onClick={() => removeSlot(at)}/>}
         </span>
       </div>
-      {live && <div className="rail-edit-row rail-slot-printer">
-        <span className="rail-slot-name">Printer</span>
+      {showLoaded && <div className="rail-edit-row rail-slot-printer">
         <span className="rail-slot-loaded">{loaded && <span className="rail-tile-loaded" style={{ backgroundColor: loaded }}/>}</span>
         <span className="rail-slot-report">
           {held && !r ? <><span className="skel-line" style={{ display: 'inline-block', width: '60%' }}>{'\u00a0'}</span>{note && <HeldText className="rail-slot-mismatch" text={note}/>}</>
-            : <><span className="rail-slot-text" title={report}>{report}</span>{note && <span className="rail-slot-mismatch" role="note" title={note}>{note}</span>}</>}
+            : <><span className="rail-slot-text" title={report}>{r?.tray.type ? `Loaded: ${report}` : report}</span>{note && <span className="rail-slot-mismatch" role="note" title={note}>{note}</span>}</>}
         </span>
         <button type="button" className="btn rail-slot-use" style={inTray[at] && !mix ? undefined : { visibility: 'hidden' }} tabIndex={inTray[at] && !mix ? undefined : -1}
           onClick={() => inTray[at] && void requestPreset('filament', at, inTray[at])}>Use</button>
@@ -206,14 +206,16 @@ function SlotMenu() {
   const connected = useStore(s => s.printerConnections.connections.some(c => c.printer === s.printer && c.kind === 'bambu-lan'));
   const max = capacity(machine), units = feed && record ? unitsOf(feed, record) : [];
   const attach = (next: { nozzle: number }[]) => record && feed && void import('../printers/device-slots').then(({ setUnits }) => setUnits(record.id, next, feed.unit)).catch((e: Error) => toast('sidebar_failed', { detail: e.message }));
-  const items: MenuEntry[] = !feed ? [
+  const overlay = useOverlayRail();
+  const setup: MenuEntry[] = !feed ? [
     ...(max > 1 && slots < max ? [{label: 'Add slot', action: addFilament}] : []),
     ...(slots > 1 ? [{label: `Remove slot ${slots}`, action: () => removeSlot(slots - 1)}] : []),
   ] : connected ? [] : [
     ...(units.length < feed.maxUnits ? [{label: `Attach ${feed.unit} (${feed.slots} slots)`, action: () => attach([...units, {nozzle: nozzleFor(feed, units)}])}] : []),
     ...(units.length > 0 ? [{label: units.length > 1 ? `Detach ${feed.unit} ${units.length}` : `Detach ${feed.unit}`, action: () => attach(units.slice(0, -1))}] : []),
   ];
-  return <FilamentMenu extra={items}/>;
+  const items: MenuEntry[] = overlay ? [] : ['sep', {label: 'Hide sidebar', shortcut: 'Ctrl+\\', action: () => toggleSidebar(true)}];
+  return <FilamentMenu extra={setup} after={items}/>;
 }
 const DETAIL = [['simple', 'Simple'], ['advanced', 'Advanced'], ['develop', 'Expert']] as const;
 type Detail = (typeof DETAIL)[number][0];
@@ -235,6 +237,7 @@ export function Sidebar() {
   const ready = useStore(hasPrinter), process = useStore(s => s.process), processName = useStore(s => presetName('process', s.process));
   const loading = useStore(s => !s.api || s.profileLibraryLoad.state === 'loading');
   const cached = useStore(libraryCached);
+  const editing = useStore(s => s.tab === 'prepare' && s.slideOut?.type === 'process');
   const opening = useMachine(project, (p) => p.value === 'blank' || p.value === 'opening') && !!urlProject();
   const aside = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -256,7 +259,7 @@ export function Sidebar() {
       <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailAction glyph="settings" label="Edit print settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
         <div className="rail-row rail-row-wide"><PresetCombo type="process"/></div>
         <AutoInputs/>
-        <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>
+        {!editing && <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>}
       </RailSection>
       <SliceSummary/>
     </>}

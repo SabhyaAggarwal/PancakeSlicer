@@ -25,8 +25,8 @@ const tilesFor = (groups: TileGroup[], live: boolean, note: BootNote | undefined
     <div className="rail-tile-row">{g.slots.map((i) => <span key={i} className="rail-tile skel-block" aria-hidden="true"/>)}</div>
   </div>)}</div>
   <div className="rail-slot-edit">
-    <div className="rail-edit-row"><Skeleton width={36}/><Skeleton block width={20} height={20}/><Skeleton block height={32}/><span className="rail-tail"><span className="icon-btn rail-act" aria-hidden="true"/></span></div>
-    {live && <div className="rail-edit-row rail-slot-printer"><Skeleton width={36}/><span/><span className="rail-slot-report">{line('60%')}{note && <HeldText className="rail-slot-mismatch" text={materialNote(note.tray, note.name, note.type) ?? ''}/>}</span></div>}
+    <div className="rail-edit-row"><Skeleton block width={28} height={28}/><Skeleton block height={32}/><span className="rail-tail"><span className="icon-btn rail-act" aria-hidden="true"/></span></div>
+    {live && note && <div className="rail-edit-row rail-slot-printer"><span/><span className="rail-slot-report">{line('60%')}{note && <HeldText className="rail-slot-mismatch" text={materialNote(note.tray, note.name, note.type) ?? ''}/>}</span></div>}
   </div>
 </>;
 
