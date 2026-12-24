@@ -469,12 +469,14 @@ protected:
     std::string     change_layer(coordf_t print_z);
     void            mass_load_limited_machine_acceleration(const PrintStatistics &curr_print_statistics, const Print &print,
                                                            double &y_acceleration_limit_res, double &accumulated_mass_res);
-    std::string extrude_entity(const ExtrusionEntity&                     entity,
+    void        extrude_entity(std::string&                               gcode,
+                               const ExtrusionEntity&                     entity,
                                const std::string&                         description       = "",
                                double                                     speed             = -1.,
                                const std::vector<const ExtrusionEntity*>& region_perimeters = {},
                                const WipeInwardSupport*                   wipe_support      = nullptr);
-    std::string extrude_loop(const ExtrusionLoop&                       loop,
+    void        extrude_loop(std::string&                               gcode,
+                             const ExtrusionLoop&                       loop,
                              const std::string&                         description,
                              double                                     speed             = -1.,
                              const std::vector<const ExtrusionEntity*>& region_perimeters = {},
@@ -484,8 +486,8 @@ protected:
     std::string extrude_loop_pile(const ExtrusionEntity &entity);
     std::string extrude_raised_walls(const Print &print, const std::vector<LayerToPrint> &layers, unsigned int extruder_id,
                                      size_t single_object_instance_idx);
-    std::string extrude_multi_path(const ExtrusionMultiPath& multipath, const std::string& description = "", double speed = -1.);
-    std::string extrude_path(const ExtrusionPath& path, const std::string& description = "", double speed = -1.);
+    void        extrude_multi_path(std::string& gcode, const ExtrusionMultiPath& multipath, const std::string& description = "", double speed = -1.);
+    void        extrude_path(std::string& gcode, const ExtrusionPath& path, const std::string& description = "", double speed = -1.);
 
     double          m_multi_flow_segment_path_average_mm3_per_mm = 0;
     bool            m_multi_flow_segment_path_pa_set = false;
@@ -539,8 +541,8 @@ protected:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
-    std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
-    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+    void            extrude_perimeters(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
+    void            extrude_infill(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_z_rivet_plug(const ZRivetPlugPath &plug);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
     std::string     extrude_conformal_patches(const Print &print, const std::vector<LayerToPrint> &layers, unsigned int extruder_id,
@@ -866,8 +868,9 @@ protected:
     void update_layer_related_config(int layer_id);
 
     double      calc_max_volumetric_speed(const double layer_height, const double line_width, const std::string co_str);
-    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    void        _extrude(std::string &gcode, const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
     ConfigOptionFloatsOrPercents overhang_speed_table(double ref_speed) const;
+    bool        adaptive_pressure_advance_enabled() const;
     bool _needSAFC(const ExtrusionPath &path);
     void print_machine_envelope(GCodeOutputStream& file, Print& print);
     void _print_first_layer_bed_temperature(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);

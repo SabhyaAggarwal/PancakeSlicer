@@ -98,32 +98,8 @@ std::vector<ExtendedPoint<DISTANCER::Line::Dim>> estimate_points_properties(cons
 {
     using L = typename DISTANCER::Line;
     bool   looped     = input_points.front() == input_points.back();
-    std::function<size_t(size_t,size_t)> get_prev_index = [](size_t idx, size_t count) {
-        if (idx > 0) {
-            return idx - 1;
-        } else
-            return idx;
-    };
-    if (looped) {
-        get_prev_index = [](size_t idx, size_t count) {
-            if (idx == 0)
-                idx = count;
-            return --idx;
-        };
-    };
-    std::function<size_t(size_t,size_t)> get_next_index = [](size_t idx, size_t size) {
-        if (idx + 1 < size) {
-            return idx + 1;
-        } else
-            return idx;
-    };
-    if (looped) {
-        get_next_index = [](size_t idx, size_t count) {
-            if (++idx == count)
-                idx = 0;
-            return idx;
-        };
-    };
+    const auto get_prev_index = [looped](size_t idx, size_t count) { return idx > 0 ? idx - 1 : looped ? count - 1 : idx; };
+    const auto get_next_index = [looped](size_t idx, size_t count) { return idx + 1 < count ? idx + 1 : looped ? size_t(0) : idx; };
 
     using P = typename POINTS::value_type;
     double min_spacing = flow_width*0.25;
@@ -253,8 +229,6 @@ std::vector<ExtendedPoint<DISTANCER::Line::Dim>> estimate_points_properties(cons
 
     if (PREV_LAYER_BOUNDARY_OFFSET && ADD_INTERSECTIONS) {
         std::vector<ExtendedPoint<L::Dim>> new_points;
-        new_points.reserve(points.size() * 2);
-        new_points.push_back(points.front());
         for (int point_idx = 0; point_idx < int(points.size()) - 1; ++point_idx) {
             const ExtendedPoint<L::Dim>& curr = points[point_idx];
             const ExtendedPoint<L::Dim>& next = points[point_idx + 1];
@@ -294,14 +268,20 @@ std::vector<ExtendedPoint<DISTANCER::Line::Dim>> estimate_points_properties(cons
                         if (keep[0] && keep[1] && (cut[1].position - cut[0].position).norm() <= min_spacing)
                             keep[1] = false;
                     }
+                    if ((keep[0] || keep[1]) && new_points.empty()) {
+                        new_points.reserve(points.size() + 8);
+                        new_points.assign(points.begin(), points.begin() + point_idx + 1);
+                    }
                     for (int k = 0; k < 2; ++k)
                         if (keep[k])
                             new_points.push_back(cut[k]);
                 }
             }
-            new_points.push_back(next);
+            if (!new_points.empty())
+                new_points.push_back(next);
         }
-        points = std::move(new_points);
+        if (!new_points.empty())
+            points = std::move(new_points);
     }
 
     if (max_line_length > 0) {
@@ -509,7 +489,11 @@ struct ProcessedPoint
 
 struct OverhangSpeedSections
 {
-    static ConfigOptionPercents overlap_levels() { return ConfigOptionPercents({90, 75, 50, 25, 13, 0}); }
+    static const ConfigOptionPercents &overlap_levels()
+    {
+        static const ConfigOptionPercents levels({90, 75, 50, 25, 13, 0});
+        return levels;
+    }
 
     std::vector<std::pair<float, float>> sections;
 

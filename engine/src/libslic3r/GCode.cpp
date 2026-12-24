@@ -5623,10 +5623,10 @@ std::string GCode::generate_skirt(const Print &print,
 
             if (first_layer && i==loops.first) {
                 const Point desired_start_point = Skirt::find_start_point(loop, skirt_start_angle);
-                gcode += this->extrude_loop(loop, "skirt", NOZZLE_CONFIG(support_speed), {}, &desired_start_point);
+                this->extrude_loop(gcode, loop, "skirt", NOZZLE_CONFIG(support_speed), {}, &desired_start_point);
             }
             else
-                gcode += this->extrude_loop(loop, "skirt", NOZZLE_CONFIG(support_speed));
+                this->extrude_loop(gcode, loop, "skirt", NOZZLE_CONFIG(support_speed));
 
             if (!first_layer && print.m_config.single_loop_draft_shield) {
                 break;
@@ -5694,7 +5694,7 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         m_avoid_crossing_perimeters.use_external_mp();
         for (const ExtrusionEntity *ee : by_layer[layer_idx].entities)
             if (ee != nullptr)
-                gcode += this->extrude_entity(*ee, "brim", NOZZLE_CONFIG(support_speed));
+                this->extrude_entity(gcode, *ee, "brim", NOZZLE_CONFIG(support_speed));
         m_avoid_crossing_perimeters.use_external_mp(false);
         m_avoid_crossing_perimeters.disable_once();
         return gcode;
@@ -5715,7 +5715,7 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         m_avoid_crossing_perimeters.use_external_mp();
         for (const ExtrusionEntity* ee : brim.entities)
             if (ee != nullptr)
-                gcode += this->extrude_entity(*ee, "brim", NOZZLE_CONFIG(support_speed));
+                this->extrude_entity(gcode, *ee, "brim", NOZZLE_CONFIG(support_speed));
         m_avoid_crossing_perimeters.use_external_mp(false);
         m_avoid_crossing_perimeters.disable_once();
         for (const ObjectInstanceID& instance : instances)
@@ -5840,7 +5840,7 @@ std::string GCode::emit_belt_brim_bands(const Print                     &print,
             m_avoid_crossing_perimeters.use_external_mp();
             for (const ExtrusionEntity *ee : band->fills.entities)
                 if (ee != nullptr)
-                    gcode += this->extrude_entity(*ee, "brim", NOZZLE_CONFIG(support_speed));
+                    this->extrude_entity(gcode, *ee, "brim", NOZZLE_CONFIG(support_speed));
             m_avoid_crossing_perimeters.use_external_mp(false);
             m_avoid_crossing_perimeters.disable_once();
         }
@@ -7104,7 +7104,7 @@ LayerResult GCode::process_layer(
                     {
                         if (curved_tops_mode(m_config.nonplanar_mode.value))
                             gcode += this->extrude_curved_tops(print, by_region_specific);
-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
+                        this->extrude_perimeters(gcode, print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
                             && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
                             gcode += this->retract(false, false, auto_lift_type, true);
@@ -7112,11 +7112,11 @@ LayerResult GCode::process_layer(
                             gcode += insert_timelapse_gcode();
                             has_insert_timelapse_gcode = true;
                         }
-                        gcode += this->extrude_infill(print, by_region_specific, false);
-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
+                        this->extrude_infill(gcode, print, by_region_specific, false);
+                        this->extrude_perimeters(gcode, print, by_region_specific, first_layer, false, true);
+                        this->extrude_perimeters(gcode, print, by_region_specific, first_layer, true);
                     }
-                    gcode += this->extrude_infill(print,by_region_specific, true);
+                    this->extrude_infill(gcode, print,by_region_specific, true);
                 }
                 gcode += this->emit_deferred_after_layer(instance_to_print.print_object, extruder_id);
 
@@ -7352,7 +7352,7 @@ LayerResult GCode::process_layer(
                         }
                         const auto &by_region_specific = entry.region_filter ? subset_storage : src;
 
-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
+                        this->extrude_perimeters(gcode, print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
                             && printer_structure == PrinterStructure::psI3
                             && !has_insert_timelapse_gcode && plan_has_infill(by_region_specific)) {
@@ -7360,10 +7360,10 @@ LayerResult GCode::process_layer(
                             gcode += insert_timelapse_gcode();
                             has_insert_timelapse_gcode = true;
                         }
-                        gcode += this->extrude_infill(print, by_region_specific, false);
-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
-                        gcode += this->extrude_infill(print, by_region_specific, true);
+                        this->extrude_infill(gcode, print, by_region_specific, false);
+                        this->extrude_perimeters(gcode, print, by_region_specific, first_layer, false, true);
+                        this->extrude_perimeters(gcode, print, by_region_specific, first_layer, true);
+                        this->extrude_infill(gcode, print, by_region_specific, true);
                     }
                 }
 
@@ -7760,12 +7760,29 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
-std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
-                                const std::string&                         description,
-                                double                                     speed,
-                                const std::vector<const ExtrusionEntity*>& region_perimeters,
-                                const Point*                               start_point,
-                                const WipeInwardSupport*                   wipe_support)
+static bool loop_length_at_most(const ExtrusionLoop &loop, double limit)
+{
+    double total = 0.;
+    for (const ExtrusionPath &path : loop.paths) {
+        const Points3 &points = path.polyline.points;
+        double         length = 0.;
+        for (size_t i = 1; i < points.size(); ++i) {
+            length += Line3(points[i - 1], points[i]).length();
+            if (total + length > limit)
+                return false;
+        }
+        total += length;
+    }
+    return total <= limit;
+}
+
+void GCode::extrude_loop(std::string&                               gcode,
+                         const ExtrusionLoop&                       loop_ref,
+                         const std::string&                         description,
+                         double                                     speed,
+                         const std::vector<const ExtrusionEntity*>& region_perimeters,
+                         const Point*                               start_point,
+                         const WipeInwardSupport*                   wipe_support)
 {
     ExtrusionLoop loop = loop_ref;
 
@@ -7815,18 +7832,16 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
     ExtrusionPaths paths;
     loop.clip_end(clip_length, &paths);
-    if (paths.empty()) return "";
+    if (paths.empty()) return;
 
     double small_peri_speed = -1;
-    if (speed == -1 && loop.length() <= SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold))) {
+    if (speed == -1 && loop_length_at_most(loop, SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold)))) {
         if(NOZZLE_CONFIG(small_perimeter_speed).value == 0)
             small_peri_speed = NOZZLE_CONFIG(outer_wall_speed) * 0.5;
         else
             small_peri_speed = NOZZLE_CONFIG(small_perimeter_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
     }
 
-    std::string gcode;
-    
     if (! conformal_loop && m_config.wipe_before_external_loop.value && !paths.empty() && paths.front().size() > 1 && paths.back().size() > 1 && paths.front().role() == erExternalPerimeter && region_perimeters.size() > 1) {
         const bool is_full_loop_ccw = loop.polygon().is_counter_clockwise();
         bool is_hole_loop = (loop.loop_role() & ExtrusionLoopRole::elrHole) != 0;
@@ -7876,7 +7891,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
             ExtrusionPath fake_path_wipe(Polyline3(Points3{Point3(pt), Point3(current_point)}), paths.front());
             fake_path_wipe.set_force_no_extrusion(true);
             fake_path_wipe.mm3_per_mm = 0;
-            gcode += extrude_path(fake_path_wipe, "move inwards before retraction/seam", speed);
+            this->extrude_path(gcode, fake_path_wipe, "move inwards before retraction/seam", speed);
         }
     }
 
@@ -7889,21 +7904,23 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     
     m_multi_flow_segment_path_pa_set = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
-    double weighted_sum_mm3_per_mm = 0.0;
-    double total_multipath_length = 0.0;
-    for (const ExtrusionPath& path : paths) {
-        if(!path.is_force_no_extrusion()){
-            double path_length = unscale<double>(path.length());
-            weighted_sum_mm3_per_mm += path.mm3_per_mm * path_length;
-            total_multipath_length += path_length;
+    if (this->adaptive_pressure_advance_enabled()) {
+        double weighted_sum_mm3_per_mm = 0.0;
+        double total_multipath_length = 0.0;
+        for (const ExtrusionPath& path : paths) {
+            if(!path.is_force_no_extrusion()){
+                double path_length = unscale<double>(path.length());
+                weighted_sum_mm3_per_mm += path.mm3_per_mm * path_length;
+                total_multipath_length += path_length;
+            }
         }
+        if (total_multipath_length > 0.0)
+            m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     }
-    if (total_multipath_length > 0.0)
-        m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     
     if (!enable_seam_slope) {
         for (const ExtrusionPath& path : paths) {
-            gcode += this->_extrude(path, description, speed_for_path(path));
+            this->_extrude(gcode, path, description, speed_for_path(path));
             m_multi_flow_segment_path_pa_set = true;
         }
     } else {
@@ -7932,7 +7949,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         new_loop.clip_slope(seam_gap);
 
         for (const ExtrusionPath* path : new_loop.get_all_paths()) {
-            gcode += this->_extrude(*path, description, speed_for_path(*path));
+            this->_extrude(gcode, *path, description, speed_for_path(*path));
             m_multi_flow_segment_path_pa_set = true;
         }
 
@@ -7951,15 +7968,15 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
     if (m_layer != nullptr && Nonplanar::wave_enabled(*m_layer->object())) {
         m_wipe.reset_path();
-        return gcode;
+        return;
     }
-    const bool is_ccw = loop.is_counter_clockwise();
+    const auto is_ccw = [&loop]() { return loop.is_counter_clockwise(); };
 
     std::optional<Point> wipe_on_loops_dest;
     if (!conformal_loop && m_config.wipe_on_loops.value && paths.back().role() == erExternalPerimeter &&
         m_layer != nullptr && m_config.wall_loops.value > 1 && paths.front().size() >= 2 &&
         paths.back().polyline.points.size() >= 2)
-        wipe_on_loops_dest = wipe_on_loops_destination(paths, scale_(nozzle_diameter), is_ccw, is_hole);
+        wipe_on_loops_dest = wipe_on_loops_destination(paths, scale_(nozzle_diameter), is_ccw(), is_hole);
 
     bool wipe_inward_applied = false;
     if (conformal_loop || m_emitting_deferred) {
@@ -7984,7 +8001,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
                 Polyline inward_path = m_wipe.path;
                 if (offset_wipe_path_toward_support(
                         inward_path, seam_start, seam_end, wipe_start,
-                        wipe_offset_direction(is_ccw, is_hole), offset_dist, max_wipe_length,
+                        wipe_offset_direction(is_ccw(), is_hole), offset_dist, max_wipe_length,
                         wipe_support->inner_lines, wipe_support->printed_lines,
                         m_wipe.path.lines(), support_distance)) {
                     m_wipe.path = std::move(inward_path);
@@ -8002,8 +8019,6 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
     if (wipe_inward_applied)
         gcode += m_wipe.wipe(*this, 0.);
-
-    return gcode;
 }
 
 void GCode::start_at_upper_seam(const Layer &layer, ExtrusionPath &run) const
@@ -8104,7 +8119,7 @@ std::string GCode::extrude_raised_walls(const Print &print, const std::vector<La
                     if (flip)
                         run.reverse();
                     this->start_at_upper_seam(*layer, run);
-                    gcode += this->extrude_path(run, "sub-layer wall", -1.);
+                    this->extrude_path(gcode, run, "sub-layer wall", -1.);
                 }
                 if (!m_writer.is_object_start_str_empty())
                     m_writer.set_object_start_str("");
@@ -8139,7 +8154,7 @@ std::string GCode::extrude_loop_pile(const ExtrusionEntity &entity)
         gcode += Nonplanar::LoopFanTag + std::to_string(std::clamp(m_config.loop_pile_fan_speed.value, 0, 100)) + "\n";
     m_emitting_loop_pile = true;
     for (const ExtrusionPath *path : pile) {
-        gcode += this->extrude_path(*path, "loop pile", m_config.loop_pile_speed.value);
+        this->extrude_path(gcode, *path, "loop pile", m_config.loop_pile_speed.value);
         m_wipe.reset_path();
     }
     m_emitting_loop_pile = false;
@@ -8148,26 +8163,26 @@ std::string GCode::extrude_loop_pile(const ExtrusionEntity &entity)
     return gcode + ";_NATIVE_ROAD_ID=4294967295\n";
 }
 
-std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const std::string& description, double speed)
+void GCode::extrude_multi_path(std::string& gcode, const ExtrusionMultiPath& multipath, const std::string& description, double speed)
 {
-    std::string gcode;
-
     m_multi_flow_segment_path_pa_set = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
-    double weighted_sum_mm3_per_mm = 0.0;
-    double total_multipath_length = 0.0;
-    for (const ExtrusionPath& path : multipath.paths) {
-        if(!path.is_force_no_extrusion()){
-            double path_length = unscale<double>(path.length());
-            weighted_sum_mm3_per_mm += path.mm3_per_mm * path_length;
-            total_multipath_length += path_length;
+    if (this->adaptive_pressure_advance_enabled()) {
+        double weighted_sum_mm3_per_mm = 0.0;
+        double total_multipath_length = 0.0;
+        for (const ExtrusionPath& path : multipath.paths) {
+            if(!path.is_force_no_extrusion()){
+                double path_length = unscale<double>(path.length());
+                weighted_sum_mm3_per_mm += path.mm3_per_mm * path_length;
+                total_multipath_length += path_length;
+            }
         }
+        if (total_multipath_length > 0.0)
+            m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     }
-    if (total_multipath_length > 0.0)
-        m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
 
     for (const ExtrusionPath &path : multipath.paths){
-        gcode += this->_extrude(path, description, speed);
+        this->_extrude(gcode, path, description, speed);
         m_multi_flow_segment_path_pa_set = true;
     }
 
@@ -8176,34 +8191,34 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
         m_wipe.reset_path();
     } else if (m_wipe.enable && FILAMENT_CONFIG(wipe))
         m_wipe.update_path(multipath.paths, true);
-
-    return gcode;
 }
 
-std::string GCode::extrude_entity(const ExtrusionEntity&                     entity,
-                                  const std::string&                         description,
-                                  double                                     speed,
-                                  const std::vector<const ExtrusionEntity*>& region_perimeters,
-                                  const WipeInwardSupport*                   wipe_support)
+void GCode::extrude_entity(std::string&                               gcode,
+                           const ExtrusionEntity&                     entity,
+                           const std::string&                         description,
+                           double                                     speed,
+                           const std::vector<const ExtrusionEntity*>& region_perimeters,
+                           const WipeInwardSupport*                   wipe_support)
 {
     if (m_deferral_plan != nullptr) {
-        std::string gcode;
-        if (this->defer_planar_material(entity, description, speed, gcode))
-            return gcode;
+        std::string deferred;
+        if (this->defer_planar_material(entity, description, speed, deferred)) {
+            gcode += deferred;
+            return;
+        }
     }
     if (typeid(entity) == typeid(ExtrusionLoop))
-        return this->extrude_loop(static_cast<const ExtrusionLoop &>(entity), description, speed, region_perimeters, nullptr, wipe_support);
+        return this->extrude_loop(gcode, static_cast<const ExtrusionLoop &>(entity), description, speed, region_perimeters, nullptr, wipe_support);
     if (const auto *plug = special_path<ZRivetPlugPath>(entity))
-        return this->extrude_z_rivet_plug(*plug);
-    if (const ExtrusionPath* path = dynamic_cast<const ExtrusionPath*>(&entity))
-        return this->extrude_path(*path, description, speed);
+        gcode += this->extrude_z_rivet_plug(*plug);
+    else if (const ExtrusionPath* path = dynamic_cast<const ExtrusionPath*>(&entity))
+        this->extrude_path(gcode, *path, description, speed);
     else if (const ExtrusionMultiPath* multipath = dynamic_cast<const ExtrusionMultiPath*>(&entity))
-        return this->extrude_multi_path(*multipath, description, speed);
+        this->extrude_multi_path(gcode, *multipath, description, speed);
     else if (const ExtrusionLoop* loop = dynamic_cast<const ExtrusionLoop*>(&entity))
-        return this->extrude_loop(*loop, description, speed, region_perimeters, nullptr, wipe_support);
+        this->extrude_loop(gcode, *loop, description, speed, region_perimeters, nullptr, wipe_support);
     else
         throw Slic3r::InvalidArgument("Invalid argument supplied to extrude()");
-    return "";
 }
 
 static void collect_curved_tops_paths(const ExtrusionEntity &entity, std::vector<ExtrusionPath> &paths)
@@ -8269,7 +8284,7 @@ std::string GCode::extrude_curved_tops(const Print &print, const std::vector<Obj
         for (auto &path : current) shells[{-path.distance_to_top, path.source_surface_id}].push_back(std::move(path));
         for (auto &[key, paths] : shells)
             for (const auto &path : curved_roads(m_layer, paths, m_nonplanar_clearance, this->last_pos()))
-                gcode += this->extrude_path(path, is_perimeter(path.role()) ? "perimeter" : "infill");
+                this->extrude_path(gcode, path, is_perimeter(path.role()) ? "perimeter" : "infill");
     }
     return gcode;
 }
@@ -8425,7 +8440,7 @@ bool GCode::defer_planar_material(const ExtrusionEntity &entity, const std::stri
     }
     for (ExtrusionPath &path : keep)
         if (curved_current != nullptr) curved_current->push_back(std::move(path));
-        else gcode += this->extrude_path(path, description, speed);
+        else this->extrude_path(gcode, path, description, speed);
     return true;
 }
 
@@ -8468,8 +8483,8 @@ std::string GCode::emit_deferred_material(int slot, unsigned int extruder_id)
                 emitted[end] = true;
             }
             for (const auto &path : curved_roads(m_layer, paths, m_nonplanar_clearance, this->last_pos()))
-                gcode += this->extrude_path(path, is_perimeter(path.role()) ? "perimeter" : "infill");
-        } else gcode += this->extrude_entity(*d.entity, d.description, d.speed);
+                this->extrude_path(gcode, path, is_perimeter(path.role()) ? "perimeter" : "infill");
+        } else this->extrude_entity(gcode, *d.entity, d.description, d.speed);
         m_emitting_deferred = false;
         gcode += ";PATH_DEFERRED_END\n";
         m_loop_seam_placed = false;
@@ -8519,13 +8534,14 @@ std::string GCode::emit_deferred_after_layer(const PrintObject &print_object, un
     return gcode;
 }
 
-std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& description, double speed)
+void GCode::extrude_path(std::string& gcode, const ExtrusionPath& path, const std::string& description, double speed)
 {
     m_multi_flow_segment_path_pa_set = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
-    std::string gcode = this->_extrude(path, description, speed);
-    if (gcode.empty())
-        return gcode;
+    const size_t before = gcode.size();
+    this->_extrude(gcode, path, description, speed);
+    if (gcode.size() == before)
+        return;
     if (path.nonplanar_source || m_emitting_deferred ||
         (m_layer != nullptr && Nonplanar::wave_enabled(*m_layer->object()))) {
         m_wipe.reset_path();
@@ -8551,13 +8567,11 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
         if (path.z_contoured && m_config.top_texture.value != TopTexture::None)
             m_wipe.reset_path();
     }
-
-    return gcode;
 }
 
-std::string GCode::extrude_perimeters(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only)
+void GCode::extrude_perimeters(std::string &gcode, const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only)
 {
-    std::string gcode;
+    const std::string description = "perimeter";
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.perimeters.empty()) {
             m_config.apply(print.get_print_region(&region - &by_region.front()).config());
@@ -8595,30 +8609,30 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 if (curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee)) continue;
                 if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
                     continue;
-                gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters,
-                                             wipe_support ? &*wipe_support : nullptr);
+                this->extrude_entity(gcode, *ee, description, -1., region.perimeters, wipe_support ? &*wipe_support : nullptr);
                 gcode += this->extrude_loop_pile(*ee);
                 if (wipe_support)
                     wipe_support->append(*ee);
             }
         }
-    return gcode;
 }
 
 std::string GCode::extrude_z_rivet_plug(const ZRivetPlugPath &plug)
 {
     char buf[128];
+    std::string gcode;
     sprintf(buf, "; Z_RIVET_PLUG volume=%.4f depth=%.3f diameter=%.3f\n", plug.mm3_per_mm * unscale<double>(plug.polyline.to_polyline().length()),
             plug.height, plug.width);
-    return buf + this->extrude_path(plug, "z-rivet plug", 0.) + "; Z_RIVET_PLUG_END\n";
+    gcode += buf;
+    this->extrude_path(gcode, plug, "z-rivet plug", 0.);
+    return gcode + "; Z_RIVET_PLUG_END\n";
 }
 
-std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
+void GCode::extrude_infill(std::string &gcode, const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
 {
-    std::string                                   gcode;
     std::vector<const ExtrusionEntity*>           extrusions;
     std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
-    const char*                                   extrusion_name = ironing ? "ironing" : "infill";
+    const std::string                             extrusion_name = ironing ? "ironing" : "infill";
     std::vector<const ExtrusionEntity*>           pours;
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.infills.empty()) {
@@ -8650,8 +8664,8 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(fill)) {
                             ExtrusionEntityCollection chained(*collection);
                             if (!chained.no_sort) chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                            for (const auto *ee : chained.entities) gcode += this->extrude_entity(*ee, extrusion_name);
-                        } else gcode += this->extrude_entity(*fill, extrusion_name);
+                            for (const auto *ee : chained.entities) this->extrude_entity(gcode, *ee, extrusion_name);
+                        } else this->extrude_entity(gcode, *fill, extrusion_name);
                     }
                     begin = end;
                 }
@@ -8686,9 +8700,9 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
                         for (ExtrusionEntity *ee : chained.entities)
-                            gcode += this->extrude_entity(*ee, extrusion_name);
+                            this->extrude_entity(gcode, *ee, extrusion_name);
                     } else
-                        gcode += this->extrude_entity(*fill, extrusion_name);
+                        this->extrude_entity(gcode, *fill, extrusion_name);
                 }
                 }
                 }
@@ -8698,10 +8712,9 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                 std::vector<std::unique_ptr<ExtrusionEntity>> unused;
                 chain_and_reorder_extrusion_entities(pours, m_last_pos.to_point(), unused);
                 for (const ExtrusionEntity *pour : pours)
-                    gcode += this->extrude_entity(*static_cast<const ExtrusionEntityCollection *>(pour)->entities.front(), extrusion_name);
+                    this->extrude_entity(gcode, *static_cast<const ExtrusionEntityCollection *>(pour)->entities.front(), extrusion_name);
             }
         }
-    return gcode;
 }
 
 std::string GCode::extrude_conformal_patches(const Print &print, const std::vector<LayerToPrint> &layers, unsigned int extruder_id,
@@ -9156,7 +9169,7 @@ std::string GCode::extrude_conformal_path(const ExtrusionPathConformal &path, co
         }
         m_conformal_open_end = (r + 1 == runs.size() && open_end) || m_conformal_scarf;
         gcode += ";_NONPLANAR_PATH\n";
-        gcode += this->_extrude(sub, description);
+        this->_extrude(gcode, sub, description);
         m_conformal_gradient = nullptr;
         m_conformal_ramp     = false;
         m_conformal_open_end = false;
@@ -9364,7 +9377,7 @@ std::string GCode::extrude_multiplanar_chunk(const Nonplanar::ConformalPatch &pa
             this->set_last_pos(path->first_point());
             m_need_change_layer_lift_z = false;
             m_conformal_open_end = patch.free_travel;
-            gcode += this->_extrude(*path, "multiplanar chunk");
+            this->_extrude(gcode, *path, "multiplanar chunk");
             m_conformal_open_end = false;
             const ExtrusionPathConformal *next = i + 1 < paths.size() ? paths[i + 1] : nullptr;
             const bool flows_on = patch.free_travel && next != nullptr &&
@@ -9732,7 +9745,7 @@ std::string GCode::extrude_field_patch(const Nonplanar::ConformalPatch &patch)
             const bool flows_on = (field.given() || fixed_conformal) && next != nullptr &&
                                   (next->polyline.points.front() - path->polyline.points.back()).cast<double>().norm() < scaled<double>(0.01);
             m_conformal_open_end = flows_on || field.given();
-            gcode += this->_extrude(*path, "orientation field");
+            this->_extrude(gcode, *path, "orientation field");
             if (fixed_conformal)
                 m_wipe.reset_path();
             m_conformal_open_end = false;
@@ -10909,13 +10922,13 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
             const ExtrusionEntityCollection* collection = dynamic_cast<const ExtrusionEntityCollection*>(ee);
 
             if (path) {
-                gcode += extrude_path(*path, label, speed_for_path(path->length(), role));
+                this->extrude_path(gcode, *path, label, speed_for_path(path->length(), role));
             }
             else if (multipath) {
-                gcode += extrude_multi_path(*multipath, label, speed_for_path(multipath->length(), role));
+                this->extrude_multi_path(gcode, *multipath, label, speed_for_path(multipath->length(), role));
             }
             else if (loop) {
-                gcode += extrude_loop(*loop, label, speed_for_path(loop->length(), role));
+                this->extrude_loop(gcode, *loop, label, speed_for_path(loop->length(), role));
             }
             else if (collection) {
                 gcode += extrude_support(*collection, support_extrusion_role);
@@ -11048,6 +11061,12 @@ static float overhang_fan_overlap_threshold(int overhang_fan_threshold)
     }
 }
 
+bool GCode::adaptive_pressure_advance_enabled() const
+{
+    const unsigned int index = (unsigned int) get_filament_config_index(m_writer.filament()->id());
+    return m_config.adaptive_pressure_advance.get_at(index) && m_config.enable_pressure_advance.get_at(index);
+}
+
 ConfigOptionFloatsOrPercents GCode::overhang_speed_table(double ref_speed) const
 {
     auto level = [ref_speed](double speed) {
@@ -11071,7 +11090,7 @@ static void append_general_tag(std::string &gcode, GCodeProcessor::ETags tag, fl
     gcode += '\n';
 }
 
-std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed)
+void GCode::_extrude(std::string &gcode, const ExtrusionPath &path, const std::string &path_description, double speed)
 {
     if (m_layer != nullptr && special_path<ExtrusionPathConformal>(path) == nullptr) {
         const auto field = m_wave_fields.find(m_layer->object());
@@ -11079,12 +11098,12 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
             if (auto wave = field->second.lift(path, *m_layer)) {
                 for (const Point3 &point : wave->polyline.points)
                     m_max_layer_z = std::max(m_max_layer_z, float(m_nominal_z - m_config.z_offset.value + unscale<double>(point.z())));
-                std::string curved = ";_NONPLANAR_BEGIN shell=0 wave=" + std::to_string(m_layer->object()->get_id()) +
-                                     " rate=" + std::to_string(this->conformal_segment_rate()) + "\n";
-                curved += this->extrude_conformal_path(*wave, path_description);
-                curved += ";_NONPLANAR_END\n";
+                gcode += ";_NONPLANAR_BEGIN shell=0 wave=" + std::to_string(m_layer->object()->get_id()) +
+                         " rate=" + std::to_string(this->conformal_segment_rate()) + "\n";
+                gcode += this->extrude_conformal_path(*wave, path_description);
+                gcode += ";_NONPLANAR_END\n";
                 m_conformal_prev = nullptr;
-                return curved;
+                return;
             }
     }
     const bool topmost_nonplanar = path.role() == erTopSolidInfill && path.nonplanar_source && !path.continuous_top &&
@@ -11095,21 +11114,18 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         ExtrusionPath compensated(path);
         compensate_nonplanar_slope(compensated.polyline, downhill_raise, uphill_lower, m_nonplanar_clearance.tip_radius_mm);
         m_slope_compensating = true;
-        std::string out;
         try {
-            out = this->_extrude(compensated, path_description, speed);
+            this->_extrude(gcode, compensated, path_description, speed);
         } catch (...) {
             m_slope_compensating = false;
             throw;
         }
         m_slope_compensating = false;
-        return out;
+        return;
     }
-    std::string gcode;
-    gcode.reserve(256 + 32 * path.polyline.points.size());
-    if (!path.continuous_top && path.polyline.length() < scale_(0.05) &&
-        (path.z_contoured || (path.role() == erTopSolidInfill && Nonplanar::requests_conformal_shells(*m_print))))
-        return gcode;
+    if (!path.continuous_top && (path.z_contoured || (path.role() == erTopSolidInfill && Nonplanar::requests_conformal_shells(*m_print))) &&
+        path.polyline.length() < scale_(0.05))
+        return;
     this->ensure_material_columns(path);
 
     if (path.z_contoured && m_material_columns &&
@@ -11265,7 +11281,8 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     } else
         gcode += this->unretract();
     m_conformal_retract = 0.;
-    m_config.apply(m_calib_config);
+    if (!m_calib_config.empty())
+        m_config.apply(m_calib_config);
 
     unsigned int acceleration_i = 0;
     double jerk = 0;
@@ -11530,7 +11547,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                 ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
             }
             
-            const ConfigOptionPercents overhang_overlap_levels = OverhangSpeedSections::overlap_levels();
+            const ConfigOptionPercents &overhang_overlap_levels = OverhangSpeedSections::overlap_levels();
 
             float fan_overlap_threshold = -1.f;
             if (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erBridgeInfill &&
@@ -11573,7 +11590,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
 
     double F = speed * 60;
     const unsigned int pa_config_index = (unsigned int) get_filament_config_index(m_writer.filament()->id());
-    const bool adaptive_pa = m_config.adaptive_pressure_advance.get_at(pa_config_index) && m_config.enable_pressure_advance.get_at(pa_config_index);
+    const bool adaptive_pa = this->adaptive_pressure_advance_enabled();
     const bool adaptive_pa_overhangs = adaptive_pa && m_config.adaptive_pressure_advance_overhangs.get_at(pa_config_index);
     bool is_pa_calib = m_curr_print->calib_mode() == CalibMode::Calib_PA_Line ||
                        m_curr_print->calib_mode() == CalibMode::Calib_PA_Pattern ||
@@ -11681,12 +11698,8 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
       return overlap_threshold >= 0.f && overlap <= overlap_threshold;
     };
 
-    std::string comment;
-    if (m_enable_cooling_markers && !m_emitting_loop_pile) {
-        comment = ";_EXTRUDE_SET_SPEED";
-        if (is_external_perimeter(path.role()))
-            comment += ";_EXTERNAL_PERIMETER";
-    }
+    static const std::string speed_markers[] = { "", ";_EXTRUDE_SET_SPEED", ";_EXTRUDE_SET_SPEED;_EXTERNAL_PERIMETER" };
+    const std::string &comment = speed_markers[!m_enable_cooling_markers || m_emitting_loop_pile ? 0 : is_external_perimeter(path.role()) ? 2 : 1];
 
     auto append_role_based_fan_marker = [this, &gcode](const ExtrusionRole role, const std::string_view& marker_prefix, const bool fan_on) {
         assert(m_enable_cooling_markers);
@@ -12127,7 +12140,6 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                 m_nonplanar_ceiling = std::max(m_nonplanar_ceiling, to_writer(p).z());
     }
     this->set_last_pos(path.last_point());
-    return gcode;
 }
 
 std::string GCode::extrusion_role_to_string_for_parser(const ExtrusionRole & role)
