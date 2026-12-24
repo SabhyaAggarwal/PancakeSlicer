@@ -78,12 +78,6 @@ type JobTransition struct {
 
 const maxTransitions = 256
 
-func (j *Job) Transitions() []JobTransition {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return append([]JobTransition{}, j.transitions...)
-}
-
 func (j *Job) setState(s JobState, reason string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
