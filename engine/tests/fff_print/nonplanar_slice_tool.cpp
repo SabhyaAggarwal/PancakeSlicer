@@ -929,17 +929,54 @@ void nonplanar_times(const GCodeProcessorResult &result, double &np_extrude, dou
     }
 }
 
+class SlotSums
+{
+public:
+    void add(double *slot, double value)
+    {
+        if (slot != m_slot) {
+            finish();
+            m_slot = slot;
+            m_sum  = *slot;
+        }
+        m_sum += value;
+    }
+
+    void finish()
+    {
+        if (m_slot != nullptr)
+            *m_slot = m_sum;
+        m_slot = nullptr;
+    }
+
+private:
+    double *m_slot{ nullptr };
+    double  m_sum{ 0. };
+};
+
+template<typename Visit> void for_each_move(const GCodeProcessorResult &result, Visit visit)
+{
+    for (size_t first = 0; first < result.moves.size(); first += GCodeProcessorResult::Moves::chunk_size) {
+        const GCodeProcessorResult::MoveVertex *moves = &result.moves[first];
+        const size_t count = std::min(result.moves.size() - first, GCodeProcessorResult::Moves::chunk_size);
+        for (size_t i = 0; i < count; ++i)
+            visit(first + i, moves[i]);
+    }
+}
+
 std::map<std::string, double> role_times(const GCodeProcessorResult &result)
 {
     std::map<std::string, double> role_time;
     std::array<double *, 257> role_slots{};
-    for (const auto &m : result.moves) {
+    SlotSums sums;
+    for_each_move(result, [&](size_t, const GCodeProcessorResult::MoveVertex &m) {
         const bool extrude = m.type == EMoveType::Extrude;
         double *&slot = role_slots[extrude ? 1 + size_t(uint8_t(m.extrusion_role)) : 0];
         if (slot == nullptr)
             slot = &role_time[extrude ? ExtrusionEntity::role_to_string(m.extrusion_role) : std::string("Travel and other")];
-        *slot += m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
-    }
+        sums.add(slot, m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)]);
+    });
+    sums.finish();
     return role_time;
 }
 
@@ -948,9 +985,14 @@ std::map<std::string, double> feature_times(const GCodeProcessorResult &result)
     std::map<std::string, double> feature_time;
     std::array<std::array<double *, 261>, 2> feature_slots{};
     static constexpr std::array<const char *, 5> move_kinds = { "retract", "move xyz", "move xy", "move z", "other" };
-    for (size_t i = 0; i < result.moves.size(); ++i) {
-        const auto &m  = result.moves[i];
-        const bool  np = result.state(m).nonplanar_patch_shell != 0xFF;
+    SlotSums     sums;
+    unsigned int state = 0;
+    bool         np    = !result.move_states.empty() && result.move_states.front().nonplanar_patch_shell != 0xFF;
+    for_each_move(result, [&](size_t i, const GCodeProcessorResult::MoveVertex &m) {
+        if (m.state != state) {
+            state = m.state;
+            np    = result.state(m).nonplanar_patch_shell != 0xFF;
+        }
         size_t kind;
         if (m.type == EMoveType::Extrude)
             kind = move_kinds.size() + size_t(uint8_t(m.extrusion_role));
@@ -962,8 +1004,9 @@ std::map<std::string, double> feature_times(const GCodeProcessorResult &result)
         double *&slot = feature_slots[np][kind];
         if (slot == nullptr)
             slot = &feature_time[(np ? "np " : "planar ") + (kind < move_kinds.size() ? std::string(move_kinds[kind]) : ExtrusionEntity::role_to_string(m.extrusion_role))];
-        *slot += m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
-    }
+        sums.add(slot, m.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)]);
+    });
+    sums.finish();
     return feature_time;
 }
 
