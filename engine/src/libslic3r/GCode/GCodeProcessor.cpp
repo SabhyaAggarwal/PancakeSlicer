@@ -222,6 +222,13 @@ static bool longer_than(Coord x, Coord y, double limit)
     return std::hypot(x, y) > limit;
 }
 
+static bool corner_keeps_feedrate(float chord, double length_squared, float acceleration, float feedrate)
+{
+    const double angle        = 1.012 * double(chord) + 2e-6;
+    const double sine_squared = 0.25 * sqr(angle) + 1e-7;
+    return sqr(0.5 * double(acceleration)) * length_squared > 1.0003 * sqr(sqr(double(feedrate))) * sine_squared;
+}
+
 static float max_allowable_speed(float acceleration, float target_velocity, float distance)
 {
     const float value = std::max(0.0f, sqr(target_velocity) - 2.0f * acceleration * distance);
@@ -5129,13 +5136,15 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             v2.normalize();
             float norm_diff = (v2 - v1).norm();
             if (norm_diff < 0.5f && norm_diff > 0.00001f) {
-                float dot = v1(0) * v2(0) + v1(1) * v2(1);
-                float cross = v1(0) * v2(1) - v1(1) * v2(0);
-                float angle = float(atan2(double(cross), double(dot)));
-                float sin_theta_2 = sqrt((1.0f - cos(angle)) * 0.5f);
-                float r = sqrt(sqr(time_delta[X]) + sqr(time_delta[Y])) * 0.5 / sin_theta_2;
                 float acc = get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i));
-                curr.feedrate = std::min(curr.feedrate, sqrt(acc * r));
+                if (!corner_keeps_feedrate(norm_diff, sqr(time_delta[X]) + sqr(time_delta[Y]), acc, curr.feedrate)) {
+                    float dot = v1(0) * v2(0) + v1(1) * v2(1);
+                    float cross = v1(0) * v2(1) - v1(1) * v2(0);
+                    float angle = float(atan2(double(cross), double(dot)));
+                    float sin_theta_2 = sqrt((1.0f - cos(angle)) * 0.5f);
+                    float r = sqrt(sqr(time_delta[X]) + sqr(time_delta[Y])) * 0.5 / sin_theta_2;
+                    curr.feedrate = std::min(curr.feedrate, sqrt(acc * r));
+                }
             }
         }
 

@@ -1,3 +1,4 @@
+#include <typeinfo>
 #include <atomic>
 #include "libslic3r/Nonplanar/Research.hpp"
 #include <filesystem>
@@ -194,13 +195,24 @@ struct NonplanarEmissionKey {
     float shell_offset = -std::numeric_limits<float>::infinity();
 };
 
+template<typename Path> static const Path *special_path(const ExtrusionEntity &entity)
+{
+    const std::type_info &type = typeid(entity);
+    return type == typeid(ExtrusionPath) || type == typeid(ExtrusionLoop) || type == typeid(ExtrusionMultiPath) ? nullptr : dynamic_cast<const Path *>(&entity);
+}
+
+static void collect_nonplanar_emission_key(const ExtrusionPath &path, NonplanarEmissionKey &key)
+{
+    if (path.nonplanar_source) {
+        key.is_nonplanar = true;
+        key.shell_offset = std::max(key.shell_offset, path.distance_to_top);
+    }
+}
+
 static void collect_nonplanar_emission_key(const ExtrusionEntity &entity, NonplanarEmissionKey &key)
 {
     if (const auto *path = dynamic_cast<const ExtrusionPath*>(&entity)) {
-        if (path->nonplanar_source) {
-            key.is_nonplanar = true;
-            key.shell_offset = std::max(key.shell_offset, path->distance_to_top);
-        }
+        collect_nonplanar_emission_key(*path, key);
     } else if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(&entity)) {
         for (const ExtrusionPath &path : loop->paths)
             collect_nonplanar_emission_key(path, key);
@@ -8179,7 +8191,9 @@ std::string GCode::extrude_entity(const ExtrusionEntity&                     ent
         if (this->defer_planar_material(entity, description, speed, gcode))
             return gcode;
     }
-    if (const auto *plug = dynamic_cast<const ZRivetPlugPath *>(&entity))
+    if (typeid(entity) == typeid(ExtrusionLoop))
+        return this->extrude_loop(static_cast<const ExtrusionLoop &>(entity), description, speed, region_perimeters, nullptr, wipe_support);
+    if (const auto *plug = special_path<ZRivetPlugPath>(entity))
         return this->extrude_z_rivet_plug(*plug);
     if (const ExtrusionPath* path = dynamic_cast<const ExtrusionPath*>(&entity))
         return this->extrude_path(*path, description, speed);
@@ -10100,7 +10114,7 @@ double GCode::conformal_segment_rate() const
 void GCode::ensure_material_columns(const ExtrusionPath &path)
 {
     if (!m_material_columns && (m_track_nonplanar_material ||
-                               dynamic_cast<const ExtrusionPathConformal *>(&path) != nullptr)) {
+                               special_path<ExtrusionPathConformal>(path) != nullptr)) {
         BoundingBoxf bounds;
         for (const Vec2d &p : m_config.printable_area.values) bounds.merge(p);
         for (const auto &p : path.polyline.points) bounds.merge(this->point_to_gcode(p.to_point()));
@@ -11059,7 +11073,7 @@ static void append_general_tag(std::string &gcode, GCodeProcessor::ETags tag, fl
 
 std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed)
 {
-    if (m_layer != nullptr && dynamic_cast<const ExtrusionPathConformal *>(&path) == nullptr) {
+    if (m_layer != nullptr && special_path<ExtrusionPathConformal>(path) == nullptr) {
         const auto field = m_wave_fields.find(m_layer->object());
         if (field != m_wave_fields.end())
             if (auto wave = field->second.lift(path, *m_layer)) {
@@ -11152,7 +11166,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                  (path.continuous_top ? " continuous=1" : "") + "\n";
 
 
-    const ExtrusionPathSloped* sloped = dynamic_cast<const ExtrusionPathSloped*>(&path);
+    const ExtrusionPathSloped* sloped = special_path<ExtrusionPathSloped>(path);
 
     const auto get_sloped_z = [&sloped, this](double z_ratio) {
         const auto height = sloped->height;
@@ -11169,7 +11183,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         m_writer.set_z_travel_cap(this->conformal_max_speed_z());
     Point first_point = path.first_point();
     const double absolute_first_z = z_absolute ? absolute_point(path.polyline.points.front()).z() : 0.;
-    const bool positioned = !m_conformal_points.empty() && dynamic_cast<const ExtrusionPathConformal *>(&path) != nullptr;
+    const bool positioned = !m_conformal_points.empty() && special_path<ExtrusionPathConformal>(path) != nullptr;
     if (!positioned && (!m_last_pos_defined || m_last_pos.to_point() != first_point || m_need_change_layer_lift_z ||
         slope_need_z_travel || (z_absolute && std::abs(m_writer.get_position().z() - absolute_first_z) > 0.0005))) {
         const bool _last_pos_undefined = !m_last_pos_defined;
@@ -11243,7 +11257,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     m_writer.add_object_change_labels(gcode);
 
     Extruder *filament = m_writer.filament();
-    if (const auto *conformal = dynamic_cast<const ExtrusionPathConformal *>(&path);
+    if (const auto *conformal = special_path<ExtrusionPathConformal>(path);
         conformal != nullptr && !conformal->preserve_points && filament != nullptr && !m_config.use_firmware_retraction &&
         m_config.gcode_flavor.value != gcfMakerWare) {
         gcode += m_writer.unlift();
@@ -11503,7 +11517,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers);
 
     if (!path.nonplanar_source && !m_emitting_loop_pile && need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() &&
-        (is_bridge(path.role()) || is_perimeter(path.role())) && dynamic_cast<const ExtrusionPathConformal *>(&path) == nullptr) {
+        (is_bridge(path.role()) || is_perimeter(path.role())) && special_path<ExtrusionPathConformal>(path) == nullptr) {
             bool is_external = is_external_perimeter(path.role());
             double ref_speed   = is_external ? NOZZLE_CONFIG(outer_wall_speed) : NOZZLE_CONFIG(inner_wall_speed);
             if (ref_speed == 0)
@@ -11771,7 +11785,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
 
                 apply_role_based_fan_speed();
             }
-            if (const auto *conformal = dynamic_cast<const ExtrusionPathConformal *>(&path)) {
+            if (const auto *conformal = special_path<ExtrusionPathConformal>(path)) {
                 this->emit_conformal_moves(gcode, *conformal, e_per_mm, speed, comment, description);
             } else if (z_absolute) {
                 std::vector<Vec3d> points;
@@ -12097,7 +12111,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     if (path.nonplanar_source) gcode += ";_NONPLANAR_END\n";
     m_nonplanar_printed_this_layer |= path.nonplanar_source;
     m_last_native_curved = z_absolute && path.nonplanar_source && !path.is_force_no_extrusion();
-    if (m_material_columns && dynamic_cast<const ExtrusionPathConformal *>(&path) == nullptr) {
+    if (m_material_columns && special_path<ExtrusionPathConformal>(path) == nullptr) {
         const auto to_writer = [this, &path, z_absolute](const Point3 &p) {
             const Vec2d xy = this->point_to_gcode(p.to_point());
             const double z = z_absolute ? unscale<double>(p.z()) + m_config.z_offset.value :
