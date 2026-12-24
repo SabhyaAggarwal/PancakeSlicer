@@ -508,7 +508,7 @@ type NoticeArgs<C extends NoticeCode> = NoticeParams<C> extends undefined ? [par
 export function logNotice<C extends NoticeCode>(code: C, ...[params]: NoticeArgs<C>) {
   recordNotice(noticeText(code, params as NoticeParams<C>), NOTICES[code].kind);
 }
-function recordNotice(message: string, kind: NoticeKind) {
+export function recordNotice(message: string, kind: NoticeKind) {
   setState((s) => ({ noticeLog: [...s.noticeLog.slice(-99), { id: (s.noticeLog.at(-1)?.id ?? 0) + 1, message, kind }] }));
 }
 

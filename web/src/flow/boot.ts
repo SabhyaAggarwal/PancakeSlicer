@@ -1,4 +1,4 @@
-import { getState, setState, subscribeStore, toast } from '../state/store';
+import { getState, recordNotice, setState, subscribeStore, toast } from '../state/store';
 import { documentGeneration, onLeaveDocument } from '../state/history';
 import { plateSignature } from '../slice-input';
 import { followJob, job, jobTerminal, type TrackedJob } from './job';
@@ -55,6 +55,7 @@ export async function startFlows() {
       failed: (message) => {
         if (!current()) return;
         if (recovering) setState((s) => ({ job: { ...s.job, state: 'failed', error: message } }));
+        if (['prepare', 'preview'].includes(getState().tab)) return recordNotice(message, 'error');
         toast('tracked_job_failed', { detail: message }, { action: { label: 'Retry', run: () => void retryTrackedJob() } });
       },
     });

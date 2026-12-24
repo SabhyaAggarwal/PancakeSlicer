@@ -29,7 +29,7 @@ function showPlate(s: State, index: number): Partial<State> {
   if (s.job.state === 'done' || s.job.state === 'failed') plateJobs.set(s.plateIndex, s.job);
   const job = plateJobs.get(index) ?? IDLE_JOB;
   plateJobs.delete(index);
-  return { projectPlates: plates, objects: target.objects, events: target.events ?? [], plateIndex: index, selected: null, gizmo: 'none', job };
+  return { projectPlates: plates, wipeTowerPos: s.wipeTowerPos, objects: target.objects, events: target.events ?? [], plateIndex: index, selected: null, gizmo: 'none', job };
 }
 
 export function selectPlate(index: number) {
@@ -55,7 +55,8 @@ export function duplicatePlate() {
     const plates = listedPlates(st);
     const index = Math.max(...plates.map((p) => p.index)) + 1;
     const objects = st.objects.map((o) => ({ ...o, id: newId(), settings: { ...o.settings }, instances: o.instances.map((i) => ({ ...i, id: newId() })) }));
-    return showPlate({ ...st, projectPlates: [...plates, { index, name: '', origin: [0, 0], settings: {}, objects, events: [] }] }, index);
+    return showPlate({ ...st, projectPlates: [...plates, { index, name: '', origin: [0, 0], settings: { ...plates.find((p) => p.index === st.plateIndex)?.settings }, objects, events: st.events.map((e) => ({ ...e })) }],
+      wipeTowerPos: st.wipeTowerPos[st.plateIndex] ? { ...st.wipeTowerPos, [index]: st.wipeTowerPos[st.plateIndex] } : st.wipeTowerPos }, index);
   }));
 }
 

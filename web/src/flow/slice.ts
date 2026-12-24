@@ -156,7 +156,7 @@ export function startSliceTracking() {
       const signature = expected();
       if (signature !== null && signature !== plateSignature(s)) {
         refused = null; slice.send({ type: 'CHANGE' });
-        if (s.job.state === 'failed' && !s.job.id) setState({ job: IDLE_JOB });
+        if (s.job.state === 'failed') setState({ job: IDLE_JOB });
       }
     }
   });

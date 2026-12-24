@@ -88,7 +88,7 @@ export default function ContextMenu() {
       { label: 'To Objects', action: () => void toolbarOperation('split'), tip: 'Split the selected object into multiple objects' },
       { label: 'To Parts', action: () => void toolbarOperation('split-parts'), disabled: !!o?.volumes?.length, tip: 'Split the selected object into multiple parts' },
     ] }]),
-    ...(all ? [{ label: 'Merge', action: () => void ops().then((m) => m.mergeObjects(ids)), disabled: !!s.project || ids.length < 2,
+    ...(all ? [{ label: 'Auto orient', action: () => void toolbarOperation('orient'), disabled: !editable || !!s.project }, { label: 'Merge', action: () => void ops().then((m) => m.mergeObjects(ids)), disabled: !!s.project || ids.length < 2,
       tip: 'Merge the selected objects into a single multi-part object' },
       { label: 'Paste Process Settings', action: () => void ops().then((m) => m.pasteSettings(ids.map((id) => ({ object: id })))), disabled: s.settingsClipboard?.kind !== 'object' || !!s.project, tip: 'Paste Process Settings' }] : [
       { label: 'Auto orient', action: () => void toolbarOperation('orient'), disabled: !editable, tip: 'Automatically orient the object for better print quality' },

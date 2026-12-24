@@ -10,6 +10,7 @@ import { openWithUnsaved, prefetchProject, projectListSnapshot, refreshProjects,
 import { useMachine } from '../flow/fsm';
 import { projectsOps, runProjectsOp } from '../flow/projects-ops';
 import { createSelection, reduceSelection, selectedVisible, type SelectionEvent } from '../profiles/selection';
+import { sinceSaved as edited } from './since';
 import { deleteProject, duplicateProject, listTrash, openProject, useProjects, type ListedProject } from './api';
 import { childFolders, createFolder, deleteFolder, FOLDER_NAME_MAX, folderPath, folderTree, moveFolder, moveProjects, renameFolder, useFolders, type Folder } from './folders';
 import { fileVerbs, newProjectFrom } from './verbs';
@@ -41,16 +42,6 @@ const DRAG = 'application/x-orca-projects', FOLDER_DRAG = 'application/x-orca-fo
 let lastPlace: Place = {kind:'home'};
 const collapsed = new Set<string>();
 
-const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'short' });
-function edited(t: number) {
-  if(!t)return '—';
-  const s = (t - Date.now()) / 1000;
-  if (s > -60) return ago.format(0, 'minute');
-  if (s > -3600) return ago.format(Math.round(s / 60), 'minute');
-  if (s > -86400) return ago.format(Math.round(s / 3600), 'hour');
-  if (s > -7 * 86400) return ago.format(Math.round(s / 86400), 'day');
-  return new Date(t).toLocaleDateString();
-}
 const objects = (n: number) => `${n} ${n===1?'object':'objects'}`;
 const count = (n: number, one: string, many: string) => `${n} ${n===1?one:many}`;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);

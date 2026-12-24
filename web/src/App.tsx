@@ -5,7 +5,7 @@ import { openPalette } from './commands/registry';
 import { Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import { isPaint, paintKeyTool, setPaintTool, togglePaint, type PaintKind } from './plater/paint';
 import { toggleViewOption } from './plater/viewOptions';
-import { addInstance, arrangeAll, download, importFiles, newProject, openFileDialog, openProjectDialog, removeInstance, toolbarOperation, saveProject, toggleBoolean, toggleText } from './actions';
+import { addInstance, arrangeAll, download, importFiles, newProject, openFileDialog, openProjectDialog, removeInstance, toolbarOperation, saveProject, slice, toggleBoolean, toggleText } from './actions';
 import { setCut, toggleCut } from './plater/cut';
 import { LoadingState } from './components/Notices';
 import { SidebarSkeleton } from './components/SidebarSkeleton';
@@ -49,7 +49,7 @@ const ProjectBanner = preloadable(() => import('./projects/ProjectBanner').then(
 const Plater3D = preloadable(() => Promise.all([import('./plater/Plater3D'), threeReady])
   .then(([m]) => graphicsCapability().webgl2 ? m : { default: NoGraphics }));
 import { deleteAll, getState, isSelected, removeSelected, setState, subscribeStore, togglePrintable, updateInstance, useStore } from './state/store';
-import { ownsKeys } from './keys';
+import { inText, ownsKeys } from './keys';
 import { copySelection, cutSelection, pasteClipboard, selectAll, startRename } from './edit';
 const ContextMenu = preloadable(() => import('./components/ContextMenu'));
 const MeasurePanel = preloadable(() => import('./components/MeasurePanel'));
@@ -160,10 +160,14 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const find = e.key.toLowerCase() === 'f', slicing = e.key === 'Enter' && !(e.target instanceof Element && e.target.closest('[role="dialog"],dialog,[role="menu"],[role="listbox"]'));
+      if (!find && (!slicing || !['prepare', 'preview'].includes(getState().tab))) return;
       e.preventDefault();
       e.stopPropagation();
-      openPalette('/');
+      if (find) return openPalette('/');
+      inText(e)?.blur();
+      if (!e.repeat) void slice();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -174,9 +178,11 @@ export default function App() {
       if (ownsKeys(e) || getState().dialog || getState().flushDialog || getState().appDialog || getState().calibDialog || getState().sessionDialog) return;
       const ctrl = e.ctrlKey || e.metaKey;
       const prepare = getState().tab === 'prepare';
+      if (ctrl) inText(e)?.blur();
       if (ctrl && e.key.toLowerCase() === 'z') e.shiftKey ? redo() : undo();
       else if (ctrl && e.key.toLowerCase() === 'y') redo();
       else if (ctrl && e.key.toLowerCase() === 'p') setState({ appDialog: 'preferences' });
+      else if (e.key === '/' && !ctrl && !e.altKey) openPalette('/');
       else if (e.key === '?') setState({ appDialog: 'shortcuts' });
       else if (ctrl && e.key.toLowerCase() === 'd') deleteAll();
       else if (ctrl && e.key.toLowerCase() === 'i') openFileDialog();
