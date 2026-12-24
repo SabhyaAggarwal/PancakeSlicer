@@ -56,8 +56,8 @@
 :where(.orca-parity) .info-pop > * { margin: 0; }
 :where(.orca-parity) .info-pop > * + * { margin-top: 8px; }
 :where(.orca-parity) .info-pop .info-choices { list-style: none; padding: 0; display: grid; gap: 6px; white-space: normal; }
-:where(.orca-parity) .info-pop .info-choices > li { padding-left: 8px; border-left: 2px solid transparent; color: var(--ink-2, var(--text)); }
-:where(.orca-parity) .info-pop .info-choices > li[aria-current] { border-left-color: var(--accent); color: var(--text); }
+:where(.orca-parity) .info-pop .info-choices > li { color: var(--ink-3); }
+:where(.orca-parity) .info-pop .info-choices > li[aria-current] { color: var(--text); }
 :where(.orca-parity) .info-pop .info-choices b { display: block; font-weight: 600; color: var(--text); }
 :where(.orca-parity) .info-pop code { display: block; color: var(--ink-3); font: var(--t-small); }
 

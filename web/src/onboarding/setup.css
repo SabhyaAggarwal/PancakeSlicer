@@ -1,5 +1,5 @@
 :where(.orca-parity) .setup { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: var(--s-5); background: var(--scrim); }
-:where(.orca-parity) .setup-panel { width: min(920px, 100%); height: min(680px, 100%); display: flex; flex-direction: column; background: var(--panel); color: var(--ink);
+:where(.orca-parity) .setup-panel { width: min(920px, 100%); height: min(688px, 100%); display: flex; flex-direction: column; background: var(--panel); color: var(--ink);
   border: 1px solid var(--line); border-radius: var(--r-3); box-shadow: var(--shadow-pop); overflow: hidden; }
 :where(.orca-parity) .setup-head { flex: none; display: flex; align-items: center; gap: var(--s-4); height: 52px; padding: 0 var(--s-3) 0 var(--s-5); border-bottom: 1px solid var(--line); }
 :where(.orca-parity) .setup-steps { display: flex; gap: var(--s-5); margin: 0; padding: 0; list-style: none; color: var(--ink-3); font: var(--t-body); }

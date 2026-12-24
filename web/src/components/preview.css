@@ -142,7 +142,7 @@
 :where(.orca-parity) .gcode-lines { padding: var(--s-2) 0; font: 400 11px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
 :where(.orca-parity) .gcode-line { display: flex; padding: 0 var(--s-4) 0 var(--s-2); overflow: hidden; }
 :where(.orca-parity) .gcode-line .skel-line { width: 70%; height: 8px; margin: 5px 0 5px 7ch; }
-:where(.orca-parity) .gcode-line.current { background: var(--selection-fill); box-shadow: inset 2px 0 var(--accent); }
+:where(.orca-parity) .gcode-line.current { background: var(--selection-fill); }
 :where(.orca-parity) .gcode-no { flex: none; min-width: 7ch; margin-right: var(--s-3); color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .gcode-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 :where(.orca-parity) .gcode-status { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-3) var(--s-4); color: var(--ink-2); font: var(--t-small); }

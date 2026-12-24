@@ -453,8 +453,8 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .app { --workspace-rail-width: var(--user-rail-width, clamp(364px,28vw,440px)); }
 :where(.orca-parity) .compact-topbar { height: 40px; min-height: 40px; flex-wrap: nowrap; gap: 8px; padding: 0 8px; }
 :where(.orca-parity) .app-menu-button { display: grid; grid-auto-flow: column; place-items: center; gap: 2px; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 3px; background: transparent; flex: none; cursor: pointer; }
-:where(.orca-parity) .update-pill { display: inline-flex; align-items: center; gap: var(--s-1); height: 22px; padding: 0 var(--s-3) 0 var(--s-2); border: 0; border-radius: 11px; background: var(--accent); color: var(--on-accent); font: var(--t-small); font-weight: 600; white-space: nowrap; cursor: pointer; }
-:where(.orca-parity) .update-pill:hover { filter: brightness(1.08); }
+:where(.orca-parity) .update-pill { display: inline-flex; align-items: center; height: var(--h-compact); padding: 0 var(--s-3); border: 0; border-radius: var(--control-radius); background: none; color: var(--accent-text); font: var(--t-body); font-weight: 600; white-space: nowrap; cursor: pointer; }
+:where(.orca-parity) .update-pill:hover { background: var(--hover); }
 :where(.orca-parity) .update-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 599.98px) { :where(.orca-parity) .topbar .update-pill { display: none; } }
 :where(.orca-parity) .app-menu-button > .app-menu-caret { display: none; }
