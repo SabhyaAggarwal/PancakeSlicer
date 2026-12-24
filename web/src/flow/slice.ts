@@ -176,8 +176,6 @@ export function useSlice<T>(sel?: (s: SliceSnapshot) => T) {
   return useMachine(slice, sel);
 }
 
-export const currentResult = (): SliceResult | null => slice.get().context.result;
-export const isStale = (s: SliceSnapshot = slice.get()) => !!s.context.result && s.value !== 'sliced';
 export const isFresh = (s: SliceSnapshot = slice.get()) => s.value === 'sliced';
 
 const minus = (a: number | null, b: number | null) => (a == null || b == null ? null : a - b);
@@ -211,6 +209,5 @@ export function whenFresh(f: () => void) {
   waiting = off;
 }
 
-export const annotate = (signature: string, part: Partial<Pick<SliceSummary, 'supportG' | 'layers'>>) => slice.send({ type: 'ANNOTATE', signature, part });
 
 (window as unknown as { __slice: unknown }).__slice = { machine: slice, cache, sliceDiff, signature: plateSignature };

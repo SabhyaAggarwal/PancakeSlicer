@@ -170,7 +170,6 @@ export function surfaceText(f: Surface): string[] {
   const share = f.share !== undefined && f.share > 0 && f.share < 0.995 ? ` (${Math.round(f.share * 100)}% curved)` : '';
   return [f.line + share, ...(f.why ? [f.why] : []), joinParts([`Max slope ${Math.round(f.slope)}°`, `${f.span.toFixed(1)} mm tall`, `${area} mm²`])];
 }
-export const headIgnoresDuct = () => ductIgnorable;
 
 const CELL = 0.5;
 const cellKey = (x: number, y: number) => Math.round(x / CELL) * 100003 + Math.round(y / CELL);

@@ -8,7 +8,7 @@ import type { DraftCheckpoint, DraftDurability, ProjectFailure } from './project
 import { documentGeneration, leaveDocument, newDocument, onLeaveDocument, sameContents, snapshot, subscribeHistory, type Doc } from '../state/history';
 import { getState, setState, subscribeStore, toast } from '../state/store';
 import { tools } from './tools';
-import { assertNever, createMachine, useMachine, type Machine, type Snapshot } from './fsm';
+import { createMachine, useMachine, type Machine, type Snapshot } from './fsm';
 import { currentRoute, writeRoute } from './routes';
 import type { createDraftJournal } from './project-journal';
 import { importing } from './import';
@@ -89,8 +89,6 @@ let restoredDraft: ProjectDraftMeta | null = null;
 export type ProjectDraftInventory = { status: 'loading' | 'ready' | 'error'; drafts: readonly ProjectDraftMeta[]; error: string | null };
 let draftInventory: ProjectDraftInventory = { status: 'loading', drafts: [], error: null }, draftListToken = 0;
 const draftListeners = new Set<() => void>();
-export const projectDraftSnapshot = () => draftInventory;
-export const subscribeProjectDrafts = (listener: () => void) => { draftListeners.add(listener); return () => { draftListeners.delete(listener); }; };
 async function readProjectDrafts(): Promise<ProjectDraftInventory> {
   const mine = ++draftListToken;
   const result = await (await journalTools()).readDraftInventory(draftStorage, draftInventory);
@@ -462,11 +460,6 @@ async function start(ready: Promise<unknown>) {
 export const storing = () => !!store;
 export const previousProject = () => previous;
 export const openWithUnsaved = (id: string) => project.get().context.id === id && hasUnsavedProject();
-export async function flushProjectDraft(): Promise<void> {
-  const id = project.get().context.id;
-  if (hasUnsavedProject()) await checkpointProject().durable;
-  await journal.flush(id);
-}
 export async function flushProject(): Promise<void> {
   const initial = project.get();
   if (initial.value === 'conflict' || initial.value === 'failed') {
@@ -568,20 +561,3 @@ export const projectList = () => list;
 export const useProjects = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => list);
 (window as unknown as { __project: unknown }).__project = { machine: project, list: () => list };
 
-export type ProjectLifecycle = { value: 'new' | 'loading' | 'ready' | 'dirty' | 'saving' | 'saved'; id: string }
-  | { value: 'conflict'; id: string; dirty: boolean; failure: ProjectFailure }
-  | { value: 'missing'; id: string } | { value: 'failed'; id: string; error: string; failure: ProjectFailure };
-export function projectLifecycle(): ProjectLifecycle {
-  const { value, context: c } = project.get();
-  switch (value) {
-    case 'conflict': return { value, id: c.id, dirty: c.dirty, failure: c.failure ?? conflictFailure(c.id, c.revision) };
-    case 'blank': case 'deleted': return { value: 'new', id: c.id };
-    case 'opening': return { value: 'loading', id: c.id };
-    case 'editing': return { value: 'dirty', id: c.id };
-    case 'saving': return { value, id: c.id };
-    case 'saved': return { value: c.origin === 'loaded' ? 'ready' : 'saved', id: c.id };
-    case 'missing': return { value, id: c.id };
-    case 'failed': return { value, id: c.id, error: c.error ?? 'Project unavailable', failure: c.failure ?? projectFailure(c.error ?? 'Project unavailable', c.id, c.revision) };
-    default: return assertNever(value);
-  }
-}

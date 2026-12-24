@@ -24,5 +24,4 @@ for (const p of PAGES) states[p] = {
 export const pages = createMachine<Page, PageEvent, PageContext>({ id: 'page', initial: getState().tab, strict: true, context: { previous: null }, states });
 subscribeStore(() => { const tab = getState().tab; if (pages.get().value !== tab) pages.send({ type: 'SHOW', page: tab }); });
 
-export const currentPage = () => pages.get().value;
 export const usePage = () => useSyncExternalStore(pages.subscribe, () => pages.get().value);

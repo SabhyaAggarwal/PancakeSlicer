@@ -181,7 +181,6 @@ export function readStates(dv: DataView, offset: number, h: Header): States {
   return s;
 }
 
-export const isOption = (t: number) => t >= MoveType.Retract && t <= MoveType.CustomGCode;
 
 export function shortTime(t: number): string {
   let d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60);

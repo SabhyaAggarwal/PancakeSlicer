@@ -12,7 +12,6 @@ import type { Config, ConfigValue, JobStatus, PresetType } from '../api/types';
 import type { ProjectPlate } from '../plater/threemf';
 import { OPTIONS, type OptionMode } from '../options';
 import { undo, undoable } from './history';
-import { selectChanges } from './changes';
 import type { PaintKind, Painting } from '../plater/paint';
 import type { EngineWarning } from '../engine-warnings';
 import { NOTICES, noticeText, type NoticeCode, type NoticeKind, type NoticeParams } from '../notice-codes';
@@ -405,8 +404,6 @@ let nextId = 1;
 export const newId = () => nextId++;
 export const reserveIds = (max: number) => { nextId = Math.max(nextId, max + 1); };
 
-export const DEMO_MODELS = ['Bambu Lab A1 mini', 'Bambu Lab A1', 'Bambu Lab P1S', 'Prusa MINI', 'Prusa MINI IS', 'Prodcan3 5-axis BC table', 'Fairino FR3 cell'];
-export const DEFAULT_PRINTER = 'Bambu Lab A1 mini 0.4 nozzle';
 
 
 export function resolvePreset(s: State, type: PresetType, key: string) { return resolvedProfile(s, type, key); }
@@ -495,10 +492,6 @@ export function resetOption(type: PresetType, key: string, slot = 0) {
   }));
 }
 
-export function hasUnsavedEdits(s: State, type: PresetType, slot: number) {
-  if (!selectChanges(s, type, slot).some((c) => c.scope === 'project' && c.owner.plate === undefined)) return false;
-  return type !== 'filament' || !slotFilaments(s).some((f, i) => i !== slot && f === slotFilaments(s)[slot]);
-}
 
 
 export interface NoticeEntry { id: number; message: string; kind: NoticeKind }

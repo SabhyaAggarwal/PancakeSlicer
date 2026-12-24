@@ -141,10 +141,7 @@ subscribeStore(() => {
 void check(getState());
 
 export const plateIssues = () => issues.filter((i) => !dismissed.has(i.key) && getState().objects.some((o) => o.id === i.objectId));
-export function dismissIssue(key: string) { dismissed.add(key); emit(); }
 export const subscribeIssues = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
-export const issuesVersion = () => version;
 
 let hovered: string | null = null;
 export const hoveredIssue = () => hovered;
-export function hoverIssue(key: string | null) { if (hovered !== key) { hovered = key; emit(); } }
