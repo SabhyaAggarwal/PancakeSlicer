@@ -1,5 +1,27 @@
 #include "miniz.h"
 
+#if defined(__ARM_FEATURE_CRC32) && defined(__AARCH64EL__)
+#include <arm_acle.h>
+#include <string.h>
+
+mz_ulong mz_crc32(mz_ulong crc, const mz_uint8 *ptr, size_t buf_len)
+{
+    mz_uint32 value = (mz_uint32)crc ^ 0xFFFFFFFF;
+
+    for (; buf_len >= 8; ptr += 8, buf_len -= 8)
+    {
+        uint64_t word;
+        memcpy(&word, ptr, 8);
+        value = __crc32d(value, word);
+    }
+    for (; buf_len; ++ptr, --buf_len)
+        value = __crc32b(value, *ptr);
+
+    return value ^ 0xFFFFFFFF;
+}
+
+#else
+
 static const mz_uint32 s_crc_tables[8][256] = {
     {
         0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419, 0x706af48f, 0xe963a535, 0x9e6495a3,
@@ -298,3 +320,5 @@ mz_ulong mz_crc32(mz_ulong crc, const mz_uint8 *ptr, size_t buf_len)
 
     return value ^ 0xFFFFFFFF;
 }
+
+#endif
