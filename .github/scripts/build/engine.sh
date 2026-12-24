@@ -10,7 +10,7 @@ source "$(dirname "$0")/engine-$os.sh"
 configure "$arch"
 [ "$mode" = --configure-only ] && exit 0
 if command -v ccache >/dev/null; then ccache --max-size=1500M; fi
-cmake --build build-native --config Release --target nonplanar_slice_tool --parallel 4
+cmake --build build-native --config Release --target nonplanar_slice_tool --parallel 4 -- -k 0
 mkdir -p build-native/tool
 # macOS links the tool as an .app bundle; take the executable itself.
 find build-native/tests/fff_print -path '*Release*' -type f \( -name nonplanar_slice_tool -o -name nonplanar_slice_tool.exe \) \

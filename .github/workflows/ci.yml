@@ -107,6 +107,32 @@ jobs:
       - run: npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
       - run: npm run compile --prefix desktop
 
+  engines:
+    name: Compile (${{ matrix.target }})
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '[
+            {"target": "mac-arm64", "os": "mac", "arch": "arm64", "runner": "macos-15"},
+            {"target": "win-x64", "os": "win", "arch": "x64", "runner": "windows-2025"}
+          ]' || '[
+            {"target": "mac-arm64", "os": "mac", "arch": "arm64", "runner": "macos-15"},
+            {"target": "mac-x64", "os": "mac", "arch": "x64", "runner": "macos-15"},
+            {"target": "win-x64", "os": "win", "arch": "x64", "runner": "windows-2025"},
+            {"target": "linux-arm64", "os": "linux", "arch": "arm64", "runner": "ubuntu-24.04-arm"}
+          ]') }}
+    uses: ./.github/workflows/release-engine.yml
+    permissions:
+      contents: write
+    with:
+      target: ${{ matrix.target }}
+      os: ${{ matrix.os }}
+      arch: ${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+
   engine:
     name: Engine, qualification and Docker (Linux)
     needs: changes
