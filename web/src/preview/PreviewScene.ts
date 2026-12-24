@@ -382,6 +382,13 @@ export class PreviewScene {
     this.request();
   };
 
+  contain() {
+    const box = new THREE.Box3();
+    for (const o of getState().objects) for (const i of o.instances) box.union(instanceBox(o, i));
+    this.views.contain(box);
+    this.request();
+  }
+
   fit(min: THREE.Vector3, max: THREE.Vector3) {
     this.views.fit(new THREE.Box3(min, max));
     this.request();

@@ -180,7 +180,7 @@ export function buildBed(machine: PrinterPreset | undefined, onReady: () => void
     void acquire(texCache, textureUrl, () => loadSvgTexture(textureUrl), releases).then((t) => {
       if (!t || disposed) return;
       texMat.map = t;
-      texMat.color.set(0xffffff);
+      texMat.color.set(colors.outline);
       texMat.needsUpdate = true;
       onReady();
     });

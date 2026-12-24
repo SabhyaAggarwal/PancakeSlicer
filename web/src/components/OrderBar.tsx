@@ -103,7 +103,6 @@ export function OrderBar({ data, at, onSeek, gcodeOpen, onGcode, oneLayer, onOne
   }, []);
   const seek = (next: number) => { scrubViewer(next, layerOfMove(data, next) ?? 0); onSeek(next); };
   const step = (d: number) => seek(Math.max(1, Math.min(last, at + d)));
-  const k = layerOfMove(data, at);
   const total = data.totalTime(0), scale = total > 0 && e[e.length - 1] ? total / e[e.length - 1] : 1;
   return (
     <div ref={bar} className="order-bar" role="group" aria-label="Playback">
@@ -114,9 +113,8 @@ export function OrderBar({ data, at, onSeek, gcodeOpen, onGcode, oneLayer, onOne
         </button>
         <button type="button" className="ob-btn ob-step" aria-label="Next move" onClick={() => step(1)}><Glyph name="next" /></button>
       </span>
-      <span className="ob-time" aria-label="Elapsed time">{spacedTime((e[Math.min(at, e.length - 1)] ?? 0) * scale)}</span>
       <Range min={1} max={last} value={Math.min(at, last)} aria-label="Print order" onValueChange={seek} />
-      <span className="ob-layer">Layer {k == null ? '–' : k + 1}/{data.layers.length}</span>
+      <span className="ob-time" aria-label="Elapsed time">{at < last ? spacedTime((e[Math.min(at, e.length - 1)] ?? 0) * scale) : ''}</span>
       <Dropdown className="ob-rate" aria-label="Playback speed" value={rate} onValueChange={(next) => playback.send({ type: 'RATE', rate: Number(next) })} options={[...RATES.map((r) => ({ value: r, label: <>{r}×</> }))]} />
       <span className="ob-seg">
         <button type="button" className="ob-btn ob-one" aria-label="Show one layer (L)" aria-pressed={oneLayer} onClick={onOneLayer}><Glyph name="layers" /></button>

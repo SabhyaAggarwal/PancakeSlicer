@@ -101,7 +101,7 @@ export const Legend = memo(function Legend(props: {
 }) {
   const { data: d, ui, setUi, ranges } = props;
   const [open, setOpen] = useState(true);
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null), contained = useRef<unknown>(null);
   useLayoutEffect(() => {
     const area = panel.current?.parentElement;
     if (!area) return;
@@ -122,7 +122,8 @@ export const Legend = memo(function Legend(props: {
     const fit = () => {
       const host = props.scene!.renderer.domElement.getBoundingClientRect(), r = el.getBoundingClientRect();
       const slider = el.parentElement?.querySelector('.layer-slider')?.getBoundingClientRect();
-      views.setInsets(open && r.width ? r.right - host.left + 12 : 0, slider ? host.right - slider.left : 0);
+      views.setInsets(open && r.width ? r.right - host.left + 12 : 0, slider ? host.right - slider.left + 12 : 0);
+      if (slider && r.width && contained.current !== props.scene) { contained.current = props.scene; props.scene!.contain(); }
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -226,11 +227,7 @@ export const Legend = memo(function Legend(props: {
   const totalMm = totalsByExtruder.reduce((a, f) => a + f.mm, 0);
   return (
     <div ref={panel} className={open ? 'legend' : 'legend closed'} aria-label="Legend">
-      <div className="lg-head">
-        <Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />
-        {props.headAction}
-        <button type="button" className="lg-collapse" aria-expanded={open} aria-label={open ? 'Fold legend' : 'Open legend'} onClick={() => setOpen(!open)}> {open ? <Caret dir="up" /> : 'Show'}</button>
-      </div>
+      <div className="lg-top">
       {props.summary ?? (
         <div className="lg-summary">
           <div className="lg-stat"><span className="lg-stat-v">{spacedTime(total)}</span><span className="lg-stat-k">Print time</span></div>
@@ -238,11 +235,14 @@ export const Legend = memo(function Legend(props: {
           {!!printStats?.total_toolchanges && <div className="lg-stat"><span className="lg-stat-v">{printStats.total_toolchanges}</span><span className="lg-stat-k">{manualSwap ? 'Pauses' : 'Filament changes'}</span></div>}
         </div>
       )}
+        <button type="button" className="lg-collapse" aria-expanded={open} aria-label={open ? 'Fold legend' : 'Open legend'} onClick={() => setOpen(!open)}><Caret dir={open ? 'up' : 'down'} /></button>
+      </div>
       {open && (
         <div className="lg-scroll">
           {props.explain}
           {!props.explainOnly && (
             <>
+              <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}</div>
               <div className="lg-body">{body()}</div>
               <Fold id="show" title="Travel, seams and shells">
                 <div className="lg-options">
