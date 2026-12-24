@@ -165,6 +165,21 @@ func (s *Server) fetchSpecURL(r *http.Request, link string) ([]byte, string, boo
 }
 
 func jobUsedSlots(spec *SliceSpec, slots int, sent []int) ([]int, error) {
+	used, err := modelUsedSlots(spec, slots, sent)
+	if err != nil {
+		return nil, err
+	}
+	used = slices.Clone(used)
+	for _, event := range spec.Events {
+		_, change, ok := strings.Cut(event, ":change:")
+		if slot, err := strconv.Atoi(strings.TrimSpace(change)); ok && err == nil && slot >= 1 && slot <= slots && !slices.Contains(used, slot) {
+			used = append(used, slot)
+		}
+	}
+	return used, nil
+}
+
+func modelUsedSlots(spec *SliceSpec, slots int, sent []int) ([]int, error) {
 	if plate := spec.Plate; len(plate) > 0 {
 		used, err := resolve.PlateUsedSlots(plate, slots)
 		if err != nil {
