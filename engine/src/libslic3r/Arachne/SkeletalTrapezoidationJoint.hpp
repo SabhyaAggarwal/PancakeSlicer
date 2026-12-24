@@ -4,7 +4,7 @@
 #ifndef SKELETAL_TRAPEZOIDATION_JOINT_H
 #define SKELETAL_TRAPEZOIDATION_JOINT_H
 
-#include <memory>
+#include <utility>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Arachne/BeadingStrategy/BeadingStrategy.hpp"
@@ -22,8 +22,8 @@ public:
         coord_t dist_to_bottom_source;
         coord_t dist_from_top_source;
         bool is_upward_propagated_only;
-        BeadingPropagation(const Beading& beading)
-            : beading(beading)
+        BeadingPropagation(Beading beading)
+            : beading(std::move(beading))
             , dist_to_bottom_source(0)
             , dist_from_top_source(0)
             , is_upward_propagated_only(false)
@@ -41,20 +41,20 @@ public:
 
     bool hasBeading() const
     {
-        return beading.use_count() > 0;
+        return beading != nullptr;
     }
-    void setBeading(std::shared_ptr<BeadingPropagation> storage)
+    void setBeading(BeadingPropagation &storage)
     {
-        beading = storage;
+        beading = &storage;
     }
-    std::shared_ptr<BeadingPropagation> getBeading()
+    BeadingPropagation *getBeading()
     {
-        return beading.lock();
+        return beading;
     }
 
 private:
 
-    std::weak_ptr<BeadingPropagation> beading;
+    BeadingPropagation *beading = nullptr;
 };
 
 }

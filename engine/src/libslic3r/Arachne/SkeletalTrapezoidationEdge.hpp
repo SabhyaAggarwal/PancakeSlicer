@@ -5,6 +5,8 @@
 #define SKELETAL_TRAPEZOIDATION_EDGE_H
 
 #include <cassert>
+#include <cstddef>
+#include <limits>
 #include <memory>
 #include <list>
 #include <vector>
@@ -95,23 +97,27 @@ public:
 
     bool hasExtrusionJunctions(bool ignore_empty = false) const
     {
-        return extrusion_junctions.use_count() > 0 && (ignore_empty || ! extrusion_junctions.lock()->empty());
+        return extrusion_junctions != nullptr && (ignore_empty || ! extrusion_junctions->empty());
     }
-    void setExtrusionJunctions(std::shared_ptr<LineJunctions> storage)
+    void setExtrusionJunctions(LineJunctions &storage)
     {
-        extrusion_junctions = storage;
+        extrusion_junctions = &storage;
     }
-    std::shared_ptr<LineJunctions> getExtrusionJunctions()
+    LineJunctions *getExtrusionJunctions()
     {
-        return extrusion_junctions.lock();
+        return extrusion_junctions;
     }
+
+    static constexpr size_t NotQueued = std::numeric_limits<size_t>::max();
+    size_t queued_at = NotQueued;
+    bool passed_odd = false;
 
 private:
     Central is_central;
 
     std::weak_ptr<std::list<TransitionMiddle>> transitions;
     std::weak_ptr<std::list<TransitionEnd>> transition_ends;
-    std::weak_ptr<LineJunctions> extrusion_junctions;
+    LineJunctions *extrusion_junctions = nullptr;
 };
 
 }

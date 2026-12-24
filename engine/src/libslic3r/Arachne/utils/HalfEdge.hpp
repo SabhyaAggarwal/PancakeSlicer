@@ -6,6 +6,7 @@
 
 #include <forward_list>
 #include <optional>
+#include <utility>
 
 namespace Slic3r::Arachne
 {
@@ -27,7 +28,7 @@ public:
     node_t* from = nullptr;
     node_t* to = nullptr;
     HalfEdge(edge_data_t data)
-    : data(data)
+    : data(std::move(data))
     {}
     bool operator==(const edge_t& other)
     {

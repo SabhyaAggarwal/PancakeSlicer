@@ -6,6 +6,7 @@
 
 #include <boost/polygon/voronoi.hpp>
 #include <ankerl/unordered_dense.h>
+#include <deque>
 #include <memory>
 #include <utility>
 #include <list>
@@ -84,8 +85,10 @@ protected:
 
     void constructFromPolygons(const Polygons& polys);
 
-    ankerl::unordered_dense::map<const VD::edge_type *, edge_t *> vd_edge_to_he_edge;
-    ankerl::unordered_dense::map<const VD::vertex_type *, node_t *> vd_node_to_he_node;
+    const VD::edge_type   *first_vd_edge = nullptr;
+    const VD::vertex_type *first_vd_node = nullptr;
+    std::vector<edge_t *>  vd_edge_to_he_edge;
+    std::vector<node_t *>  vd_node_to_he_node;
     node_t &makeNode(const VD::vertex_type &vd_node, Point p);
     std::vector<VariableWidthLines> *p_generated_toolpaths;
 
@@ -139,25 +142,25 @@ protected:
 
     edge_t* getQuadMaxRedgeTo(edge_t* quad_start_edge);
 
-    void propagateBeadingsUpward(std::vector<edge_t*>& upward_quad_mids, ptr_vector_t<BeadingPropagation>& node_beadings);
+    void propagateBeadingsUpward(std::vector<edge_t*>& upward_quad_mids, std::deque<BeadingPropagation>& node_beadings);
 
-    void propagateBeadingsDownward(std::vector<edge_t*>& upward_quad_mids, ptr_vector_t<BeadingPropagation>& node_beadings);
+    void propagateBeadingsDownward(std::vector<edge_t*>& upward_quad_mids, std::deque<BeadingPropagation>& node_beadings);
 
-    void propagateBeadingsDownward(edge_t* edge_to_peak, ptr_vector_t<BeadingPropagation>& node_beadings);
+    void propagateBeadingsDownward(edge_t* edge_to_peak, std::deque<BeadingPropagation>& node_beadings);
 
     static Beading interpolate(const Beading& left, double ratio_left_to_whole, const Beading& right, coord_t switching_radius);
 
     static Beading interpolate(const Beading& left, double ratio_left_to_whole, const Beading& right);
 
-    std::shared_ptr<BeadingPropagation> getOrCreateBeading(node_t* node, ptr_vector_t<BeadingPropagation>& node_beadings);
+    BeadingPropagation *getOrCreateBeading(node_t* node, std::deque<BeadingPropagation>& node_beadings);
 
-    std::shared_ptr<BeadingPropagation> getNearestBeading(node_t* node, coord_t max_dist);
+    BeadingPropagation *getNearestBeading(node_t* node, coord_t max_dist);
 
-    void generateJunctions(ptr_vector_t<BeadingPropagation>& node_beadings, ptr_vector_t<LineJunctions>& edge_junctions);
+    void generateJunctions(std::deque<BeadingPropagation>& node_beadings, std::deque<LineJunctions>& edge_junctions);
 
     void addToolpathSegment(const ExtrusionJunction& from, const ExtrusionJunction& to, bool is_odd, bool force_new_path, bool from_is_3way, bool to_is_3way);
 
-    void connectJunctions(ptr_vector_t<LineJunctions>& edge_junctions);
+    void connectJunctions(std::deque<LineJunctions>& edge_junctions);
 
     void generateLocalMaximaSingleBeads();
 };

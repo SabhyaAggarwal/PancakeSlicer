@@ -314,7 +314,8 @@ Vec2i64 VoronoiUtils::to_point(const VD::vertex_type &vertex)
     assert(std::isfinite(x) && std::isfinite(y));
     assert(is_in_range<int64_t>(x) && is_in_range<int64_t>(y));
 
-    return {std::llround(x), std::llround(y)};
+    constexpr double before_half = 0.49999999999999994;
+    return {int64_t(x + std::copysign(before_half, x)), int64_t(y + std::copysign(before_half, y))};
 }
 
 bool VoronoiUtils::is_finite(const VD::vertex_type &vertex)
