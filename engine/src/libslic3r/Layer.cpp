@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <utility>
 #include <cassert>
+#include <cmath>
 #include <map>
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
@@ -440,6 +441,45 @@ void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity
             throw Slic3r::InvalidArgument("Invalid extrusion entity supplied to simplify_support_entity_collection()");
     }
 }
+
+static void round_support_facets(ExtrusionPath &path)
+{
+    if (path.role() != erSupportMaterial || path.z_contoured || path.nonplanar_source || path.polyline.points.size() < 4)
+        return;
+
+    constexpr double min_turn  = 3. * PI / 180.;
+    constexpr double max_turn  = 32. * PI / 180.;
+    const double     max_shift = scale_(0.05);
+
+    const Points3      &points = path.polyline.points;
+    std::vector<double> turns(points.size(), 0.);
+    for (size_t i = 1; i + 1 < points.size(); ++i) {
+        const Vec2d in  = (points[i].to_point() - points[i - 1].to_point()).cast<double>();
+        const Vec2d out = (points[i + 1].to_point() - points[i].to_point()).cast<double>();
+        turns[i] = std::atan2(cross2(in, out), in.dot(out));
+    }
+
+    Points3 rounded;
+    rounded.reserve(points.size() * 2);
+    rounded.emplace_back(points.front());
+    for (size_t i = 1; i < points.size(); ++i) {
+        const double before = turns[i - 1];
+        const double after  = turns[i];
+        if (before * after > 0. && std::min(std::abs(before), std::abs(after)) > min_turn &&
+            std::max(std::abs(before), std::abs(after)) < max_turn) {
+            const Vec2d  a     = points[i - 1].to_point().cast<double>();
+            const Vec2d  edge  = points[i].to_point().cast<double>() - a;
+            const double bulge = 0.25 * (std::tan(0.25 * before) + std::tan(0.25 * after));
+            if (edge.norm() > scale_(0.1) && std::abs(bulge) * edge.norm() < max_shift) {
+                const Vec2d middle = a + 0.5 * edge + bulge * Vec2d(edge.y(), -edge.x());
+                rounded.emplace_back(coord_t(middle.x()), coord_t(middle.y()), (points[i - 1].z() + points[i].z()) / 2);
+            }
+        }
+        rounded.emplace_back(points[i]);
+    }
+    path.polyline.points = std::move(rounded);
+}
+
 void Layer::simplify_support_path(ExtrusionPath * path)
 {
     const auto &print_config = this->object()->print()->config();
@@ -452,6 +492,7 @@ void Layer::simplify_support_path(ExtrusionPath * path)
         path->simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
     } else {
         path->simplify(scaled_resolution);
+        round_support_facets(*path);
     }
 }
 void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath)
@@ -467,6 +508,7 @@ void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath)
             multipath->paths[i].simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
         } else {
             multipath->paths[i].simplify(scaled_resolution);
+            round_support_facets(multipath->paths[i]);
         }
     }
 }
@@ -483,6 +525,7 @@ void Layer::simplify_support_loop(ExtrusionLoop* loop)
             loop->paths[i].simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
         } else {
             loop->paths[i].simplify(scaled_resolution);
+            round_support_facets(loop->paths[i]);
         }
     }
 }
