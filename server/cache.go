@@ -116,7 +116,7 @@ func (c *cachedResponse) serve(w http.ResponseWriter, r *http.Request, name, con
 		data = *encoded
 		etag = strings.TrimSuffix(etag, `"`) + `-br"`
 		w.Header().Set("Content-Encoding", "br")
-	} else if acceptsGzip(r) {
+	} else if c.zipped != nil && acceptsGzip(r) {
 		data = c.zipped
 		etag = strings.TrimSuffix(etag, `"`) + `-gzip"`
 		w.Header().Set("Content-Encoding", "gzip")
@@ -382,7 +382,12 @@ func (c *staticCache) entry(path string, st os.FileInfo) (staticEntry, bool) {
 		b = bytes.Replace(b, []byte("</head>"), []byte(`<meta name="orca-build" content="`+entry.build+`"></head>`), 1)
 		entry.page = b
 	}
-	entry.response = precompressedResponse(b, sibling(path+".gz", st), sibling(path+".br", st))
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".webp":
+		entry.response = &cachedResponse{plain: b, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(b))}
+	default:
+		entry.response = precompressedResponse(b, sibling(path+".gz", st), sibling(path+".br", st))
+	}
 	c.files[path] = entry
 	return entry, true
 }
