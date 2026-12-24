@@ -16,7 +16,7 @@ export const shortName = (model: string) => {
   return ((core.length + suffix.length > 4 ? core.replace(/^([A-Z])[A-Z]+(?=\d)/, '$1') : core) + suffix).slice(0, 4);
 };
 
-const R = 12, C = 2 * Math.PI * R;
+const SHOWN = 2;
 interface Job { id: string; short: string; mark: string; detail: string; paused: boolean; progress: number }
 
 export function PrintingChip() {
@@ -39,14 +39,14 @@ export function PrintingChip() {
   });
   const list = JSON.parse(jobs) as Job[];
   if (!list.length) return null;
-  return <span className="print-rings">{list.map((j) =>
-    <button key={j.id} type="button" className="print-ring" data-paused={j.paused || undefined} onClick={() => openDevice()}
-      aria-label={`${j.detail}. Open Device`} data-truncated="true" data-full-text={j.detail}>
-      <svg viewBox="0 0 28 28" aria-hidden="true">
-        <circle className="print-ring-track" cx="14" cy="14" r={R} />
-        <circle className="print-ring-done" cx="14" cy="14" r={R} strokeDasharray={C} strokeDashoffset={C * (1 - Math.min(1, Math.max(0, j.progress)))} />
-      </svg>
-      <span className="print-ring-name" data-long={j.short.length > 2 || undefined} data-longer={j.short.length > 3 || undefined}>{j.short}</span>
-      {j.mark && <span className="print-ring-mark" aria-hidden="true">{j.mark}</span>}
-    </button>)}</span>;
+  const paused = list.filter((j) => j.paused).length;
+  return <span className="print-jobs" data-many={list.length > 1 || undefined}>
+    <span className="print-jobs-each">{list.slice(0, list.length > SHOWN ? 0 : SHOWN).map((j) =>
+      <button key={j.id} type="button" className="print-job" data-paused={j.paused || undefined} onClick={() => openDevice()} aria-label={`${j.detail}. Open Device`}>
+        <span className="print-job-name">{j.short}{j.mark && ` ${j.mark}`}</span><span className="print-job-done">{Math.round(Math.min(1, Math.max(0, j.progress)) * 100)}%</span>
+      </button>)}</span>
+    <button type="button" className="print-job print-job-all" data-shown={list.length > SHOWN || undefined} data-paused={paused === list.length || undefined} onClick={() => openDevice()} aria-label={`${list.length} printing. Open Device`}>
+      <span className="print-job-done">{list.length} printing</span>
+    </button>
+  </span>;
 }
