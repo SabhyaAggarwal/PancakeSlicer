@@ -3005,7 +3005,12 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 run_pipeline_hook(sstep, obj);
         };
 
-        for (PrintObject *obj : m_objects) {
+        const auto planar = [this](const PrintObject *obj) {
+            const auto *mode = obj->model_object()->config.get().option<ConfigOptionEnum<NonplanarMode>>("nonplanar_mode");
+            return obj->config().nonplanar_mode.value == NonplanarMode::Off && obj->config().nonplanar_wave.value == NonplanarWave::Off &&
+                   (mode != nullptr ? mode->value : this->default_object_config().nonplanar_mode.value) == NonplanarMode::Off;
+        };
+        const auto slice_object = [&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool was_done = obj->is_step_done(posSlice);
                 obj->slice();
@@ -3016,7 +3021,12 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             } else {
                 if (obj->set_started(posSlice)) obj->set_done(posSlice);
             }
-        }
+        };
+        if (!m_config.belt_printer.value && m_config.nonplanar_kinematics.value == RotaryLayout::None && std::all_of(m_objects.begin(), m_objects.end(), planar))
+            for_each_object(slice_object);
+        else
+            for (PrintObject *obj : m_objects)
+                slice_object(obj);
         for_each_object([&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool was_done = obj->is_step_done(posPerimeters);
