@@ -806,6 +806,7 @@ namespace Clipper2Lib {
     actives_ = nullptr;
     active_nodes_.Reset();
     scanline_list_.clear();
+    last_scanline_ = NoScanline;
     ending_count_ = 0;
     intersect_nodes_.clear();
     DisposeAllOutRecs();
@@ -833,6 +834,7 @@ namespace Clipper2Lib {
       minima_list_sorted_ = true;
     }
     scanline_locmin_iter_ = minima_list_.cbegin();
+    last_scanline_ = NoScanline;
     current_locmin_iter_ = minima_list_.begin();
     actives_ = nullptr;
     sel_ = nullptr;
@@ -895,21 +897,34 @@ namespace Clipper2Lib {
 
   void ClipperBase::InsertScanline(int64_t y)
   {
-    if (scanline_list_.empty() || y > scanline_list_.back())
+    if (!scanline_list_.empty() && (y == scanline_list_.front() || y == last_scanline_)) return;
+    last_scanline_ = y;
+    size_t i = scanline_list_.size();
+    scanline_list_.push_back(y);
+    for (; i > 0 && scanline_list_[(i - 1) / 4] < y; i = (i - 1) / 4)
+      scanline_list_[i] = scanline_list_[(i - 1) / 4];
+    scanline_list_[i] = y;
+  }
+
+
+  void ClipperBase::DropTopScanline()
+  {
+    const int64_t last = scanline_list_.back();
+    scanline_list_.pop_back();
+    const size_t count = scanline_list_.size();
+    if (count == 0) return;
+    int64_t* heap = scanline_list_.data();
+    size_t i = 0;
+    for (size_t child = 1; child < count; child = i * 4 + 1)
     {
-      scanline_list_.push_back(y);
-      return;
+      const size_t end = child + 4 < count ? child + 4 : count;
+      size_t best = child;
+      for (size_t k = child + 1; k < end; ++k) best = heap[k] > heap[best] ? k : best;
+      if (heap[best] <= last) break;
+      heap[i] = heap[best];
+      i = best;
     }
-    auto it = scanline_list_.end();
-    for (int step = 0; step < 8 && it != scanline_list_.begin() && *(it - 1) >= y; ++step) --it;
-    if (it != scanline_list_.begin() && *(it - 1) >= y)
-    {
-      auto first = scanline_list_.begin();
-      for (size_t count = it - first; count > 0; count /= 2)
-        first += first[(count - 1) / 2] < y ? (count + 1) / 2 : 0;
-      it = first;
-    }
-    if (*it != y) scanline_list_.insert(it, y);
+    heap[i] = last;
   }
 
 
@@ -920,9 +935,10 @@ namespace Clipper2Lib {
     if (scanline_list_.empty()) y = (*scanline_locmin_iter_)->vertex->pt.y;
     else
     {
-      y = scanline_list_.back();
+      y = scanline_list_.front();
       if (from_minima) y = std::max(y, (*scanline_locmin_iter_)->vertex->pt.y);
-      if (scanline_list_.back() == y) scanline_list_.pop_back();
+      while (!scanline_list_.empty() && scanline_list_.front() == y) DropTopScanline();
+      if (y == last_scanline_) last_scanline_ = NoScanline;
     }
     while (scanline_locmin_iter_ != minima_list_.cend() && (*scanline_locmin_iter_)->vertex->pt.y == y)
       ++scanline_locmin_iter_;
@@ -2181,9 +2197,17 @@ namespace Clipper2Lib {
       // if necessary they will be split in IntersectEdges()
       const int64_t x = TopX(*e, top_y);
       e->curr_x = x;
-      if (ending_count_ == ending_edges_.size()) ending_edges_.resize(2 * ending_count_ + 16);
-      ending_edges_[ending_count_] = e;
-      ending_count_ += e->top.y == top_y;
+#if defined(__aarch64__)
+      const bool ends = true;
+#else
+      const bool ends = e->top.y == top_y;
+#endif
+      if (ends)
+      {
+        if (ending_count_ == ending_edges_.size()) ending_edges_.resize(2 * ending_count_ + 16);
+        ending_edges_[ending_count_] = e;
+        ending_count_ += e->top.y == top_y;
+      }
       if (prev_x > x) sorted = false;
       prev_x = x;
     }
@@ -2495,6 +2519,9 @@ namespace Clipper2Lib {
           left = r_end;
           continue;
         }
+        left = right->prev_in_sel;
+        while (left != curr_base && left->prev_in_sel->curr_x > right->curr_x)
+          left = left->prev_in_sel;
         while (left != l_end && right != r_end)
         {
           if (right->curr_x < left->curr_x)
@@ -2923,18 +2950,15 @@ namespace Clipper2Lib {
   {
     Active* prev = e.prev_in_ael;
     if (!prev ||
+      (!check_curr_x && e.curr_x != prev->curr_x) ||
       !IsHotEdge(e) || !IsHotEdge(*prev) ||
       IsHorizontal(e) || IsHorizontal(*prev) ||
       IsOpen(e) || IsOpen(*prev) ) return;
     if ((pt.y < e.top.y + 2 || pt.y < prev->top.y + 2) &&
       ((e.bot.y > pt.y) || (prev->bot.y > pt.y))) return; // avoid trivial joins
 
-    if (check_curr_x)
-    {
-      if (PerpendicDistFromLineSqrd(pt, prev->bot, prev->top) > 0.25) return;
-    }
-    else if (e.curr_x != prev->curr_x) return;
     if (!IsCollinear(e.top, pt, prev->top)) return;
+    if (check_curr_x && PerpendicDistFromLineSqrd(pt, prev->bot, prev->top) > 0.25) return;
 
     if (e.outrec->idx == prev->outrec->idx)
       AddLocalMaxPoly(*prev, e, pt);
@@ -2951,18 +2975,15 @@ namespace Clipper2Lib {
   {
     Active* next = e.next_in_ael;
     if (!next ||
+      (!check_curr_x && e.curr_x != next->curr_x) ||
       !IsHotEdge(e) || !IsHotEdge(*next) ||
       IsHorizontal(e) || IsHorizontal(*next) ||
       IsOpen(e) || IsOpen(*next)) return;
     if ((pt.y < e.top.y +2 || pt.y < next->top.y +2) &&
       ((e.bot.y > pt.y) || (next->bot.y > pt.y))) return; // avoid trivial joins
 
-    if (check_curr_x)
-    {
-      if (PerpendicDistFromLineSqrd(pt, next->bot, next->top) > 0.35) return;
-    }
-    else if (e.curr_x != next->curr_x) return;
     if (!IsCollinear(e.top, pt, next->top)) return;
+    if (check_curr_x && PerpendicDistFromLineSqrd(pt, next->bot, next->top) > 0.35) return;
 
     if (e.outrec->idx == next->outrec->idx)
       AddLocalMaxPoly(e, *next, pt);

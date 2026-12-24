@@ -250,7 +250,9 @@ namespace Clipper2Lib {
 		NodeArena minima_nodes_{ sizeof(LocalMinima), alignof(LocalMinima) };
 		LocalMinimaList::iterator current_locmin_iter_;
 		std::vector<Vertex*> vertex_lists_;
+		static constexpr int64_t NoScanline = (std::numeric_limits<int64_t>::max)();
 		std::vector<int64_t> scanline_list_;
+		int64_t last_scanline_ = NoScanline;
 		LocalMinimaList::const_iterator scanline_locmin_iter_;
 		std::vector<Active*> ending_edges_;
 		size_t ending_count_ = 0;
@@ -266,6 +268,7 @@ namespace Clipper2Lib {
 		OutPt* NewOutPt(const Point64& pt, OutRec* outrec) { return new (outpt_nodes_.Take()) OutPt(pt, outrec); }
 		inline OutPt* DuplicateOp(OutPt* op, bool insert_after);
 		inline OutPt* DisposeOutPt(OutPt* op);
+		void DropTopScanline();
 		inline bool PopScanline(int64_t &y);
 		inline bool PopLocalMinima(int64_t y, LocalMinima*& local_minima);
 		void DisposeAllOutRecs();

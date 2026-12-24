@@ -20,6 +20,8 @@
 #include <cmath>
 #if defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64)
 #include <emmintrin.h>
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
 #endif
 
 #ifdef USINGZ
@@ -285,6 +287,8 @@ namespace Clipper2Lib {
   {
 #if defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64)
     return static_cast<T>(_mm_cvtsd_si64(_mm_set_sd(value)));
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return static_cast<T>(vcvtnd_s64_f64(value));
 #else
     return static_cast<T>(std::nearbyint(value));
 #endif
