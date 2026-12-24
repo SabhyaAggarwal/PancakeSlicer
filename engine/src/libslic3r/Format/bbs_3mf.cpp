@@ -586,6 +586,8 @@ static PlainElements read_plain_elements(char *at, char *const end, const std::s
         for (unsigned int i = 0; i < count; ++i)
             *stops[i] = 0;
         handle(attributes.data(), count);
+        for (unsigned int i = 0; i < count; ++i)
+            *stops[i] = (i & 1) ? '"' : '=';
         at = p + 2;
         lines += skipped;
     }
@@ -869,7 +871,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             void clear()
             {
-                texts.clear();
+                std::vector<std::pair<size_t, std::string>>().swap(texts);
                 triangles = 0;
             }
         };
@@ -878,12 +880,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         {
             std::vector<Vec3f> vertices;
             std::vector<Vec3i32> triangles;
+            size_t triangles_count{0};
             TriangleStrings custom_supports;
             TriangleStrings custom_seam;
             TriangleStrings mmu_segmentation;
             TriangleStrings fuzzy_skin;
             TriangleStrings nonplanar;
             TriangleStrings face_properties;
+
+            size_t triangle_count() const { return triangles.empty() ? triangles_count : triangles.size(); }
 
             void add_triangle(const char **attributes, unsigned int attributes_size)
             {
@@ -917,18 +922,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             void swap(Geometry& o) {
                 std::swap(vertices, o.vertices);
                 std::swap(triangles, o.triangles);
+                std::swap(triangles_count, o.triangles_count);
                 std::swap(custom_supports, o.custom_supports);
                 std::swap(custom_seam, o.custom_seam);
             }
 
             void reset() {
-                vertices.clear();
-                triangles.clear();
+                std::vector<Vec3f>().swap(vertices);
+                std::vector<Vec3i32>().swap(triangles);
+                triangles_count = 0;
                 custom_supports.clear();
                 custom_seam.clear();
                 mmu_segmentation.clear();
                 fuzzy_skin.clear();
                 nonplanar.clear();
+                face_properties.clear();
             }
         };
 
@@ -969,7 +977,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             Geometry geometry;
         };
 
-        static std::vector<PlainList> read_plain_lists(const std::string &text);
+        static std::vector<PlainList> read_plain_lists(std::string &text);
 
         struct CurrentConfig
         {
@@ -1432,7 +1440,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool _handle_start_relationship(const char** attributes, unsigned int num_attributes);
 
         bool _generate_current_object_list(std::vector<Component> &sub_objects, Id object_id, IdToCurrentObjectMap& current_objects);
-        static std::shared_ptr<TriangleMesh> build_mesh(const Geometry& geometry);
+        static std::shared_ptr<TriangleMesh> build_mesh(Geometry& geometry);
         void _build_meshes();
         bool _adopt_plain_list(PlainList& list);
         bool _generate_volumes_new(ModelObject& object, const std::vector<Component> &sub_objects, const ObjectMetadata::VolumeMetadataList& volumes, ConfigSubstitutionContext& config_substitutions);
@@ -2528,7 +2536,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         return true;
     }
 
-    std::vector<_BBS_3MF_Importer::PlainList> _BBS_3MF_Importer::read_plain_lists(const std::string &text)
+    std::vector<_BBS_3MF_Importer::PlainList> _BBS_3MF_Importer::read_plain_lists(std::string &text)
     {
         std::vector<PlainList> lists;
         size_t                 open = std::string::npos;
@@ -2546,17 +2554,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
         tbb::parallel_for(size_t(0), lists.size(), [&lists, &text](size_t i) {
             PlainList          &list  = lists[i];
-            std::string         copy  = text.substr(list.begin, list.end - list.begin);
+            char               *begin = text.data() + list.begin;
+            char               *end   = text.data() + list.end;
             const PlainElements plain = list.points ?
-                read_plain_elements(copy.data(), copy.data() + copy.size(), "<vertex ", true, [&list](const char** attributes, unsigned int count) {
+                read_plain_elements(begin, end, "<vertex ", true, [&list](const char** attributes, unsigned int count) {
                     list.geometry.vertices.emplace_back(bbs_get_attribute_value_float(attributes, count, X_ATTR),
                                                         bbs_get_attribute_value_float(attributes, count, Y_ATTR),
                                                         bbs_get_attribute_value_float(attributes, count, Z_ATTR));
                 }) :
-                read_plain_elements(copy.data(), copy.data() + copy.size(), "<triangle ", false, [&list](const char** attributes, unsigned int count) {
+                read_plain_elements(begin, end, "<triangle ", false, [&list](const char** attributes, unsigned int count) {
                     list.geometry.add_triangle(attributes, count);
                 });
-            list.size  = plain.end - copy.data();
+            list.size  = plain.end - begin;
             list.lines = plain.lines;
         });
         return lists;
@@ -2567,31 +2576,50 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (m_curr_object == nullptr)
             return true;
         if (!list.points) {
-            m_curr_object->geometry.append_triangles(std::move(list.geometry));
+            if (m_curr_object->geometry.triangles.empty()) {
+                m_curr_object->geometry.triangles        = std::move(list.geometry.triangles);
+                m_curr_object->geometry.custom_supports  = std::move(list.geometry.custom_supports);
+                m_curr_object->geometry.custom_seam      = std::move(list.geometry.custom_seam);
+                m_curr_object->geometry.mmu_segmentation = std::move(list.geometry.mmu_segmentation);
+                m_curr_object->geometry.fuzzy_skin       = std::move(list.geometry.fuzzy_skin);
+                m_curr_object->geometry.nonplanar        = std::move(list.geometry.nonplanar);
+                m_curr_object->geometry.face_properties  = std::move(list.geometry.face_properties);
+            } else {
+                m_curr_object->geometry.append_triangles(std::move(list.geometry));
+            }
+            list.geometry.reset();
             return true;
         }
         for (Vec3f &v : list.geometry.vertices)
             if (v = Vec3f(m_unit_factor * v.x(), m_unit_factor * v.y(), m_unit_factor * v.z()); !v.allFinite())
                 return false;
         std::vector<Vec3f> &vertices = m_curr_object->geometry.vertices;
-        vertices.insert(vertices.end(), list.geometry.vertices.begin(), list.geometry.vertices.end());
+        if (vertices.empty())
+            vertices = std::move(list.geometry.vertices);
+        else
+            vertices.insert(vertices.end(), list.geometry.vertices.begin(), list.geometry.vertices.end());
+        std::vector<Vec3f>().swap(list.geometry.vertices);
         return true;
     }
 
-    std::shared_ptr<TriangleMesh> _BBS_3MF_Importer::build_mesh(const Geometry& geometry)
+    std::shared_ptr<TriangleMesh> _BBS_3MF_Importer::build_mesh(Geometry& geometry)
     {
         const int vertices = int(geometry.vertices.size());
         if (std::any_of(geometry.triangles.begin(), geometry.triangles.end(), [vertices](const Vec3i32 &face) { return face.minCoeff() < 0 || face.maxCoeff() >= vertices; }) ||
             std::any_of(geometry.vertices.begin(), geometry.vertices.end(), [](const Vec3f &v) { return !v.allFinite(); }))
             return nullptr;
         indexed_triangle_set its;
-        its.indices.assign(geometry.triangles.begin(), geometry.triangles.end());
-        its.vertices.assign(geometry.vertices.begin(), geometry.vertices.end());
+        geometry.triangles_count = geometry.triangles.size();
+        its.indices  = std::move(geometry.triangles);
+        its.vertices = std::move(geometry.vertices);
+        std::vector<Vec3i32>().swap(geometry.triangles);
+        std::vector<Vec3f>().swap(geometry.vertices);
         FaceProperty plain_face;
         plain_face.from_string({});
         its.properties.assign(geometry.face_properties.triangles, plain_face);
         for (const auto &[triangle, text] : geometry.face_properties.texts)
             its.properties[triangle].from_string(text);
+        geometry.face_properties.clear();
         auto mesh = std::make_shared<TriangleMesh>(std::move(its));
         if (mesh->volume() < 0)
             mesh->flip_triangles();
@@ -4708,7 +4736,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         id_list.push_back(std::pair(comp, current_item.second * comp.transform));
                     }
                 }
-                else if (!(current_object->second.geometry.empty())) {
+                else if (current_object->second.mesh != nullptr || !(current_object->second.geometry.empty())) {
                     sub_objects.push_back({ current_object->first, current_item.second});
                 }
             }
@@ -4791,13 +4819,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
 
-            const size_t triangles_count = sub_object->geometry.triangles.size();
+            const size_t triangles_count = sub_object->geometry.triangle_count();
             if (triangles_count == 0) {
                 add_error("found no trianges in the object " + std::to_string(sub_object->id));
                 return false;
             }
             if (!shared_volume){
-                std::shared_ptr<TriangleMesh> mesh = std::move(sub_object->mesh);
+                std::shared_ptr<TriangleMesh> mesh = sub_object->mesh;
                 if (mesh == nullptr)
                     mesh = build_mesh(sub_object->geometry);
                 if (mesh == nullptr) {
