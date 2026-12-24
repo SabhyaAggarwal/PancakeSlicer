@@ -710,7 +710,7 @@ void main() {
     renderer.domElement.addEventListener('pointerdown', onJointDown, { capture: true });
     let cutDrag = false;
 
-    const SLANT_COLOR = THREE.ColorManagement.colorSpaceToWorking(new THREE.Color('#FFC43D'), THREE.SRGBColorSpace);
+    const SLANT_COLOR = THREE.ColorManagement.colorSpaceToWorking(new THREE.Color('#7440B8'), THREE.SRGBColorSpace);
     const SLANT_OVER = THREE.ColorManagement.colorSpaceToWorking(new THREE.Color('#FF7A1A'), THREE.SRGBColorSpace);
     const slantFill = new THREE.MeshBasicMaterial({ color: SLANT_COLOR, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
     const slantEdge = new THREE.LineBasicMaterial({ color: SLANT_COLOR, transparent: true, opacity: 0.95, depthTest: false });
@@ -1625,7 +1625,7 @@ void main() {
 
     const overlayRoot = new THREE.Group();
     scene.add(overlayRoot);
-    const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#FFC43D';
+    const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#7440B8';
     const topMat = new THREE.MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     const ledgeMat = new THREE.LineBasicMaterial();
     const overlayColours = () => {
