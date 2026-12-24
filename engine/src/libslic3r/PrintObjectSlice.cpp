@@ -1455,7 +1455,14 @@ void PrintObject::slice_volumes()
             &m_belt_min_z);
     }
 
-    firstLayerObjSliceByVolume = objSliceByVolume;
+    const ModelVolumePtrs &volumes = this->model_object()->volumes;
+    if (std::count_if(volumes.begin(), volumes.end(), [](const ModelVolume *volume) { return volume->is_model_part(); }) > 1)
+        firstLayerObjSliceByVolume = objSliceByVolume;
+    else {
+        firstLayerObjSliceByVolume.clear();
+        for (const VolumeSlices &volume : objSliceByVolume)
+            firstLayerObjSliceByVolume.push_back({ volume.volume_id, { volume.slices.begin(), volume.slices.begin() + std::min<size_t>(1, volume.slices.size()) } });
+    }
 
     std::vector<std::vector<ExPolygons>> region_slices =
         slices_to_regions(print->config(), *this, this->model_object()->volumes, *m_shared_regions, slice_zs,
