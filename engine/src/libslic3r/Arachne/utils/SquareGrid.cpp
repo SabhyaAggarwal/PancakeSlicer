@@ -102,29 +102,6 @@ std::pair<SquareGrid::GridPoint, SquareGrid::GridPoint> SquareGrid::nearbyCells(
     return { toGridPoint(min_loc.cast<int64_t>()), toGridPoint(max_loc.cast<int64_t>()) };
 }
 
-bool SquareGrid::processNearby
-(
-    const Point &query_pt,
-    coord_t radius,
-    const std::function<bool (const GridPoint&)>& process_func
-) const
-{
-    const auto [min_grid, max_grid] = nearbyCells(query_pt, radius);
-
-    for (coord_t grid_y = min_grid.y(); grid_y <= max_grid.y(); ++grid_y)
-    {
-        for (coord_t grid_x = min_grid.x(); grid_x <= max_grid.x(); ++grid_x)
-        {
-            GridPoint grid_pt(grid_x,grid_y);
-            if (!process_func(grid_pt))
-            {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 SquareGrid::grid_coord_t SquareGrid::nonzeroSign(const grid_coord_t z) const
 {
     return (z >= 0) - (z < 0);

@@ -704,61 +704,69 @@ WallToolPaths::ExtrusionLineSet WallToolPaths::getRegionOrder(const std::vector<
 {
     ExtrusionLineSet order_requirements;
 
-    coord_t max_line_w = 0u;
-    for (const ExtrusionLine *line : input)
+    coord_t max_line_w      = 0u;
+    size_t  junctions_count = 0;
+    size_t  min_inset = std::numeric_limits<size_t>::max(), max_inset = 0;
+    for (const ExtrusionLine *line : input) {
+        if (line->empty())
+            continue;
+        junctions_count += line->size();
+        min_inset = std::min(min_inset, line->inset_idx);
+        max_inset = std::max(max_inset, line->inset_idx);
         for (const ExtrusionJunction &junction : *line)
             max_line_w = std::max(max_line_w, junction.w);
-    if (max_line_w == 0u)
+    }
+    if (max_line_w == 0u || min_inset == max_inset)
         return order_requirements;
 
-    struct LineLoc
+    struct Item
     {
-        ExtrusionJunction    j;
-        const ExtrusionLine *line;
-    };
-    struct Locator
-    {
-        Point operator()(const LineLoc &elem) { return elem.j.p; }
-    };
-
-    constexpr float diagonal_extension = 1.9f;
-    const auto      searching_radius   = coord_t(max_line_w * diagonal_extension);
-    using GridT                        = SparsePointGrid<LineLoc, Locator>;
-    GridT grid(searching_radius);
-
-    for (const ExtrusionLine *line : input)
-        for (const ExtrusionJunction &junction : *line) grid.insert(LineLoc{junction, line});
-    struct Neighbor
-    {
+        uint64_t             cell;
         Point                p;
         coord_t              w;
         size_t               inset_idx;
         const ExtrusionLine *line;
     };
-    std::vector<Neighbor>                                                     neighbors;
-    std::optional<std::pair<SquareGrid::GridPoint, SquareGrid::GridPoint>>    neighbor_cells;
-    std::pair<const ExtrusionLine *, const ExtrusionLine *>                   last_requirement{ nullptr, nullptr };
-    for (const std::pair<const SquareGrid::GridPoint, LineLoc> &pair : grid) {
-        const LineLoc       &lineloc_here = pair.second;
-        const ExtrusionLine *here         = lineloc_here.line;
-        const Point          loc_here     = lineloc_here.j.p;
-        const size_t         here_inset   = here->inset_idx;
-        if (const auto cells = grid.nearbyCells(loc_here, searching_radius); !neighbor_cells || *neighbor_cells != cells) {
-            neighbor_cells = cells;
+    constexpr float  diagonal_extension = 1.9f;
+    const auto       searching_radius   = coord_t(max_line_w * diagonal_extension);
+    const SquareGrid grid(searching_radius);
+    const auto       cell_key = [](const SquareGrid::GridPoint &cell) { return uint64_t(uint32_t(cell.y())) << 32 | uint32_t(cell.x()); };
+
+    std::vector<Item> items;
+    items.reserve(junctions_count);
+    for (const ExtrusionLine *line : input)
+        for (const ExtrusionJunction &junction : *line)
+            items.push_back({ cell_key(grid.toGridPoint(junction.p.cast<int64_t>())), junction.p, junction.w, line->inset_idx, line });
+    std::sort(items.begin(), items.end(), [](const Item &l, const Item &r) { return l.cell < r.cell; });
+
+    ankerl::unordered_dense::map<uint64_t, std::pair<size_t, size_t>> cells;
+    for (size_t begin = 0, end = 0; begin < items.size(); begin = end) {
+        while (end < items.size() && items[end].cell == items[begin].cell)
+            ++end;
+        cells.emplace(items[begin].cell, std::make_pair(begin, end));
+    }
+
+    std::vector<const Item *>                                              neighbors;
+    std::optional<std::pair<SquareGrid::GridPoint, SquareGrid::GridPoint>> neighbor_cells;
+    std::pair<const ExtrusionLine *, const ExtrusionLine *>                last_requirement{ nullptr, nullptr };
+    for (const Item &here : items) {
+        if (here.inset_idx == max_inset)
+            continue;
+        if (const auto nearby = grid.nearbyCells(here.p, searching_radius); !neighbor_cells || *neighbor_cells != nearby) {
+            neighbor_cells = nearby;
             neighbors.clear();
-            grid.processNearby(loc_here, searching_radius, [&neighbors](const LineLoc &elem) {
-                neighbors.push_back({ elem.j.p, elem.j.w, elem.line->inset_idx, elem.line });
+            grid.processNearby(here.p, searching_radius, [&](const SquareGrid::GridPoint &cell) {
+                if (const auto it = cells.find(cell_key(cell)); it != cells.end())
+                    for (size_t i = it->second.first; i < it->second.second; ++i)
+                        if (items[i].inset_idx != min_inset)
+                            neighbors.push_back(&items[i]);
                 return true;
             });
         }
-        for (const Neighbor &neighbor : neighbors) {
-            const ExtrusionLine *nearby = neighbor.line;
-            if (nearby == here || neighbor.inset_idx == here_inset || neighbor.inset_idx > here_inset + 1 || here_inset > neighbor.inset_idx + 1)
+        for (const Item *neighbor : neighbors) {
+            if (neighbor->inset_idx != here.inset_idx + 1 || !shorter_then(here.p - neighbor->p, (here.w + neighbor->w) / 2 * diagonal_extension))
                 continue;
-            if (!shorter_then(loc_here - neighbor.p, (lineloc_here.j.w + neighbor.w) / 2 * diagonal_extension))
-                continue;
-            assert((neighbor.inset_idx < here_inset) != (neighbor.inset_idx > here_inset));
-            const auto requirement = (neighbor.inset_idx < here_inset) == outer_to_inner ? std::make_pair(nearby, here) : std::make_pair(here, nearby);
+            const auto requirement = outer_to_inner ? std::make_pair(here.line, neighbor->line) : std::make_pair(neighbor->line, here.line);
             if (requirement != last_requirement) {
                 order_requirements.emplace(requirement);
                 last_requirement = requirement;

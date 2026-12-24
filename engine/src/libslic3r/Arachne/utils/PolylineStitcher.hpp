@@ -68,7 +68,6 @@ public:
                     PathsPointIndex<Paths> closest;
                     coord_t closest_distance = std::numeric_limits<coord_t>::max();
                     grid.processNearby(from, max_stitch_distance,
-                                       std::function<bool (const PathsPointIndex<Paths>&)> (
                                            [from, &chain, &closest, &closest_is_closing_polygon, &closest_distance, &processed, &chain_length, go_in_reverse_direction, max_stitch_distance, snap_distance, should_close]
                                            (const PathsPointIndex<Paths>& nearby)->bool
                                            {
@@ -120,7 +119,7 @@ public:
                                                    return false;
                                                }
                                                return true;
-                                           })
+                                           }
                     );
 
                     if (!closest.initialized()
