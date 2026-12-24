@@ -925,6 +925,7 @@ void mark_boundary_segments_touching_infill(
 
 	struct Visitor {
         struct Boxes { FloatLanes min_x, max_x, min_y, max_y; };
+        struct CellBox { float min_x = FLT_MAX, max_x = -FLT_MAX, min_y = FLT_MAX, max_y = -FLT_MAX; };
 
 		Visitor(const EdgeGrid::Grid &grid,
                 const std::vector<Points> &boundary, const std::vector<std::vector<double>> &boundary_parameters, std::vector<std::vector<ContourIntersectionPoint*>> &boundary_intersections,
@@ -933,9 +934,11 @@ void mark_boundary_segments_touching_infill(
         {
             this->first_boxes.reserve(grid.rows() * grid.cols() + 1);
             this->first_boxes.emplace_back(0);
+            this->cell_boxes.reserve(grid.rows() * grid.cols());
             for (coord_t iy = 0; iy < coord_t(grid.rows()); ++ iy)
                 for (coord_t ix = 0; ix < coord_t(grid.cols()); ++ ix) {
                     const auto cell = grid.cell_data_range(iy, ix);
+                    CellBox   &cell_box = this->cell_boxes.emplace_back();
                     for (auto it = cell.first; it != cell.second; ++ it) {
                         const size_t lane = (it - cell.first) & 3;
                         if (lane == 0)
@@ -948,6 +951,10 @@ void mark_boundary_segments_touching_infill(
                         box.max_x[lane] = float_above(std::max(segment.first.x(), segment.second.x()));
                         box.min_y[lane] = float_below(std::min(segment.first.y(), segment.second.y()));
                         box.max_y[lane] = float_above(std::max(segment.first.y(), segment.second.y()));
+                        cell_box.min_x  = std::min(cell_box.min_x, box.min_x[lane]);
+                        cell_box.max_x  = std::max(cell_box.max_x, box.max_x[lane]);
+                        cell_box.min_y  = std::min(cell_box.min_y, box.min_y[lane]);
+                        cell_box.max_y  = std::max(cell_box.max_y, box.max_y[lane]);
                     }
                     this->first_boxes.emplace_back(this->boxes.size());
                 }
@@ -964,9 +971,30 @@ void mark_boundary_segments_touching_infill(
                                FloatLanes::Constant(float_below(this->infill_bbox.min.y())), FloatLanes::Constant(float_above(this->infill_bbox.max.y())) };
         }
 
+        bool inside_empty_cell(const Vec2d &pt1, const Vec2d &pt2) {
+            if (! this->last_cell.contains(pt1)) {
+                const coord_t ix = coord_t(pt1.x() - double(this->grid.bbox().min.x())) / this->grid.resolution();
+                const coord_t iy = coord_t(pt1.y() - double(this->grid.bbox().min.y())) / this->grid.resolution();
+                if (ix < 0 || iy < 0 || ix >= coord_t(this->grid.cols()) || iy >= coord_t(this->grid.rows()))
+                    return false;
+                const Vec2d  corner = this->grid.bbox().min.cast<double>() + Vec2d(double(ix), double(iy)) * double(this->grid.resolution());
+                const double margin = 2. * this->radius + 2.;
+                const size_t cell   = size_t(iy) * this->grid.cols() + ix;
+                this->last_cell       = BoundingBoxf(corner, corner + Vec2d::Constant(double(this->grid.resolution())));
+                this->last_cell_inner = this->last_cell;
+                this->last_cell_inner.offset(- margin);
+                this->last_cell_empty = this->first_boxes[cell] == this->first_boxes[cell + 1];
+            }
+            return this->last_cell_empty && this->last_cell_inner.contains(pt1) && this->last_cell_inner.contains(pt2);
+        }
+
 		bool operator()(coord_t iy, coord_t ix) {
 			const auto   cell_data = this->grid.cell_data_range(iy, ix).first;
             const size_t cell      = size_t(iy) * this->grid.cols() + ix;
+            const CellBox &cell_box = this->cell_boxes[cell];
+            if (this->infill_lanes.min_x[0] > cell_box.max_x || this->infill_lanes.max_x[0] < cell_box.min_x ||
+                this->infill_lanes.min_y[0] > cell_box.max_y || this->infill_lanes.max_y[0] < cell_box.min_y)
+                return true;
             for (size_t first_box = this->first_boxes[cell], i = first_box; i < this->first_boxes[cell + 1]; ++ i) {
                 const Boxes &box = this->boxes[i];
                 const unsigned overlaps = (lanes_at_most(this->infill_lanes.min_x, box.max_x) & lanes_at_most(box.min_x, this->infill_lanes.max_x) &
@@ -1060,6 +1088,10 @@ void mark_boundary_segments_touching_infill(
         BoundingBoxf                                         infill_bbox;
         Boxes                                                infill_lanes;
         std::vector<Boxes>                                   boxes;
+        std::vector<CellBox>                                 cell_boxes;
+        BoundingBoxf                                         last_cell;
+        BoundingBoxf                                         last_cell_inner;
+        bool                                                 last_cell_empty = false;
         std::vector<size_t>                                  first_boxes;
 
 #ifdef INFILL_DEBUG_OUTPUT
@@ -1113,6 +1145,8 @@ void mark_boundary_segments_touching_infill(
 						svg.draw(Line(pt1.cast<coord_t>(), pt2.cast<coord_t>()), "magenta", scale_(0.1));
 					}
 #endif
+				if (visitor.inside_empty_cell(pt1, pt2))
+					continue;
 				visitor.init(pt1, pt2);
 				Vec2d v = (pt2 - pt1).normalized() * distance_colliding;
 				Vec2d vperp = perp(v);
