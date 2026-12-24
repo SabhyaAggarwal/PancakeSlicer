@@ -243,7 +243,7 @@ func mcpTools() []mcpTool {
 		}, "printer", "action", "confirm")},
 		{Name: "printer_device", Description: "Control printer light, temperature targets, fan, or speed.", InputSchema: obj(map[string]any{
 			"printer":  str("Saved printer ID or name."),
-			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed"}},
+			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed", "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining"}},
 			"value":    map[string]any{"description": "Target value (number or on/off/true/false)."},
 			"fan":      str("Optional fan name when target=fan."),
 			"extruder": num("Optional extruder index when target=nozzle."),

@@ -24,6 +24,7 @@ import './device.css';
 import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
+import { AmsSettingsCard } from './AmsSettings';
 import { RecordProblem } from '../profiles/RecordProblem';
 
 function TemperatureRow({ printer, command, label, actual, target, min = 0, max, editable, offline }: { printer: string; command: DeviceCommand; label: string; actual: number; target?: number; min?: number; max: number; editable: boolean; offline: boolean }) {
@@ -235,6 +236,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
           {speed != null && <ControlRow label="Speed">{() => <><Dropdown aria-label="Print speed" value={String(speed)} disabled={offline} options={SPEEDS.map((o) => ({ value: o.id, label: o.label }))} onValueChange={(value) => speedCtl.commit(Number(value))} /><ControlError error={speedCtl.error} /></>}</ControlRow>}
           {light != null && <ControlRow label={lightLabel}>{(id) => <><Check aria-labelledby={id} checked={light} disabled={offline} onCheckedChange={(on) => lightCtl.commit(on ? 1 : 0)} /><ControlError error={lightCtl.error} /></>}</ControlRow>}
         </Card>}
+        {bambu && readings?.ams_settings && <AmsSettingsCard printer={connection.printer} model={model} units={readings.ams_units ?? []} settings={readings.ams_settings} offline={offline} busy={busy} stale={stale} staleTag={staleTag} act={act} />}
         {!!status?.messages?.length && <Card title={`Printer messages (${status.messages.length})`} className="device-messages"><ul>{status.messages.map((message, i) => <li key={`${message.code}:${i}`}><p>{message.message || message.code}</p>{message.message && <span>{message.code}</span>}</li>)}</ul></Card>}
       </div>
       {historySkeleton}

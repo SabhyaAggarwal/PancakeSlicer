@@ -4,6 +4,7 @@ import { mutation, responseError } from '../api/access';
 import { getState, setState } from '../state/store';
 import { printerCapabilities, printerModel } from './capabilities';
 import type { Transfer } from '../flow/transfer';
+import type { DeviceControl } from './device-controls';
 import { joinParts, SEP } from '../separator';
 
 export type ConnectionKind = 'bambu-lan' | 'bambu-connect' | 'moonraker' | 'octoprint' | 'prusalink' | 'duet' | 'flashforge' | 'creality' | 'elegoolink' | 'repetier';
@@ -15,6 +16,8 @@ export interface PrinterConnection {
 export interface Temp { actual: number; target: number }
 export interface NozzleStatus { id: number; extruder: number; diameter: number; type?: string; flow?: string; rack?: boolean; abnormal?: boolean; legacy?: boolean }
 export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; active?: boolean }
+export interface AmsUnit { id: number; kind?: string; humidity?: number; temp?: number; drying?: boolean; dry_left_min?: number; dryer?: { min: number; max: number; temp: number; hours: number } }
+export interface AmsSettings { auto_refill?: boolean; read_insert?: boolean; read_startup?: boolean; remaining?: boolean }
 export interface PrintObject { id: string; name?: string }
 export type LinkState = 'connecting' | 'online' | 'retrying' | 'stopped';
 export interface PrinterStatus {
@@ -22,7 +25,7 @@ export interface PrinterStatus {
   state: 'connecting' | 'idle' | 'printing' | 'paused' | 'finished' | 'failed' | 'busy' | 'error' | 'offline' | 'unknown';
   job?: { id: string; plate: number; sent_at: string; thumbnail?: string }; started_at?: string; speed_mode?: number; light?: boolean; messages?: { code: string; message?: string }[];
   detail?: string; file?: string; progress?: number; elapsed_s?: number; file_estimate_s?: number; slicer_estimate_s?: number; remaining_s?: number; layer?: number; layers?: number;
-  nozzle_temps?: (Temp & { id: number })[]; nozzle?: Temp; bed?: Temp; chamber?: Temp; nozzles?: NozzleStatus[]; fans?: Record<string, number>; trays?: Tray[]; at: string;
+  nozzle_temps?: (Temp & { id: number })[]; nozzle?: Temp; bed?: Temp; chamber?: Temp; nozzles?: NozzleStatus[]; fans?: Record<string, number>; trays?: Tray[]; ams_units?: AmsUnit[]; ams_settings?: AmsSettings; at: string;
   controls?: { fans?: Record<string, { index: number; min: number; max: number; modern?: boolean }>; chamber?: { min: number; max: number } };
   cfs_connected?: boolean;
   objects?: PrintObject[]; skipped_objects?: string[]; current_object?: string;
@@ -92,10 +95,13 @@ export const testConnection = (printer: string, edit: ConnectionEdit) => call<Co
 export const discoverPrinters = () => call<{ printers: Discovered[]; notes: string[] }>(appUrl('/api/printer-connections/discover'), json('POST'));
 export const controlPrinter = (printer: string, action: 'stop' | 'pause' | 'resume') => call<void>(path(printer, '/control'), json('POST', { action }));
 export const skipObjects = (printer: string, objects: string[]) => call<void>(path(printer, '/skip'), json('POST', { objects }), true);
-export const controlDevice = (printer: string, command: { control: 'fan' | 'chamber' | 'nozzle' | 'bed' | 'speed' | 'light'; fan?: string; extruder?: number; value: number }) => call<void>(path(printer, '/device'), json('POST', command), true);
+export const controlDevice = (printer: string, command: { control: DeviceControl; fan?: string; extruder?: number; value: number }) => call<void>(path(printer, '/device'), json('POST', command), true);
 export const readTrays = (printer: string) => call<{ trays: Tray[] }>(path(printer, '/ams'), json('POST'), true).then((r) => r.trays ?? []);
 export const setTrayFilament = (printer: string, tray: { slot: string; type: string; colour: string }) => call<{ trays?: Tray[] }>(path(printer, '/tray'), json('POST', tray));
 export const unloadFilament = (printer: string) => call<{ trays?: Tray[] }>(path(printer, '/unload'), json('POST'));
+export const loadFilament = (printer: string, slot: string) => call<void>(path(printer, '/load'), json('POST', { slot }));
+export const readSpoolTag = (printer: string, slot: string) => call<void>(path(printer, '/tag'), json('POST', { slot }));
+export const dryFilament = (printer: string, unit: number, temp: number, hours: number) => call<void>(path(printer, '/dry'), json('POST', { unit, temp, hours }));
 
 export interface SendPlanSlot {
   filament: number; slot: string; tray?: string; used: boolean; state?: 'unassigned' | 'assigned' | 'confirmed' | 'mismatch';

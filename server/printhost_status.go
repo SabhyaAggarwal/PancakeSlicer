@@ -44,12 +44,16 @@ type PrinterStatus struct {
 	Fans           map[string]float64 `json:"fans,omitempty"`
 	Controls       *BambuControls     `json:"controls,omitempty"`
 	Trays          []AMSTray          `json:"trays,omitempty"`
+	AMS            []AMSUnit          `json:"ams_units,omitempty"`
+	AMSSettings    *AMSSettings       `json:"ams_settings,omitempty"`
 	CFSConnected   bool               `json:"cfs_connected,omitempty"`
 	Objects        []PrintObject      `json:"objects,omitempty"`
 	SkippedObjects []string           `json:"skipped_objects,omitempty"`
 	CurrentObject  string             `json:"current_object,omitempty"`
 	At             time.Time          `json:"at"`
 	cannotSkip     bool
+	bambuNew       bool
+	bambuNewAMS    bool
 }
 
 type Temp struct {

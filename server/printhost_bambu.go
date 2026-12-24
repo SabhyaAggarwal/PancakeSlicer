@@ -810,6 +810,8 @@ type AMSTray struct {
 	Spool      string `json:"spool,omitempty"`
 	Remaining  *int   `json:"remaining,omitempty"`
 	Active     bool   `json:"active,omitempty"`
+
+	low, high int
 }
 
 type bambuExternalTray struct {
@@ -819,6 +821,8 @@ type bambuExternalTray struct {
 	Idx       string `json:"tray_info_idx"`
 	UUID      string `json:"tray_uuid"`
 	Remaining *int   `json:"remain"`
+	Low       int    `json:"nozzle_temp_min"`
+	High      int    `json:"nozzle_temp_max"`
 }
 
 func spoolID(uuid string) string {
@@ -866,11 +870,17 @@ type bambuReport struct {
 	Subtask             string          `json:"subtask_name"`
 	Error               int64           `json:"print_error"`
 	AMS                 *struct {
-		TrayNow json.RawMessage `json:"tray_now"`
-		AMS     []struct {
-			ID   string `json:"id"`
-			Info string `json:"info"`
-			Tray []struct {
+		TrayNow     json.RawMessage `json:"tray_now"`
+		ReadInsert  *bool           `json:"insert_flag"`
+		ReadStartup *bool           `json:"power_on_flag"`
+		Remaining   *bool           `json:"calibrate_remain_flag"`
+		AMS         []struct {
+			ID          string          `json:"id"`
+			Info        string          `json:"info"`
+			HumidityRaw json.RawMessage `json:"humidity_raw"`
+			Temp        json.RawMessage `json:"temp"`
+			DryTime     json.RawMessage `json:"dry_time"`
+			Tray        []struct {
 				Remaining *int   `json:"remain"`
 				ID        string `json:"id"`
 				Type      string `json:"tray_type"`
@@ -878,13 +888,22 @@ type bambuReport struct {
 				Name      string `json:"tray_sub_brands"`
 				Idx       string `json:"tray_info_idx"`
 				UUID      string `json:"tray_uuid"`
+				Low       int    `json:"nozzle_temp_min"`
+				High      int    `json:"nozzle_temp_max"`
 			} `json:"tray"`
 		} `json:"ams"`
 	} `json:"ams"`
-	Functions     string              `json:"fun"`
-	Skipped       []json.RawMessage   `json:"s_obj"`
-	External      *bambuExternalTray  `json:"vt_tray"`
-	ExternalSlots []bambuExternalTray `json:"vir_slot"`
+	Functions          string              `json:"fun"`
+	Functions2         string              `json:"fun2"`
+	Config             *string             `json:"cfg"`
+	Aux                *string             `json:"aux"`
+	Stat               *string             `json:"stat"`
+	HomeFlag           *int64              `json:"home_flag"`
+	RefillSupported    *bool               `json:"support_filament_backup"`
+	RemainingSupported *bool               `json:"support_update_remain"`
+	Skipped            []json.RawMessage   `json:"s_obj"`
+	External           *bambuExternalTray  `json:"vt_tray"`
+	ExternalSlots      []bambuExternalTray `json:"vir_slot"`
 }
 
 func (b *bambuReport) unitsReported() bool { return b.AMS != nil && b.AMS.AMS != nil }
@@ -928,7 +947,7 @@ func (b *bambuReport) trays() []AMSTray {
 				if kind == "ams-lite-mixed" {
 					id = 24 + slot
 				}
-				trays = append(trays, AMSTray{ID: id, AMS: a, Slot: slot, Kind: kind, Extruder: extruder, Remaining: t.Remaining, Active: b.activeTray(a, slot, false), Type: t.Type, Color: color(t.Color), Name: t.Name, FilamentID: t.Idx, Spool: spoolID(t.UUID)})
+				trays = append(trays, AMSTray{ID: id, AMS: a, Slot: slot, Kind: kind, Extruder: extruder, Remaining: t.Remaining, Active: b.activeTray(a, slot, false), Type: t.Type, Color: color(t.Color), Name: t.Name, FilamentID: t.Idx, Spool: spoolID(t.UUID), low: t.Low, high: t.High})
 			}
 		}
 	}
@@ -945,7 +964,7 @@ func (b *bambuReport) trays() []AMSTray {
 		if len(externals) > 1 {
 			extruder = ptr(1 - (255 - id))
 		}
-		trays = append(trays, AMSTray{ID: id, AMS: id, Slot: 0, Kind: "external", Active: b.activeTray(id, 0, true), Extruder: extruder, Remaining: e.Remaining, Type: e.Type, Color: color(e.Color), FilamentID: e.Idx, Spool: spoolID(e.UUID)})
+		trays = append(trays, AMSTray{ID: id, AMS: id, Slot: 0, Kind: "external", Active: b.activeTray(id, 0, true), Extruder: extruder, Remaining: e.Remaining, Type: e.Type, Color: color(e.Color), FilamentID: e.Idx, Spool: spoolID(e.UUID), low: e.Low, high: e.High})
 	}
 	return trays
 }
@@ -996,6 +1015,9 @@ func (b *bambuReport) status() PrinterStatus {
 	if functions, err := strconv.ParseUint(strings.TrimPrefix(b.Functions, "0x"), 16, 64); err == nil {
 		st.cannotSkip = functions>>49&1 == 0
 	}
+	st.AMS, st.AMSSettings = b.amsUnits(st.Trays, st.inPrint()), b.amsSettings()
+	st.bambuNew = b.newProtocol()
+	st.bambuNewAMS = b.Flag3 != nil && *b.Flag3>>9&1 == 1
 	if b.Percent != nil && (st.State == "printing" || st.State == "paused" || st.State == "busy") {
 		st.Progress = ptr(*b.Percent / 100)
 	}

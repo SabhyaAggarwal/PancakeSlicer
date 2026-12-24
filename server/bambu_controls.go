@@ -141,6 +141,12 @@ func bambuDeviceCommand(status PrinterStatus, in bambuControlRequest) (string, m
 			} else {
 				err = errors.New("Light setting must be 0 (off) or 1 (on).")
 			}
+		case "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining":
+			if value == 0 || value == 1 {
+				command, err = status.AMSSettings.command(in.Control, value == 1)
+			} else {
+				err = errors.New("AMS settings must be 0 (off) or 1 (on).")
+			}
 		}
 	}
 	return scope, command, err
@@ -226,6 +232,8 @@ func (in bambuControlRequest) shownBy(st PrinterStatus) bool {
 		return st.SpeedMode != nil && float64(*st.SpeedMode) == value
 	case "light":
 		return st.Light != nil && *st.Light == (value == 1)
+	case "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining":
+		return st.AMSSettings.shows(in.Control, value == 1)
 	}
 	return false
 }
