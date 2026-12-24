@@ -1,6 +1,9 @@
 :where(.orca-parity) .send-body { gap: var(--s-5); }
+:where(.orca-parity) .send-job { display: flex; flex-direction: column; gap: var(--s-1); }
+:where(.orca-parity) .send-job > strong { overflow: hidden; color: var(--ink); font: var(--t-title); text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .send-job > span { color: var(--ink-2); font: var(--t-body); font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .send-target { display: flex; align-items: center; gap: var(--s-3); min-width: 0; min-height: var(--h-control); }
-:where(.orca-parity) .send-target-name { font: var(--t-title); font-weight: 400; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .send-target-name { font: var(--t-body); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.orca-parity) .send-target > .combo { flex: 0 1 auto; min-width: 0; max-width: 60%; }
 :where(.orca-parity) .send-target-name { flex: 0 1 auto; min-width: 0; }
 :where(.orca-parity) .send-target-state { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-small); }
@@ -60,6 +63,7 @@
 :where(.orca-parity) .printer-live:hover .printer-live-text { text-decoration: underline; }
 :where(.orca-parity) .printer-live-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+:where(.orca-parity) .print-jobs { min-width: 0; margin-left: var(--s-4); overflow: hidden; }
 :where(.orca-parity) .print-jobs, :where(.orca-parity) .print-jobs-each { display: inline-flex; flex: none; align-items: center; gap: var(--s-1); }
 :where(.orca-parity) .print-job { display: inline-flex; flex: none; align-items: baseline; gap: var(--s-2); height: var(--h-compact); padding: 0 var(--s-3); border: 0; border-radius: var(--control-radius); background: none; color: var(--ink-3); font: var(--t-body); line-height: var(--h-compact); white-space: nowrap; cursor: pointer; }
 :where(.orca-parity) .print-job:hover { background: var(--hover); color: var(--ink); }
