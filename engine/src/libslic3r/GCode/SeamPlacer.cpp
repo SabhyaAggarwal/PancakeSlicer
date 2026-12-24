@@ -283,6 +283,13 @@ private:
   };
 
   struct Lanes {
+    struct Mask {
+      LaneMask low, high;
+
+      SEAM_TREE_INLINE Mask operator&(const Mask &o) const { return { low & o.low, high & o.high }; }
+      SEAM_TREE_INLINE Mask operator|(const Mask &o) const { return { low | o.low, high | o.high }; }
+      SEAM_TREE_INLINE Mask operator~() const { return { ~low, ~high }; }
+    };
     FloatLanes low, high;
 
     static SEAM_TREE_INLINE Lanes load(const float *v) { return { Eigen::Map<const FloatLanes>(v), Eigen::Map<const FloatLanes>(v + 4) }; }
@@ -294,11 +301,13 @@ private:
     SEAM_TREE_INLINE Lanes max(const Lanes &o) const { return { low.max(o.low), high.max(o.high) }; }
     SEAM_TREE_INLINE Lanes min(const Lanes &o) const { return { low.min(o.low), high.min(o.high) }; }
     SEAM_TREE_INLINE Lanes abs() const { return { low.abs(), high.abs() }; }
-    SEAM_TREE_INLINE unsigned below(const Lanes &o) const { return lanes_below(low, o.low) | lanes_below(high, o.high) << 4; }
+    SEAM_TREE_INLINE Mask below(const Lanes &o) const { return { lanes_below(low, o.low), lanes_below(high, o.high) }; }
+    static SEAM_TREE_INLINE unsigned bits(const Mask &mask) { return lane_bits(mask.low, mask.high); }
   };
 
 #ifdef SEAM_TREE_AVX2
   struct WideLanes {
+    using Mask = unsigned;
     __m256 v;
 
     static SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes load(const float *p) { return { _mm256_loadu_ps(p) }; }
@@ -311,6 +320,7 @@ private:
     SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes min(const WideLanes &o) const { return { _mm256_min_ps(v, o.v) }; }
     SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes abs() const { return { _mm256_andnot_ps(_mm256_set1_ps(-0.f), v) }; }
     SEAM_TREE_AVX2 SEAM_TREE_INLINE unsigned below(const WideLanes &o) const { return unsigned(_mm256_movemask_ps(_mm256_cmp_ps(v, o.v, _CMP_LT_OQ))); }
+    static SEAM_TREE_AVX2 SEAM_TREE_INLINE unsigned bits(unsigned mask) { return mask; }
   };
 
 #endif
@@ -700,17 +710,18 @@ struct GlobalModelInfo {
                                                        blockers_tree, position, radius_sqr);
   }
 
-  float calculate_point_visibility(const Vec3f &position) const {
-    if (occlusion == nullptr)
-      return 1.0f;
-    const std::vector<Occlusion::Sample> &tree = occlusion->tree;
-    const float radius = occlusion->radius;
-    const float radius_squared = radius * radius;
-    const float search_radius = radius_squared + float(EPSILON);
+  struct NearbySamples {
+    std::vector<const Occlusion::Sample *> samples;
+    std::vector<FloatLanes> lanes[3];
+  };
 
-    bool  found = false;
-    float total_weight = 0;
-    float total_visibility = 0;
+  void collect_nearby_samples(const Vec3f &center, float reach, NearbySamples &nearby) const {
+    const std::vector<Occlusion::Sample> &tree = occlusion->tree;
+    const float search_radius = reach * reach * 1.0001f + float(EPSILON);
+
+    nearby.samples.clear();
+    for (std::vector<FloatLanes> &lanes : nearby.lanes)
+      lanes.clear();
     struct Pending { size_t node; int axis; };
     Pending pending[64];
     int top = 0;
@@ -720,14 +731,15 @@ struct GlobalModelInfo {
       if (node >= tree.size() || !tree[node].used)
         continue;
       const Occlusion::Sample &sample = tree[node];
-      const Vec3f offset = position - sample.position;
-      const float distance = offset.x() * offset.x() + offset.y() * offset.y() + offset.z() * offset.z();
-      if (distance < radius_squared) {
-        found = true;
-        float weight = radius - std::abs(offset.dot(sample.normal));
-        weight += (radius - offset.norm());
-        total_visibility += weight * sample.visibility;
-        total_weight += weight;
+      const Vec3f offset = center - sample.position;
+      if (offset.squaredNorm() < search_radius) {
+        const size_t lane = nearby.samples.size() % FloatLanes::SizeAtCompileTime;
+        for (int dim = 0; dim < 3; ++dim) {
+          if (lane == 0)
+            nearby.lanes[dim].push_back(FloatLanes::Constant(std::numeric_limits<float>::infinity()));
+          nearby.lanes[dim].back()[lane] = sample.position[dim];
+        }
+        nearby.samples.push_back(&sample);
       }
       const float along = offset[axis];
       const bool both = along * along < search_radius;
@@ -737,11 +749,63 @@ struct GlobalModelInfo {
       if (both || !(along > 0.f))
         pending[top++] = { node * 2 + 1, next_axis };
     }
+  }
+
+  float calculate_point_visibility(const Vec3f &position, const NearbySamples &nearby) const {
+    const float radius = occlusion->radius;
+    const float radius_squared = radius * radius;
+    const FloatLanes limit = FloatLanes::Constant(radius_squared * 1.0001f);
+    const FloatLanes center[3] = { FloatLanes::Constant(position.x()), FloatLanes::Constant(position.y()), FloatLanes::Constant(position.z()) };
+
+    bool  found = false;
+    float total_weight = 0;
+    float total_visibility = 0;
+    for (size_t block = 0; block < nearby.lanes[0].size(); ++block) {
+      const FloatLanes x = center[0] - nearby.lanes[0][block], y = center[1] - nearby.lanes[1][block], z = center[2] - nearby.lanes[2][block];
+      const unsigned close = lanes_below(x * x + y * y + z * z, limit).bits();
+      for (size_t lane = 0; close >> lane != 0; ++lane) {
+        if ((close >> lane & 1) == 0)
+          continue;
+        const Occlusion::Sample &sample = *nearby.samples[block * FloatLanes::SizeAtCompileTime + lane];
+        const Vec3f offset = position - sample.position;
+        const float distance = offset.x() * offset.x() + offset.y() * offset.y() + offset.z() * offset.z();
+        if (distance < radius_squared) {
+          found = true;
+          float weight = radius - std::abs(offset.dot(sample.normal));
+          weight += (radius - offset.norm());
+          total_visibility += weight * sample.visibility;
+          total_weight += weight;
+        }
+      }
+    }
     if (!found)
       return 1.0f;
 
     return total_visibility / total_weight;
+  }
 
+  template<typename Candidate>
+  void calculate_visibility(std::vector<Candidate> &points, NearbySamples &nearby) const {
+    if (occlusion == nullptr) {
+      for (Candidate &point : points)
+        point.visibility = 1.0f;
+      return;
+    }
+    constexpr size_t max_group = 64;
+    const float max_extent = 0.5f * occlusion->radius;
+    for (size_t begin = 0, end = 0; begin < points.size(); begin = end) {
+      const Vec3f center = points[begin].position;
+      float extent = 0.f;
+      for (end = begin + 1; end < points.size() && end - begin < max_group; ++end) {
+        const float distance = (points[end].position - center).norm();
+        if (!(distance <= max_extent))
+          break;
+        extent = std::max(extent, distance);
+      }
+      collect_nearby_samples(center, occlusion->radius + extent, nearby);
+      for (size_t i = begin; i < end; ++i)
+        points[i].visibility = calculate_point_visibility(points[i].position, nearby);
+    }
   }
 
 #ifdef DEBUG_FILES
@@ -760,7 +824,9 @@ struct GlobalModelInfo {
       }
 
       for (size_t i = 0; i < divided_mesh.vertices.size(); ++i) {
-        float visibility = calculate_point_visibility(divided_mesh.vertices[i]);
+        NearbySamples nearby;
+        collect_nearby_samples(divided_mesh.vertices[i], occlusion->radius, nearby);
+        float visibility = calculate_point_visibility(divided_mesh.vertices[i], nearby);
         Vec3f color = value_to_rgbf(0.0f, 1.0f, visibility);
         fprintf(fp, "v %f %f %f  %f %f %f\n",
                 divided_mesh.vertices[i](0), divided_mesh.vertices[i](1), divided_mesh.vertices[i](2),
@@ -1490,12 +1556,9 @@ void SeamPlacer::calculate_candidates_visibility(const PrintObject *po,
   std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [&layers, &global_model_info](tbb::blocked_range<size_t> r) {
-                      for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
-                        for (auto &perimeter_point : layers[layer_idx].points) {
-                          perimeter_point.visibility = global_model_info.calculate_point_visibility(
-                              perimeter_point.position);
-                        }
-                      }
+                      SeamPlacerImpl::GlobalModelInfo::NearbySamples nearby;
+                      for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx)
+                        global_model_info.calculate_visibility(layers[layer_idx].points, nearby);
                     });
 }
 

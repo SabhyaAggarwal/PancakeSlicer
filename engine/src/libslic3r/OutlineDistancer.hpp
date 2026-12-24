@@ -62,7 +62,7 @@ public:
             const FloatLanes  y = (node.min[1] - high_y).max(low_y - node.max[1]).max(FloatLanes::Zero());
             const FloatLanes  squared = x * x + y * y;
             const int   first = top;
-            for (unsigned open = lanes_at_most(squared, FloatLanes::Constant(limit)), i = 0; int(i) < node.count; ++i)
+            for (unsigned open = lanes_at_most(squared, FloatLanes::Constant(limit)).bits(), i = 0; int(i) < node.count; ++i)
                 if (open >> i & 1) {
                     int at = top++;
                     for (; at > first && stack[at - 1].squared < squared[i]; --at)
@@ -111,7 +111,7 @@ private:
         stack[top++] = 0;
         while (top > 0) {
             const Node &node = m_nodes[stack[--top]];
-            const unsigned crossed = lanes_at_most(node.min[other], high) & lanes_at_most(low, node.max[other]);
+            const unsigned crossed = (lanes_at_most(node.min[other], high) & lanes_at_most(low, node.max[other])).bits();
             for (int i = 0; i < node.count; ++i) {
                 if ((crossed >> i & 1) == 0)
                     continue;

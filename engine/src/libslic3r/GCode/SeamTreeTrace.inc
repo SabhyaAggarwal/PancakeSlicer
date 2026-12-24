@@ -13,13 +13,13 @@
     const V reach = V::load(leaf.reach), relative = V::all(1e-4f), least = V::all(1e-5f);
     const V slack = relative * (away * reach + area) + least, margin = relative * (away + reach) * area + least;
     const V w = det - u - v;
-    unsigned outside = (size + slack).below((u.abs() + v.abs() + w.abs()) * V::all(0.99999f) - slack - slack);
-    outside |= margin.below(t.abs()) & (t * det).below(V::all(0.f));
+    typename V::Mask outside = (size + slack).below((u.abs() + v.abs() + w.abs()) * V::all(0.99999f) - slack - slack);
+    outside = outside | (margin.below(t.abs()) & (t * det).below(V::all(0.f)));
     if (best < std::numeric_limits<float>::infinity()) {
       const V nearest = V::all(best);
-      outside |= (nearest * size + relative * nearest * area + margin).below(t.abs());
+      outside = outside | (nearest * size + relative * nearest * area + margin).below(t.abs());
     }
-    return ~outside & ((1u << leaf.count) - 1u);
+    return ~V::bits(outside) & ((1u << leaf.count) - 1u);
   }
 
   template<int A, int B, int C, bool Flat>
@@ -47,9 +47,10 @@
         enter = enter.max((V::load(node.side[near_side[C]][C]) - origin[C]) * inverse[C]);
         leave = leave.min((V::load(node.side[1 - near_side[C]][C]) - origin[C]) * inverse[C]);
       }
-      unsigned open = zero.below(leave) & ~(leave * slacks).below(enter) & ~V::all(best.limit).below(enter);
+      typename V::Mask inside = zero.below(leave) & ~(leave * slacks).below(enter) & ~V::all(best.limit).below(enter);
       if constexpr (Flat)
-        open &= ~origin[C].below(V::load(node.side[0][C])) & ~V::load(node.side[1][C]).below(origin[C]);
+        inside = inside & ~origin[C].below(V::load(node.side[0][C])) & ~V::load(node.side[1][C]).below(origin[C]);
+      unsigned open = V::bits(inside);
       if (open != 0) {
         float entered[width];
         enter.store(entered);

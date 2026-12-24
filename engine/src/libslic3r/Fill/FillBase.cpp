@@ -969,8 +969,8 @@ void mark_boundary_segments_touching_infill(
             const size_t cell      = size_t(iy) * this->grid.cols() + ix;
             for (size_t first_box = this->first_boxes[cell], i = first_box; i < this->first_boxes[cell + 1]; ++ i) {
                 const Boxes &box = this->boxes[i];
-                const unsigned overlaps = lanes_at_most(this->infill_lanes.min_x, box.max_x) & lanes_at_most(box.min_x, this->infill_lanes.max_x) &
-                                          lanes_at_most(this->infill_lanes.min_y, box.max_y) & lanes_at_most(box.min_y, this->infill_lanes.max_y);
+                const unsigned overlaps = (lanes_at_most(this->infill_lanes.min_x, box.max_x) & lanes_at_most(box.min_x, this->infill_lanes.max_x) &
+                                          lanes_at_most(this->infill_lanes.min_y, box.max_y) & lanes_at_most(box.min_y, this->infill_lanes.max_y)).bits();
                 for (size_t lane = 0; overlaps >> lane != 0; ++ lane)
                     if (overlaps >> lane & 1)
                         this->visit_segment(cell_data + (i - first_box) * 4 + lane);
