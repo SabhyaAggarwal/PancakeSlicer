@@ -29,7 +29,7 @@
 :where(.orca-parity) .tb-more { flex: none; align-self: flex-start; width: 32px; height: 32px; padding: 0; border: 0; border-left: 1px solid var(--line); background: none; color: var(--ink-2); font: var(--t-title); cursor: pointer; }
 :where(.orca-parity) .tb-more:hover, :where(.orca-parity) .canvas-toolbar.open .tb-more { color: var(--ink); background: var(--sunken); }
 
-:where(.orca-parity) .nav3d-face { background: var(--panel); color: var(--ink-2); border: 1px solid var(--line-strong); font: var(--t-label); font-size: 9px; letter-spacing: var(--label-track); text-transform: none; }
+:where(.orca-parity) .nav3d-face { background: var(--panel); color: var(--ink-2); border: 1px solid var(--line-strong); font: var(--t-label); font-size: 12px; letter-spacing: var(--label-track); text-transform: none; }
 :where(.orca-parity) .nav3d-face:hover { color: var(--ink); background: var(--sunken); border-color: var(--ink-2); }
 :where(.orca-parity) .tb-items { flex: 1 1 auto; } :where(.orca-parity) .canvas-toolbar.open { align-items: flex-start; }
 :where(.orca-parity) .ol-cell { display: inline-flex; flex: none; align-items: center; }

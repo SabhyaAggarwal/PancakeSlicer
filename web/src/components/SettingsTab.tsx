@@ -54,7 +54,7 @@ export interface ProfileFields { readOnlyKeys?: ReadonlySet<string>; name: strin
   sources?: Record<string, SettingSource>; sourceText?: Record<string, string>; resetToBase?(key: string): void;
   overridden?(key: string): boolean | undefined }
 export interface Aux { label: string; icon?: string; content: React.ReactNode; modified?: boolean; initial?: boolean }
-const longWords = (text: string): string[] => text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+const longWords = (text: string): string[] => text.toLowerCase().match(/[a-z]{3,}/g) ?? [];
 const sharesWord = (a: string, b: string) => longWords(a).some((w) => longWords(b).includes(w));
 
 export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overrides, readOnly = false, auxiliary }: { type: PresetType; slot?: number; compact?: boolean; hidePreset?: boolean; editor?: ProfileFields;

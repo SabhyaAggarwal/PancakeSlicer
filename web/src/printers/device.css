@@ -3,7 +3,7 @@
 .device-view :is(h1,h2,h3,p) { margin: 0; }
 .device-view h1 { font: var(--t-title); }
 .device-view h2 { font: var(--t-label); color: var(--ink); }
-.device-list { display: flex; flex-direction: column; gap: var(--s-5); padding: var(--s-5) var(--s-3); min-height: 0; border-right: 1px solid var(--line); background: var(--sunken); }
+.device-list { display: flex; flex-direction: column; gap: var(--s-5); padding: var(--s-5) var(--s-3); min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
 .device-list > h2 { padding: 0 var(--s-3); color: var(--ink); }
 .device-printer-rows { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--s-2); }
 .device-printer { display: flex; align-items: center; gap: var(--s-3); min-height: 72px; width: 100%; padding: var(--s-3); flex: none; border: 0; border-radius: var(--r-3); background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }

@@ -19,7 +19,7 @@
 :where(.orca-parity) .pf-window .pf-split > .pf-detail-pane { grid-area: detail; }
 :where(.orca-parity) .pf-window .pf-mobile-navigation, :where(.orca-parity) .pf-window .pf-mobile-show-results, :where(.orca-parity) .pf-window .pf-filter-toggle { display: none; }
 
-:where(.orca-parity) .pf-facets { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 0 var(--s-4) var(--s-4); background: var(--sunken); border-right: 1px solid var(--line); }
+:where(.orca-parity) .pf-facets { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 0 var(--s-4) var(--s-4); background: var(--panel); border-right: 1px solid var(--line); }
 :where(.orca-parity) .pf-library { flex: none; display: flex; flex-direction: column; justify-content: center; gap: var(--s-1); box-sizing: border-box; height: var(--pf-head); margin: 0 calc(-1 * var(--s-4)); padding: 0 var(--s-4); border-bottom: 1px solid var(--line); }
 :where(.orca-parity) .pf-library-item { display: flex; align-items: center; min-height: var(--h-compact); margin-inline: calc(-1 * var(--s-3)); padding: 0 var(--s-3); border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-body); text-align: left; cursor: pointer; }
 :where(.orca-parity) .pf-library-item:hover { background: var(--hover); color: var(--ink); }
@@ -30,7 +30,7 @@
 :where(.orca-parity) .pf-facets .chip { justify-content: center; min-height: 28px; padding: 0 var(--s-2); }
 :where(.orca-parity) .pf-library-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
-:where(.orca-parity) .pf-window .pf-my-profiles { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sunken); }
+:where(.orca-parity) .pf-window .pf-my-profiles { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
 :where(.orca-parity) .pf-list-head { flex: none; display: flex; flex-direction: column; justify-content: center; gap: var(--s-3); box-sizing: border-box; min-height: var(--pf-head); padding: 0 var(--s-4) 0 var(--s-5); }
 :where(.orca-parity) .pf-results-heading { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-height: var(--h-control); }
 :where(.orca-parity) .pf-results-count { flex: 1 0 auto; margin-right: auto; color: var(--ink-3); font: var(--t-body); white-space: nowrap; }
@@ -52,7 +52,7 @@
 :where(.orca-parity) .pf-list { --pf-row: 32px; }
 :where(.orca-parity) .pf-list .pf-group { --pf-step: calc(12px + var(--s-2)); position: relative; display: flex; flex-direction: column; }
 :where(.orca-parity) .pf-group-toggle { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: var(--pf-row); padding: 0 var(--s-3); border: 0; border-radius: var(--r-1); background: none; color: var(--ink); font: var(--t-label); text-align: left; cursor: pointer; }
-:where(.orca-parity) .pf-group[data-depth='0'] > .pf-group-head { position: sticky; top: 0; z-index: 2; background: var(--sunken); }
+:where(.orca-parity) .pf-group[data-depth='0'] > .pf-group-head { position: sticky; top: 0; z-index: 2; background: var(--panel); }
 :where(.orca-parity) .pf-group-head { display: flex; align-items: center; }
 :where(.orca-parity) .pf-group-head > [role=rowheader] { flex: 1; min-width: 0; }
 :where(.orca-parity) .pf-group-check { flex: none; display: flex; align-items: center; padding-left: var(--s-4); }
