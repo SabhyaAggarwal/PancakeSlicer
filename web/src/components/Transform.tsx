@@ -81,11 +81,11 @@ function MultiScale({ items }: { items: Picked[] }) {
   const scaleTo = (p: number) => scalePicked(items, p / pct);
   return <>
     <div className="xf-grid">
-      <span className="xf-key">Scale %</span>
+      <span className="xf-key">Scale</span>
       <Num label="Scale" value={pct} check={aboveZero} onCommit={scaleTo} />
       <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct - p) < 1e-6} onClick={() => scaleTo(p)}>{p}%</button>)}</span>
       <span/>
-      <span className="xf-key">Size mm</span>
+      <span className="xf-key">Size</span>
       {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={size.getComponent(a)}
         check={aboveZero} onCommit={(val) => scalePicked(items, val / Math.max(1e-6, size.getComponent(a)))} />)}
       <span/>
@@ -170,12 +170,12 @@ export function TransformPanel() {
       const setAll = (p: number) => updateObject(o.id, { scale: o.scale.map((sc) => Math.sign(sc || 1) * p / 100) as [number, number, number] }, 'Scale');
       body = <>
         <div className="xf-grid">
-                    <span className="xf-key">Scale %</span>
+                    <span className="xf-key">Scale</span>
           {perAxis ? [0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} />)
             : <><Num label="Scale" value={pct[0]} check={aboveZero} onCommit={setAll} />
               <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct[0] - p) < 1e-6} onClick={() => setAll(p)}>{p}%</button>)}</span></>}
           <span/>
-          <span className="xf-key">Size mm</span>
+          <span className="xf-key">Size</span>
           {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)}
             check={aboveZero} onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} />)}
           <span className="xf-act">{lock}</span>

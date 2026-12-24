@@ -5,9 +5,9 @@
 :where(.orca-parity) .xf-label { margin-right: auto; font: var(--t-label); text-transform: none; color: var(--ink-2); overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
 :where(.orca-parity) .xf-fold { display: grid; place-items: center; width: var(--h-compact); height: var(--h-compact); padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); cursor: pointer; }
 :where(.orca-parity) .xf-fold:hover { color: var(--ink); background: var(--sunken); }
-:where(.orca-parity) .xf-grid { display: grid; grid-template-columns: 64px repeat(3, minmax(0, 1fr)) var(--h-compact); gap: var(--s-2) var(--s-2); align-items: center; }
+:where(.orca-parity) .xf-grid { display: grid; grid-template-columns: max-content repeat(3, minmax(0, 1fr)) 24px; gap: var(--s-2); align-items: center; }
 :where(.orca-parity) .xf-grid .axis { font: var(--t-label); text-align: center; }
-:where(.orca-parity) .xf-key { font: var(--t-small); color: var(--ink-2); white-space: normal; }
+:where(.orca-parity) .xf-key { font: var(--t-small); color: var(--ink-2); white-space: nowrap; }
 :where(.orca-parity) .xf-act { display: grid; place-items: center; }
 :where(.orca-parity) .xf-act .icon-btn { width: var(--h-compact); height: var(--h-compact); min-width: 0; min-height: 0; padding: 0; }
 
@@ -41,7 +41,7 @@
 :where(.orca-parity) .xf-grid:has(.manip-num:disabled) .xf-key, :where(.orca-parity) .xf-grid:has(.manip-num:disabled) .axis { color: var(--ink-3); }
 
 :where(.orca-parity) .transform-anchor { position: absolute; left: var(--cv-inset); top: var(--cv-band); width: 0; height: 0; pointer-events: none; }
-:where(.orca-parity) .transform-floating { z-index: 30; width: min(380px, calc(100vw - 24px)); max-height: var(--radix-popover-content-available-height); overflow: auto; padding: 8px 12px 12px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel); box-shadow: var(--shadow-pop); }
+:where(.orca-parity) .transform-floating { z-index: 30; width: min(304px, calc(100vw - 24px)); max-height: var(--radix-popover-content-available-height); overflow: auto; padding: var(--s-3) var(--s-4) var(--s-4); border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel); box-shadow: var(--shadow-pop); }
 :where(.orca-parity) .transform-floating .xf-head { height: auto; min-height: 28px; }
 :where(.orca-parity) .xf-selection { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; padding: 2px 0 6px; }
 :where(.orca-parity) .transform-floating { display: flex; flex-direction: column; gap: var(--s-3); }
@@ -56,15 +56,19 @@
 :root.orca-parity .manip-axis > .axis { color: var(--ink-3); }
 
 :where(.orca-parity) .canvas-area { container-type: inline-size; }
-:where(.orca-parity) .canvas-area { --cv-inset: var(--s-4); --cv-band: calc(2 * var(--cv-inset) + 50px); }
+:where(.orca-parity) .canvas-area { --cv-inset: var(--s-5); --cv-band: var(--cv-inset); --cv-below: calc(2 * var(--cv-inset) + 50px); }
+@media (min-width: 900px) {
+  @container (min-width: 681px) and (max-width: 1060px) { :where(.orca-parity) .canvas-area:has(.objects-panel) .canvas-toolbar { left: calc(var(--cv-inset) + clamp(240px, 34cqw, 304px) + var(--s-4)); transform: none; } }
+  @container (max-width: 680px) { :where(.orca-parity) .canvas-area .objects-panel { top: var(--cv-below); } :where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { top: calc(var(--cv-below) + 46px); } }
+}
 :where(.orca-parity) .canvas-toolbar img, :where(.orca-parity) .toolbar img { filter: var(--icon-filter); }
-:where(.orca-parity) .objects-panel { --op-w: clamp(260px, 34cqw, 340px); position: absolute; z-index: 6; top: var(--cv-band); left: var(--cv-inset); display: flex; flex-direction: column;
+:where(.orca-parity) .objects-panel { --op-w: clamp(240px, 34cqw, 304px); position: absolute; z-index: 6; top: var(--cv-band); left: var(--cv-inset); display: flex; flex-direction: column;
   max-width: var(--op-w); max-height: calc(100% - 56px - 200px); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-3); color: var(--ink); }
-:where(.orca-parity) .objects-panel[data-open] { width: var(--op-w); }
+:where(.orca-parity) .objects-panel { width: var(--op-w); }
 :where(.orca-parity) .op-head { flex: none; display: flex; align-items: center; gap: var(--s-3); width: 100%; min-height: var(--h-compact); padding: var(--s-2) var(--s-4);
   border: 0; border-radius: inherit; background: none; color: var(--ink); font: var(--t-title); text-align: left; cursor: pointer; }
 :where(.orca-parity) .op-head:hover { background: var(--hover); }
-:where(.orca-parity) .objects-panel[data-open] .op-head > :last-child { margin-left: auto; }
+:where(.orca-parity) .op-head > :last-child { margin-left: auto; }
 :where(.orca-parity) .op-count { color: var(--ink-3); font: var(--t-small); font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .op-body { min-height: 0; overflow: auto; padding: 0 var(--s-2) var(--s-2); scrollbar-width: none; overscroll-behavior: contain; }
 :where(.orca-parity) .op-body::-webkit-scrollbar { display: none; }
@@ -73,9 +77,9 @@
 :where(.orca-parity) .op-body .ol-settings-head { padding-right: 0; }
 :where(.orca-parity) .op-body:not(:has(.ol-status:not(:empty))) .ol-status { display: none; }
 :where(.orca-parity) .op-body .search-bar { margin-bottom: var(--s-1); border-radius: var(--control-radius); }
-:where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { top: calc(var(--cv-band) + 44px); }
+:where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { top: calc(var(--cv-band) + 46px); }
 @media (min-width: 900px) {
-  :where(.orca-parity) .canvas-area:has(.objects-panel) .notifications { max-width: calc(100% - 156px - 2 * var(--cv-inset) - clamp(260px, 34cqw, 340px)); }
+  :where(.orca-parity) .canvas-area:has(.objects-panel) .notifications { max-width: calc(100% - 2 * var(--cv-inset) - clamp(240px, 34cqw, 304px)); }
 }
 :where(.orca-parity) .outliner-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-2) var(--s-3); }
 @container (max-width: 780px) {

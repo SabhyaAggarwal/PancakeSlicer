@@ -1,5 +1,5 @@
 :where(.orca-parity) .control-check { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; flex: none; vertical-align: middle; border: 1px solid var(--border-control); border-radius: 3px; background: var(--selector-bg); color: var(--selected-foreground); cursor: pointer; }
-:where(.orca-parity) .control-check[data-state=checked], :where(.orca-parity) .control-check[data-state=indeterminate] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+:where(.orca-parity) .control-check[data-state=checked], :where(.orca-parity) .control-check[data-state=indeterminate] { background: var(--check-fill); border-color: var(--check-fill); color: var(--panel); }
 :where(.orca-parity) .control-check-mark { font-size: 12px; line-height: 1; }
 :where(.orca-parity) input[type=radio] { appearance: none; width: 16px; height: 16px; padding: 3px; border: 1px solid var(--border-control); border-radius: 50%; background: var(--selector-bg); background-clip: content-box; vertical-align: middle; flex: none; cursor: pointer; }
 :where(.orca-parity) input[type=radio]:checked { background-color: var(--ink); border-color: var(--ink); }
@@ -47,7 +47,7 @@
 :where(.orca-parity) .orca-radio-indicator { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--selected-foreground); }
 :where(.orca-parity) .orca-radio:disabled { cursor: default; border-color: var(--line); }
 
-:where(.orca-parity) .pf-editor-identity > .color-trigger { float: left; margin: 3px 10px 0 0; }
+:where(.orca-parity) .pf-editor-identity > .color-trigger { flex: none; }
 
 :where(.orca-parity) .info-tip { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; padding: 0; flex: none; vertical-align: -2px; border: 1px solid var(--line-strong); border-radius: 50%; background: none; color: var(--ink-3); font: 600 11px/1 var(--font-ui); cursor: pointer; }
 :where(.orca-parity) .opt-label > .info-tip { margin-left: var(--s-2); }

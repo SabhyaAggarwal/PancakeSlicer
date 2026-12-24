@@ -122,6 +122,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .ol-row.selected { background: var(--selection-fill); }
 :where(.orca-parity) .ol-name { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
 :where(.orca-parity) .ol-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .ol-body:not(:has(button.ol-expand)) .ol-expand { display: none; }
 :where(.orca-parity) .ol-expand { width: 16px; border: 0; background: none; padding: 0; cursor: pointer; color: var(--ink-3); display: inline-block; }
 :where(.orca-parity) .ol-fila { flex: none; display: inline-grid; place-items: center; width: 28px; }
 :where(.orca-parity) .ol-fila:has(.slot-split) { width: auto; min-width: 28px; }
@@ -150,7 +151,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .color { width: 44px; height: 24px; border: 1px solid var(--border); padding: 0 2px; background: var(--bg); }
 
 :where(.orca-parity) .canvas-area { flex: 1; position: relative; min-width: 0; background: var(--canvas); overflow: clip; }
-:where(.orca-parity) .title-zone { flex: 1 1 0; min-width: 0; display: flex; padding: 0 var(--s-3); }
+:where(.orca-parity) .title-zone { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--s-4); padding: 0 var(--s-3); }
 
 :where(.orca-parity) .view-tab { display: inline-flex; align-items: center; gap: var(--s-2); }
 
@@ -178,7 +179,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .notification.warning > .notif-title { color: var(--status-warn); }
 :where(.orca-parity) .notif-title { font-weight: 600; display: flex; gap: 6px; align-items: center; }
 :where(.orca-parity) .notification > .notif-title.notif-sentence { display: block; white-space: normal; overflow-wrap: anywhere; }
-:where(.orca-parity) .notif-actions { display: flex; flex-wrap: wrap; column-gap: 16px; }
+:where(.orca-parity) .notif-actions { display: flex; flex-wrap: wrap; column-gap: var(--s-4); }
 :where(.orca-parity) .notif-detail { color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .notification.curve-failed > .notif-title { color: var(--danger); }
 :where(.orca-parity) .notif-file { display: flex; min-width: 0; }
@@ -191,11 +192,11 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .notifications > .notification.done:nth-last-child(n + 3 of .notification.done) { display: none; }
 :where(.orca-parity) .notifications { container-type: inline-size; }
 @media (min-width: 900px) {
-  :where(.orca-parity) .canvas-area[data-viewport=prepare] .notifications { top: var(--cv-band); bottom: auto; right: var(--cv-inset); left: auto; margin-inline: 0; }
-  :where(.orca-parity) .canvas-area[data-viewport=prepare]:has(.plate-choice) .notifications { top: calc(var(--cv-band) + var(--h-control) + var(--s-3)); }
+  :where(.orca-parity) .canvas-area[data-viewport=prepare] .notifications { top: var(--cv-below); bottom: auto; right: var(--cv-inset); left: auto; margin-inline: 0; }
+  :where(.orca-parity) .canvas-area[data-viewport=prepare]:has(.plate-choice) .notifications { top: calc(var(--cv-below) + var(--h-control) + var(--s-3)); }
 }
 :where(.orca-parity) .canvas-area[data-viewport=preview] .notifications { top: var(--pv-top); bottom: auto; right: var(--pv-slider); left: auto; margin: 0;
-  width: min(340px, calc(100% - var(--pv-legend-w) - var(--pv-slider) - 2 * var(--pv-inset))); max-width: none; max-height: calc(50% - var(--pv-top)); }
+  width: min(400px, calc(100% - var(--pv-legend-w) - var(--pv-slider) - 2 * var(--pv-inset))); max-width: none; max-height: calc(50% - var(--pv-top)); }
 @container (max-width: 811px) {
   :where(.orca-parity) .canvas-area[data-viewport=preview] .notifications { top: auto; bottom: calc(var(--pv-inset) + var(--pv-bar-h) + var(--s-3)); left: var(--pv-cube); right: var(--pv-slider); width: auto; max-height: 30%; }
   :where(.orca-parity) .canvas-area[data-viewport=preview]:has(.tool-position) .notifications { bottom: calc(var(--pv-inset) + var(--pv-bar-h) + var(--s-3) + 64px); }
@@ -218,7 +219,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .progress-row .progress { flex: 1; margin-top: 0; }
 :where(.orca-parity) .notif-pct { color: var(--text-dim); font-size: 12px; }
 :where(.orca-parity) .progress { height: 6px; background: var(--line-e4); border-radius: 3px; margin-top: 8px; overflow: hidden; }
-:where(.orca-parity) .progress-fill { height: 100%; background: var(--accent); transition: width 0.4s ease-out; }
+:where(.orca-parity) .progress-fill { height: 100%; background: var(--accent-line); transition: width 0.4s ease-out; }
 :where(.orca-parity) .notif-link { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 
 
@@ -269,7 +270,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .ol-sinking:disabled { cursor: default; opacity: 1; }
 :where(.orca-parity) .ol-menu { position: fixed; z-index: 200; min-width: 170px; }
 
-:where(.orca-parity) .plate-choice { --plates-left: calc(var(--cv-inset) + clamp(260px, 34cqw, 340px) + var(--s-3)); position: absolute; left: var(--plates-left); top: var(--cv-band); display: flex; gap: 6px; max-width: calc(100% - var(--plates-left) - var(--cv-inset)); overflow-x: auto; z-index: 5; }
+:where(.orca-parity) .plate-choice { --plates-left: calc(var(--cv-inset) + clamp(240px, 34cqw, 304px) + var(--s-3)); position: absolute; left: var(--plates-left); top: var(--cv-below); display: flex; gap: 6px; max-width: calc(100% - var(--plates-left) - var(--cv-inset)); overflow-x: auto; z-index: 5; }
 :where(.orca-parity) .plate-choice.in-preview { left: 340px; top: 12px; max-width: calc(100% - 32px); }
 :where(.orca-parity) .plate-choice button { min-height: var(--h-control); padding: 0 var(--s-4); border: 1px solid var(--border-control); border-radius: var(--control-radius); background: var(--control-bg); color: var(--ink); font: var(--t-body); white-space: normal; cursor: pointer; }
 :where(.orca-parity) .plate-choice button:hover:not(:disabled) { background: var(--hover); }
@@ -385,7 +386,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 @keyframes search-flash { 0%, 60% { background: var(--selection-fill); } 100% { background: transparent; } }
 :where(.orca-parity) .opt-line.search-flash { animation: search-flash 2s ease-out; border-radius: 3px; }
 :where(.orca-parity) .canvas-tip { position: absolute; z-index: 5; padding: 3px 6px; background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-2); font-size: 12px; pointer-events: none; white-space: normal; }
-:where(.orca-parity) .object-info { position: absolute; z-index: 4; left: 124px; bottom: var(--s-5); max-width: 320px; padding: 6px 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-3); font-size: 12px; line-height: 1.5; pointer-events: auto; }
+:where(.orca-parity) .object-info { position: absolute; z-index: 4; left: 92px; bottom: var(--s-5); max-width: 320px; padding: 6px 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-3); font-size: 12px; line-height: 1.5; pointer-events: auto; }
 :where(.orca-parity) .canvas-area canvas:focus { outline: none; }
 :where(.orca-parity) [data-focus-ring]:focus { outline: 1px solid var(--focus); outline-offset: -1px; }
 :where(.orca-parity) .copyable { border: 0; padding: 0; margin: 0; background: none; color: inherit; font: inherit; cursor: copy; user-select: text; border-radius: 2px; }
@@ -394,7 +395,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .object-info-error .notif-link { margin-left: 6px; }
 :where(.orca-parity) .canvas-rect { position: absolute; z-index: 5; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
 
-:where(.orca-parity) .nav3d { position: absolute; left: calc(var(--s-5) + 12px); bottom: calc(var(--s-5) + 12px); width: 56px; height: 56px; transform-style: preserve-3d; perspective: 640px; pointer-events: none; z-index: 5; }
+:where(.orca-parity) .nav3d { position: absolute; left: calc(var(--s-5) + 1px); bottom: calc(var(--s-5) + 4px); width: 56px; height: 56px; transform-style: preserve-3d; perspective: 640px; pointer-events: none; z-index: 5; }
 :where(.orca-parity) .nav3d-face { position: absolute; inset: 0; display: grid; place-items: center; padding: 0; font: 600 10px/1 var(--font-ui); color: var(--ink-2); background: var(--panel);
   border: 1px solid var(--line-strong); backface-visibility: hidden; pointer-events: auto; cursor: pointer; user-select: none; }
 :where(.orca-parity) .nav3d-face:hover { color: var(--ink); border-color: var(--ink-2); }
@@ -402,7 +403,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .remap-grid { display: grid; gap: 2px; }
 :where(.orca-parity) .remap-row { display: flex; align-items: center; gap: 6px; }
 :where(.orca-parity) .remap-row .paint-filament { display: inline-grid; place-items: center; width: 20px; height: 20px; }
-:where(.orca-parity) .canvas-tools { position: absolute; left: calc(var(--s-5) + 20px); bottom: 116px; display: flex; flex-direction: column; gap: 2px; z-index: 5; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--panel); }
+:where(.orca-parity) .canvas-tools { position: absolute; left: var(--s-5); bottom: 104px; display: flex; flex-direction: column; gap: 2px; z-index: 5; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--panel); }
 :where(.orca-parity) .view-tool.icon-btn { width: 32px; height: 32px; color: var(--ink-2); }
 :where(.orca-parity) .view-tool.icon-btn:hover { color: var(--ink); }
 :where(.orca-parity) .view-tool.icon-btn[aria-pressed=true] { background: var(--selection-fill); color: var(--ink); }
@@ -451,7 +452,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :root.orca-parity button:disabled, :root.orca-parity input:disabled, :root.orca-parity textarea:disabled, :root.orca-parity .btn:disabled, :root.orca-parity .dropdown:disabled, :root.orca-parity .orca-menu [data-disabled] { opacity: 1; color: var(--disabled-foreground); border-color: var(--border-control); }
 :where(.orca-parity) .pk-row.is-active .pk-option { color: var(--selected-foreground); }
 :where(.orca-parity) .app { --workspace-rail-width: var(--user-rail-width, clamp(364px,28vw,440px)); }
-:where(.orca-parity) .compact-topbar { height: 40px; min-height: 40px; flex-wrap: nowrap; gap: 8px; padding: 0 8px; }
+:where(.orca-parity) .compact-topbar { height: 44px; min-height: 44px; flex-wrap: nowrap; gap: 8px; padding: 0 16px 0 12px; }
 :where(.orca-parity) .app-menu-button { display: grid; grid-auto-flow: column; place-items: center; gap: 2px; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 3px; background: transparent; flex: none; cursor: pointer; }
 :where(.orca-parity) .update-pill { display: inline-flex; align-items: center; height: var(--h-compact); padding: 0 var(--s-3); border: 0; border-radius: var(--control-radius); background: none; color: var(--accent-text); font: var(--t-body); font-weight: 600; white-space: nowrap; cursor: pointer; }
 :where(.orca-parity) .update-pill:hover { background: var(--hover); }
@@ -495,6 +496,11 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .rail-fold > .caret { order: 1; flex: none; color: var(--ink-3); }
 :where(.orca-parity) .rail-fold > .rail-summary { order: 2; margin-left: var(--s-2); }
 :where(.orca-parity) .rail-fold:hover > .caret { color: var(--ink); }
+@media (hover: hover) {
+  :where(.orca-parity) .rail-fold[aria-expanded=true] > .caret, :where(.orca-parity) .optgroup-head[aria-expanded=true] > svg { opacity: 0; }
+  :where(.orca-parity) .rail-fold[aria-expanded=true] > .caret { margin-right: -16px; }
+  :where(.orca-parity) .rail-fold:is(:hover, :focus-visible) > .caret, :where(.orca-parity) .optgroup-head:is(:hover, :focus-visible) > svg { opacity: 1; }
+}
 :where(.orca-parity) .rail-title-text { flex: none; }
 :where(.orca-parity) .rail-summary { flex: 1 1 auto; min-width: 0; color: var(--ink-3); font: var(--t-body); white-space: normal; overflow-wrap: anywhere; text-align: left; }
 :where(.orca-parity) .rail-summary-slot + .rail-summary-slot { margin-left: var(--s-3); }
@@ -568,7 +574,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .rail-edit-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: var(--s-3); align-items: center; min-height: var(--h-control); padding: 0 var(--space-section); }
 :where(.orca-parity) .rail-edit-row :is(.preset-combo, .pk-slot) { display: contents; }
 :where(.orca-parity) .rail-edit-row .pk-trigger { grid-column: 2; width: 100%; min-width: 0; }
-:where(.orca-parity) .rail-edit-row .color-trigger.color-trigger { width: 28px; height: 28px; font: 600 12px/1 var(--font-ui); }
+:where(.orca-parity) .rail-edit-row .color-trigger.color-trigger { width: 28px; height: 28px; font-size: 0; }
 :where(.orca-parity) .rail-slot-name { overflow: hidden; color: var(--ink-3); font: var(--t-small); white-space: nowrap; text-overflow: ellipsis; }
 :where(.orca-parity) .rail-mix-parts { overflow: hidden; color: var(--ink-2); font: var(--t-body); white-space: nowrap; text-overflow: ellipsis; }
 :where(.orca-parity) .rail-edit-row > .rail-tail { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-1); min-width: 0; margin-right: -6px; }

@@ -130,7 +130,7 @@ function DropZone() {
           Add model<kbd>{MOD}I</kbd>
         </button>
         <button type="button" className="btn" onClick={openProjectDialog}>Open project</button>
-        <button type="button" className="btn" onClick={() => openUrlImport('', true)}>From URL</button>
+        <button type="button" className="btn" onClick={() => openUrlImport('', true)}>Add from URL</button>
       </div>
       <UrlImportInline />
       <div className="fr-samples">

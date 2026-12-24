@@ -1,6 +1,5 @@
 import { useEffect, useRef, type ReactNode, type PointerEvent } from 'react';
 import { setSettingsSheet, setSettingsSnap, useOverlayRail, usePhoneSheet, useSettingsSnap, type SettingsSnap } from '../workspace-sheet';
-import { Glyph } from './Glyph';
 
 const snaps: SettingsSnap[] = ['peek', 'full'];
 
@@ -62,7 +61,7 @@ export default function WorkspaceRail({ children }: { children: ReactNode }) {
   };
 
   return <>
-    {overlay && !phone && !open && <button ref={launch} type="button" className="icon-btn canvas-chip workspace-settings-launch" aria-label="Settings" aria-controls="workspace-settings" aria-expanded={false} onClick={() => setSettingsSheet(true)}><Glyph name="rail" /></button>}
+    {overlay && !phone && !open && <button ref={launch} type="button" className="btn canvas-chip workspace-settings-launch" aria-controls="workspace-settings" aria-expanded={false} onClick={() => setSettingsSheet(true)}>Settings</button>}
     {modal && <div className="workspace-scrim" aria-hidden onClick={close} />}
     <div ref={panel} id="workspace-settings" className="workspace-rail" data-overlay={overlay} data-phone={phone} data-open={open} data-snap={snap}
       role={modal ? 'dialog' : undefined} aria-modal={modal || undefined} aria-label={overlay ? 'Settings' : undefined}
