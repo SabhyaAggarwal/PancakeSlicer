@@ -5963,15 +5963,40 @@ void GCodeProcessor::process_M572(const GCodeReader::GCodeLine &line)
     m_pressure_advance = std::max(0.0f, pa_value);
 }
 
+static std::optional<std::string> pressure_advance_value(const std::string& line)
+{
+    static constexpr std::string_view command = "SET_PRESSURE_ADVANCE", key = "ADVANCE";
+    const auto is_space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    const auto skip = [&line](size_t at, auto accept) {
+        while (at < line.size() && accept(line[at]))
+            ++at;
+        return at;
+    };
+    for (size_t start = line.find(command); start != std::string::npos; start = line.find(command, start + 1)) {
+        const size_t rest = start + command.size();
+        if (rest == line.size() || !is_space(line[rest]))
+            continue;
+        for (size_t at = line.rfind(key); at != std::string::npos && at > rest; at = line.rfind(key, at - 1)) {
+            if (!is_space(line[at - 1]))
+                continue;
+            const size_t equals = skip(at + key.size(), is_space);
+            if (equals == line.size() || line[equals] != '=')
+                continue;
+            const size_t begin = skip(equals + 1, is_space);
+            const size_t end   = skip(begin, [](char c) { return c == '.' || (c >= '0' && c <= '9'); });
+            if (end > begin)
+                return line.substr(begin, end - begin);
+        }
+    }
+    return std::nullopt;
+}
+
 void GCodeProcessor::process_SET_PRESSURE_ADVANCE(const GCodeReader::GCodeLine& line)
 {
-    static const std::regex regex(R"(SET_PRESSURE_ADVANCE\s+(?:.*\s+)?ADVANCE\s*=\s*([\d.]+))");
-    std::smatch matches;
-
-    if (std::regex_search(line.raw(), matches, regex) && matches.size() > 1) {
+    if (const auto value = pressure_advance_value(line.raw())) {
         float pa_value = 0;
         try {
-            pa_value = std::stof(matches[1].str());
+            pa_value = std::stof(*value);
         } catch (...) {}
         m_pressure_advance = std::max(0.0f, pa_value);
     }
