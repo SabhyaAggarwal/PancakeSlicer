@@ -134,7 +134,7 @@
 #else
 #include <unistd.h>
 #endif
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 #include <oneapi/tbb/scalable_allocator.h>
 
 static void *scalable_new(std::size_t size, std::size_t alignment = 0) noexcept
