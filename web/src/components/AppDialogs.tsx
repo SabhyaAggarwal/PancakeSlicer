@@ -3,12 +3,12 @@ import { Dropdown } from './Dropdown';
 import { preloadable } from '../preloadable';
 import { Check } from './Check';
 import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
-import { markStale, setState, toast, useStore } from '../state/store';
+import { setState, toast, useStore } from '../state/store';
 import { setThemePref, subscribeTheme, themePref, type ThemePref } from '../theme';
 import { cameraPrefsSnapshot, setCameraPrefs, subscribeCamera, type CameraPrefs } from '../camera';
 import { InfoTip } from './InfoTip';
 import { appUrl } from '../app-url';
-import { copyToClipboard } from '../clipboard';
+import { writeClipboard } from '../clipboard';
 import { serverUsesAccessTokens } from '../api/client';
 import { Modal, ModalBody, ModalFooter, ModalTitle } from './Modal';
 
@@ -35,7 +35,7 @@ function setDeveloperMode(developerMode: boolean) {
 
 function setMixedTemperatures(on: boolean) {
   savePreferences({'orca.enable_high_low_temp_mixed_printing':on ? '1' : '0'});
-  setState((s) => ({ mixedTemperatures: on, job: markStale(s.job) }));
+  setState({ mixedTemperatures: on });
 }
 
 function Preferences() {
@@ -63,7 +63,7 @@ function Preferences() {
   };
 
   const serverUrl = appUrl('/').replace(/\/$/, '');
-  const copyMcpConfig = () => {
+  const copyMcpConfig = async () => {
     if (desktop && !localAccess?.binaryPath) return;
     const config = JSON.stringify({
       mcpServers: {
@@ -77,7 +77,7 @@ function Preferences() {
         },
       },
     }, null, 2);
-    if (!copyToClipboard(config)) {
+    if (!await writeClipboard(config)) {
       toast('browser_blocked_clipboard_access');
       return;
     }
@@ -103,14 +103,14 @@ function Preferences() {
             <h3 className="modal-group">CLI &amp; MCP</h3>
             <label className="modal-check"><Check checked={localAccess.enabled} onCheckedChange={(next) => updateLocalAccess({ enabled: next })} />Allow local CLI and MCP</label>
             <label className="modal-check"><Check checked={localAccess.printerControl} disabled={!localAccess.enabled} onCheckedChange={(next) => updateLocalAccess({ printerControl: next })} />Allow printer control</label>
-            <div className="form-row"><span>MCP client config</span><button type="button" className="btn-secondary" disabled={!localAccess.enabled} onClick={copyMcpConfig}>{copied ? 'Copied' : 'Copy JSON'}</button></div>
+            <div className="form-row"><span>MCP client config</span><span><button type="button" className="btn" disabled={!localAccess.enabled} onClick={() => void copyMcpConfig()}>{copied ? 'Copied' : 'Copy JSON'}</button></span></div>
           </>
         )}
         {!desktop && (
           <>
             <h3 className="modal-group">CLI &amp; MCP</h3>
-            <div className="form-row"><span>MCP client config<InfoTip label="MCP client config">{`Connects pancakeslicer mcp to ${serverUrl}.\npancakeslicer comes with the desktop app and the Docker image (docker exec -i CONTAINER pancakeslicer mcp).`}</InfoTip></span>
-              <button type="button" className="btn-secondary" onClick={copyMcpConfig}>{copied ? 'Copied' : 'Copy JSON'}</button></div>
+            <div className="form-row"><span>MCP client config<InfoTip label="MCP client config">{`Connects to ${serverUrl}. In the desktop app or Docker: docker exec -i CONTAINER pancakeslicer mcp`}</InfoTip></span>
+              <span><button type="button" className="btn" onClick={() => void copyMcpConfig()}>{copied ? 'Copied' : 'Copy JSON'}</button></span></div>
           </>
         )}
         <h3 className="modal-group">Advanced</h3>

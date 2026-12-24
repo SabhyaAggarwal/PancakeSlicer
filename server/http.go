@@ -35,17 +35,20 @@ type Server struct {
 	jobs          *JobManager
 	catalog       *resolve.Catalog
 	library       *libraryStore
+	live          *liveFeed
 	workspace     *workspaceStore
 	sends         *SendManager
 	blobs         *blobStore
 	fontsMu       sync.Mutex
 	fonts         []byte
 	filamentSlots *filamentSlotStore
+	bambuIDs      map[string]string
 	userHeadsMu   sync.Mutex
 }
 
 func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handler {
-	s := &Server{cfg: c, jobs: jobs, catalog: catalog, library: &libraryStore{dir: c.DataDir}, sends: NewSendManager(c.PrinterStore), filamentSlots: newFilamentSlotStore(filepath.Join(c.DataDir, "printers"))}
+	s := &Server{cfg: c, jobs: jobs, catalog: catalog, library: &libraryStore{dir: c.DataDir}, sends: NewSendManager(c.PrinterStore), filamentSlots: newFilamentSlotStore(filepath.Join(c.DataDir, "printers")),
+		bambuIDs: loadBambuFilamentIDs(c.Resources)}
 	var err error
 	s.tokens, err = newTokenStore(c.DataDir)
 	if err == nil && c.BearerToken != "" {
@@ -77,6 +80,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		}
 		s.library.reportLoad()
 	}
+	s.live = newLiveFeed(s)
 	s.reconcileStoredConnections("startup")
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
@@ -91,7 +95,8 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		}
 	}()
 	s.versionRoutes(mux)
-	s.blobs = &blobStore{root: filepath.Join(c.DataDir, "blobs"), limit: blobCacheBytes}
+	s.blobs = &blobStore{root: filepath.Join(c.DataDir, "blobs"), limit: blobCacheBytes, assets: workspace}
+	workspace.blobs = s.blobs
 	s.blobs.register(mux, c.MaxUploadSize)
 	s.tokenRoutes(mux)
 	s.v1Routes(mux)
@@ -113,9 +118,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		health["workspace_schema"] = schemas.Workspace
 		health["server_revision"] = buildAbout(c).Revision
 		health["max_concurrency"], health["max_queue"] = jobs.cfg.MaxJobs, jobs.cfg.MaxQueue
-		if jobResultStats != nil {
-			health["result_cache"] = jobResultStats(jobs)
-		}
+		health["result_cache"] = jobResultStats(jobs)
 		writeJSON(w, 200, health)
 	})
 	mux.HandleFunc("GET /api/source", s.source)
@@ -147,6 +150,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("GET /api/printer-connections", s.listConnections)
 	mux.HandleFunc("GET /api/events", s.liveEvents)
 	mux.HandleFunc("GET /api/printer-connections/{printer}/camera", s.printerCameras)
+	mux.HandleFunc("GET /api/printer-connections/{printer}/cfs", s.crealityFilaments)
 	mux.HandleFunc("GET /api/printer-connections/{printer}/job-thumbnail", s.printerJobThumbnail)
 	mux.HandleFunc("GET /api/printer-connections/{printer}/camera/{camera}", s.printerCamera)
 	mux.HandleFunc("POST /api/printer-connections/test", s.testConnection)
@@ -159,6 +163,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("POST /api/printer-connections/{printer}/tray", s.setTray)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/unload", s.unloadFilament)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/control", s.controlConnection)
+	mux.HandleFunc("POST /api/printer-connections/{printer}/skip", s.skipObjects)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/files", s.sendFile)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
 	mux.HandleFunc("GET /api/printer-sends", s.listSends)
@@ -249,28 +254,40 @@ func presetDisplayName(name string) string {
 	return path.Base(strings.ReplaceAll(name, "\\", "/"))
 }
 
-const uploadIdleTimeout = 10 * time.Second
-const uploadProgressBytes = 64 << 10
+const uploadIdleTimeout = 30 * time.Second
+const uploadRateGrace = 60 * time.Second
 
 type uploadBody struct {
 	io.ReadCloser
-	controller   *http.ResponseController
-	rate         int64
-	pending      int
-	rateDeadline time.Time
+	controller *http.ResponseController
+	rate       int64
+	received   int64
+	started    time.Time
+}
+
+func newUploadBody(body io.ReadCloser, controller *http.ResponseController, rate int64) (*uploadBody, error) {
+	b := &uploadBody{ReadCloser: body, controller: controller, rate: rate, started: time.Now()}
+	return b, b.extend()
+}
+
+func (b *uploadBody) extend() error {
+	deadline := time.Now().Add(uploadIdleTimeout)
+	earned := time.Duration(float64(b.received) / float64(b.rate) * float64(time.Second))
+	if slowest := b.started.Add(uploadRateGrace + earned); slowest.Before(deadline) {
+		deadline = slowest
+	}
+	return b.controller.SetReadDeadline(deadline)
 }
 
 func (b *uploadBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	b.pending += n
-	if b.pending >= uploadProgressBytes {
-		b.rateDeadline = b.rateDeadline.Add(time.Duration(float64(b.pending) / float64(b.rate) * float64(time.Second)))
-		b.pending = 0
-		deadline := time.Now().Add(uploadIdleTimeout)
-		if b.rateDeadline.Before(deadline) {
-			deadline = b.rateDeadline
-		}
-		if deadlineErr := b.controller.SetReadDeadline(deadline); deadlineErr != nil && err == nil {
+	if err == io.EOF {
+		b.controller.SetReadDeadline(time.Time{})
+		return n, err
+	}
+	if n > 0 {
+		b.received += int64(n)
+		if deadlineErr := b.extend(); deadlineErr != nil && err == nil {
 			err = deadlineErr
 		}
 	}
@@ -374,7 +391,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	if j.Request.MeshOp != "" {
 		path, name = j.OutputPath(meshExt(j.Request)), outputBase(j.Request)+"."+meshExt(j.Request)
 	}
-	if j.Request.Cut != "" {
+	if j.Request.Cut != "" && j.Request.Output != "3mf" {
 		side := r.URL.Query().Get("piece")
 		if !validPiece(side) {
 			fail(w, 400, "cut_jobs_download_needs")
@@ -390,7 +407,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	f, err := os.Open(path)
+	f, err := openStored(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			j.setState(StateStale, "completed output is unavailable; slice again")
@@ -401,18 +418,19 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		fail(w, 500, "http_internal", err.Error())
-		return
-	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	if strings.HasSuffix(path, ".3mf") || r.Header.Get("Range") != "" {
-		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+		w.Header().Set("Cache-Control", jobOutputCache)
+		w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, f.ModTime().UnixNano(), f.Size()))
+		http.ServeContent(w, r, name, f.ModTime(), f)
 		return
 	}
-	serveGzipped(w, r, path, st, ".gz", `W/"%x-%x"`, func(src io.Reader, dst io.Writer, _ func() error) error {
+	if packed, ok := f.(*packedFile); ok {
+		servePacked(w, r, packed)
+		return
+	}
+	serveGzipped(w, r, path, f, ".gz", `W/"%x-%x"`, func(src io.Reader, dst io.Writer, _ func() error) error {
 		_, err := io.Copy(dst, src)
 		return err
 	})
@@ -442,7 +460,7 @@ func (s *Server) exploded(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "model/3mf")
-	serveStream(w, r, f, st, "private, max-age=300, must-revalidate")
+	serveStream(w, r, f, st, jobOutputCache)
 }
 
 func (s *Server) moves(w http.ResponseWriter, r *http.Request) {
@@ -470,7 +488,7 @@ func (s *Server) moves(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "http_internal", err.Error())
 		return
 	}
-	serveMoves(w, r, path, st)
+	serveMoves(w, r, path, j.ExtendedMovesPath(), st)
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
@@ -478,7 +496,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	from := 0
+	from, logs := 0, r.URL.Query().Get("logs") != "0"
 	if last := r.Header.Get("Last-Event-ID"); last != "" {
 		n, err := strconv.Atoi(last)
 		if err != nil || n < 0 {
@@ -511,6 +529,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		events, changed, done := j.EventsSince(from)
 		for _, e := range events {
+			if e.Type == "log" && !logs {
+				from = e.ID
+				continue
+			}
 			b, _ := json.Marshal(e)
 			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.ID, e.Type, b); err != nil {
 				return
@@ -635,6 +657,11 @@ func allSTL(files []string) bool {
 		}
 	}
 	return true
+}
+
+func isStep(file string) bool {
+	ext := filepath.Ext(file)
+	return strings.EqualFold(ext, ".step") || strings.EqualFold(ext, ".stp")
 }
 
 var fontID = regexp.MustCompile(`^[A-Za-z0-9_ .-]{1,80}$`)
@@ -765,7 +792,7 @@ func (s *Server) retryJob(w http.ResponseWriter, r *http.Request) {
 		problem.write(w)
 		return
 	}
-	if problem := s.validateJobMethods(j, req, presets); problem != nil {
+	if problem := s.validateJobMethods(r.Context(), j, req, presets); problem != nil {
 		s.jobs.releaseUpload(j)
 		os.RemoveAll(j.Dir)
 		writeJSON(w, 409, problem)
@@ -866,7 +893,7 @@ func (h *engineHealth) qualifiedOutput(hash string) bool {
 }
 
 func bundleFileHash(name string) (string, error) {
-	f, err := os.Open(name)
+	f, err := openStored(name)
 	if err != nil {
 		return "", err
 	}

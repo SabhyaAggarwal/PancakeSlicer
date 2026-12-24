@@ -3,7 +3,7 @@ import { preloadable } from '../preloadable';
 import { Glyph } from './Glyph';
 import { Popover } from 'radix-ui';
 import * as THREE from 'three';
-import { isSelected, setState, updateInstance, updateObject, useStore, markStale, type PlateObject, type Instance, type Selected } from '../state/store';
+import { isSelected, setState, updateInstance, updateObject, useStore, type PlateObject, type Instance, type Selected } from '../state/store';
 import { instanceBox } from '../plater/geometry';
 import { undoable } from '../state/history';
 import { Num, type NumIssue } from './Num';
@@ -26,7 +26,6 @@ function setRotation(objectId: number, instanceId: number, rot: [number, number,
     objects: s.objects.map((o) => (o.id !== objectId ? o : {
       ...o, rotX: rot[0], rotY: rot[1], instances: o.instances.map((i) => (i.id === instanceId ? { ...i, rotZ: rot[2] } : i)),
     })),
-    job: markStale(s.job),
   })));
 }
 
@@ -69,7 +68,6 @@ function scalePicked(items: Picked[], factor: number) {
       ...o, scale: o.scale.map((v) => v * factor) as [number, number, number],
       instances: o.instances.map((i) => ({ ...i, x: centre.x + (i.x - centre.x) * factor, y: centre.y + (i.y - centre.y) * factor, ...(i.z ? { z: i.z * factor } : {}) })),
     }),
-    job: markStale(s.job),
   })));
 }
 
@@ -187,14 +185,15 @@ export function TransformPanel() {
     }
   }
   if (!active || !valid) return null;
+  const count = new Set(picked.map(({ o }) => o.id)).size, countLabel = `${count} object${count === 1 ? '' : 's'}`;
   if (multi) return <Popover.Root open onOpenChange={open => { if (!open) close(); }}>
     <Popover.Anchor asChild><div className="transform-anchor" /></Popover.Anchor>
-    <InLayer portal={Popover.Portal}><Popover.Content className="xf transform-floating" aria-label={`Scale ${picked.length} objects`} side="bottom" align="start" sideOffset={0} collisionPadding={12}
+    <InLayer portal={Popover.Portal}><Popover.Content className="xf transform-floating" aria-label={`Scale ${countLabel}`} side="bottom" align="start" sideOffset={0} collisionPadding={12}
       onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()}
       onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => { e.stopPropagation(); close(); }}>
       <div className="xf-head"><span className="xf-label">Scale</span><button type="button" className="xf-fold" aria-label="Close transform" onClick={close}><Glyph name="close" size={14} /></button></div>
-      <div className="xf-selection">{picked.length} objects</div>
-      <MultiScale items={picked!} />
+      <div className="xf-selection">{countLabel}</div>
+      <MultiScale items={picked} />
     </Popover.Content></InLayer>
   </Popover.Root>;
   if (!o) return null;
