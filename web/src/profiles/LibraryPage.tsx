@@ -53,6 +53,7 @@ import { slotFilaments } from './slots';
 import { exportProfiles } from './library-io';
 import { removeFromLibrary, undoRemoval } from '../flow/library-removal';
 
+const RAIL_MIN_ROWS = 12;
 const TYPES: [PresetType, string][] = [['machine', 'Printers'], ['filament', 'Filaments'], ['process', 'Print settings']];
 const first = (value: unknown) => String(Array.isArray(value) ? value[0] ?? '' : value ?? '');
 const coverOf = (vendor: string, model: string) => vendor && model ? appUrl(`/profiles/${encodeURIComponent(vendor)}/${encodeURIComponent(model)}_cover.png`) : undefined;
@@ -557,7 +558,8 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
   const shows=(n:number,v:string[])=>n > 1 || v.length > 0;
   const railFilters=type === 'filament' && (shows(facets.materials.length,materialFilter) || !adding && (onPrinter.size > 0 || loadedFilter.length > 0))
     || !adding && removedCount > 0 || shows(facets.vendors.length,vendorFilter) || type === 'machine' && (!adding && shows(facets.models.length,modelFilter) || shows(facets.nozzles.length,nozzleFilter));
-  const noRail=!railFilters && !adding;
+  const filtering=vendorFilter.length+modelFilter.length+nozzleFilter.length+materialFilter.length+loadedFilter.length > 0;
+  const noRail=!adding && (!railFilters || !filtering && matched <= RAIL_MIN_ROWS);
   const addActions=<button type="button" className="btn primary" disabled={busy || !libraryReady} onClick={() => void handlers.current.addSelected()}>Add {selected.length}</button>;
   const dismiss=selecting ? <button type="button" className="btn-ghost" onClick={()=>{setSelecting(false);dispatch({type:'CLEAR'});}}>Done</button>
     : <button type="button" className="icon-btn" aria-label="Clear selection" onClick={() => dispatch({type: 'CLEAR'})}><Glyph name="close" size={14} /></button>;
@@ -598,9 +600,9 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
         <div className="pf-list-head"><div className="pf-results-heading" data-selection={bulk || undefined}>{(selecting || bulk) && selectAll}{bulk ? <><strong>{selected.length} selected</strong>{dismiss}<span className="pf-bulk-actions">{adding ? addActions : bulkActions}</span></>
           : <><span className="pf-results-count">{count(matched,resultNoun)}</span><span className="pf-results-actions">
           {adding ? <button type="button" className="btn" onClick={()=>showLibrary(false)}>Cancel</button>
-            : type === 'process' ? <AddPrintMenu open={addMenu} onOpenChange={setAddMenu} onOpen={key=>added(key,'process')} onCreated={key=>added(key,'process')}><button type="button" className="btn slant" aria-label="Add print settings" disabled={!libraryReady || busy}>Add</button></AddPrintMenu>
-            : <button type="button" className="btn slant" aria-label={`Add ${typeLabel}`} onClick={()=>showLibrary(true)}>Add</button>}
-          {!adding && visible.length > 1 && <button type="button" className="btn slant" aria-pressed={selecting} onClick={()=>setSelecting(!selecting)}>{selecting ? 'Done' : 'Select'}</button>}</span></>}
+            : type === 'process' ? <AddPrintMenu open={addMenu} onOpenChange={setAddMenu} onOpen={key=>added(key,'process')} onCreated={key=>added(key,'process')}><button type="button" className="btn" aria-label="Add print settings" disabled={!libraryReady || busy}>Add</button></AddPrintMenu>
+            : <button type="button" className="btn" aria-label={`Add ${typeLabel}`} onClick={()=>showLibrary(true)}>Add</button>}
+          {!adding && visible.length > 1 && <button type="button" className="btn" aria-pressed={selecting} onClick={()=>setSelecting(!selecting)}>{selecting ? 'Done' : 'Select'}</button>}</span></>}
         </div>
         <div className="pf-results-tools"><input className="text pf-profile-search" type="search" aria-label="Search" placeholder="Search" value={search} onChange={e=>setSearch(e.target.value)}/>
           <button type="button" hidden={type === 'process'} className="icon-btn pf-filter-toggle" aria-label={filtersActive ? `Filters, ${filtersActive} active` : 'Filters'} aria-expanded={filtersOpen || mobilePane==='filters'} aria-controls={`${id}-filters`} onClick={()=>{setFiltersOpen(!filtersOpen);setMobilePane(mobilePane==='filters'?'list':'filters');}}><Glyph name="filter"/>{filtersActive ? <span className="pf-filter-count" aria-hidden>{filtersActive}</span> : null}</button>

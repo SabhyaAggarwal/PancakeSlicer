@@ -43,7 +43,7 @@ async function exportCurrent(type: PresetType, slot: number) {
 interface MenuItem { label: string; run(): void; disabled?: boolean; output?: boolean }
 
 function PresetMenu({ label, items }: { label: string; items: MenuItem[] }) {
-  return <MenuButton className="icon-btn preset-more" label={label} items={items.map(it => ({label: it.label, action: it.run, disabled: it.disabled, output: it.output}))}>⋯</MenuButton>;
+  return <MenuButton className="icon-btn preset-more" label={label} items={items.map(it => ({label: it.label, action: it.run, disabled: it.disabled, output: it.output}))}><Glyph name="more"/></MenuButton>;
 
 }
 
