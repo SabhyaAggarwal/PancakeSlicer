@@ -42,7 +42,7 @@
 #include <utility>
 
 #include "libslic3r/FloatLanes.hpp"
-#include "libslic3r/AABBTreeLines.hpp"
+#include "libslic3r/OutlineDistancer.hpp"
 #include "libslic3r/KDTreeIndirect.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Print.hpp"
@@ -1499,7 +1499,7 @@ void SeamPlacer::calculate_candidates_visibility(const PrintObject *po,
 
 void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) {
   using namespace SeamPlacerImpl;
-  using PerimeterDistancer = AABBTreeLines::LinesDistancer<Linef>;
+  using PerimeterDistancer = OutlineDistancer<Linef>;
 
   std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
@@ -1521,10 +1521,11 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
                             to_unscaled_linesf(po->layers()[layer_idx]->lslices));
 
                         auto& layer_seams = layers[layer_idx];
+                        size_t nearest_below = size_t(-1), nearest = size_t(-1);
                         for (SeamCandidate &perimeter_point : layer_seams.points) {
                           Vec2f point = Vec2f { perimeter_point.position.head<2>() };
                           if (prev_layer_distancer.get() != nullptr) {
-                            const auto _dist = prev_layer_distancer->distance_from_lines<true>(point.cast<double>());
+                            const auto _dist = prev_layer_distancer->distance<true>(point.cast<double>(), nearest_below);
                             perimeter_point.overhang = _dist
                                                        + 0.65f * perimeter_point.perimeter.flow_width
                                                        - tan(SeamPlacer::overhang_angle_threshold)
@@ -1535,7 +1536,7 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
                           }
 
                           if (should_compute_layer_embedding) {
-                            perimeter_point.embedded_distance = current_layer_distancer->distance_from_lines<true>(point.cast<double>())
+                            perimeter_point.embedded_distance = current_layer_distancer->distance<true>(point.cast<double>(), nearest)
                                                                 + 0.65f * perimeter_point.perimeter.flow_width;
                           }
                         }
