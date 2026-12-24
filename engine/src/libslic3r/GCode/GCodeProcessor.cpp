@@ -736,6 +736,14 @@ public:
             flush();
     }
 
+    void append_line(std::string_view line)
+    {
+        m_lines_ends.emplace_back(m_file_pos + m_buffer.size() + line.size());
+        m_buffer += line;
+        if (m_buffer.size() >= GCodeProcessor::Output_Block_Size)
+            flush();
+    }
+
     void flush()
     {
         if (m_buffer.empty())
@@ -891,6 +899,15 @@ public:
             assert(!m_gcode_lines_map.empty());
             m_gcode_lines_map.back().second = m_added_lines_counter;
         }
+    }
+
+    bool writes_directly() const { return m_write_type == EWriteType::BySize; }
+
+    void append_move(std::string_view line, size_t line_id)
+    {
+        assert(writes_directly() && line.back() == '\n');
+        m_gcode_lines_map.push_back({line_id, ++m_added_lines_counter});
+        m_writer.append_line(line);
     }
 
     void insert_lines(const Backtrace&                                                    backtrace,
@@ -1093,6 +1110,7 @@ void GCodeProcessor::run_post_process()
     }
 
     m_result.lines_ends.clear();
+    m_result.lines_ends.reserve(m_line_id);
     GCodeFileWriter writer(out, out_path, m_result.lines_ends, "GCode processor post process export failed.\nIs the disk full?");
     ExportLines export_line(m_result.backtrace_enabled ? ExportLines::EWriteType::ByTime : ExportLines::EWriteType::BySize,
         m_time_processor.machines, writer);
@@ -1554,6 +1572,18 @@ void GCodeProcessor::run_post_process()
             auto it        = buffer.begin();
             auto it_bufend = buffer.begin() + cnt_read;
             while (it != it_bufend || (eof && ! gcode_line.empty())) {
+                if (const size_t left = it_bufend - it; gcode_line.empty() && left > 3 && it[0] == 'G' && it[1] == '1' && it[2] == ' ' && export_line.writes_directly()) {
+                    const char* const begin = &*it;
+                    if (const char* const end = static_cast<const char*>(memchr(begin, '\n', left)); end != nullptr) {
+                        const std::string_view line(begin, end + 1 - begin);
+                        if (memchr(begin, '\r', line.size()) == nullptr && memchr(begin, '@', line.size()) == nullptr) {
+                            export_line.append_move(line, ++line_id);
+                            process_line_move(g1_lines_counter++);
+                            it += line.size();
+                            continue;
+                        }
+                    }
+                }
                 bool eol    = false;
                 auto it_end = it;
                 for (; it_end != it_bufend && ! (eol = *it_end == '\r' || *it_end == '\n'); ++ it_end) ;
