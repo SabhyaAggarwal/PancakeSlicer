@@ -34,7 +34,7 @@ type ProjectMeta = ListedProject;
 type Place = {kind:'home'|'recent'|'favorites'|'unsorted'|'trash'} | {kind:'folder';id:string};
 type Sort = 'edited'|'name'|'objects';
 type View = 'grid'|'list';
-const PLACES = [{kind:'home',label:'Home'},{kind:'recent',label:'Recent'},{kind:'favorites',label:'Favorites'},{kind:'unsorted',label:'Unsorted'}] as const;
+const PLACES = [{kind:'home',label:'Recent'},{kind:'recent',label:'All projects'},{kind:'favorites',label:'Favorites'},{kind:'unsorted',label:'Unsorted'}] as const;
 const SORTS = [{value:'edited',label:'Last edited'},{value:'name',label:'Name'},{value:'objects',label:'Objects'}] as const;
 const RECENT_MS = 7 * 86400_000, HOME_RECENT = 18;
 const DRAG = 'application/x-orca-projects', FOLDER_DRAG = 'application/x-orca-folder';
@@ -143,7 +143,6 @@ function ProjectsSkeleton({ view, home }: { view: string; home: boolean }) {
   return <div className="pj-scroll" role="status" aria-busy="true" aria-label="Loading projects">
     {folders.length > 0 && <div className="pj-tiles" aria-hidden="true">{folders.map((name, i) => <div key={i} className="pj-tile"><button type="button" className="pj-tile-open" disabled tabIndex={-1}><span className="pj-tile-text">
       <HeldText className="pj-name" text={name}/><HeldText className="pj-sub" text="0 projects"/></span></button><button type="button" className="icon-btn pj-icon" disabled tabIndex={-1}/></div>)}</div>}
-    {home && rows.length > 0 && <div className="pj-section"><h2>Recent</h2><button type="button" className="link" disabled tabIndex={-1}>Show all</button></div>}
     {view === 'list'
       ? <div className="pj-list">{rows.map((i) => <div key={i} className="pj-item pj-skel"><span className="pj-cell"><span className="pj-mini"><Skeleton block width="100%" height="100%"/></span></span>
           <span className="pj-cell pj-title"><Skeleton width="50%" height={12}/></span><span className="pj-cell"><Skeleton width={48} height={10}/></span><span className="pj-cell"><Skeleton width={72} height={10}/></span><span/></div>)}</div>
@@ -172,7 +171,7 @@ function Projects() {
   const phone=usePhoneSheet(),[slot,setSlot]=useState<HTMLElement|null>(null);
   useEffect(()=>setSlot(document.getElementById('topbar-slot')),[phone]);
   const barActions=<>
-    <div className="seg pj-view" role="group" aria-label="View">
+    <div className="seg slant-seg pj-view" role="group" aria-label="View">
       <button type="button" aria-pressed={view==='grid'} aria-label="Grid" onClick={()=>savePreferences({'projects.view':'grid'})}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" fill="currentColor"/></svg></button>
       <button type="button" aria-pressed={view==='list'} aria-label="List" onClick={()=>savePreferences({'projects.view':'list'})}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden><path d="M2 3h12v2H2zM2 7h12v2H2zM2 11h12v2H2z" fill="currentColor"/></svg></button>
     </div>
@@ -389,7 +388,7 @@ function Projects() {
     {label:'Move to Trash',shortcut:'Del',disabled:busy || blocked(p.id),action:()=>void remove(selected.length>1 && selected.includes(p.id)?selected:[p.id])},
   ];
   const crumbs=placeFolder?folderPath(folders,placeFolder.id):[];
-  const title=searching?'Search':placeFolder?placeFolder.name:inTrash?'Trash':PLACES.find(x=>x.kind===place.kind)?.label ?? 'Home';
+  const title=searching?'Search':placeFolder?placeFolder.name:inTrash?'Trash':PLACES.find(x=>x.kind===place.kind)?.label ?? 'Recent';
   const loading=inTrash?!trash && !trashError:!list || place.kind==='home' && folderState.state==='loading';
   const failed=inTrash?trashError:status.state==='failed'?status.error:folderState.state==='failed'?folderState.error:null;
   const empty=inTrash?'Trash is empty':place.kind==='favorites'?'No favorites':place.kind==='recent'?'Nothing edited this week':place.kind==='unsorted'?'Nothing unsorted':placeFolder?'Drag projects here':'No projects yet';
@@ -415,7 +414,7 @@ function Projects() {
   return <div className={`projects${dragging?` dragging-${dragging}`:''}`} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={onDrop}><div className="pj-layout">
     {railOpen && <div className="pj-scrim" aria-hidden onClick={closeRail}/>}
     <nav className="pj-side" id="pj-rail" aria-label="Projects" data-open={railOpen} onKeyDown={e=>{if(railOpen && e.key==='Escape'){e.stopPropagation();closeRail();}}}>
-      {PLACES.filter(x=>x.kind!=='recent').map(x=>railItem(x.kind,x.label,place.kind===x.kind && !searching,x.kind==='home'?undefined:counts[x.kind],()=>go({kind:x.kind}),x.kind==='unsorted'?{folder:null}:x.kind==='home'?{folder:null}:undefined))}
+      {PLACES.map(x=>railItem(x.kind,x.label,place.kind===x.kind && !searching,x.kind==='home'?undefined:counts[x.kind],()=>go({kind:x.kind}),x.kind==='unsorted'?{folder:null}:x.kind==='home'?{folder:null}:undefined))}
       <div className="pj-tree" role="tree" aria-label="Folders">
         {tree.map(({folder:f,depth})=>{const has=childFolders(folders,f.id).length>0,open=!collapsed.has(f.id),on=place.kind==='folder' && place.id===f.id && !searching;
           return <div key={f.id} className="pj-node" role="treeitem" aria-level={depth+1} aria-expanded={has?open:undefined} aria-selected={on} style={{paddingLeft:`${depth*12}px`}}
@@ -432,7 +431,7 @@ function Projects() {
       <header className="pj-bar">
         <button type="button" className="btn pj-place" aria-expanded={railOpen} aria-controls="pj-rail" onClick={()=>setRailOpen(true)}><span>{title}</span><Caret/></button>
         {crumbs.length && !searching ? <nav className="pj-crumbs" aria-label="Folder path">
-          <button type="button" className="btn-ghost" onClick={()=>go({kind:'home'})}>Home</button>
+          <button type="button" className="btn-ghost" onClick={()=>go({kind:'recent'})}>All projects</button>
           {crumbs.map((f,i)=>i<crumbs.length-1
             ? <span key={f.id}><span aria-hidden>›</span><button type="button" className="btn-ghost" onClick={()=>go({kind:'folder',id:f.id})}>{f.name}</button></span>
             : <span key={f.id}><span aria-hidden>›</span><h1>{f.name}</h1></span>)}
@@ -463,7 +462,6 @@ function Projects() {
       {loading ? <ProjectsSkeleton view={view} home={place.kind==='home'}/>
         : <div className="pj-scroll scroll-fade">
           {tiles}
-          {place.kind==='home' && !searching && shown.length>0 && <div className="pj-section"><h2>Recent</h2><button type="button" className="link" onClick={()=>go({kind:'recent'})}>Show all</button></div>}
           {grid_ || (!(tiles && !searching && place.kind==='home') && <div className="pj-empty">{failed ? null : q ? <><strong>No matches</strong><button type="button" className="btn" onClick={()=>setProjectsQuery('')}>Clear search</button></>
             : <><strong>{empty}</strong>{place.kind==='home' && <div className="pj-empty-actions"><button type="button" className="btn-primary" onClick={fileVerbs.new}>New project</button><button type="button" className="btn" onClick={fileVerbs.import}>Import model</button></div>}</>}</div>)}
         </div>}
