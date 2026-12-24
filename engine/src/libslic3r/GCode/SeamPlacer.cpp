@@ -1349,7 +1349,7 @@ void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, 
 void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info,
                                         PreciseSeam::PreciseSeamWarnings* warnings) {
   using namespace SeamPlacerImpl;
-  PrintObjectSeamData &seam_data = m_seam_per_object.emplace(po, PrintObjectSeamData { }).first->second;
+  PrintObjectSeamData &seam_data = m_seam_per_object.at(po);
   seam_data.layers.resize(po->layer_count());
 
   tbb::parallel_for(tbb::blocked_range<size_t>(0, po->layers().size()),
@@ -1380,7 +1380,7 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
 void SeamPlacer::calculate_candidates_visibility(const PrintObject *po,
                                                  const SeamPlacerImpl::GlobalModelInfo &global_model_info) {
 
-  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [&layers, &global_model_info](tbb::blocked_range<size_t> r) {
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
@@ -1396,7 +1396,7 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
   using namespace SeamPlacerImpl;
   using PerimeterDistancer = AABBTreeLines::LinesDistancer<Linef>;
 
-  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [po, &layers](tbb::blocked_range<size_t> r) {
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
@@ -1571,7 +1571,7 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
   }
 #endif
 
-  const std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  const std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   std::vector<std::pair<size_t, size_t>> seams;
   for (size_t layer_idx = 0; layer_idx < layers.size(); ++layer_idx) {
     const std::vector<SeamCandidate> &layer_perimeter_points = layers[layer_idx].points;
@@ -1724,6 +1724,54 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
 
 }
 
+namespace SeamPlacerImpl {
+
+size_t occluding_facets(const PrintObject &object) {
+  size_t count = 0;
+  for (const ModelVolume *volume : object.model_object()->volumes)
+    if (volume->is_model_part() || volume->is_negative_volume())
+      count += volume->mesh().facets_count();
+  return count;
+}
+
+bool same_occlusion(const PrintObject &l, const PrintObject &r) {
+  const ModelVolumePtrs &l_volumes = l.model_object()->volumes, &r_volumes = r.model_object()->volumes;
+  return l.config().seam_position.value == r.config().seam_position.value && l.trafo_sliced().matrix() == r.trafo_sliced().matrix() &&
+         std::equal(l_volumes.begin(), l_volumes.end(), r_volumes.begin(), r_volumes.end(), [](const ModelVolume *a, const ModelVolume *b) {
+           return a->type() == b->type() && a->mesh_ptr() == b->mesh_ptr() && a->get_matrix().matrix() == b->get_matrix().matrix();
+         });
+}
+
+template<typename Body>
+void for_each_object(const std::vector<const PrintObject*> &objects, const Body &body) {
+  constexpr size_t max_facets = 1000000;
+  std::vector<std::vector<const PrintObject*>> groups;
+  for (const PrintObject *object : objects) {
+    auto group = std::find_if(groups.begin(), groups.end(), [object](const auto &other) { return same_occlusion(*other.front(), *object); });
+    if (group == groups.end())
+      groups.push_back({ object });
+    else
+      group->push_back(object);
+  }
+  for (size_t begin = 0; begin < groups.size();) {
+    size_t end = begin + 1;
+    for (size_t facets = occluding_facets(*groups[begin].front()); end < groups.size(); ++end) {
+      facets += occluding_facets(*groups[end].front());
+      if (facets > max_facets)
+        break;
+    }
+    tbb::parallel_for(begin, end, [&groups, &body](size_t i) {
+      tbb::this_task_arena::isolate([&groups, &body, i]() {
+        for (const PrintObject *object : groups[i])
+          body(object);
+      });
+    }, tbb::simple_partitioner());
+    begin = end;
+  }
+}
+
+}
+
 void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_canceled_func) {
   using namespace SeamPlacerImpl;
   m_seam_per_object.clear();
@@ -1731,13 +1779,12 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
 
   PreciseSeam::PreciseSeamWarnings precise_seam_warnings;
 
+  std::unordered_map<const PrintObject*, std::unique_ptr<GlobalModelInfo>> global_model_infos;
+  std::vector<const PrintObject*> objects;
   for (const PrintObject *po : print.objects()) {
-    throw_if_canceled_func();
-    SeamPosition configured_seam_preference = po->config().seam_position.value;
-    SeamComparator comparator { configured_seam_preference };
-
-    {
-      GlobalModelInfo global_model_info { };
+      throw_if_canceled_func();
+      objects.emplace_back(po);
+      GlobalModelInfo &global_model_info = *(global_model_infos[po] = std::make_unique<GlobalModelInfo>());
       gather_enforcers_blockers(global_model_info, po);
       PreciseSeam::init_precise_seam_data(
           global_model_info.precise_seam_strong_volumes,
@@ -1753,8 +1800,16 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
           precise_seam_warnings.modifier_usage.try_emplace(vol);
       for (const ModelVolume* vol : global_model_info.precise_seam_weak_volumes)
           precise_seam_warnings.modifier_usage.try_emplace(vol);
+  }
 
-      throw_if_canceled_func();
+  for_each_object(objects, [this, &global_model_infos, &precise_seam_warnings, &throw_if_canceled_func](const PrintObject *po) {
+    throw_if_canceled_func();
+    SeamPosition configured_seam_preference = po->config().seam_position.value;
+    SeamComparator comparator { configured_seam_preference };
+
+    {
+      std::unique_ptr<GlobalModelInfo> owned_model_info = std::move(global_model_infos.at(po));
+      GlobalModelInfo &global_model_info = *owned_model_info;
       if (configured_seam_preference == spAligned || configured_seam_preference == spNearest || configured_seam_preference == spAlignedBack) {
         compute_global_occlusion(global_model_info, po, throw_if_canceled_func, configured_seam_preference);
       }
@@ -1784,7 +1839,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
     if (configured_seam_preference != spNearest) {
       BOOST_LOG_TRIVIAL(debug)
           << "SeamPlacer: pick_seam_point : start";
-      std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+      std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
       tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                         [&layers, configured_seam_preference, comparator](tbb::blocked_range<size_t> r) {
                           for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
@@ -1809,14 +1864,14 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
           << "SeamPlacer: align_seam_points : end";
     }
 
-    if (m_seam_per_object[po].has_precise_seam_strong_volumes) {
-      PreciseSeam::restore_precise_seam_positions(m_seam_per_object[po].layers);
+    if (m_seam_per_object.at(po).has_precise_seam_strong_volumes) {
+      PreciseSeam::restore_precise_seam_positions(m_seam_per_object.at(po).layers);
     }
 
 #ifdef DEBUG_FILES
-    debug_export_points(m_seam_per_object[po].layers, po->bounding_box(), comparator);
+    debug_export_points(m_seam_per_object.at(po).layers, po->bounding_box(), comparator);
 #endif
-  }
+  });
 
   {
       const unsigned failed_types = precise_seam_warnings.failed_types.load(std::memory_order_relaxed);
@@ -2007,27 +2062,20 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
 
 std::future<void> prepare_seam_occlusion(const Print &print, std::function<void(void)> throw_if_canceled) {
   constexpr size_t PreparedFacets = 1000000;
-  const auto facets = [](const PrintObject &object) {
-    size_t count = 0;
-    for (const ModelVolume *volume : object.model_object()->volumes)
-      if (volume->is_model_part() || volume->is_negative_volume())
-        count += volume->mesh().facets_count();
-    return count;
-  };
   std::vector<const PrintObject *> objects;
   for (const PrintObject *po : print.objects())
     if (const SeamPosition position = po->config().seam_position.value;
         !po->get_shared_object() && objects.size() < SeamPlacerImpl::occlusion_cache_capacity &&
-        (position == spAligned || position == spNearest || position == spAlignedBack) && facets(*po) <= PreparedFacets)
+        (position == spAligned || position == spNearest || position == spAlignedBack) && SeamPlacerImpl::occluding_facets(*po) <= PreparedFacets)
       objects.emplace_back(po);
   return std::async(std::launch::async, [objects = std::move(objects), throw_if_canceled = std::move(throw_if_canceled)]() {
     tbb::task_arena arena(tbb::task_arena::automatic, 1, tbb::task_arena::priority::low);
     arena.execute([&objects, &throw_if_canceled]() {
       try {
-        for (const PrintObject *po : objects) {
+        SeamPlacerImpl::for_each_object(objects, [&throw_if_canceled](const PrintObject *po) {
           SeamPlacerImpl::GlobalModelInfo unused;
           SeamPlacerImpl::compute_global_occlusion(unused, po, throw_if_canceled, po->config().seam_position.value);
-        }
+        });
       } catch (...) {
       }
     });
