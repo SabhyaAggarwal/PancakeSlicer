@@ -40,6 +40,14 @@ Lines Polyline::lines() const
     return lines;
 }
 
+double Polyline::length() const
+{
+    double length = 0;
+    for (size_t i = 1; i < this->points.size(); ++i)
+        length += Line(this->points[i - 1], this->points[i]).length();
+    return length;
+}
+
 void Polyline::reverse()
 {
     MultiPoint::reverse();
@@ -628,6 +636,14 @@ Lines3 Polyline3::lines() const
         }
     }
     return lines;
+}
+
+double Polyline3::length() const
+{
+    double length = 0;
+    for (size_t i = 1; i < this->points.size(); ++i)
+        length += Line3(this->points[i - 1], this->points[i]).length();
+    return length;
 }
 
 Polyline Polyline3::to_polyline() const
