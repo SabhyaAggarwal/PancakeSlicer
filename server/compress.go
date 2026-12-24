@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/andybalholm/brotli"
 )
@@ -59,6 +60,19 @@ func gzipJSON(next http.Handler) http.Handler {
 	})
 }
 
+type encoder interface {
+	io.Writer
+	Flush() error
+	Close() error
+	Reset(io.Writer)
+}
+
+var brotliEncoders = sync.Pool{New: func() any { return brotli.NewWriterLevel(io.Discard, 5) }}
+var gzipEncoders = sync.Pool{New: func() any {
+	z, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return z
+}}
+
 type gzipWriter struct {
 	http.ResponseWriter
 	status   int
@@ -66,11 +80,8 @@ type gzipWriter struct {
 	plain    bool
 	pending  []byte
 	encoding string
-	z        interface {
-		io.Writer
-		Flush() error
-		Close() error
-	}
+	z        encoder
+	pool     *sync.Pool
 }
 
 func (g *gzipWriter) WriteHeader(status int) {
@@ -98,11 +109,12 @@ func (g *gzipWriter) decide(plain bool) {
 		h.Del("Content-Length")
 		h.Set("Content-Encoding", g.encoding)
 		h.Add("Vary", "Accept-Encoding")
+		g.pool = &gzipEncoders
 		if g.encoding == "br" {
-			g.z = brotli.NewWriterLevel(g.ResponseWriter, 5)
-		} else {
-			g.z, _ = gzip.NewWriterLevel(g.ResponseWriter, gzip.BestSpeed)
+			g.pool = &brotliEncoders
 		}
+		g.z = g.pool.Get().(encoder)
+		g.z.Reset(g.ResponseWriter)
 	}
 	g.ResponseWriter.WriteHeader(g.status)
 }
@@ -136,6 +148,9 @@ func (g *gzipWriter) close() {
 	}
 	if g.z != nil {
 		g.z.Close()
+		g.z.Reset(io.Discard)
+		g.pool.Put(g.z)
+		g.z = nil
 	}
 }
 
