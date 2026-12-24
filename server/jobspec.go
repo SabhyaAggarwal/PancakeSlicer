@@ -650,8 +650,9 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 		fail(w, 400, "explode_requires_one_3mf")
 		return nil
 	}
+	parts := modelParts{}
 	if !req.Plate && !req.Explode && strings.EqualFold(filepath.Ext(req.Files[0]), ".3mf") {
-		layout, layoutErr := readProjectLayout(r.Context(), filepath.Join(j.Dir, "input", req.Files[0]))
+		layout, layoutErr := readProjectLayout(r.Context(), parts, filepath.Join(j.Dir, "input", req.Files[0]))
 		if layoutErr != nil {
 			fail(w, projectFailureStatus(layoutErr), "http_invalid", layoutErr.Error())
 			return nil
@@ -687,7 +688,7 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 			fail(w, 400, "project_instances_needs_non")
 			return nil
 		}
-		if err := projectTransformsWorkaround(r.Context(), filepath.Join(j.Dir, "input", req.Files[0]), instances); err != nil {
+		if err := projectTransformsWorkaround(r.Context(), parts, filepath.Join(j.Dir, "input", req.Files[0]), instances); err != nil {
 			fail(w, projectFailureStatus(err), "http_invalid", err.Error())
 			return nil
 		}
@@ -751,7 +752,7 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 		return nil
 	}
 	if !req.SupportFins && !req.Orient && !req.Arrange && !req.WipeTower && !req.Explode && req.Cut == "" && req.MeshOp == "" && req.Output != "3mf" && !overlayOutput(req.Output) {
-		if err := validatePlateBounds(r.Context(), filepath.Join(j.Dir, "input"), req, presets.machine, rawPlate); err != nil {
+		if err := validatePlateBounds(r.Context(), parts, filepath.Join(j.Dir, "input"), req, presets.machine, rawPlate); err != nil {
 			var outside outsideBedError
 			if errors.As(err, &outside) {
 				fail(w, 400, "outside_build_plate", outside.name, outside.extent)

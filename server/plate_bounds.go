@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"math"
@@ -171,6 +172,7 @@ type modelVertex struct {
 type modelObject struct {
 	ID         string           `xml:"id,attr"`
 	Vertices   []modelVertex    `xml:"mesh>vertices>vertex"`
+	Lists      []int            `xml:"mesh>vertices>vertexlist"`
 	Components []modelComponent `xml:"components>component"`
 }
 type boundsModel struct {
@@ -189,7 +191,7 @@ type namedBounds struct {
 	box        meshBounds
 }
 
-func projectBounds(ctx context.Context, file string, includeNonPrintable ...bool) ([]namedBounds, error) {
+func projectBounds(ctx context.Context, parts modelParts, file string, includeNonPrintable ...bool) ([]namedBounds, error) {
 	z, err := openProject(ctx, file)
 	if err != nil {
 		return nil, err
@@ -227,13 +229,32 @@ func projectBounds(ctx context.Context, file string, includeNonPrintable ...bool
 		if m := models[name]; m != nil {
 			return m, nil
 		}
+		f := entries[strings.ToLower(name)]
+		if f == nil {
+			return nil, fmt.Errorf("Missing 3MF model part: %s", name)
+		}
 		var m boundsModel
-		if err := read(name, &m); err != nil {
+		lists, err := parts.read(z, f, func(d *xml.Decoder) error {
+			m = boundsModel{}
+			return d.Decode(&m)
+		})
+		if err != nil {
 			return nil, err
 		}
 		m.byID = make(map[string]*modelObject, len(m.Objects))
 		for i := range m.Objects {
-			if o := &m.Objects[i]; m.byID[o.ID] == nil {
+			o := &m.Objects[i]
+			for _, n := range o.Lists {
+				if n < 0 || n >= len(lists) {
+					continue
+				}
+				if len(o.Vertices) == 0 {
+					o.Vertices = lists[n]
+				} else {
+					o.Vertices = append(o.Vertices, lists[n]...)
+				}
+			}
+			if m.byID[o.ID] == nil {
 				m.byID[o.ID] = o
 			}
 		}
@@ -387,7 +408,7 @@ func (e outsideBedError) Error() string {
 	return newFailure("outside_build_plate", e.name, e.extent).Error
 }
 
-func validatePlateBounds(ctx context.Context, dir string, req JobRequest, machine *resolve.Preset, rawPlate string) error {
+func validatePlateBounds(ctx context.Context, parts modelParts, dir string, req JobRequest, machine *resolve.Preset, rawPlate string) error {
 	area := stringList(machine.Config["printable_area"])
 	if raw := stringValue(machine.Config["printable_area"]); raw != "" {
 		area = strings.Split(raw, ",")
@@ -427,17 +448,17 @@ func validatePlateBounds(ctx context.Context, dir string, req JobRequest, machin
 	}
 	if rawPlate == "" {
 		if strings.EqualFold(filepath.Ext(req.Files[0]), ".3mf") {
-			objects, err := projectBounds(ctx, filepath.Join(dir, req.Files[0]))
+			objects, err := projectBounds(ctx, parts, filepath.Join(dir, req.Files[0]))
 			if err != nil {
 				return err
 			}
-			layout, err := readProjectLayout(ctx, filepath.Join(dir, req.Files[0]))
+			layout, err := readProjectLayout(ctx, parts, filepath.Join(dir, req.Files[0]))
 			if err != nil {
 				return err
 			}
 			deleted := map[int]bool{}
 			if req.Edits {
-				if deleted, rawPlate, err = projectEditBounds(ctx, dir, req.Files[0], req.PlateIndex); err != nil {
+				if deleted, rawPlate, err = projectEditBounds(ctx, parts, dir, req.Files[0], req.PlateIndex); err != nil {
 					return err
 				}
 			}
