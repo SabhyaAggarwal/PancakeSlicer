@@ -406,9 +406,16 @@ ExPolygons c2_to_expolygons(const C2::PolyTree64 &tree)
     return out;
 }
 
+bool c2_nothing_left(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &clip)
+{
+    return (type == C2::ClipType::Intersection && (subject.empty() || clip.empty())) || (type == C2::ClipType::Difference && subject.empty());
+}
+
 template<class TOut>
 void c2_clip(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &clip, C2::FillRule fill, TOut &out)
 {
+    if (c2_nothing_left(type, subject, clip))
+        return;
     C2::Clipper64 clipper;
     clipper.PreserveCollinear(false);
     clipper.AddSubject(subject);
@@ -420,6 +427,8 @@ void c2_clip(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &c
 
 Polylines c2_clip_open(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &clip)
 {
+    if (c2_nothing_left(type, subject, clip))
+        return {};
     C2::Clipper64 clipper;
     clipper.PreserveCollinear(false);
     clipper.AddOpenSubject(subject);
