@@ -11,6 +11,7 @@
 #include <vector>
 #include <cstdlib>
 #include <algorithm>
+#include <array>
 
 namespace Slic3r {
 
@@ -171,36 +172,224 @@ bool MultiPoint::intersections(const Line &line, Points *intersections) const
     return intersections->size() > intersections_size;
 }
 
-Points MultiPoint::_douglas_peucker(const Points &pts, const double tolerance)
+namespace {
+
+template<int Dim>
+class PolylineBlocks
 {
-    Points result_pts;
-	double tolerance_sq = tolerance * tolerance;
+    static constexpr size_t block_size = 16;
+    static constexpr double max_coord  = 1e12;
+    using Vecd      = Vec<Dim, double>;
+    using Coords    = std::array<std::vector<double>, Dim>;
+    using Distances = std::array<double, block_size>;
+
+    struct Blocks {
+        size_t              count = 0;
+        Coords              low;
+        Coords              high;
+        Coords              center;
+        std::vector<double> radius;
+    };
+
+public:
+    template<class PointsType>
+    PolylineBlocks(const PointsType &pts, const double tolerance) : m_tolerance(std::abs(tolerance))
+    {
+        if (pts.size() < 4 * block_size)
+            return;
+        for (int axis = 0; axis < Dim; ++ axis) {
+            m_coords[axis].resize(pts.size() - pts.size() % block_size);
+            for (size_t i = 0; i < m_coords[axis].size(); ++ i)
+                m_coords[axis][i] = double(pts[i][axis]);
+        }
+        Blocks blocks = group(m_coords, m_coords);
+        for (int axis = 0; axis < Dim; ++ axis)
+            for (size_t block = 0; block < blocks.count; ++ block)
+                if (blocks.low[axis][block] < - max_coord || blocks.high[axis][block] > max_coord)
+                    return;
+        m_large  = group(blocks.low, blocks.high);
+        m_blocks = std::move(blocks);
+    }
+
+    template<class PointsType>
+    std::pair<double, size_t> furthest(const PointsType &pts, const size_t anchor_idx, const size_t floater_idx) const
+    {
+        const auto  &a  = pts[anchor_idx];
+        const auto  &b  = pts[floater_idx];
+        const Vecd   v  = (b - a).template cast<double>();
+        const double l2 = v.squaredNorm();
+        auto distance_to_squared = [&a, &b, &v, l2](const auto &pt) {
+            const Vecd va = (pt - a).template cast<double>();
+            if (l2 == 0.0)
+                return va.squaredNorm();
+            const double t = va.dot(v) / l2;
+            if (t <= 0.0)
+                return va.squaredNorm();
+            else if (t >= 1.0)
+                return (pt - b).template cast<double>().squaredNorm();
+            return (t * v - va).squaredNorm();
+        };
+
+        double max_dist_sq  = 0.0;
+        size_t furthest_idx = anchor_idx;
+        auto scan = [&](const size_t begin, const size_t end) {
+            for (size_t i = begin; i < end; ++ i)
+                if (const double dist_sq = distance_to_squared(pts[i]); dist_sq > max_dist_sq) {
+                    max_dist_sq  = dist_sq;
+                    furthest_idx = i;
+                }
+        };
+
+        const size_t first       = anchor_idx + 1;
+        const size_t first_block = (first + block_size - 1) / block_size;
+        const size_t last_block  = std::min(floater_idx / block_size, m_blocks.count);
+        if (last_block < first_block + 2) {
+            scan(first, floater_idx);
+            return { max_dist_sq, furthest_idx };
+        }
+
+        const Vecd   origin      = a.template cast<double>();
+        const size_t first_large = (first_block + block_size - 1) / block_size;
+        const size_t last_large  = std::max(first_large, std::min(last_block / block_size, m_large.count));
+        const bool   use_large   = first_large < last_large;
+        auto measure_group = [&](const Coords &coords, const size_t begin, const size_t end) {
+            Distances out;
+            measure(coords, begin, end, origin, v, l2, out.data());
+            return out;
+        };
+        auto furthest_center = [&](const Blocks &blocks, const size_t begin, const size_t end) {
+            double distance = -1.;
+            size_t out      = begin;
+            for (size_t block = begin; block < end; block += block_size) {
+                const size_t    count     = std::min(block_size, end - block);
+                const Distances distances = measure_group(blocks.center, block, block + count);
+                for (size_t i = 0; i < count; ++ i)
+                    if (distances[i] > distance) {
+                        distance = distances[i];
+                        out      = block + i;
+                    }
+            }
+            return out;
+        };
+
+        size_t far_block;
+        if (use_large) {
+            const size_t far_large = furthest_center(m_large, first_large, last_large);
+            far_block = furthest_center(m_blocks, far_large * block_size, (far_large + 1) * block_size);
+        } else
+            far_block = furthest_center(m_blocks, first_block, last_block);
+        double reached = 0.;
+        for (size_t i = far_block * block_size; i < (far_block + 1) * block_size; ++ i)
+            reached = std::max(reached, distance_to_squared(pts[i]));
+        const double needed        = std::max(std::sqrt(reached), m_tolerance) * (1. - 1e-9);
+        const double needed_points = needed > 2. ? (needed - 2.) * (needed - 2.) : 0.;
+
+        auto visit = [&](const Blocks &blocks, const size_t begin, const size_t end, const auto &visit_block) {
+            for (size_t block = begin; block < end; block += block_size) {
+                const size_t    count     = std::min(block_size, end - block);
+                const Distances distances = measure_group(blocks.center, block, block + count);
+                for (size_t i = 0; i < count; ++ i)
+                    if (const double slack = needed - blocks.radius[block + i]; slack <= 0. || distances[i] >= slack * slack)
+                        visit_block(block + i);
+            }
+        };
+        auto visit_points = [&](const size_t block) {
+            const Distances distances = measure_group(m_coords, block * block_size, (block + 1) * block_size);
+            for (size_t i = 0; i < block_size; ++ i)
+                if (distances[i] >= needed_points)
+                    scan(block * block_size + i, block * block_size + i + 1);
+        };
+
+        scan(first, first_block * block_size);
+        if (use_large) {
+            visit(m_blocks, first_block, first_large * block_size, visit_points);
+            visit(m_large, first_large, last_large, [&](const size_t large) {
+                visit(m_blocks, large * block_size, (large + 1) * block_size, visit_points);
+            });
+            visit(m_blocks, last_large * block_size, last_block, visit_points);
+        } else
+            visit(m_blocks, first_block, last_block, visit_points);
+        scan(last_block * block_size, floater_idx);
+        return { max_dist_sq, furthest_idx };
+    }
+
+private:
+    static Blocks group(const Coords &lows, const Coords &highs)
+    {
+        Blocks out;
+        out.count = lows[0].size() / block_size;
+        out.radius.assign(out.count, 0.);
+        for (int axis = 0; axis < Dim; ++ axis) {
+            out.low[axis].resize(out.count);
+            out.high[axis].resize(out.count);
+            out.center[axis].resize(out.count);
+            for (size_t block = 0; block < out.count; ++ block) {
+                const double *begin_low = lows[axis].data() + block * block_size, *begin_high = highs[axis].data() + block * block_size;
+                double low = begin_low[0], high = begin_high[0];
+                for (size_t i = 1; i < block_size; ++ i) {
+                    low  = std::min(low,  begin_low[i]);
+                    high = std::max(high, begin_high[i]);
+                }
+                out.low[axis][block]    = low;
+                out.high[axis][block]   = high;
+                out.center[axis][block] = 0.5 * (low + high);
+                out.radius[block]      += 0.25 * (high - low) * (high - low);
+            }
+        }
+        for (double &radius : out.radius)
+            radius = std::sqrt(radius) * (1. + 1e-9) + 2.;
+        return out;
+    }
+
+    static void measure(const Coords &coords, const size_t begin, const size_t end, const Vecd &a, const Vecd &v, const double l2, double *out)
+    {
+        const double  scale = l2 > 0. ? 1. / l2 : 0.;
+        const double *cx = coords[0].data() + begin, *cy = coords[1].data() + begin, *cz = coords[Dim - 1].data() + begin;
+        const double  ax = a.x(), ay = a.y(), az = a[Dim - 1], vx = v.x(), vy = v.y(), vz = v[Dim - 1];
+        for (size_t i = 0; i < end - begin; ++ i) {
+            const double x = cx[i] - ax, y = cy[i] - ay;
+            double dot = x * vx + y * vy;
+            if constexpr (Dim == 3)
+                dot += (cz[i] - az) * vz;
+            double t = dot * scale;
+            t = t > 0. ? t : 0.;
+            t = t < 1. ? t : 1.;
+            const double dx = x - t * vx, dy = y - t * vy;
+            double dist_sq = dx * dx + dy * dy;
+            if constexpr (Dim == 3) {
+                const double dz = cz[i] - az - t * vz;
+                dist_sq += dz * dz;
+            }
+            out[i] = dist_sq;
+        }
+    }
+
+    double m_tolerance;
+    Coords m_coords;
+    Blocks m_blocks;
+    Blocks m_large;
+};
+
+template<int Dim, class PointsType>
+PointsType douglas_peucker(const PointsType &pts, const double tolerance)
+{
+    PointsType result_pts;
+    const double tolerance_sq = tolerance * tolerance;
     if (! pts.empty()) {
-        const Point  *anchor      = &pts.front();
-        size_t        anchor_idx  = 0;
-        const Point  *floater     = &pts.back();
-        size_t        floater_idx = pts.size() - 1;
+        size_t anchor_idx  = 0;
+        size_t floater_idx = pts.size() - 1;
         result_pts.reserve(pts.size());
-        result_pts.emplace_back(*anchor);
+        result_pts.emplace_back(pts.front());
         if (anchor_idx != floater_idx) {
-            assert(pts.size() > 1);
+            const PolylineBlocks<Dim> blocks(pts, tolerance);
             std::vector<size_t> dpStack;
             dpStack.reserve(pts.size());
             dpStack.emplace_back(floater_idx);
             for (;;) {
-                double max_dist_sq  = 0.0;
-                size_t furthest_idx = anchor_idx;
-                for (size_t i = anchor_idx + 1; i < floater_idx; ++ i) {
-                    double dist_sq = Line::distance_to_squared(pts[i], *anchor, *floater);
-                    if (dist_sq > max_dist_sq) {
-                        max_dist_sq  = dist_sq;
-                        furthest_idx = i;
-                    }
-                }
+                const auto [max_dist_sq, furthest_idx] = blocks.furthest(pts, anchor_idx, floater_idx);
                 if (max_dist_sq <= tolerance_sq) {
-                    result_pts.emplace_back(*floater);
+                    result_pts.emplace_back(pts[floater_idx]);
                     anchor_idx = floater_idx;
-                    anchor     = floater;
                     assert(dpStack.back() == floater_idx);
                     dpStack.pop_back();
                     if (dpStack.empty())
@@ -210,31 +399,19 @@ Points MultiPoint::_douglas_peucker(const Points &pts, const double tolerance)
                     floater_idx = furthest_idx;
                     dpStack.emplace_back(floater_idx);
                 }
-                floater = &pts[floater_idx];
             }
         }
         assert(result_pts.front() == pts.front());
         assert(result_pts.back()  == pts.back());
-
-#if 0
-        {
-            static int iRun = 0;
-			BoundingBox bbox(pts);
-			BoundingBox bbox2(result_pts);
-			bbox.merge(bbox2);
-            SVG svg(debug_out_path("douglas_peucker_%d.svg", iRun ++).c_str(), bbox);
-            if (pts.front() == pts.back())
-                svg.draw(Polygon(pts), "black");
-            else
-                svg.draw(Polyline(pts), "black");
-            if (result_pts.front() == result_pts.back())
-                svg.draw(Polygon(result_pts), "green", scale_(0.1));
-            else
-                svg.draw(Polyline(result_pts), "green", scale_(0.1));
-        }
-#endif
     }
     return result_pts;
+}
+
+}
+
+Points MultiPoint::_douglas_peucker(const Points &pts, const double tolerance)
+{
+    return douglas_peucker<2>(pts, tolerance);
 }
 
 struct vis_node{
@@ -399,68 +576,7 @@ bool MultiPoint3::remove_duplicate_points()
 
 Points3 MultiPoint3::_douglas_peucker(const Points3& pts, double tolerance)
 {
-    Points3 result_pts;
-    double  tolerance_sq = tolerance * tolerance;
-    if (!pts.empty()) {
-        const Point3* anchor      = &pts.front();
-        size_t        anchor_idx  = 0;
-        const Point3* floater     = &pts.back();
-        size_t        floater_idx = pts.size() - 1;
-        result_pts.reserve(pts.size());
-        result_pts.emplace_back(*anchor);
-        if (anchor_idx != floater_idx) {
-            assert(pts.size() > 1);
-            std::vector<size_t> dpStack;
-            dpStack.reserve(pts.size());
-            dpStack.emplace_back(floater_idx);
-            for (;;) {
-                double max_dist_sq  = 0.0;
-                size_t furthest_idx = anchor_idx;
-                for (size_t i = anchor_idx + 1; i < floater_idx; ++i) {
-                    double dist_sq = Line3::distance_to_squared(pts[i], *anchor, *floater);
-                    if (dist_sq > max_dist_sq) {
-                        max_dist_sq  = dist_sq;
-                        furthest_idx = i;
-                    }
-                }
-                if (max_dist_sq <= tolerance_sq) {
-                    result_pts.emplace_back(*floater);
-                    anchor_idx = floater_idx;
-                    anchor     = floater;
-                    assert(dpStack.back() == floater_idx);
-                    dpStack.pop_back();
-                    if (dpStack.empty())
-                        break;
-                    floater_idx = dpStack.back();
-                } else {
-                    floater_idx = furthest_idx;
-                    dpStack.emplace_back(floater_idx);
-                }
-                floater = &pts[floater_idx];
-            }
-        }
-        assert(result_pts.front() == pts.front());
-        assert(result_pts.back() == pts.back());
-
-#if 0
-        {
-            static int iRun = 0;
-			BoundingBox bbox(pts);
-			BoundingBox bbox2(result_pts);
-			bbox.merge(bbox2);
-            SVG svg(debug_out_path("douglas_peucker_%d.svg", iRun ++).c_str(), bbox);
-            if (pts.front() == pts.back())
-                svg.draw(Polygon(pts), "black");
-            else
-                svg.draw(Polyline(pts), "black");
-            if (result_pts.front() == result_pts.back())
-                svg.draw(Polygon(result_pts), "green", scale_(0.1));
-            else
-                svg.draw(Polyline(result_pts), "green", scale_(0.1));
-        }
-#endif
-    }
-    return result_pts;
+    return douglas_peucker<3>(pts, tolerance);
 }
 
 BoundingBox get_extents(const MultiPoint &mp)
