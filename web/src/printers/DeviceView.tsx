@@ -25,6 +25,7 @@ import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { AmsSettingsCard } from './AmsSettings';
+import { PrintOptionsCard } from './PrintOptions';
 import { RecordProblem } from '../profiles/RecordProblem';
 
 function TemperatureRow({ printer, command, label, actual, target, min = 0, max, editable, offline }: { printer: string; command: DeviceCommand; label: string; actual: number; target?: number; min?: number; max: number; editable: boolean; offline: boolean }) {
@@ -237,7 +238,9 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
           {light != null && <ControlRow label={lightLabel}>{(id) => <><Check aria-labelledby={id} checked={light} disabled={offline} onCheckedChange={(on) => lightCtl.commit(on ? 1 : 0)} /><ControlError error={lightCtl.error} /></>}</ControlRow>}
         </Card>}
         {bambu && readings?.ams_settings && <AmsSettingsCard printer={connection.printer} model={model} units={readings.ams_units ?? []} settings={readings.ams_settings} offline={offline} busy={busy} stale={stale} staleTag={staleTag} act={act} />}
-        {!!status?.messages?.length && <Card title={`Printer messages (${status.messages.length})`} className="device-messages"><ul>{status.messages.map((message, i) => <li key={`${message.code}:${i}`}><p>{message.message || message.code}</p>{message.message && <span>{message.code}</span>}</li>)}</ul></Card>}
+        {bambu && readings?.options && <PrintOptionsCard printer={connection.printer} options={readings.options} offline={offline} stale={stale} staleTag={staleTag} />}
+        {!!status?.messages?.length && <Card title={`Printer messages (${status.messages.length})`} className="device-messages"
+          action={bambu && status.error_code ? <button type="button" className="btn" disabled={busy} onClick={() => void act(() => controlPrinter(connection.printer, 'clear_error'))}>Clear error</button> : undefined}><ul>{status.messages.map((message, i) => <li key={`${message.code}:${i}`}><p>{message.message || message.code}</p>{message.message && <span>{message.code}</span>}</li>)}</ul></Card>}
       </div>
       {historySkeleton}
       {historyLoaded && (history.length > 0 || historyError) && <Card title={allJobs ? 'All jobs' : 'Recent jobs'} className="device-recent">{historyError && <p role="status" className="device-error">{historyError}</p>}

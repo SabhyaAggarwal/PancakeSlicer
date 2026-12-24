@@ -93,11 +93,12 @@ func apiOperations() []apiOperation {
 			Name string `json:"name"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/control", "controlPrinter", struct {
-			Action string `json:"action" doc:"pause, resume or stop"`
+			Action string `json:"action" doc:"pause, resume, stop or clear_error"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/device", "deviceControl", struct {
-			Control  string `json:"control" doc:"nozzle, bed, chamber, fan, speed (1-4), light (0/1), ams_auto_refill, ams_read_insert, ams_read_startup or ams_remaining (0/1)"`
+			Control  string `json:"control" doc:"nozzle, bed, chamber, fan, speed (1-4), light (0/1), ams_auto_refill, ams_read_insert, ams_read_startup or ams_remaining (0/1), or option (0/1)"`
 			Fan      string `json:"fan,omitempty"`
+			Option   string `json:"option,omitempty" doc:"Name from options in the printer status"`
 			Extruder *int   `json:"extruder,omitempty"`
 			Value    *int   `json:"value"`
 		}{}, object{}, ""},

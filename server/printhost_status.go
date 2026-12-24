@@ -24,6 +24,8 @@ type PrinterStatus struct {
 	SpeedMode      *int               `json:"speed_mode,omitempty"`
 	Light          *bool              `json:"light,omitempty"`
 	Messages       []PrinterMessage   `json:"messages,omitempty"`
+	ErrorCode      int                `json:"error_code,omitempty"`
+	Options        map[string]bool    `json:"options,omitempty"`
 	Printer        string             `json:"printer"`
 	Link           LinkState          `json:"link"`
 	Online         bool               `json:"online"`
@@ -54,6 +56,8 @@ type PrinterStatus struct {
 	cannotSkip     bool
 	bambuNew       bool
 	bambuNewAMS    bool
+	failureLevel   string
+	subtask        string
 }
 
 type Temp struct {

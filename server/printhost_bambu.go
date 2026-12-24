@@ -73,6 +73,15 @@ func (bambuDriver) validate(p *PrinterConfig, resources string) error {
 func (bambuDriver) control(ctx context.Context, s *Server, p *PrinterConfig, secret, action string) (*commandResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, controlWait)
 	defer cancel()
+	if action == "clear_error" {
+		st, ok := s.sends.hub.current(p.Printer)
+		if !ok || !st.Online || st.ErrorCode == 0 {
+			return nil, errors.New("The printer isn't showing an error to clear.")
+		}
+		result := s.runBambuCommand(ctx, p, secret, bambuCommand{scope: "print", body: map[string]any{"command": "clean_print_error", "subtask_id": st.subtask, "print_error": st.ErrorCode},
+			codes: "control", what: "clearing the error", judge: shownBy(func(now PrinterStatus) bool { return now.Online && now.ErrorCode != st.ErrorCode })})
+		return &result, nil
+	}
 	shows := map[string]func(PrinterStatus) bool{
 		"pause":  func(st PrinterStatus) bool { return st.State == "paused" },
 		"resume": func(st PrinterStatus) bool { return st.State == "printing" },
@@ -868,6 +877,7 @@ type bambuReport struct {
 	AuxFan              json.RawMessage `json:"big_fan1_speed"`
 	ChamberFan          json.RawMessage `json:"big_fan2_speed"`
 	Subtask             string          `json:"subtask_name"`
+	SubtaskID           string          `json:"subtask_id"`
 	Error               int64           `json:"print_error"`
 	AMS                 *struct {
 		TrayNow     json.RawMessage `json:"tray_now"`
@@ -893,17 +903,24 @@ type bambuReport struct {
 			} `json:"tray"`
 		} `json:"ams"`
 	} `json:"ams"`
-	Functions          string              `json:"fun"`
-	Functions2         string              `json:"fun2"`
-	Config             *string             `json:"cfg"`
-	Aux                *string             `json:"aux"`
-	Stat               *string             `json:"stat"`
-	HomeFlag           *int64              `json:"home_flag"`
-	RefillSupported    *bool               `json:"support_filament_backup"`
-	RemainingSupported *bool               `json:"support_update_remain"`
-	Skipped            []json.RawMessage   `json:"s_obj"`
-	External           *bambuExternalTray  `json:"vt_tray"`
-	ExternalSlots      []bambuExternalTray `json:"vir_slot"`
+	Functions          string     `json:"fun"`
+	Functions2         string     `json:"fun2"`
+	Config             *string    `json:"cfg"`
+	Aux                *string    `json:"aux"`
+	Stat               *string    `json:"stat"`
+	HomeFlag           *int64     `json:"home_flag"`
+	RefillSupported    *bool      `json:"support_filament_backup"`
+	RemainingSupported *bool      `json:"support_update_remain"`
+	RecoverySupported  *bool      `json:"support_auto_recovery_step_loss"`
+	SoundSupported     *bool      `json:"support_prompt_sound"`
+	TangleSupported    *bool      `json:"support_filament_tangle_detect"`
+	Xcam               *bambuXcam `json:"xcam"`
+	Camera             *struct {
+		Record string `json:"ipcam_record"`
+	} `json:"ipcam"`
+	Skipped       []json.RawMessage   `json:"s_obj"`
+	External      *bambuExternalTray  `json:"vt_tray"`
+	ExternalSlots []bambuExternalTray `json:"vir_slot"`
 }
 
 func (b *bambuReport) unitsReported() bool { return b.AMS != nil && b.AMS.AMS != nil }
@@ -999,6 +1016,7 @@ func (b *bambuReport) status() PrinterStatus {
 	}
 	if b.Error != 0 && b.Error != bambuCancelled {
 		st.Messages = append(st.Messages, PrinterMessage{Code: fmt.Sprintf("%08X", b.Error)})
+		st.ErrorCode, st.subtask = int(b.Error), b.SubtaskID
 	}
 	st.Messages = describeHMS(st.Messages)
 	st.State = map[string]string{"IDLE": "idle", "PREPARE": "busy", "SLICING": "busy", "RUNNING": "printing", "PAUSE": "paused", "FINISH": "finished", "FAILED": "failed"}[b.State]
@@ -1016,6 +1034,7 @@ func (b *bambuReport) status() PrinterStatus {
 		st.cannotSkip = functions>>49&1 == 0
 	}
 	st.AMS, st.AMSSettings = b.amsUnits(st.Trays, st.inPrint()), b.amsSettings()
+	st.Options, st.failureLevel = b.options()
 	st.bambuNew = b.newProtocol()
 	st.bambuNewAMS = b.Flag3 != nil && *b.Flag3>>9&1 == 1
 	if b.Percent != nil && (st.State == "printing" || st.State == "paused" || st.State == "busy") {

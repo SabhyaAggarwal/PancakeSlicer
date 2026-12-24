@@ -238,14 +238,15 @@ func mcpTools() []mcpTool {
 		}, "printer", "confirm")},
 		{Name: "printer_control", Description: "Pause, resume, or stop a print on a saved printer. Requires confirm=true.", InputSchema: obj(map[string]any{
 			"printer": str("Saved printer ID or name."),
-			"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume", "stop"}},
+			"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume", "stop", "clear_error"}},
 			"confirm": boo("Must be true to control the printer."),
 		}, "printer", "action", "confirm")},
 		{Name: "printer_device", Description: "Control printer light, temperature targets, fan, or speed.", InputSchema: obj(map[string]any{
 			"printer":  str("Saved printer ID or name."),
-			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed", "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining"}},
+			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed", "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining", "option"}},
 			"value":    map[string]any{"description": "Target value (number or on/off/true/false)."},
 			"fan":      str("Optional fan name when target=fan."),
+			"option":   str("Option name from the printer status when target=option."),
 			"extruder": num("Optional extruder index when target=nozzle."),
 		}, "printer", "target", "value")},
 		{Name: "camera_snapshot", Description: "Capture a JPEG snapshot from a saved printer camera.", InputSchema: obj(map[string]any{
@@ -810,6 +811,7 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 			Target   string `json:"target"`
 			Value    any    `json:"value"`
 			Fan      string `json:"fan"`
+			Option   string `json:"option"`
 			Extruder *int   `json:"extruder"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" || in.Target == "" {
@@ -826,6 +828,9 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		body := map[string]any{"control": in.Target, "value": value}
 		if in.Fan != "" {
 			body["fan"] = in.Fan
+		}
+		if in.Option != "" {
+			body["option"] = in.Option
 		}
 		if in.Extruder != nil {
 			body["extruder"] = *in.Extruder

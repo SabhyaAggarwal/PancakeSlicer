@@ -73,6 +73,7 @@ type bambuControlRequest struct {
 	Control  string `json:"control"`
 	Fan      string `json:"fan,omitempty"`
 	Extruder *int   `json:"extruder,omitempty"`
+	Option   string `json:"option,omitempty"`
 	Value    *int   `json:"value"`
 }
 
@@ -141,6 +142,8 @@ func bambuDeviceCommand(status PrinterStatus, in bambuControlRequest) (string, m
 			} else {
 				err = errors.New("Light setting must be 0 (off) or 1 (on).")
 			}
+		case "option":
+			scope, command, err = bambuOptionCommand(status, in.Option, value)
 		case "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining":
 			if value == 0 || value == 1 {
 				command, err = status.AMSSettings.command(in.Control, value == 1)
@@ -187,11 +190,11 @@ func (s *Server) deviceControl(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := p.driver().controlDevice(ctx, s, p, secret, in, status)
 	if result != nil {
-		audit(map[string]any{"event": "printer_device_control", "printer": p.Printer, "control": in.Control, "fan": in.Fan, "value": *in.Value, "client": s.clientIP(r), "state": result.State, "error": result.Error})
+		audit(map[string]any{"event": "printer_device_control", "printer": p.Printer, "control": in.Control, "fan": in.Fan, "option": in.Option, "value": *in.Value, "client": s.clientIP(r), "state": result.State, "error": result.Error})
 		writeJSON(w, result.status(), result)
 		return
 	}
-	audit(map[string]any{"event": "printer_device_control", "printer": p.Printer, "control": in.Control, "fan": in.Fan, "value": *in.Value, "client": s.clientIP(r), "error": fmt.Sprint(err)})
+	audit(map[string]any{"event": "printer_device_control", "printer": p.Printer, "control": in.Control, "fan": in.Fan, "option": in.Option, "value": *in.Value, "client": s.clientIP(r), "error": fmt.Sprint(err)})
 	if err != nil {
 		fail(w, 502, "bambu_controls_upstream", redact(err.Error(), secret))
 		return
@@ -232,6 +235,9 @@ func (in bambuControlRequest) shownBy(st PrinterStatus) bool {
 		return st.SpeedMode != nil && float64(*st.SpeedMode) == value
 	case "light":
 		return st.Light != nil && *st.Light == (value == 1)
+	case "option":
+		on, ok := st.Options[in.Option]
+		return ok && on == (value == 1)
 	case "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining":
 		return st.AMSSettings.shows(in.Control, value == 1)
 	}

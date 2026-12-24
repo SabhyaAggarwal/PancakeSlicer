@@ -166,7 +166,7 @@ var failureTexts = map[string]failureText{
 	"events_must_array_strings":            {Text: "events must be an array of strings"},
 	"every_object_plate_must":              {Text: "Every object on the plate must match an uploaded model file."},
 	"every_part_volume_plate":              {Text: "Every part volume on the plate must match an uploaded model file."},
-	"expected_action_stop_pause":           {Text: "expected {\"action\": \"stop\" | \"pause\" | \"resume\"}"},
+	"expected_action_stop_pause":           {Text: "expected {\"action\": \"stop\" | \"pause\" | \"resume\" | \"clear_error\"}"},
 	"expected_head_mode_max":               {Text: "expected {\"head\", \"mode\", \"max_angle\", \"min_area\", \"ignore_duct\", \"meshes\": [{\"sha256\", \"rot_z\"}...]}"},
 	"expected_id_unassigned_connection":    {Text: "expected {\"id\": unassigned connection id, \"name\": printer setup name}"},
 	"expected_kind_host_serial":            {Text: "expected {\"kind\", \"host\", \"serial\", \"access_code\"} or {\"kind\", \"url\", \"key\"}"},
