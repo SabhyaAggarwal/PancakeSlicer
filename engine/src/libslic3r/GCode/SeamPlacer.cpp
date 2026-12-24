@@ -41,6 +41,7 @@
 #include <vector>
 #include <utility>
 
+#include "libslic3r/FloatLanes.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/KDTreeIndirect.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -58,8 +59,16 @@
 #include "libslic3r/Utils.hpp"
 #include "PreciseSeam.hpp"
 
-#if defined(__SSE2__) || defined(_M_X64)
-#include <emmintrin.h>
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__) && !defined(_WIN32)
+#include <immintrin.h>
+#define SEAM_TREE_AVX2 __attribute__((target("avx2")))
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+#define SEAM_TREE_INLINE inline __attribute__((always_inline))
+#define SEAM_TREE_NOINLINE __attribute__((noinline))
+#else
+#define SEAM_TREE_INLINE inline
+#define SEAM_TREE_NOINLINE
 #endif
 
 #ifdef DEBUG_FILES
@@ -161,23 +170,27 @@ public:
     std::vector<BuildLeaf> leaves;
     leaves.reserve(its.indices.size());
     collect(0, leaves);
-    m_leaves.reserve(leaves.size());
-    m_nodes.reserve(leaves.size() / 2 + 1);
+    m_leaves.reserve(leaves.size() / 4 + 1);
+    m_nodes.reserve(leaves.size() / 16 + 1);
     const Eigen::AlignedBox<float, 3> box = bounds(leaves.data(), leaves.data() + leaves.size());
     m_margin = 1e-4f * (1.f + box.min().cwiseAbs().cwiseMax(box.max().cwiseAbs()).norm());
     build(leaves.data(), leaves.data() + leaves.size());
+#ifdef SEAM_TREE_AVX2
+    m_wide = __builtin_cpu_supports("avx2");
+#endif
   }
 
-  using Box4 = Eigen::Array4f;
+  static constexpr int width = 8;
+
   struct Node {
-    Box4 side[2][3];
-    int child[4];
+    float side[2][3][width];
+    int child[width];
     int count = 0;
 
     Node() {
       for (int axis = 0; axis < 3; ++axis) {
-        side[0][axis].setConstant(std::numeric_limits<float>::infinity());
-        side[1][axis].setConstant(-std::numeric_limits<float>::infinity());
+        std::fill_n(side[0][axis], width, std::numeric_limits<float>::infinity());
+        std::fill_n(side[1][axis], width, -std::numeric_limits<float>::infinity());
       }
     }
   };
@@ -191,27 +204,24 @@ public:
     view.groups.clear();
     if (m_nodes.empty())
       return;
-    const Box4 behind = Box4::Constant(normal.dot(origin) - m_margin);
+    const float behind = normal.dot(origin) - m_margin;
     const int far_side[3] = { normal.x() > 0.f, normal.y() > 0.f, normal.z() > 0.f };
     int pending[max_groups];
     int top = 0;
     pending[top++] = 0;
     while (top > 0) {
       const Node &node = m_nodes[pending[--top]];
-      const unsigned hidden = below(node.side[far_side[0]][0] * normal.x() + node.side[far_side[1]][1] * normal.y() + node.side[far_side[2]][2] * normal.z(), behind);
-      unsigned around = 15;
-      for (int axis = 0; axis < 3; ++axis) {
-        const Box4 at = Box4::Constant(origin[axis]);
-        around &= ~below(at, node.side[0][axis]) & ~below(node.side[1][axis], at);
-      }
       for (int i = 0; i < node.count; ++i) {
-        if (hidden >> i & 1)
+        if (node.side[far_side[0]][0][i] * normal.x() + node.side[far_side[1]][1][i] * normal.y() + node.side[far_side[2]][2][i] * normal.z() < behind)
           continue;
-        if ((around >> i & 1) != 0 && node.child[i] >= 0 && int(view.groups.size()) + top < max_groups) {
+        bool around = node.child[i] >= 0 && int(view.groups.size()) + top < max_groups;
+        for (int axis = 0; axis < 3; ++axis)
+          around = around && origin[axis] >= node.side[0][axis][i] && origin[axis] <= node.side[1][axis][i];
+        if (around) {
           pending[top++] = node.child[i];
           continue;
         }
-        if (view.groups.empty() || view.groups.back().count == 4)
+        if (view.groups.empty() || view.groups.back().count == width)
           view.groups.emplace_back();
         Node &group = view.groups.back();
         for (int side = 0; side < 2; ++side)
@@ -234,6 +244,15 @@ public:
         }
         zero_axis = axis;
       }
+#ifdef SEAM_TREE_AVX2
+    if (m_wide)
+      switch (zero_axis) {
+      case 0: return trace_avx2<1, 2, 0, true>(view, dir);
+      case 1: return trace_avx2<0, 2, 1, true>(view, dir);
+      case 2: return trace_avx2<0, 1, 2, true>(view, dir);
+      default: return trace_avx2<0, 1, 2, false>(view, dir);
+      }
+#endif
     switch (zero_axis) {
     case 0: return trace<1, 2, 0, true>(view, dir);
     case 1: return trace<0, 2, 1, true>(view, dir);
@@ -244,10 +263,11 @@ public:
 
 private:
   struct Leaf {
-    Vec3d vertex, edge1, edge2;
-    Eigen::AlignedBox<float, 3> box;
-    int face;
-    int order;
+    float vertex[3][width], edge1[3][width], edge2[3][width];
+    float reach[width], area[width];
+    int face[width];
+    int order[width];
+    int count;
   };
   struct BuildLeaf {
     Eigen::AlignedBox<float, 3> box;
@@ -255,111 +275,94 @@ private:
     int face;
     int order;
   };
+  struct Best {
+    float distance = std::numeric_limits<float>::infinity();
+    float limit = std::numeric_limits<float>::max();
+    int order = -1;
+    int face = -1;
+  };
 
-  static unsigned below(const Box4 &l, const Box4 &r) {
-#if defined(__SSE2__) || defined(_M_X64)
-    return unsigned(_mm_movemask_ps(_mm_cmplt_ps(_mm_load_ps(l.data()), _mm_load_ps(r.data()))));
+  struct Lanes {
+    FloatLanes low, high;
+
+    static SEAM_TREE_INLINE Lanes load(const float *v) { return { Eigen::Map<const FloatLanes>(v), Eigen::Map<const FloatLanes>(v + 4) }; }
+    static SEAM_TREE_INLINE Lanes all(float v) { return { FloatLanes::Constant(v), FloatLanes::Constant(v) }; }
+    SEAM_TREE_INLINE void store(float *v) const { Eigen::Map<FloatLanes>{ v } = low; Eigen::Map<FloatLanes>{ v + 4 } = high; }
+    SEAM_TREE_INLINE Lanes operator+(const Lanes &o) const { return { low + o.low, high + o.high }; }
+    SEAM_TREE_INLINE Lanes operator-(const Lanes &o) const { return { low - o.low, high - o.high }; }
+    SEAM_TREE_INLINE Lanes operator*(const Lanes &o) const { return { low * o.low, high * o.high }; }
+    SEAM_TREE_INLINE Lanes max(const Lanes &o) const { return { low.max(o.low), high.max(o.high) }; }
+    SEAM_TREE_INLINE Lanes min(const Lanes &o) const { return { low.min(o.low), high.min(o.high) }; }
+    SEAM_TREE_INLINE Lanes abs() const { return { low.abs(), high.abs() }; }
+    SEAM_TREE_INLINE unsigned below(const Lanes &o) const { return lanes_below(low, o.low) | lanes_below(high, o.high) << 4; }
+  };
+
+#ifdef SEAM_TREE_AVX2
+  struct WideLanes {
+    __m256 v;
+
+    static SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes load(const float *p) { return { _mm256_loadu_ps(p) }; }
+    static SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes all(float x) { return { _mm256_set1_ps(x) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE void store(float *p) const { _mm256_storeu_ps(p, v); }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes operator+(const WideLanes &o) const { return { _mm256_add_ps(v, o.v) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes operator-(const WideLanes &o) const { return { _mm256_sub_ps(v, o.v) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes operator*(const WideLanes &o) const { return { _mm256_mul_ps(v, o.v) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes max(const WideLanes &o) const { return { _mm256_max_ps(v, o.v) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes min(const WideLanes &o) const { return { _mm256_min_ps(v, o.v) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE WideLanes abs() const { return { _mm256_andnot_ps(_mm256_set1_ps(-0.f), v) }; }
+    SEAM_TREE_AVX2 SEAM_TREE_INLINE unsigned below(const WideLanes &o) const { return unsigned(_mm256_movemask_ps(_mm256_cmp_ps(v, o.v, _CMP_LT_OQ))); }
+  };
+
+#endif
+
+  static SEAM_TREE_INLINE int lowest_bit(unsigned mask) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctz(mask);
 #else
-    return unsigned(l[0] < r[0]) | unsigned(l[1] < r[1]) << 1 | unsigned(l[2] < r[2]) << 2 | unsigned(l[3] < r[3]) << 3;
+    int bit = 0;
+    for (; (mask & 1) == 0; mask >>= 1)
+      ++bit;
+    return bit;
 #endif
   }
 
-  template<int A, int B, int C, bool Flat>
-  int trace(const View &view, const Vec3f &dir) const {
-    constexpr float slack = 1.000001f;
-    const Vec3f &origin = view.origin;
+#define SEAM_TREE_LANES Lanes
+#define SEAM_TREE_TARGET
+#define SEAM_TREE_TRACE trace
+#include "SeamTreeTrace.inc"
+#ifdef SEAM_TREE_AVX2
+#define SEAM_TREE_LANES WideLanes
+#define SEAM_TREE_TARGET SEAM_TREE_AVX2
+#define SEAM_TREE_TRACE trace_avx2
+#include "SeamTreeTrace.inc"
+#endif
+
+  template<typename Entry>
+  static void sort_far_first(Entry *begin, Entry *end) { std::sort(begin, end, [](const Entry &l, const Entry &r) { return l.t > r.t; }); }
+
+  SEAM_TREE_NOINLINE void confirm(int face, int order, const Vec3f &origin, const Vec3f &dir, Best &best) const {
     const Vec3d origin_d = origin.cast<double>(), dir_d = dir.cast<double>(), inv_d = dir_d.cwiseInverse();
-    const Vec3f inv = dir.cwiseInverse();
-    const Box4 origin4[3] = { Box4::Constant(origin.x()), Box4::Constant(origin.y()), Box4::Constant(origin.z()) };
-    const Box4 inv4[3] = { Box4::Constant(inv.x()), Box4::Constant(inv.y()), Box4::Constant(inv.z()) };
-    const int near_side[3] = { dir.x() < 0.f, dir.y() < 0.f, dir.z() < 0.f };
-    const auto slab = [&origin4, &inv4](const Node &node, int side, int axis) -> Box4 { return (node.side[side][axis] - origin4[axis]) * inv4[axis]; };
-
-    float best = std::numeric_limits<float>::infinity(), limit = std::numeric_limits<float>::max();
-    int best_order = -1, best_face = -1;
-    struct Entry { float t; int node; };
-    Entry stack[4 * max_groups + 6 * max_depth + 16];
-    int top = 0;
-    size_t group = 0;
-    const Node *next = view.groups.data();
-    for (;;) {
-      const Node &node = *next;
-      Box4 enter = slab(node, near_side[A], A).max(slab(node, near_side[B], B));
-      Box4 leave = slab(node, 1 - near_side[A], A).min(slab(node, 1 - near_side[B], B));
-      if constexpr (!Flat) {
-        enter = enter.max(slab(node, near_side[C], C)).eval();
-        leave = leave.min(slab(node, 1 - near_side[C], C)).eval();
-      }
-      unsigned open = below(Box4::Zero(), leave) & ~below(leave * slack, enter) & ~below(Box4::Constant(limit), enter);
-      if constexpr (Flat)
-        open &= ~below(origin4[C], node.side[0][C]) & ~below(node.side[1][C], origin4[C]);
-      Entry inner[4];
-      int inner_count = 0;
-      for (; open != 0; open &= open - 1) {
-        static constexpr int lowest[16] = { 0, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0 };
-        const int i = lowest[open];
-        const float t_enter = enter[i];
-        if (t_enter > limit)
-          continue;
-        if (const int child = node.child[i]; child >= 0) {
-          int at = inner_count++;
-          for (; at > 0 && inner[at - 1].t < t_enter; --at)
-            inner[at] = inner[at - 1];
-          inner[at] = { t_enter, child };
-        } else {
-          const Leaf &l = m_leaves[~child];
-          double t;
-          if (hits(l, origin_d, dir_d, t) && t > 0.) {
-            const float distance = float(t);
-            if ((distance < best || (distance == best && l.order < best_order)) &&
-                AABBTreeIndirect::detail::ray_box_intersect_invdir(origin_d, inv_d, l.box.template cast<double>(), 0., std::numeric_limits<double>::infinity())) {
-              best = distance;
-              limit = std::min(best * slack, std::numeric_limits<float>::max());
-              best_order = l.order;
-              best_face = l.face;
-            }
-          }
-        }
-      }
-      for (int i = 0; i < inner_count; ++i)
-        stack[top++] = inner[i];
-      if (++group < view.groups.size()) {
-        next = &view.groups[group];
-        continue;
-      }
-      if (group == view.groups.size())
-        std::sort(stack, stack + top, [](const Entry &l, const Entry &r) { return l.t > r.t; });
-      do {
-        if (top == 0)
-          return best_face;
-        --top;
-      } while (stack[top].t > limit);
-      next = &m_nodes[stack[top].node];
-    }
+    const auto &triangle = m_its.indices[face];
+    const stl_vertex &a = m_its.vertices[triangle(0)], &b = m_its.vertices[triangle(1)], &c = m_its.vertices[triangle(2)];
+    double t, u, v;
+    if (!AABBTreeIndirect::detail::intersect_triangle(origin_d, dir_d, a, b, c, t, u, v, 0.000001) || !(t > 0.))
+      return;
+    const float distance = float(t);
+    if (!(distance < best.distance || (distance == best.distance && order < best.order)) ||
+        !AABBTreeIndirect::detail::ray_box_intersect_invdir(origin_d, inv_d, m_boxes[order].template cast<double>(), 0., std::numeric_limits<double>::infinity()))
+      return;
+    best.distance = distance;
+    best.limit = std::min(distance * 1.000001f, std::numeric_limits<float>::max());
+    best.order = order;
+    best.face = face;
   }
 
-  static bool hits(const Leaf &l, const Vec3d &origin, const Vec3d &dir, double &t) {
-    const Vec3d pvec = dir.cross(l.edge2);
-    const double det = l.edge1.dot(pvec);
-    if (!(det > 0.000001 || det < -0.000001))
-      return false;
-    const Vec3d tvec = origin - l.vertex;
-    const double u = tvec.dot(pvec);
-    if (det > 0. ? u < 0. || u > det : u > 0. || u < det)
-      return false;
-    const Vec3d qvec = tvec.cross(l.edge1);
-    const double v = dir.dot(qvec);
-    if (det > 0. ? v < 0. || u + v > det : v > 0. || u + v < det)
-      return false;
-    t = l.edge2.dot(qvec) * (1. / det);
-    return true;
-  }
-
-  void collect(size_t source, std::vector<BuildLeaf> &out) const {
+  void collect(size_t source, std::vector<BuildLeaf> &out) {
     const auto &node = m_source.node(source);
-    if (node.is_leaf())
+    if (node.is_leaf()) {
       out.push_back({ node.bbox, node.bbox.min() + node.bbox.max(), int(node.idx), int(out.size()) });
-    else {
+      m_boxes.push_back(node.bbox);
+    } else {
       collect(source * 2 + 1, out);
       collect(source * 2 + 2, out);
     }
@@ -430,13 +433,13 @@ private:
   int build(BuildLeaf *begin, BuildLeaf *end, int depth = 0) {
     const int index = int(m_nodes.size());
     m_nodes.emplace_back();
-    std::pair<BuildLeaf*, BuildLeaf*> slots[4] = { { begin, end } };
+    std::pair<BuildLeaf*, BuildLeaf*> slots[width] = { { begin, end } };
     int count = 1;
-    while (count < 4) {
+    while (count < width) {
       int widest = -1;
       float widest_area = -1.f;
       for (int i = 0; i < count; ++i)
-        if (slots[i].second - slots[i].first > 1) {
+        if (slots[i].second - slots[i].first > width) {
           const float area = half_area(bounds(slots[i].first, slots[i].second));
           if (area > widest_area) {
             widest_area = area;
@@ -456,18 +459,30 @@ private:
         m_nodes[index].side[0][axis][i] = box.min()[axis];
         m_nodes[index].side[1][axis][i] = box.max()[axis];
       }
-      int child;
-      if (slots[i].second - slots[i].first == 1) {
-        const BuildLeaf &leaf = *slots[i].first;
-        const auto &face = m_its.indices[leaf.face];
-        const Vec3d vertex = m_its.vertices[face(0)].cast<double>();
-        child = ~int(m_leaves.size());
-        m_leaves.push_back({ vertex, m_its.vertices[face(1)].cast<double>() - vertex, m_its.vertices[face(2)].cast<double>() - vertex, leaf.box, leaf.face, leaf.order });
-      } else
-        child = build(slots[i].first, slots[i].second, depth + 1);
+      const int child = slots[i].second - slots[i].first > width ? build(slots[i].first, slots[i].second, depth + 1) : add_leaf(slots[i].first, slots[i].second);
       m_nodes[index].child[i] = child;
     }
     return index;
+  }
+
+  int add_leaf(const BuildLeaf *begin, const BuildLeaf *end) {
+    Leaf &leaf = m_leaves.emplace_back(Leaf{});
+    for (; begin != end; ++begin) {
+      const int i = leaf.count++;
+      const auto &triangle = m_its.indices[begin->face];
+      const Vec3f vertex = m_its.vertices[triangle(0)], edge1 = m_its.vertices[triangle(1)] - vertex, edge2 = m_its.vertices[triangle(2)] - vertex;
+      for (int axis = 0; axis < 3; ++axis) {
+        leaf.vertex[axis][i] = vertex[axis];
+        leaf.edge1[axis][i] = edge1[axis];
+        leaf.edge2[axis][i] = edge2[axis];
+      }
+      const float length1 = edge1.lpNorm<1>(), length2 = edge2.lpNorm<1>();
+      leaf.reach[i] = length1 + length2;
+      leaf.area[i] = length1 * length2;
+      leaf.face[i] = begin->face;
+      leaf.order[i] = begin->order;
+    }
+    return ~int(m_leaves.size() - 1);
   }
 
   static Eigen::AlignedBox<float, 3> bounds(const BuildLeaf *begin, const BuildLeaf *end) {
@@ -483,7 +498,9 @@ private:
   const indexed_triangle_set &m_its;
   std::vector<Node> m_nodes;
   std::vector<Leaf> m_leaves;
+  std::vector<Eigen::AlignedBox<float, 3>> m_boxes;
   float m_margin = 0.f;
+  bool m_wide = false;
 };
 
 std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &raycasting_tree,
@@ -638,12 +655,20 @@ struct CoordinateFunctor {
   }
 };
 
+struct Occlusion {
+  struct Sample {
+    Vec3f position = Vec3f::Zero();
+    Vec3f normal = Vec3f::Zero();
+    float visibility = 0.f;
+    bool used = false;
+  };
+
+  std::vector<Sample> tree;
+  float radius = 0.f;
+};
+
 struct GlobalModelInfo {
-  TriangleSetSamples mesh_samples;
-  std::vector<float> mesh_samples_visibility;
-  CoordinateFunctor mesh_samples_coordinate_functor;
-  KDTreeIndirect<3, float, CoordinateFunctor> mesh_samples_tree { CoordinateFunctor { } };
-  float mesh_samples_radius = 0.f;
+  std::shared_ptr<const Occlusion> occlusion;
 
   indexed_triangle_set enforcers;
   indexed_triangle_set blockers;
@@ -674,34 +699,42 @@ struct GlobalModelInfo {
   }
 
   float calculate_point_visibility(const Vec3f &position) const {
-    auto compute_dist_to_plane = [](const Vec3f &position, const Vec3f &plane_origin, const Vec3f &plane_normal) {
-      Vec3f orig_to_point = position - plane_origin;
-      return std::abs(orig_to_point.dot(plane_normal));
-    };
+    if (occlusion == nullptr)
+      return 1.0f;
+    const std::vector<Occlusion::Sample> &tree = occlusion->tree;
+    const float radius = occlusion->radius;
+    const float radius_squared = radius * radius;
+    const float search_radius = radius_squared + float(EPSILON);
 
     bool  found = false;
     float total_weight = 0;
     float total_visibility = 0;
-    const float radius_squared = mesh_samples_radius * mesh_samples_radius;
-    auto visitor = [&](size_t sample_idx, size_t dimension) {
-      float distance = 0.f;
-      for (size_t i = 0; i < 3; ++i) {
-        const float d = position[i] - mesh_samples_tree.coordinate(sample_idx, i);
-        distance += d * d;
-      }
+    struct Pending { size_t node; int axis; };
+    Pending pending[64];
+    int top = 0;
+    pending[top++] = { 0, 0 };
+    while (top > 0) {
+      const auto [node, axis] = pending[--top];
+      if (node >= tree.size() || !tree[node].used)
+        continue;
+      const Occlusion::Sample &sample = tree[node];
+      const Vec3f offset = position - sample.position;
+      const float distance = offset.x() * offset.x() + offset.y() * offset.y() + offset.z() * offset.z();
       if (distance < radius_squared) {
         found = true;
-        Vec3f sample_point = this->mesh_samples.positions[sample_idx];
-        Vec3f sample_normal = this->mesh_samples.normals[sample_idx];
-
-        float weight = mesh_samples_radius - compute_dist_to_plane(position, sample_point, sample_normal);
-        weight += (mesh_samples_radius - (position - sample_point).norm());
-        total_visibility += weight * mesh_samples_visibility[sample_idx];
+        float weight = radius - std::abs(offset.dot(sample.normal));
+        weight += (radius - offset.norm());
+        total_visibility += weight * sample.visibility;
         total_weight += weight;
       }
-      return mesh_samples_tree.descent_mask(position[dimension], radius_squared, sample_idx, dimension);
-    };
-    mesh_samples_tree.visit(visitor);
+      const float along = offset[axis];
+      const bool both = along * along < search_radius;
+      const int next_axis = axis == 2 ? 0 : axis + 1;
+      if (both || along > 0.f)
+        pending[top++] = { node * 2 + 2, next_axis };
+      if (both || !(along > 0.f))
+        pending[top++] = { node * 2 + 1, next_axis };
+    }
     if (!found)
       return 1.0f;
 
@@ -746,11 +779,12 @@ struct GlobalModelInfo {
         return;
       }
 
-      for (size_t i = 0; i < mesh_samples.positions.size(); ++i) {
-        float visibility = mesh_samples_visibility[i];
-        Vec3f color = value_to_rgbf(0.0f, 1.0f, visibility);
+      for (const Occlusion::Sample &sample : occlusion->tree) {
+        if (!sample.used)
+          continue;
+        Vec3f color = value_to_rgbf(0.0f, 1.0f, sample.visibility);
         fprintf(fp, "v %f %f %f  %f %f %f\n",
-                mesh_samples.positions[i](0), mesh_samples.positions[i](1), mesh_samples.positions[i](2),
+                sample.position(0), sample.position(1), sample.position(2),
                 color(0), color(1), color(2));
       }
       fclose(fp);
@@ -1019,19 +1053,17 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
 
 }
 
-static constexpr size_t occlusion_cache_capacity = 8;
+static constexpr size_t occlusion_cache_capacity = 128;
 
 void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
                               std::function<void(void)> throw_if_canceled,
                               SeamPosition seam_position = spAligned) {
-  struct Occlusion {
+  struct CachedOcclusion {
     std::string key;
-    TriangleSetSamples samples;
-    std::vector<float> visibility;
-    float radius;
+    std::shared_ptr<const Occlusion> occlusion;
   };
   static std::mutex occlusion_mutex;
-  static std::list<Occlusion> occlusion_cache;
+  static std::list<CachedOcclusion> occlusion_cache;
   std::string key;
   {
     const Transform3d trafo = po->trafo_sliced();
@@ -1049,20 +1081,12 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
         key.append(reinterpret_cast<const char *>(its.indices.data()), its.indices.size() * sizeof(stl_triangle_vertex_indices));
       }
   }
-  auto adopt = [&result](const Occlusion &cached) {
-    result.mesh_samples = cached.samples;
-    result.mesh_samples_coordinate_functor = CoordinateFunctor(&result.mesh_samples.positions);
-    result.mesh_samples_tree = KDTreeIndirect<3, float, CoordinateFunctor>(result.mesh_samples_coordinate_functor,
-                                                                           result.mesh_samples.positions.size());
-    result.mesh_samples_radius = cached.radius;
-    result.mesh_samples_visibility = cached.visibility;
-  };
   {
     std::lock_guard<std::mutex> lock(occlusion_mutex);
     for (auto it = occlusion_cache.begin(); it != occlusion_cache.end(); ++ it)
       if (it->key == key) {
         occlusion_cache.splice(occlusion_cache.begin(), occlusion_cache, it);
-        adopt(occlusion_cache.front());
+        result.occlusion = occlusion_cache.front().occlusion;
         BOOST_LOG_TRIVIAL(debug) << "SeamPlacer: occlusion of an unchanged object reused";
         return;
       }
@@ -1105,27 +1129,26 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: Compute visibility sample points: start";
 
-  result.mesh_samples = sample_its_uniform_parallel(SeamPlacer::raycasting_visibility_samples_count,
-                                                    triangle_set);
-  if (result.mesh_samples.positions.empty())
+  auto occlusion = std::make_shared<Occlusion>();
+  const TriangleSetSamples mesh_samples = sample_its_uniform_parallel(SeamPlacer::raycasting_visibility_samples_count,
+                                                                      triangle_set);
+  if (mesh_samples.positions.empty())
     return;
-  result.mesh_samples_coordinate_functor = CoordinateFunctor(&result.mesh_samples.positions);
-  result.mesh_samples_tree = KDTreeIndirect<3, float, CoordinateFunctor>(result.mesh_samples_coordinate_functor,
-                                                                         result.mesh_samples.positions.size());
+  const KDTreeIndirect<3, float, CoordinateFunctor> samples_tree(CoordinateFunctor(&mesh_samples.positions), mesh_samples.positions.size());
 
   float probability = 0.9f;
   float samples = 4;
-  float density = SeamPlacer::raycasting_visibility_samples_count / result.mesh_samples.total_area;
+  float density = SeamPlacer::raycasting_visibility_samples_count / mesh_samples.total_area;
   float search_area = samples / (-logf(probability) * density);
   float search_radius = sqrt(search_area / PI);
-  result.mesh_samples_radius = search_radius;
+  occlusion->radius = search_radius;
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: Compute visiblity sample points: end";
   throw_if_canceled();
 
   BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: Mesh sample raidus: " << result.mesh_samples_radius;
+      << "SeamPlacer: Mesh sample raidus: " << occlusion->radius;
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB tree: start";
@@ -1135,15 +1158,20 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
   throw_if_canceled();
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB tree: end";
-  result.mesh_samples_visibility = raycast_visibility(raycasting_tree, triangle_set, result.mesh_samples,
-                                                      negative_volumes_start_index, seam_position);
+  const std::vector<float> visibility = raycast_visibility(raycasting_tree, triangle_set, mesh_samples,
+                                                           negative_volumes_start_index, seam_position);
+  occlusion->tree.resize(samples_tree.nodes().size());
+  for (size_t node = 0; node < occlusion->tree.size(); ++node)
+    if (const size_t sample = samples_tree.nodes()[node]; sample != samples_tree.npos)
+      occlusion->tree[node] = { mesh_samples.positions[sample], mesh_samples.normals[sample], visibility[sample], true };
   throw_if_canceled();
   {
     std::lock_guard<std::mutex> lock(occlusion_mutex);
-    occlusion_cache.push_front({ std::move(key), result.mesh_samples, result.mesh_samples_visibility, result.mesh_samples_radius });
+    occlusion_cache.push_front({ std::move(key), occlusion });
     if (occlusion_cache.size() > occlusion_cache_capacity)
       occlusion_cache.pop_back();
   }
+  result.occlusion = std::move(occlusion);
 #ifdef DEBUG_FILES
   result.debug_export(triangle_set);
 #endif
