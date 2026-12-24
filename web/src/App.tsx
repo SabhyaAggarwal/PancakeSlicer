@@ -48,7 +48,7 @@ const HeldProjectBanner = preloadable(() => import('./projects/ProjectBanner').t
 const ProjectBanner = preloadable(() => import('./projects/ProjectBanner').then((m) => ({ default: m.ProjectBanner })));
 const Plater3D = preloadable(() => Promise.all([import('./plater/Plater3D'), threeReady])
   .then(([m]) => graphicsCapability().webgl2 ? m : { default: NoGraphics }));
-import { deleteAll, getState, isSelected, removeSelected, setState, subscribeStore, togglePrintable, updateInstance, useStore } from './state/store';
+import { deleteAll, getState, isSelected, removeSelected, setState, subscribeStore, togglePrintable, updateInstances, useStore, type Instance, type PlateObject } from './state/store';
 import { ownsKeys } from './keys';
 import { copySelection, cutSelection, pasteClipboard, selectAll, startRename } from './edit';
 const ContextMenu = preloadable(() => import('./components/ContextMenu'));
@@ -92,12 +92,10 @@ function nudge(key: string, fine: boolean) {
   const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] } as Record<string, number[]>)[key];
   const turn = key === 'PageUp' ? 45 : key === 'PageDown' ? -45 : 0;
   if (!d && !turn) return false;
-  const targets = s.objects.filter((o) => !o.project?.placeholder).flatMap((o) => o.instances
-    .filter((i) => isSelected(s.selected, o.id, i.id))
-    .map((i) => [o.id, i] as const));
-  if (!targets.length) return false;
-  undoable(d ? 'Move Object' : 'Rotate Object', () => targets.forEach(([o, i]) =>
-    updateInstance(o, i.id, d ? { x: i.x + d[0], y: i.y + d[1] } : { rotZ: i.rotZ + turn })), d ? 'nudge-move' : 'nudge-rotate');
+  const picked = (o: PlateObject, i: Instance) => !o.project?.placeholder && isSelected(s.selected, o.id, i.id);
+  if (!s.objects.some((o) => o.instances.some((i) => picked(o, i)))) return false;
+  const name = d ? 'Move Object' : 'Rotate Object';
+  undoable(name, () => updateInstances(name, picked, (i) => d ? { x: i.x + d[0], y: i.y + d[1] } : { rotZ: i.rotZ + turn }), d ? 'nudge-move' : 'nudge-rotate');
   return true;
 }
 

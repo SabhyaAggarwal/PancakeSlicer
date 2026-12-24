@@ -562,6 +562,13 @@ export function updateInstance(objectId: number, instanceId: number, patch: Part
   })));
 }
 
+export function updateInstances(name: string, picked: (o: PlateObject, i: Instance) => boolean, patch: (i: Instance) => Partial<Instance>) {
+  undoable(name, () => setState((s) => ({
+    objects: s.objects.map((o) => o.instances.some((i) => picked(o, i))
+      ? { ...o, instances: o.instances.map((i) => (picked(o, i) ? { ...i, ...patch(i) } : i)) } : o),
+  })));
+}
+
 export type Selected = { object: number; instance: number; allInstances?: boolean; all?: boolean; picked?: string[]; volume?: number; range?: number };
 
 export function isSelected(sel: Selected | null, object: number, instance: number) {
