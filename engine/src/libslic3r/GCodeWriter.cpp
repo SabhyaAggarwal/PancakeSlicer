@@ -1745,51 +1745,137 @@ bool GCodeWriter::need_toolchange(unsigned int filament_id)const
 
 void GCodeFormatter::emit_axis(const char axis, const double v, size_t digits) {
     assert(digits <= 9);
-    static constexpr const std::array<int, 10> pow_10{1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
-    *ptr_err.ptr++ = ' '; *ptr_err.ptr++ = axis;
+    static constexpr const std::array<uint64_t, 10> pow_10{1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
+    static constexpr char d2[201] =
+        "00010203040506070809"
+        "10111213141516171819"
+        "20212223242526272829"
+        "30313233343536373839"
+        "40414243444546474849"
+        "50515253545556575859"
+        "60616263646566676869"
+        "70717273747576777879"
+        "80818283848586878889"
+        "90919293949596979899";
 
-    char *base_ptr = this->ptr_err.ptr;
-    auto  v_int    = int64_t(std::round(v * pow_10[digits]));
-#ifdef __APPLE__
-    boost::spirit::karma::generate(this->ptr_err.ptr, boost::spirit::karma::int_generator<int64_t>(), v_int);
-#else
-    this->ptr_err = std::to_chars(this->ptr_err.ptr, this->buf_end - 1, v_int);
-#endif
-    size_t writen_digits = (this->ptr_err.ptr - base_ptr) - (v_int < 0 ? 1 : 0);
-    if (writen_digits < digits) {
-        size_t remaining_digits = digits - writen_digits;
-        for (char *from_ptr = this->ptr_err.ptr - 1, *to_ptr = from_ptr + remaining_digits; from_ptr >= this->ptr_err.ptr - writen_digits; --to_ptr, --from_ptr)
-            *to_ptr = *from_ptr;
+    char *p = this->ptr_err.ptr;
+    *p++ = ' ';
+    *p++ = axis;
 
-        memset(this->ptr_err.ptr - writen_digits, '0', remaining_digits);
-        this->ptr_err.ptr += remaining_digits;
+    const int64_t v_int = int64_t(std::round(v * double(pow_10[digits])));
+    if (v_int == 0) {
+        *p++ = '0';
+        this->ptr_err.ptr = p;
+        return;
     }
 
-    for (char *to_ptr = this->ptr_err.ptr, *from_ptr = to_ptr - 1; from_ptr >= this->ptr_err.ptr - digits; --to_ptr, --from_ptr)
-        *to_ptr = *from_ptr;
-
-    *(this->ptr_err.ptr - digits) = '.';
-    for (size_t i = 0; i < digits; ++i) {
-        if (*this->ptr_err.ptr != '0')
-            break;
-        this->ptr_err.ptr--;
+    uint64_t uv;
+    if (v_int < 0) {
+        *p++ = '-';
+        uv = uint64_t(0) - uint64_t(v_int);
+    } else {
+        uv = uint64_t(v_int);
     }
-    if (*this->ptr_err.ptr == '.')
-        this->ptr_err.ptr--;
-    if ((this->ptr_err.ptr + 1) == base_ptr || *this->ptr_err.ptr == '-')
-        *(++this->ptr_err.ptr) = '0';
-    this->ptr_err.ptr++;
 
-#if 0
-    {
-        double v1 = atof(std::string(base_ptr, this->ptr_err.ptr).c_str());
-        char buf[2048];
-        sprintf(buf, "%.*lf", int(digits), v);
-        double v2 = atof(buf);
-        assert(std::abs(v1 - v) * pow_10[digits] < 0.50001);
-        assert(std::abs(v2 - v) * pow_10[digits] < 0.50001);
+    uint64_t ip;
+    uint32_t fp;
+    if (digits == 3) {
+        ip = uv / 1000u;
+        fp = uint32_t(uv - ip * 1000u);
+    } else if (digits == 5) {
+        ip = uv / 100000u;
+        fp = uint32_t(uv - ip * 100000u);
+    } else {
+        const uint64_t sc = pow_10[digits];
+        ip = uv / sc;
+        fp = uint32_t(uv - ip * sc);
     }
-#endif
+
+    if (ip > 0) {
+        if (ip < 10u) {
+            *p++ = char('0' + ip);
+        } else if (ip < 100u) {
+            const uint32_t idx = uint32_t(ip) * 2u;
+            p[0] = d2[idx];
+            p[1] = d2[idx + 1];
+            p += 2;
+        } else if (ip < 1000u) {
+            const uint32_t q = uint32_t(ip) / 100u;
+            const uint32_t r = (uint32_t(ip) - q * 100u) * 2u;
+            p[0] = char('0' + q);
+            p[1] = d2[r];
+            p[2] = d2[r + 1];
+            p += 3;
+        } else if (ip < 10000u) {
+            const uint32_t q = (uint32_t(ip) / 100u) * 2u;
+            const uint32_t r = (uint32_t(ip) % 100u) * 2u;
+            p[0] = d2[q];
+            p[1] = d2[q + 1];
+            p[2] = d2[r];
+            p[3] = d2[r + 1];
+            p += 4;
+        } else {
+            char tmp[24];
+            char *t = tmp + sizeof(tmp);
+            uint64_t x = ip;
+            while (x >= 100u) {
+                const uint64_t q = x / 100u;
+                const uint32_t r = uint32_t(x - q * 100u) * 2u;
+                x = q;
+                *--t = d2[r + 1];
+                *--t = d2[r];
+            }
+            if (x >= 10u) {
+                const uint32_t r = uint32_t(x) * 2u;
+                *--t = d2[r + 1];
+                *--t = d2[r];
+            } else {
+                *--t = char('0' + x);
+            }
+            const size_t n = size_t((tmp + sizeof(tmp)) - t);
+            std::memcpy(p, t, n);
+            p += n;
+        }
+    }
+
+    if (fp > 0) {
+        *p++ = '.';
+        if (digits == 3) {
+            const uint32_t q = fp / 100u;
+            const uint32_t r = (fp - q * 100u) * 2u;
+            p[0] = char('0' + q);
+            p[1] = d2[r];
+            p[2] = d2[r + 1];
+            p += (p[2] != '0') ? 3 : (p[1] != '0' ? 2 : 1);
+        } else if (digits == 5) {
+            const uint32_t q1 = fp / 10000u;
+            const uint32_t rem = fp - q1 * 10000u;
+            const uint32_t q2 = (rem / 100u) * 2u;
+            const uint32_t q3 = (rem % 100u) * 2u;
+            p[0] = char('0' + q1);
+            p[1] = d2[q2];
+            p[2] = d2[q2 + 1];
+            p[3] = d2[q3];
+            p[4] = d2[q3 + 1];
+            p += 5;
+            while (p[-1] == '0')
+                --p;
+        } else {
+            char *fend = p + digits;
+            char *q = fend;
+            uint32_t x = fp;
+            while (q > p) {
+                const uint32_t nx = x / 10u;
+                *--q = char('0' + (x - nx * 10u));
+                x = nx;
+            }
+            p = fend;
+            while (p[-1] == '0')
+                --p;
+        }
+    }
+
+    this->ptr_err.ptr = p;
 }
 
 }
