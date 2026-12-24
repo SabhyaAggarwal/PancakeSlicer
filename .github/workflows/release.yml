@@ -34,6 +34,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ startsWith(github.ref, 'refs/tags/') && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 env:
   TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag || 'v0.0.0-main' }}
   PUBLISH: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || inputs.publish == true }}
@@ -75,6 +79,13 @@ jobs:
             gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "PancakeSlicer ${TAG#v}" --notes ""
           fi
           source="PancakeSlicer-${TAG#v}-source.tar.gz"
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] &&
+            gh release download "$TAG" --pattern "$source" --dir previous 2>/dev/null &&
+            [ "$(gzip -dc "previous/$source" | git get-tar-commit-id)" != "$GITHUB_SHA" ]; then
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do
+              gh release delete-asset "$TAG" "$name" --yes
+            done
+          fi
           if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$source"; then
             git archive --format=tar.gz --prefix="PancakeSlicer-${TAG#v}/" -o "$source" HEAD
             gh release upload "$TAG" "$source"
