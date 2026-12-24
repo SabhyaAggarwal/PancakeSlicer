@@ -1554,6 +1554,14 @@ void PrintObject::plan_wide_tops()
     }
 }
 
+void PrintObject::release_sliced()
+{
+    tbb::parallel_for(size_t(0), m_layers.size(), [this](size_t i) { m_layers[i]->release_sliced(); });
+    m_adaptive_fill_octrees = {};
+    m_lightning_generator.reset();
+    std::vector<VolumeSlices>().swap(firstLayerObjSliceByVolume);
+}
+
 void PrintObject::simplify_extrusion_path()
 {
     if (this->set_started(posSimplifyPath)) {

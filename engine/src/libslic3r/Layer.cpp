@@ -37,6 +37,38 @@ Layer::~Layer()
     m_regions.clear();
 }
 
+template<class... Containers> static void free_all(Containers &...containers)
+{
+    (Containers().swap(containers), ...);
+}
+
+void Layer::release_sliced()
+{
+    free_all(lslices_extrudable, sharp_tails, sharp_tails_height, cantilevers);
+    for (LayerRegion *region : m_regions)
+        free_all(region->fill_expolygons, region->fill_no_overlap_expolygons, region->unsupported_bridge_edges);
+}
+
+void Layer::release_printed()
+{
+    this->release_sliced();
+    free_all(lslices, lslices_bboxes, curled_lines, zaa_flat_tops, lslices_separated_component_ids, region_slices_before_nonplanar, lslices_before_nonplanar);
+    for (LayerRegion *region : m_regions) {
+        free_all(region->slices.surfaces, region->fill_surfaces.surfaces, region->raw_slices);
+        for (ExtrusionEntityCollection *paths : { &region->perimeters, &region->fills, &region->thin_fills }) {
+            paths->clear();
+            free_all(paths->entities);
+        }
+    }
+}
+
+void SupportLayer::release_printed()
+{
+    Layer::release_printed();
+    support_fills = ExtrusionEntityCollection();
+    free_all(support_islands, support_fills.entities, base_areas);
+}
+
 bool Layer::empty() const
 {
 	for (const LayerRegion *layerm : m_regions)

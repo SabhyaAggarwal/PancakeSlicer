@@ -517,6 +517,7 @@ private:
     bool need_z_contouring() const;
     void contour_z();
     void generate_support_material(bool with_belt_brim = true, const SupportNeighborFootprints *neighbors = nullptr);
+    void release_sliced();
     void generate_belt_brim();
     void estimate_curled_extrusions();
     void simplify_extrusion_path();
@@ -950,6 +951,11 @@ public:
     Print() = default;
 	virtual ~Print() { this->clear(); }
 
+    enum class MemoryUse { Keep, Release };
+    MemoryUse           memory_use() const { return m_memory_use; }
+    void                set_memory_use(MemoryUse use) { m_memory_use = use; }
+    bool                releases_layers() const;
+
 	PrinterTechnology	technology() const noexcept override { return ptFFF; }
 
     void                clear() override;
@@ -1296,6 +1302,7 @@ private:
     Calib_Params m_calib_params;
 
     bool m_need_check_multi_filaments_compatibility{true};
+    MemoryUse m_memory_use{MemoryUse::Keep};
 
     Nonplanar::ClearanceRepair *m_clearance_repair{ nullptr };
 

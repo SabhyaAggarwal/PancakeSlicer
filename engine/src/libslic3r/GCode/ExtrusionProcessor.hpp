@@ -578,6 +578,11 @@ class ExtrusionQualityEstimator
 public:
     void set_current_object(const PrintObject *object) { current_object = object; }
 
+    bool holds(const Layer *layer) const
+    {
+        return std::any_of(last_prepared_layers.begin(), last_prepared_layers.end(), [layer](const auto &last) { return last.second == layer; });
+    }
+
     void set_precomputed_layers(std::vector<PrecomputedOverhangLayer> &&layers) { precomputed_layers = std::move(layers); }
 
     void prepare_for_new_layer(const PrintObject * obj, const Layer *layer)

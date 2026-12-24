@@ -2828,6 +2828,17 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
     return objectExtruderMap;
 }
 
+bool Print::releases_layers() const
+{
+    return m_memory_use != MemoryUse::Keep && !m_pipeline_plugin_active && !m_config.belt_printer.value && !m_config.enable_pre_heating.value &&
+           !m_config.spiral_mode.value &&
+           m_config.nonplanar_kinematics.value == RotaryLayout::None &&
+           std::all_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+               return object->config().nonplanar_mode.value == NonplanarMode::Off && object->config().nonplanar_wave.value == NonplanarWave::Off &&
+                      object->conformal().patches.empty() && !object->auto_z_contouring();
+           });
+}
+
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
     for (;;) {
@@ -3169,11 +3180,14 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     && m_objects[i]->is_step_done(posSupportMaterial))
                     run_pipeline_hook(SlicingPipelineStepPlugin::posSupportMaterial, m_objects[i]);
 
+        const bool releases_sliced = this->releases_layers();
         for_each_object([&](PrintObject *obj) {
             if (need_slicing_objects.count(obj) != 0) {
                 const bool was_done = obj->is_step_done(posDetectOverhangsForLift);
                 obj->detect_overhangs_for_lift();
                 hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
+                if (releases_sliced)
+                    obj->release_sliced();
             }
             else {
                 if (obj->set_started(posDetectOverhangsForLift))

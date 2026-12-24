@@ -126,6 +126,7 @@ public:
   const std::string &precise_seam_warning() const { return m_precise_seam_warning; }
 
   void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang) const;
+  void release_printed(const Layer &layer);
 private:
   std::string m_precise_seam_warning;
 

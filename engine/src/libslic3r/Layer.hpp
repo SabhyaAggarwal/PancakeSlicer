@@ -178,6 +178,8 @@ public:
     void                    restore_untyped_slices();
     void                    restore_untyped_slices_no_extra_perimeters();
     ExPolygons              merged(float offset) const;
+    virtual void            release_printed();
+    void                    release_sliced();
     template <class T> bool any_internal_region_slice_contains(const T &item) const {
         for (const LayerRegion *layerm : m_regions) if (layerm->slices.any_internal_contains(item)) return true;
         return false;
@@ -281,6 +283,7 @@ public:
 
 
     virtual bool                has_extrusions() const { return ! support_fills.empty(); }
+    virtual void                release_printed();
 
     size_t                      interface_id() const { return m_interface_id; }
 

@@ -1115,15 +1115,16 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
 
 static constexpr size_t occlusion_cache_capacity = 128;
 
+struct CachedOcclusion {
+  std::string key;
+  std::shared_ptr<const Occlusion> occlusion;
+};
+static std::mutex occlusion_mutex;
+static std::list<CachedOcclusion> occlusion_cache;
+
 void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
                               std::function<void(void)> throw_if_canceled,
                               SeamPosition seam_position = spAligned) {
-  struct CachedOcclusion {
-    std::string key;
-    std::shared_ptr<const Occlusion> occlusion;
-  };
-  static std::mutex occlusion_mutex;
-  static std::list<CachedOcclusion> occlusion_cache;
   std::string key;
   {
     const Transform3d trafo = po->trafo_sliced();
@@ -2111,6 +2112,14 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
   }
 }
 
+void SeamPlacer::release_printed(const Layer &layer) {
+  const auto seams = m_seam_per_object.find(layer.object());
+  const size_t raft_layers = layer.object()->slicing_parameters().raft_layers();
+  if (seams == m_seam_per_object.end() || layer.id() < raft_layers || layer.id() - raft_layers >= seams->second.layers.size())
+    return;
+  seams->second.layers[layer.id() - raft_layers] = {};
+}
+
 void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
                             const Point &last_pos, float& overhang) const {
   using namespace SeamPlacerImpl;
@@ -2224,6 +2233,11 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
     loop.split_at(seam_point, true);
   }
 
+}
+
+void clear_seam_occlusion() {
+  std::lock_guard<std::mutex> lock(SeamPlacerImpl::occlusion_mutex);
+  SeamPlacerImpl::occlusion_cache.clear();
 }
 
 std::future<void> prepare_seam_occlusion(const Print &print, std::function<void(void)> throw_if_canceled) {

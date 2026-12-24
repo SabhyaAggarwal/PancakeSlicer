@@ -4009,6 +4009,8 @@ int main(int argc, char **argv)
         int last_percent = 0, export_percent = 0;
         Print *const print_until_exit = new Print;
         Print &print = *print_until_exit;
+        if (!args.verify && !args.floating && !calib_plate)
+            print.set_memory_use(Print::MemoryUse::Release);
         if (classic_params)
             print.set_calib_params(*classic_params);
         print.is_BBL_printer() = config.opt_string("printer_model").rfind("Bambu Lab", 0) == 0;
