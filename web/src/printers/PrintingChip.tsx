@@ -26,7 +26,7 @@ export function PrintingChip() {
       if (!st?.online || (st.state !== 'printing' && st.state !== 'paused')) return [];
       const model = c.kind.startsWith('bambu') && c.model && c.model !== '?' ? `Bambu Lab ${c.model}` : printerModel(s, c.printer);
       const named = c.name && c.name !== model && c.name !== c.model ? c.name : '';
-      return [{ id: c.id, title: named || model || c.name, short: shortName(model || c.name), mark: '', name: named, detail: `${named ? `${named}${SEP}` : ''}${model || c.name}: ${statusLine(st)}`,
+      return [{ id: c.id, title: s.records.printers.find((p) => p.id === c.printer)?.name ?? (named || model || c.name), short: shortName(model || c.name), mark: '', name: named, detail: `${named ? `${named}${SEP}` : ''}${model || c.name}: ${statusLine(st)}`,
         paused: st.state === 'paused', progress: st.progress ?? 0 }];
     });
     for (const j of list) {

@@ -97,7 +97,7 @@ function Sample({ label, variants }: SampleDef) {
         onPointerDown={(e) => { press.current.long = false; if (e.pointerType === 'touch') press.current.timer = setTimeout(() => { press.current.long = true; picked.current = false; show(); }, LONG_PRESS_MS); }}
         onPointerUp={endPress} onPointerCancel={endPress} onContextMenu={(e) => { if (press.current.long) e.preventDefault(); }}
         onKeyDown={(e) => { if (steps && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); picked.current = false; show(); requestAnimationFrame(() => segments()[0]?.focus()); } }}
-        onClick={() => { if (press.current.long) press.current.long = false; else void pick(variants[0]); }}>{label}</button>
+        onClick={() => { if (press.current.long) press.current.long = false; else void pick(variants[0]); }}><span className="fr-thumb" aria-hidden style={{ backgroundImage: `url(${variants[0].preview})` }} />{label}</button>
     </HoverCard.Trigger>
     <HoverCard.Content ref={card} className="fr-preview" side="top" sideOffset={8} collisionPadding={8}
       onBlur={(e) => { const to = e.relatedTarget as Node | null; if (!e.currentTarget.contains(to) && to !== chip.current) setOpen(false); }}>

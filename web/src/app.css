@@ -39,7 +39,7 @@
   font: var(--t-body);
   color: var(--text);
 }
-:root.orca-parity[data-theme='dark'] .axis.z { color: #6f9cf0; }
+:root.orca-parity[data-theme='dark'] .xf-rot-row .axis.z { color: #6f9cf0; }
 :where(.orca-parity) * { box-sizing: border-box; }
 html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
 :where(.orca-parity) body { font: var(--t-body); }
