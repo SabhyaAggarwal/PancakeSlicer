@@ -15,7 +15,7 @@ import (
 type moonrakerDriver struct{ baseDriver }
 
 func (moonrakerDriver) capabilities() printerCapabilities {
-	return printerCapabilities{label: "Klipper (Moonraker)", hostType: "moonraker", output: "gcode", skipObjects: true}
+	return printerCapabilities{label: "Klipper (Moonraker)", hostType: "moonraker", output: "gcode", skipObjects: true, macros: true}
 }
 
 func (moonrakerDriver) probe(ctx context.Context, p *PrinterConfig, u *url.URL) *url.URL {
@@ -86,6 +86,10 @@ func (moonrakerDriver) control(ctx context.Context, _ *Server, p *PrinterConfig,
 	if err != nil {
 		return nil, err
 	}
+	if action == "restart_firmware" {
+		_, err = h.call(ctx, "POST", base.JoinPath("/printer/firmware_restart").String(), []byte("{}"), nil)
+		return nil, err
+	}
 	verb := map[string]string{"stop": "cancel", "pause": "pause", "resume": "resume"}[action]
 	_, err = h.call(ctx, "POST", base.JoinPath("/printer/print", verb).String(), []byte("{}"), nil)
 	return nil, err
@@ -94,7 +98,12 @@ func (moonrakerDriver) control(ctx context.Context, _ *Server, p *PrinterConfig,
 func (moonrakerDriver) controlDevice(ctx context.Context, _ *Server, p *PrinterConfig, secret string, in bambuControlRequest, st PrinterStatus) (*commandResult, error) {
 	var script string
 	var err error
-	if in.Control == "chamber" || in.Control == "fan" {
+	if in.tuning() {
+		var c BambuControl
+		if c, err = st.tune(in); err == nil {
+			script = c.script(*in.Value)
+		}
+	} else if in.Control == "chamber" || in.Control == "fan" {
 		script, err = moonrakerControlScript(st, in)
 	} else {
 		script, err = heaterGcode(in)

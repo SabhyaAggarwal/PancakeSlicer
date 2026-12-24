@@ -52,6 +52,11 @@
 .device-row .number-box { flex: none; width: 96px; }
 .device-dry .number-box.number-box { width: 84px; }
 .device-row .dropdown { width: 160px; max-width: 100%; }
+.device-z-offset { flex-wrap: wrap; }
+.device-z-offset-value { min-width: 9ch; font-variant-numeric: tabular-nums; }
+.device-z-offset > .btn { min-width: 0; padding: 0 var(--s-2); font: var(--t-small); }
+.device-macros { display: flex; gap: var(--s-3); }
+.device-macros > .dropdown { flex: 1; min-width: 0; }
 .device-row > .device-control-error { grid-column: 2; padding-top: 0; }
 .device-card > h2 { margin-bottom: var(--s-2); }
 .device-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-4); }

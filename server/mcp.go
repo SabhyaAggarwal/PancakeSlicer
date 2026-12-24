@@ -238,12 +238,12 @@ func mcpTools() []mcpTool {
 		}, "printer", "confirm")},
 		{Name: "printer_control", Description: "Pause, resume, or stop a print on a saved printer. Requires confirm=true.", InputSchema: obj(map[string]any{
 			"printer": str("Saved printer ID or name."),
-			"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume", "stop", "clear_error"}},
+			"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume", "stop", "clear_error", "restart_firmware"}},
 			"confirm": boo("Must be true to control the printer."),
 		}, "printer", "action", "confirm")},
 		{Name: "printer_device", Description: "Control printer light, temperature targets, fan, or speed.", InputSchema: obj(map[string]any{
 			"printer":  str("Saved printer ID or name."),
-			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed", "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining", "option"}},
+			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed", "speed_percent", "flow_percent", "z_offset", "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining", "option"}},
 			"value":    map[string]any{"description": "Target value (number or on/off/true/false)."},
 			"fan":      str("Optional fan name when target=fan."),
 			"option":   str("Option name from the printer status when target=option."),

@@ -18,15 +18,16 @@ export interface NozzleStatus { id: number; extruder: number; diameter: number; 
 export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; active?: boolean }
 export interface AmsUnit { id: number; kind?: string; humidity?: number; temp?: number; drying?: boolean; dry_left_min?: number; dryer?: { min: number; max: number; temp: number; hours: number } }
 export interface AmsSettings { auto_refill?: boolean; read_insert?: boolean; read_startup?: boolean; remaining?: boolean }
+export interface TuningRange { min: number; max: number; choices?: number[] }
 export interface PrintObject { id: string; name?: string }
 export type LinkState = 'connecting' | 'online' | 'retrying' | 'stopped';
 export interface PrinterStatus {
   printer: string; link: LinkState; online: boolean;
   state: 'connecting' | 'idle' | 'printing' | 'paused' | 'finished' | 'failed' | 'busy' | 'error' | 'offline' | 'unknown';
-  job?: { id: string; plate: number; sent_at: string; thumbnail?: string }; started_at?: string; speed_mode?: number; light?: boolean; messages?: { code: string; message?: string }[]; error_code?: number; options?: Partial<Record<PrintOption, boolean>>;
+  job?: { id: string; plate: number; sent_at: string; thumbnail?: string }; started_at?: string; speed_mode?: number; speed_percent?: number; flow_percent?: number; z_offset?: number; macros?: string[]; light?: boolean; messages?: { code: string; message?: string }[]; error_code?: number; options?: Partial<Record<PrintOption, boolean>>;
   detail?: string; file?: string; progress?: number; elapsed_s?: number; file_estimate_s?: number; slicer_estimate_s?: number; remaining_s?: number; layer?: number; layers?: number;
   nozzle_temps?: (Temp & { id: number })[]; nozzle?: Temp; bed?: Temp; chamber?: Temp; nozzles?: NozzleStatus[]; fans?: Record<string, number>; trays?: Tray[]; ams_units?: AmsUnit[]; ams_settings?: AmsSettings; at: string;
-  controls?: { fans?: Record<string, { index: number; min: number; max: number; modern?: boolean }>; chamber?: { min: number; max: number } };
+  controls?: { fans?: Record<string, { index: number; min: number; max: number; modern?: boolean }>; chamber?: { min: number; max: number }; speed_percent?: TuningRange; flow_percent?: TuningRange; z_offset?: TuningRange };
   cfs_connected?: boolean;
   objects?: PrintObject[]; skipped_objects?: string[]; current_object?: string;
 }
@@ -93,7 +94,8 @@ export const removeConnection = (printer: string) => call<void>(path(printer), j
 export const adoptConnection = (printer: string, id: string, name: string) => call<PrinterConnection>(path(printer, '/adopt'), json('POST', { id, name }));
 export const testConnection = (printer: string, edit: ConnectionEdit) => call<ConnectionTest>(appUrl('/api/printer-connections/test'), json('POST', { ...edit, printer }));
 export const discoverPrinters = () => call<{ printers: Discovered[]; notes: string[] }>(appUrl('/api/printer-connections/discover'), json('POST'));
-export const controlPrinter = (printer: string, action: 'stop' | 'pause' | 'resume' | 'clear_error') => call<void>(path(printer, '/control'), json('POST', { action }));
+export const controlPrinter = (printer: string, action: 'stop' | 'pause' | 'resume' | 'clear_error' | 'restart_firmware') => call<void>(path(printer, '/control'), json('POST', { action }));
+export const runMacro = (printer: string, name: string) => call<{ running: boolean }>(path(printer, '/macro'), json('POST', { name }));
 export const skipObjects = (printer: string, objects: string[]) => call<void>(path(printer, '/skip'), json('POST', { objects }), true);
 export const controlDevice = (printer: string, command: { control: DeviceControl; fan?: string; extruder?: number; option?: PrintOption; value: number }) => call<void>(path(printer, '/device'), json('POST', command), true);
 export const readTrays = (printer: string) => call<{ trays: Tray[] }>(path(printer, '/ams'), json('POST'), true).then((r) => r.trays ?? []);

@@ -85,6 +85,8 @@ func statusPrusalink(ctx context.Context, h *hostSession, base *url.URL) (Printe
 			NozzleTarget *float64 `json:"target_nozzle"`
 			Bed          *float64 `json:"temp_bed"`
 			BedTarget    *float64 `json:"target_bed"`
+			Speed        *int     `json:"speed"`
+			Flow         *int     `json:"flow"`
 		} `json:"printer"`
 	}
 	if _, err := h.call(ctx, "GET", base.JoinPath("/api/v1/status").String(), nil, &status); err != nil {
@@ -92,6 +94,7 @@ func statusPrusalink(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	}
 	pr := status.Printer
 	st.Detail = pr.State
+	st.SpeedPercent, st.FlowPercent = pr.Speed, pr.Flow
 	st.State = map[string]string{"IDLE": "idle", "READY": "idle", "PRINTING": "printing", "PAUSED": "paused", "FINISHED": "finished", "STOPPED": "idle", "ERROR": "failed", "ATTENTION": "failed", "BUSY": "busy"}[pr.State]
 	if pr.Nozzle != nil {
 		st.Nozzle = &Temp{*pr.Nozzle, deref(pr.NozzleTarget)}

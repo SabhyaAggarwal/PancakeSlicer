@@ -2,7 +2,7 @@ import { createMachine, useMachine, type Machine } from '../flow/fsm';
 import { failureText, type ApiError } from '../api/access';
 import { controlDevice } from './connections';
 
-export type DeviceControl = 'nozzle' | 'bed' | 'chamber' | 'fan' | 'speed' | 'light' | 'ams_auto_refill' | 'ams_read_insert' | 'ams_read_startup' | 'ams_remaining' | 'option';
+export type DeviceControl = 'nozzle' | 'bed' | 'chamber' | 'fan' | 'speed' | 'light' | 'speed_percent' | 'flow_percent' | 'z_offset' | 'ams_auto_refill' | 'ams_read_insert' | 'ams_read_startup' | 'ams_remaining' | 'option';
 export type PrintOption = 'auto_recovery' | 'prompt_sound' | 'tangle' | 'nozzle_clump' | 'air_print' | 'first_layer' | 'failure' | 'plate' | 'record';
 export interface DeviceCommand { control: DeviceControl; fan?: string; extruder?: number; option?: PrintOption }
 

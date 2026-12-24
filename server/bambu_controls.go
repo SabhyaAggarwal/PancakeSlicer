@@ -11,16 +11,20 @@ import (
 )
 
 type BambuControl struct {
-	Index  int  `json:"index"`
-	Min    int  `json:"min"`
-	Max    int  `json:"max"`
-	Modern bool `json:"modern,omitempty"`
-	script func(int) string
+	Index   int   `json:"index"`
+	Min     int   `json:"min"`
+	Max     int   `json:"max"`
+	Modern  bool  `json:"modern,omitempty"`
+	Choices []int `json:"choices,omitempty"`
+	script  func(int) string
 }
 
 type BambuControls struct {
 	Fans    map[string]BambuControl `json:"fans,omitempty"`
 	Chamber *BambuControl           `json:"chamber,omitempty"`
+	Speed   *BambuControl           `json:"speed_percent,omitempty"`
+	Flow    *BambuControl           `json:"flow_percent,omitempty"`
+	ZOffset *BambuControl           `json:"z_offset,omitempty"`
 }
 
 func bambuFanName(index int) string {
@@ -112,6 +116,8 @@ func bambuDeviceCommand(status PrinterStatus, in bambuControlRequest) (string, m
 	if in.Value != nil {
 		value := *in.Value
 		switch in.Control {
+		case "speed_percent", "flow_percent", "z_offset":
+			_, err = status.tune(in)
 		case "nozzle", "bed":
 			maxTemp, gcode := 120, "M140"
 			if in.Control == "nozzle" {
