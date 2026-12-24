@@ -1279,6 +1279,16 @@ ModelVolume *ModelObject::add_volume(const TriangleMesh &mesh, bool modify_to_ce
     return v;
 }
 
+ModelVolume *ModelObject::add_volume(std::shared_ptr<const TriangleMesh> mesh)
+{
+    ModelVolume* v = new ModelVolume(this, mesh);
+    this->volumes.push_back(v);
+    v->center_geometry_after_creation();
+    this->invalidate_bounding_box();
+    Slic3r::save_object_mesh(*this);
+    return v;
+}
+
 ModelVolume *ModelObject::add_volume(TriangleMesh &&mesh, ModelVolumeType type , bool modify_to_center_geometry)
 {
     ModelVolume* v = new ModelVolume(this, std::move(mesh), type);

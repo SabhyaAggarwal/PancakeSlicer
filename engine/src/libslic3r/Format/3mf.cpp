@@ -309,7 +309,7 @@ bool PrusaFileParser::check_3mf_from_prusa(const std::string filename)
             if (stat.m_uncomp_size > static_cast<mz_uint64>(std::numeric_limits<int>::max())) goto EXIT;
 
             m_model_text.resize(size_t(stat.m_uncomp_size));
-            if (!mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, m_model_text.data(), m_model_text.size(), 0)) {
+            if (!extract_zip_entry_to_mem(&archive, stat, m_model_text.data(), m_model_text.size())) {
                 m_model_text.clear();
                 goto EXIT;
             }
