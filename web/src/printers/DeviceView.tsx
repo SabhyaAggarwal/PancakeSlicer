@@ -23,6 +23,7 @@ import './printers.css';
 import './device.css';
 import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
+import { MacrosCard, PercentRow, ZOffsetRow } from './Tuning';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { RecordProblem } from '../profiles/RecordProblem';
 
@@ -166,12 +167,12 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const dual = (readings?.nozzle_temps?.length ?? 0) > 1;
   const active = status?.state === 'printing' || status?.state === 'paused', canStop = active || status?.state === 'busy';
   const canSkip = active && (status?.objects?.length ?? 0) > 1 && !!status?.objects?.some((o) => !status.skipped_objects?.includes(o.id)), [skipping, setSkipping] = useState<string>();
-  const run = (action: 'pause' | 'resume' | 'stop') => void act(async () => {
+  const run = (action: 'pause' | 'resume' | 'stop' | 'restart_firmware') => void act(async () => {
     if (action === 'stop' && !await confirmDialog('Stop print', `Stop the print on ${connection.name}? Once stopped, it can't be resumed.`, ['Stop print', 'Cancel'], true)) return;
     await controlPrinter(connection.printer, action);
   });
   const fans = bambu ? Object.entries(readings?.fans ?? {}).filter(([name]) => readings?.controls?.fans?.[name] && capabilities.fans.includes(name)).sort(([a], [b]) => ['part', 'auxiliary', 'chamber'].indexOf(a) - ['part', 'auxiliary', 'chamber'].indexOf(b))
-    : moonraker ? Object.entries(readings?.fans ?? {}).filter(([name]) => readings?.controls?.fans?.[name]).sort(([a], [b]) => Number(b === 'part') - Number(a === 'part') || a.localeCompare(b)) : [];
+    : moonraker || creality || elegoo ? Object.entries(readings?.fans ?? {}).filter(([name]) => readings?.controls?.fans?.[name]).sort(([a], [b]) => Number(b === 'part') - Number(a === 'part') || a.localeCompare(b)) : [];
   const lightCtl = useDeviceControl(connection.printer, { control: 'light' }, (bambu || elegoo || creality) && readings?.light != null ? Number(readings.light) : undefined);
   const speedCtl = useDeviceControl(connection.printer, { control: 'speed' }, bambu ? readings?.speed_mode : undefined);
   const light = lightCtl.value === undefined ? undefined : lightCtl.value === 1, speed = speedCtl.value;
@@ -225,16 +226,21 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
             </div>}
             {canStop && <div className="device-job-meta">{status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` / ${status.layers}`}</span>}{status?.remaining_s != null && <span>{jobDuration(status.remaining_s)} left</span>}{eta && <span>ETA {eta}</span>}</div>}
           </div>
+          {moonraker && status?.state === 'error' && <div className="device-job-actions"><button className="btn" type="button" disabled={busy} onClick={() => run('restart_firmware')}>Restart firmware</button></div>}
           {canStop && <div className="device-job-actions">{canSkip && <button className="btn" type="button" disabled={busy} onClick={() => setSkipping(status?.file)}>Skip objects</button>}{active && !(status?.state === 'paused' && connection.limited_controls) && <button className="btn" type="button" disabled={busy} onClick={() => run(status?.state === 'paused' ? 'resume' : 'pause')}>{status?.state === 'paused' ? 'Resume' : 'Pause'}</button>}<button className="btn btn-danger" type="button" disabled={busy} onClick={() => run('stop')}>Stop</button></div>}
         </section>
         {canSkip && skipping !== undefined && skipping === status?.file && <SkipObjects printer={connection.printer} name={connection.name} status={status} offline={offline} onClose={() => setSkipping(undefined)} />}
         {temperatures ? <Card title="Temperatures" action={staleTag} className={`device-temperatures${stale ? ' device-stale' : ''}`}>{temperatureRows}</Card>
           : waiting && <Card title="Temperatures" className="device-temperatures"><div role="status" aria-busy="true" aria-label="Checking temperatures…">{skelRows(['Nozzle', 'Bed'])}</div></Card>}
-        {(fans.length > 0 || speed != null || light != null) && <Card title="Controls" action={staleTag} className={`device-controls${stale ? ' device-stale' : ''}`}>
+        {(fans.length > 0 || speed != null || light != null || readings?.speed_percent != null || readings?.flow_percent != null || readings?.z_offset != null) && <Card title="Controls" action={staleTag} className={`device-controls${stale ? ' device-stale' : ''}`}>
           {fans.map(([name, value]) => { const capability = readings!.controls!.fans![name]; return <FanRow key={name} printer={connection.printer} fan={name} label={fanLabel(name)} reported={value} min={capability.min} max={capability.max} offline={offline} />; })}
+          <PercentRow printer={connection.printer} control="speed_percent" label="Speed" reported={readings?.speed_percent} range={readings?.controls?.speed_percent} offline={offline} />
+          <PercentRow printer={connection.printer} control="flow_percent" label="Flow" reported={readings?.flow_percent} range={readings?.controls?.flow_percent} offline={offline} />
+          <ZOffsetRow printer={connection.printer} reported={readings?.z_offset} range={readings?.controls?.z_offset} offline={offline} />
           {speed != null && <ControlRow label="Speed">{() => <><Dropdown aria-label="Print speed" value={String(speed)} disabled={offline} options={SPEEDS.map((o) => ({ value: o.id, label: o.label }))} onValueChange={(value) => speedCtl.commit(Number(value))} /><ControlError error={speedCtl.error} /></>}</ControlRow>}
           {light != null && <ControlRow label={lightLabel}>{(id) => <><Check aria-labelledby={id} checked={light} disabled={offline} onCheckedChange={(on) => lightCtl.commit(on ? 1 : 0)} /><ControlError error={lightCtl.error} /></>}</ControlRow>}
         </Card>}
+        {moonraker && !!readings?.macros?.length && <MacrosCard printer={connection.printer} name={connection.name} macros={readings.macros} active={canStop} busy={busy} act={act} />}
         {!!status?.messages?.length && <Card title={`Printer messages (${status.messages.length})`} className="device-messages"><ul>{status.messages.map((message, i) => <li key={`${message.code}:${i}`}><p>{message.message || message.code}</p>{message.message && <span>{message.code}</span>}</li>)}</ul></Card>}
       </div>
       {historySkeleton}

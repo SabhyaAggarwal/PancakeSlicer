@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -291,6 +292,11 @@ type crealityPacket struct {
 	TotalLayer       *int         `json:"TotalLayer"`
 	PrintFileName    *string      `json:"printFileName"`
 	LightSw          *int         `json:"lightSw"`
+	Feedrate         *float64     `json:"curFeedratePct"`
+	Flowrate         *float64     `json:"curFlowratePct"`
+	PartFan          *float64     `json:"modelFanPct"`
+	CaseFan          *float64     `json:"caseFanPct"`
+	AuxFan           *float64     `json:"auxiliaryFanPct"`
 	Model            *string      `json:"model"`
 	CFSConnect       *int         `json:"cfsConnect"`
 	CFS              *crealityCFS `json:"boxsInfo"`
@@ -322,6 +328,9 @@ type crealityState struct {
 	model        string
 	errCode      int
 	cfsConnected bool
+	feedrate     *int
+	flowrate     *int
+	fans         map[string]float64
 }
 
 func (s *crealityState) apply(p crealityPacket) bool {
@@ -399,6 +408,22 @@ func (s *crealityState) apply(p crealityPacket) bool {
 		s.hasLight = true
 		changed = true
 	}
+	for into, value := range map[**int]*float64{&s.feedrate: p.Feedrate, &s.flowrate: p.Flowrate} {
+		if value != nil && *value > 0 {
+			*into = ptr(int(math.Round(*value)))
+			changed = true
+		}
+	}
+	for name, value := range map[string]*float64{"part": p.PartFan, "chamber": p.CaseFan, "auxiliary": p.AuxFan} {
+		if value != nil {
+			fans := maps.Clone(s.fans)
+			if fans == nil {
+				fans = map[string]float64{}
+			}
+			fans[name] = math.Round(min(100, max(0, *value)))
+			s.fans, changed = fans, true
+		}
+	}
 	if p.Model != nil && *p.Model != "" {
 		s.model = strings.TrimSpace(*p.Model)
 		changed = true
@@ -455,6 +480,19 @@ func (s *crealityState) status() PrinterStatus {
 		if s.totalLayer > 0 {
 			st.Layer, st.Layers = ptr(s.layer), ptr(s.totalLayer)
 		}
+	}
+	controls := &BambuControls{Fans: map[string]BambuControl{}}
+	for name := range s.fans {
+		controls.Fans[name] = BambuControl{Index: crealityFans[name], Max: 100, Modern: true}
+	}
+	if st.SpeedPercent = s.feedrate; s.feedrate != nil {
+		controls.Speed = &BambuControl{Min: 10, Max: 200}
+	}
+	if st.FlowPercent = s.flowrate; s.flowrate != nil {
+		controls.Flow = &BambuControl{Min: 50, Max: 150}
+	}
+	if st.Fans = s.fans; len(s.fans) > 0 || controls.Speed != nil || controls.Flow != nil {
+		st.Controls = controls
 	}
 	if s.errCode > 0 {
 		st.Messages = []PrinterMessage{{Code: strconv.Itoa(s.errCode)}}
@@ -624,6 +662,8 @@ func (crealityDriver) test(ctx context.Context, p *PrinterConfig, _ string) Prin
 	return PrinterTest{OK: true, Stage: "ok", Message: "Connected to " + cmpOr(display, "the Creality printer"), Model: display}
 }
 
+var crealityFans = map[string]int{"part": 0, "chamber": 1, "auxiliary": 2}
+
 func crealitySet(ctx context.Context, p *PrinterConfig, params map[string]any) error {
 	ws, err := dialCrealityWS(ctx, p)
 	if err != nil {
@@ -651,11 +691,24 @@ func (crealityDriver) control(ctx context.Context, _ *Server, p *PrinterConfig, 
 	}
 }
 
-func (crealityDriver) controlDevice(ctx context.Context, _ *Server, p *PrinterConfig, _ string, in bambuControlRequest, _ PrinterStatus) (*commandResult, error) {
+func (crealityDriver) controlDevice(ctx context.Context, _ *Server, p *PrinterConfig, _ string, in bambuControlRequest, st PrinterStatus) (*commandResult, error) {
 	if in.Value == nil {
 		return nil, errors.New("Pick a real printer control and a whole-number value!")
 	}
 	v := *in.Value
+	if in.tuning() {
+		if _, err := st.tune(in); err != nil {
+			return nil, err
+		}
+		return nil, crealitySet(ctx, p, map[string]any{map[string]string{"speed_percent": "setFeedratePct", "flow_percent": "setFlowratePct"}[in.Control]: v})
+	}
+	if in.Control == "fan" {
+		channel, ok := crealityFans[in.Fan]
+		if _, reported := st.Fans[in.Fan]; !ok || !reported || v < 0 || v > 100 {
+			return nil, fmt.Errorf("No controllable fan named %q.", in.Fan)
+		}
+		return nil, crealitySet(ctx, p, map[string]any{"gcodeCmd": fmt.Sprintf("M106 P%d S%d", channel, int(math.Round(float64(v)*255/100)))})
+	}
 	switch {
 	case in.Control == "nozzle" && v >= 0 && v <= 320:
 		return nil, crealitySet(ctx, p, map[string]any{"nozzleTempControl": v})
@@ -666,5 +719,5 @@ func (crealityDriver) controlDevice(ctx context.Context, _ *Server, p *PrinterCo
 	case in.Control == "nozzle" || in.Control == "bed":
 		return nil, errors.New("Whoa, that target temp is outside what this printer supports.")
 	}
-	return nil, errors.New("This connection only lets you adjust nozzle temp, bed temp, and the light.")
+	return nil, errors.New("This connection only lets you adjust temperatures, fans, speed, flow, and the light.")
 }

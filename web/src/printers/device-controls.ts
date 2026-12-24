@@ -2,7 +2,7 @@ import { createMachine, useMachine, type Machine } from '../flow/fsm';
 import { failureText, type ApiError } from '../api/access';
 import { controlDevice } from './connections';
 
-export type DeviceControl = 'nozzle' | 'bed' | 'chamber' | 'fan' | 'speed' | 'light';
+export type DeviceControl = 'nozzle' | 'bed' | 'chamber' | 'fan' | 'speed' | 'light' | 'speed_percent' | 'flow_percent' | 'z_offset';
 export interface DeviceCommand { control: DeviceControl; fan?: string; extruder?: number }
 
 type ControlState = 'idle' | 'queued' | 'pending' | 'sending' | 'retrying' | 'applied' | 'failed';
