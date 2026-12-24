@@ -28,7 +28,7 @@
 :where(.orca-parity) .seg:not(.slant-seg) > button { display: inline-flex; align-items: center; justify-content: center; min-width: 0; height: 100%; min-height: 0; white-space: nowrap; }
 :where(.orca-parity) .seg:not(.slant-seg) > button + button { box-shadow: inset 1px 0 var(--line); }
 :where(.orca-parity) .seg > button:hover:not(:disabled, [aria-checked=true], [aria-pressed=true], [data-state=active], .on) { color: var(--ink); background: var(--hover); }
-:where(.orca-parity) .seg > button:is([aria-checked=true], [aria-pressed=true], [data-state=active], .on) { background: var(--segment-active); color: var(--on-accent); }
+:where(.orca-parity) .seg > button:is([aria-checked=true], [aria-pressed=true], [data-state=active], .on) { background: var(--segment-active); color: var(--selected-foreground); }
 :where(.orca-parity) .seg:not(.slant-seg) > :is([aria-checked=true], [aria-pressed=true], [data-state=active], .on), :where(.orca-parity) .seg:not(.slant-seg) > :is([aria-checked=true], [aria-pressed=true], [data-state=active], .on) + button { box-shadow: none; }
 :where(.orca-parity) .seg > button:disabled { color: var(--ink-3); background: none; cursor: not-allowed; }
 :where(.orca-parity) .seg.num > button { font: var(--t-num); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 34px; padding: 0 var(--s-3); }
@@ -37,7 +37,7 @@
 
 :where(.orca-parity) .chip { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 30px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-small); white-space: nowrap; cursor: pointer; }
 :where(.orca-parity) .chip:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-:where(.orca-parity) .chip:is([aria-pressed=true], [aria-checked=true], [data-state=on]) { border-color: var(--segment-active); background: var(--segment-active); color: var(--on-accent); }
+:where(.orca-parity) .chip:is([aria-pressed=true], [aria-checked=true], [data-state=on]) { border-color: var(--segment-active); background: var(--segment-active); color: var(--selected-foreground); }
 :where(.orca-parity) .chip:disabled { color: var(--ink-3); cursor: not-allowed; }
 :where(.orca-parity) .chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 
@@ -48,7 +48,7 @@
 :where(.orca-parity) :is(.slant, .seg.slant-seg > button):active:not(:disabled) { --slant-bg: var(--slant-fill-pressed); background: none; }
 :where(.orca-parity) .seg.slant-seg > button:is([aria-checked=true], [aria-pressed=true], [data-state=active], .on) { --slant-bg: var(--slant-fill-selected); background: none; }
 :where(.orca-parity) .seg.slant-seg > button:is([aria-checked=true], [aria-pressed=true], [data-state=active], .on):is(:hover, :active):not(:disabled) { --slant-bg: var(--slant-fill-selected); }
-:where(.orca-parity) .chip:is([aria-pressed=true], [aria-checked=true], [data-state=on]):is(:hover, :active):not(:disabled) { border-color: var(--segment-active); background: var(--segment-active); color: var(--on-accent); }
+:where(.orca-parity) .chip:is([aria-pressed=true], [aria-checked=true], [data-state=on]):is(:hover, :active):not(:disabled) { border-color: var(--segment-active); background: var(--segment-active); color: var(--selected-foreground); }
 :where(.orca-parity) :is(.btn-primary, .btn.primary).slant { --slant-bg: var(--slant-fill-primary); --slant-line: var(--slant-fill-primary); padding: 0 var(--s-5); }
 :where(.orca-parity) :is(.btn-primary, .btn.primary).slant:hover:not(:disabled) { --slant-bg: var(--slant-fill-primary-hover); --slant-line: var(--slant-fill-primary-hover); }
 :where(.orca-parity) :is(.btn-primary, .btn.primary).slant:active:not(:disabled) { --slant-bg: var(--accent-pressed); --slant-line: var(--accent-pressed); }
@@ -67,9 +67,8 @@
   border: 1px solid var(--slant-line); border-bottom: 0; background: var(--slant-bg); transition: background var(--dur-1) var(--ease); }
 :where(.orca-parity) :is(.slant-tab, .page-tab)::before { left: 0; border-right: 0; border-top-left-radius: var(--slant-radius); transform: skewX(calc(-1 * var(--slant-angle))); transform-origin: 0 100%; }
 :where(.orca-parity) :is(.slant-tab, .page-tab)::after { right: 0; border-left: 0; border-top-right-radius: var(--slant-radius); transform: skewX(var(--slant-angle)); transform-origin: 100% 100%; }
-:where(.orca-parity) :is(.slant-tab, .page-tab):hover:not(:disabled):not([data-state=active]):not([aria-selected=true]) { --slant-bg: color-mix(in srgb, var(--slant-fill-tab) 60%, var(--panel)); color: var(--text); }
-:where(.orca-parity) :is(.slant-tab, .page-tab):is([data-state=active], [aria-selected=true]) { z-index: 1; --slant-bg: var(--accent); --slant-line: var(--accent); color: var(--on-accent); }
-:where(.orca-parity) :is(.slant-tab, .page-tab):is([data-state=active], [aria-selected=true]) > img { filter: brightness(0) invert(1); }
+:where(.orca-parity) :is(.slant-tab, .page-tab):hover:not(:disabled):not([data-state=active]):not([aria-selected=true]) { --slant-bg: var(--hover); color: var(--text); }
+:where(.orca-parity) :is(.slant-tab, .page-tab):is([data-state=active], [aria-selected=true]) { z-index: 1; --slant-bg: var(--panel); --slant-line: var(--slant-border); color: var(--ink); }
 :where(.orca-parity) :is(.slant-tab, .page-tab):is([data-state=active], [aria-selected=true])::before, :where(.orca-parity) :is(.slant-tab, .page-tab):is([data-state=active], [aria-selected=true])::after { bottom: 0; }
 :root.orca-parity:not([data-input=pointer]) :is(.slant-tab, .page-tab):focus-visible { --slant-line: var(--focus); }
 
