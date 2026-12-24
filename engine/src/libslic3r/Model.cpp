@@ -488,7 +488,7 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
             result = load_3mf(input_file.c_str(), *config, *config_substitutions, &model, true);
             out_file_type = En3mfType::From_Prusa;
         } else {
-            result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, &is_bbl_3mf, &is_orca_3mf, file_version, proFn, options, project);
+            result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, &is_bbl_3mf, &is_orca_3mf, file_version, proFn, options, project, 0, prusa_file_parser.take_model_text());
         }
     }
     else if (boost::algorithm::iends_with(input_file, ".zip.amf"))

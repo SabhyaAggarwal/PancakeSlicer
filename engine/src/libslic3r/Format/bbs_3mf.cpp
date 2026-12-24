@@ -784,16 +784,50 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         typedef std::vector<Component> ComponentsList;
 
+        struct TriangleStrings
+        {
+            std::vector<std::pair<size_t, std::string>> texts;
+            size_t                                      triangles{0};
+
+            void push_back(const char *text)
+            {
+                if (text != nullptr && *text != 0)
+                    texts.emplace_back(triangles, text);
+                ++triangles;
+            }
+            void clear()
+            {
+                texts.clear();
+                triangles = 0;
+            }
+        };
+
         struct Geometry
         {
             std::vector<Vec3f> vertices;
             std::vector<Vec3i32> triangles;
-            std::vector<std::string> custom_supports;
-            std::vector<std::string> custom_seam;
-            std::vector<std::string> mmu_segmentation;
-            std::vector<std::string> fuzzy_skin;
-            std::vector<std::string> nonplanar;
-            std::vector<std::string> face_properties;
+            TriangleStrings custom_supports;
+            TriangleStrings custom_seam;
+            TriangleStrings mmu_segmentation;
+            TriangleStrings fuzzy_skin;
+            TriangleStrings nonplanar;
+            TriangleStrings face_properties;
+
+            void add_triangle(const char **attributes, unsigned int attributes_size)
+            {
+                triangles.emplace_back(
+                    bbs_get_attribute_value_int(attributes, attributes_size, V1_ATTR),
+                    bbs_get_attribute_value_int(attributes, attributes_size, V2_ATTR),
+                    bbs_get_attribute_value_int(attributes, attributes_size, V3_ATTR));
+                const auto text = [attributes, attributes_size](const char *key) { return bbs_get_attribute_value_charptr(attributes, attributes_size, key); };
+                const bool plain = attributes_size == 6 && text(V1_ATTR) != nullptr && text(V2_ATTR) != nullptr && text(V3_ATTR) != nullptr;
+                custom_supports.push_back(plain ? nullptr : text(CUSTOM_SUPPORTS_ATTR));
+                custom_seam.push_back(plain ? nullptr : text(CUSTOM_SEAM_ATTR));
+                mmu_segmentation.push_back(plain ? nullptr : text(MMU_SEGMENTATION_ATTR));
+                fuzzy_skin.push_back(plain ? nullptr : text(CUSTOM_FUZZY_SKIN_ATTR));
+                nonplanar.push_back(plain ? nullptr : text(NONPLANAR_ATTR));
+                face_properties.push_back(plain ? nullptr : text(FACE_PROPERTY_ATTR));
+            }
 
             bool empty() { return vertices.empty() || triangles.empty(); }
 
@@ -1129,6 +1163,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         std::map<int, ModelVolume*> m_shared_meshes;
         std::vector<ModelVolume*>   m_volumes_without_hull;
+        std::string                 m_model_text;
 
         bool m_is_bbl_3mf { false };
         bool m_parsing_slice_info { false };
@@ -1143,6 +1178,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         _BBS_3MF_Importer();
         ~_BBS_3MF_Importer();
 
+        void use_model_text(std::string text) { m_model_text = std::move(text); }
         bool load_model_from_file(const std::string& filename, Model& model, PlateDataPtrs& plate_data_list, std::vector<Preset*>& project_presets, DynamicPrintConfig& config,
             ConfigSubstitutionContext& config_substitutions, LoadStrategy strategy, bool* is_bbl_3mf, bool* is_orca_3mf, Semver& file_version, Import3mfProgressFn proFn = nullptr, BBLProject *project = nullptr, int plate_id = 0);
         bool get_thumbnail(const std::string &filename, std::string &data);
@@ -2436,7 +2472,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return n;
             };
             void* opaque = &data;
-            res = mz_zip_reader_extract_to_callback(&archive, stat.m_file_index, callback, opaque, 0);
+            if (!m_model_text.empty() && m_model_text.size() == stat.m_uncomp_size && MODEL_FILE == stat.m_filename) {
+                const std::string text = std::exchange(m_model_text, {});
+                res = callback(opaque, 0, text.data(), text.size()) == text.size();
+            } else
+                res = mz_zip_reader_extract_to_callback(&archive, stat.m_file_index, callback, opaque, 0);
         }
         catch (const version_error& e)
         {
@@ -3074,7 +3114,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool res = true;
         unsigned int num_attributes = (unsigned int)XML_GetSpecifiedAttributeCount(m_xml_parser);
 
-        if (::strcmp(MODEL_TAG, name) == 0)
+        if (::strcmp(TRIANGLE_TAG, name) == 0)
+            res = _handle_start_triangle(attributes, num_attributes);
+        else if (::strcmp(VERTEX_TAG, name) == 0)
+            res = _handle_start_vertex(attributes, num_attributes);
+        else if (::strcmp(MODEL_TAG, name) == 0)
             res = _handle_start_model(attributes, num_attributes);
         else if (::strcmp(RESOURCES_TAG, name) == 0)
             res = _handle_start_resources(attributes, num_attributes);
@@ -3088,12 +3132,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             res = _handle_start_mesh(attributes, num_attributes);
         else if (::strcmp(VERTICES_TAG, name) == 0)
             res = _handle_start_vertices(attributes, num_attributes);
-        else if (::strcmp(VERTEX_TAG, name) == 0)
-            res = _handle_start_vertex(attributes, num_attributes);
         else if (::strcmp(TRIANGLES_TAG, name) == 0)
             res = _handle_start_triangles(attributes, num_attributes);
-        else if (::strcmp(TRIANGLE_TAG, name) == 0)
-            res = _handle_start_triangle(attributes, num_attributes);
         else if (::strcmp(COMPONENTS_TAG, name) == 0)
             res = _handle_start_components(attributes, num_attributes);
         else if (::strcmp(COMPONENT_TAG, name) == 0)
@@ -3116,7 +3156,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         bool res = true;
 
-        if (::strcmp(MODEL_TAG, name) == 0)
+        if (::strcmp(TRIANGLE_TAG, name) == 0)
+            res = _handle_end_triangle();
+        else if (::strcmp(VERTEX_TAG, name) == 0)
+            res = _handle_end_vertex();
+        else if (::strcmp(MODEL_TAG, name) == 0)
             res = _handle_end_model();
         else if (::strcmp(RESOURCES_TAG, name) == 0)
             res = _handle_end_resources();
@@ -3130,12 +3174,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             res = _handle_end_mesh();
         else if (::strcmp(VERTICES_TAG, name) == 0)
             res = _handle_end_vertices();
-        else if (::strcmp(VERTEX_TAG, name) == 0)
-            res = _handle_end_vertex();
         else if (::strcmp(TRIANGLES_TAG, name) == 0)
             res = _handle_end_triangles();
-        else if (::strcmp(TRIANGLE_TAG, name) == 0)
-            res = _handle_end_triangle();
         else if (::strcmp(COMPONENTS_TAG, name) == 0)
             res = _handle_end_components();
         else if (::strcmp(COMPONENT_TAG, name) == 0)
@@ -3464,17 +3504,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::_handle_start_triangle(const char** attributes, unsigned int num_attributes)
     {
         if (m_curr_object) {
-            m_curr_object->geometry.triangles.emplace_back(
-                bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V3_ATTR));
-
-            m_curr_object->geometry.custom_supports.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SUPPORTS_ATTR));
-            m_curr_object->geometry.custom_seam.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SEAM_ATTR));
-            m_curr_object->geometry.mmu_segmentation.push_back(bbs_get_attribute_value_string(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
-            m_curr_object->geometry.fuzzy_skin.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_FUZZY_SKIN_ATTR));
-            m_curr_object->geometry.nonplanar.push_back(bbs_get_attribute_value_string(attributes, num_attributes, NONPLANAR_ATTR));
-            m_curr_object->geometry.face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
+            m_curr_object->geometry.add_triangle(attributes, num_attributes);
         }
         return true;
     }
@@ -4557,11 +4587,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     }
                 its.vertices.assign(sub_object->geometry.vertices.begin(), sub_object->geometry.vertices.end());
 
-                for (const std::string& prop_str : sub_object->geometry.face_properties) {
-                    FaceProperty face_prop;
-                    face_prop.from_string(prop_str);
-                    its.properties.push_back(face_prop);
-                }
+                const TriangleStrings &face_properties = sub_object->geometry.face_properties;
+                FaceProperty plain_face;
+                plain_face.from_string({});
+                its.properties.assign(face_properties.triangles, plain_face);
+                for (const auto &[triangle, text] : face_properties.texts)
+                    its.properties[triangle].from_string(text);
 
                 TriangleMesh triangle_mesh(std::move(its), volume_data->mesh_stats);
 
@@ -4594,34 +4625,22 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
 
             {
-                volume->supported_facets.reserve(triangles_count);
-                volume->seam_facets.reserve(triangles_count);
-                volume->mmu_segmentation_facets.reserve(triangles_count);
-                volume->fuzzy_skin_facets.reserve(triangles_count);
-                volume->nonplanar_facets.reserve(triangles_count);
-                for (size_t i=0; i<triangles_count; ++i) {
-                    assert(i < sub_object->geometry.custom_supports.size());
-                    assert(i < sub_object->geometry.custom_seam.size());
-                    assert(i < sub_object->geometry.mmu_segmentation.size());
-                    assert(i < sub_object->geometry.fuzzy_skin.size());
-                    assert(i < sub_object->geometry.nonplanar.size());
-                    if (! sub_object->geometry.custom_supports[i].empty())
-                        volume->supported_facets.set_triangle_from_string(i, sub_object->geometry.custom_supports[i]);
-                    if (! sub_object->geometry.custom_seam[i].empty())
-                        volume->seam_facets.set_triangle_from_string(i, sub_object->geometry.custom_seam[i]);
-                    if (! sub_object->geometry.mmu_segmentation[i].empty())
-                        volume->mmu_segmentation_facets.set_triangle_from_string(i, sub_object->geometry.mmu_segmentation[i]);
-                    if (!sub_object->geometry.fuzzy_skin[i].empty())
-                        volume->fuzzy_skin_facets.set_triangle_from_string(i, sub_object->geometry.fuzzy_skin[i]);
-                    if (!sub_object->geometry.nonplanar[i].empty())
-                        volume->nonplanar_facets.set_triangle_from_string(i, sub_object->geometry.nonplanar[i]);
-                }
-                volume->supported_facets.shrink_to_fit();
-                volume->seam_facets.shrink_to_fit();
-                volume->mmu_segmentation_facets.shrink_to_fit();
+                const auto paint = [triangles_count](auto &facets, const TriangleStrings &strings) {
+                    if (strings.texts.empty())
+                        return;
+                    facets.reserve(triangles_count);
+                    for (const auto &[triangle, text] : strings.texts)
+                        if (triangle < triangles_count)
+                            facets.set_triangle_from_string(int(triangle), text);
+                    facets.shrink_to_fit();
+                };
+                const Geometry &geometry = sub_object->geometry;
+                paint(volume->supported_facets, geometry.custom_supports);
+                paint(volume->seam_facets, geometry.custom_seam);
+                paint(volume->mmu_segmentation_facets, geometry.mmu_segmentation);
+                paint(volume->fuzzy_skin_facets, geometry.fuzzy_skin);
+                paint(volume->nonplanar_facets, geometry.nonplanar);
                 volume->mmu_segmentation_facets.touch();
-                volume->fuzzy_skin_facets.shrink_to_fit();
-                volume->nonplanar_facets.shrink_to_fit();
                 volume->fuzzy_skin_facets.touch();
                 volume->nonplanar_facets.touch();
             }
@@ -4917,17 +4936,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::ObjectImporter::_handle_object_start_triangle(const char** attributes, unsigned int num_attributes)
     {
         if (current_object) {
-            current_object->geometry.triangles.emplace_back(
-                bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V3_ATTR));
-
-            current_object->geometry.custom_supports.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SUPPORTS_ATTR));
-            current_object->geometry.custom_seam.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SEAM_ATTR));
-            current_object->geometry.mmu_segmentation.push_back(bbs_get_attribute_value_string(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
-            current_object->geometry.fuzzy_skin.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_FUZZY_SKIN_ATTR));
-            current_object->geometry.nonplanar.push_back(bbs_get_attribute_value_string(attributes, num_attributes, NONPLANAR_ATTR));
-            current_object->geometry.face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
+            current_object->geometry.add_triangle(attributes, num_attributes);
         }
         return true;
     }
@@ -8074,13 +8083,14 @@ private:
 
 
 bool load_bbs_3mf(const char* path, DynamicPrintConfig* config, ConfigSubstitutionContext* config_substitutions, Model* model, PlateDataPtrs* plate_data_list, std::vector<Preset*>* project_presets,
-                    bool* is_bbl_3mf, bool* is_orca_3mf, Semver* file_version, Import3mfProgressFn proFn, LoadStrategy strategy, BBLProject *project, int plate_id)
+                    bool* is_bbl_3mf, bool* is_orca_3mf, Semver* file_version, Import3mfProgressFn proFn, LoadStrategy strategy, BBLProject *project, int plate_id, std::string model_text)
 {
     if (path == nullptr || config == nullptr || model == nullptr)
         return false;
 
     CNumericLocalesSetter locales_setter;
     _BBS_3MF_Importer importer;
+    importer.use_model_text(std::move(model_text));
     bool res = importer.load_model_from_file(path, *model, *plate_data_list, *project_presets, *config, *config_substitutions, strategy, is_bbl_3mf, is_orca_3mf, *file_version, proFn, project, plate_id);
     importer.log_errors();
     return res;
