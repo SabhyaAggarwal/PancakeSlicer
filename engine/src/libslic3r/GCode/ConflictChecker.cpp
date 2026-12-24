@@ -153,22 +153,6 @@ std::vector<LinesBucketSlice> LinesBucketQueue::getCurSlices() const
     return slices;
 }
 
-void getExtrusionPathsFromEntity(const ExtrusionEntityCollection *entity, std::vector<const ExtrusionPath *> &paths)
-{
-    for (const ExtrusionEntity *child : entity->entities) {
-        if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(child))
-            getExtrusionPathsFromEntity(collection, paths);
-        else if (const auto *path = dynamic_cast<const ExtrusionPath *>(child))
-            paths.push_back(path);
-        else if (const auto *multipath = dynamic_cast<const ExtrusionMultiPath *>(child))
-            for (const ExtrusionPath &path : multipath->paths) paths.push_back(&path);
-        else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(child)) {
-            for (const ExtrusionPath &path : loop->paths) paths.push_back(&path);
-            for (const ExtrusionPath &path : loop->pile) paths.push_back(&path);
-        }
-    }
-}
-
 ExtrusionLayers getExtrusionPathsFromLayer(const LayerRegionPtrs layerRegionPtrs)
 {
     ExtrusionLayers perimeters;
@@ -178,8 +162,7 @@ ExtrusionLayers getExtrusionPathsFromLayer(const LayerRegionPtrs layerRegionPtrs
         perimeters[i].layer    = regionPtr->layer();
         perimeters[i].bottom_z = regionPtr->layer()->bottom_z();
         perimeters[i].height   = regionPtr->layer()->height;
-        getExtrusionPathsFromEntity(&regionPtr->perimeters, perimeters[i].views);
-        getExtrusionPathsFromEntity(&regionPtr->fills, perimeters[i].views);
+        perimeters[i].sources  = { &regionPtr->perimeters, &regionPtr->fills };
         ++i;
     }
     return perimeters;
@@ -188,7 +171,7 @@ ExtrusionLayers getExtrusionPathsFromLayer(const LayerRegionPtrs layerRegionPtrs
 ExtrusionLayer getExtrusionPathsFromSupportLayer(SupportLayer *supportLayer)
 {
     ExtrusionLayer el;
-    getExtrusionPathsFromEntity(&supportLayer->support_fills, el.views);
+    el.sources  = { &supportLayer->support_fills };
     el.layer    = supportLayer;
     el.bottom_z = supportLayer->bottom_z();
     el.height   = supportLayer->height;
@@ -228,12 +211,16 @@ RasterizationImpl::IndexPair cell_of(const Point &p) { return RasterizationImpl:
 LineWithIDs lines_near_other_objects(const std::vector<LinesBucketSlice> &slices)
 {
     std::vector<CellBox> boxes(slices.size());
-    for (size_t i = 0; i < slices.size(); ++i)
-        slices[i].for_each_path([&box = boxes[i], &offset = slices[i].bucket->_offset](const ExtrusionPath &path) {
-            if (path.polyline.points.size() > 1)
-                for (const auto &p : path.polyline.points)
-                    box.merge(cell_of(Point(p.x() + offset.x(), p.y() + offset.y())));
-        });
+    for (size_t i = 0; i < slices.size(); ++i) {
+        const Point &offset = slices[i].bucket->_offset;
+        for (int k = slices[i].begin; k < slices[i].end; ++k) {
+            LinesBucketSlice::for_each_path(slices[i].bucket->_piles[k], [&box = boxes[i], &offset](const ExtrusionPath &path) {
+                if (path.polyline.points.size() > 1)
+                    for (const auto &p : path.polyline.points)
+                        box.merge(cell_of(Point(p.x() + offset.x(), p.y() + offset.y())));
+            });
+        }
+    }
 
     LineWithIDs          lines;
     std::vector<CellBox> others;
@@ -244,17 +231,19 @@ LineWithIDs lines_near_other_objects(const std::vector<LinesBucketSlice> &slices
                 others.push_back(boxes[j]);
         if (others.empty())
             continue;
-        slices[i].for_each_path([&](const ExtrusionPath &path) {
-            Polyline polyline = path.polyline.to_polyline();
-            polyline.translate(slices[i].bucket->_offset);
-            for (const Line &line : polyline.lines()) {
-                CellBox box;
-                box.merge(cell_of(line.a));
-                box.merge(cell_of(line.b));
-                if (std::any_of(others.begin(), others.end(), [&box](const CellBox &other) { return box.overlaps(other); }))
-                    lines.emplace_back(line, slices[i].bucket->_id, path.role());
-            }
-        });
+        for (int k = slices[i].begin; k < slices[i].end; ++k) {
+            LinesBucketSlice::for_each_path(slices[i].bucket->_piles[k], [&](const ExtrusionPath &path) {
+                Polyline polyline = path.polyline.to_polyline();
+                polyline.translate(slices[i].bucket->_offset);
+                for (const Line &line : polyline.lines()) {
+                    CellBox box;
+                    box.merge(cell_of(line.a));
+                    box.merge(cell_of(line.b));
+                    if (std::any_of(others.begin(), others.end(), [&box](const CellBox &other) { return box.overlaps(other); }))
+                        lines.emplace_back(line, slices[i].bucket->_id, path.role());
+                }
+            });
+        }
     }
     return lines;
 }
