@@ -152,74 +152,34 @@ Vec3f sample_power_cosine_hemisphere(const Vec2f &samples, float power) {
 class FirstHitTree {
 public:
   FirstHitTree(const AABBTreeIndirect::Tree<3, float> &source, const indexed_triangle_set &its) : m_source(source), m_its(its) {
-    if (!source.empty()) {
-      m_leaves.reserve(its.indices.size());
-      m_nodes.reserve(its.indices.size() / 2 + 1);
-      build(0);
-    }
+    if (source.empty())
+      return;
+    std::vector<BuildLeaf> leaves;
+    leaves.reserve(its.indices.size());
+    collect(0, leaves);
+    m_leaves.reserve(leaves.size());
+    m_nodes.reserve(leaves.size() / 2 + 1);
+    build(leaves.data(), leaves.data() + leaves.size());
   }
 
   int first_hit(const Vec3f &origin, const Vec3f &dir) const {
-    if (m_source.empty())
+    if (m_nodes.empty())
       return -1;
-    const Vec3d origin_d = origin.cast<double>(), dir_d = dir.cast<double>();
-    if (dir.cwiseAbs().minCoeff() < 1e-20f) {
-      igl::Hit<float> hit;
-      return AABBTreeIndirect::intersect_ray_first_hit(m_its.vertices, m_its.indices, m_source, origin_d, dir_d, hit) ? hit.id : -1;
-    }
-    constexpr float slack = 1.000001f;
-    const Vec3d inv_d = dir_d.cwiseInverse();
-    const Vec3f inv = dir.cwiseInverse();
-    const Box4 origin4[3] = { Box4::Constant(origin.x()), Box4::Constant(origin.y()), Box4::Constant(origin.z()) };
-    const Box4 inv4[3] = { Box4::Constant(inv.x()), Box4::Constant(inv.y()), Box4::Constant(inv.z()) };
-    const int near_side[3] = { dir.x() < 0.f, dir.y() < 0.f, dir.z() < 0.f };
-
-    float best = std::numeric_limits<float>::infinity();
-    int best_leaf = -1;
-    struct Entry { float t; int node; };
-    Entry stack[3 * 32 + 1];
-    int top = 0;
-    stack[top++] = { 0.f, 0 };
-    while (top > 0) {
-      const Entry entry = stack[--top];
-      if (entry.t > best * slack)
-        continue;
-      const Node &node = m_nodes[entry.node];
-      const Box4 enter = ((node.side[near_side[0]][0] - origin4[0]) * inv4[0])
-                             .max((node.side[near_side[1]][1] - origin4[1]) * inv4[1])
-                             .max((node.side[near_side[2]][2] - origin4[2]) * inv4[2]);
-      const Box4 leave = ((node.side[1 - near_side[0]][0] - origin4[0]) * inv4[0])
-                             .min((node.side[1 - near_side[1]][1] - origin4[1]) * inv4[1])
-                             .min((node.side[1 - near_side[2]][2] - origin4[2]) * inv4[2]);
-      const Eigen::Array<bool, 4, 1> open = enter <= leave * slack && leave > 0.f;
-      Entry inner[4];
-      int inner_count = 0;
-      for (int i = 0; i < node.count; ++i) {
-        if (!open[i] || enter[i] > best * slack)
-          continue;
-        if (const int child = node.child[i]; child >= 0) {
-          int at = inner_count++;
-          for (; at > 0 && inner[at - 1].t < enter[i]; --at)
-            inner[at] = inner[at - 1];
-          inner[at] = { enter[i], child };
-        } else {
-          const int leaf = ~child;
-          const Leaf &l = m_leaves[leaf];
-          double t, u, v;
-          if (AABBTreeIndirect::detail::ray_box_intersect_invdir(origin_d, inv_d, l.box.cast<double>(), 0., std::numeric_limits<double>::infinity()) &&
-              AABBTreeIndirect::detail::intersect_triangle(origin_d, dir_d, l.a, l.b, l.c, t, u, v, 0.000001) && t > 0.) {
-            const float distance = float(t);
-            if (distance < best || (distance == best && leaf < best_leaf)) {
-              best = distance;
-              best_leaf = leaf;
-            }
-          }
+    int zero_axis = -1;
+    for (int axis = 0; axis < 3; ++axis)
+      if (std::abs(dir[axis]) < 1e-20f) {
+        if (dir[axis] != 0.f || zero_axis >= 0) {
+          igl::Hit<float> hit;
+          return AABBTreeIndirect::intersect_ray_first_hit(m_its.vertices, m_its.indices, m_source, Vec3d(origin.cast<double>()), Vec3d(dir.cast<double>()), hit) ? hit.id : -1;
         }
+        zero_axis = axis;
       }
-      for (int i = 0; i < inner_count; ++i)
-        stack[top++] = inner[i];
+    switch (zero_axis) {
+    case 0: return trace<1, 2, 0, true>(origin, dir);
+    case 1: return trace<0, 2, 1, true>(origin, dir);
+    case 2: return trace<0, 1, 2, true>(origin, dir);
+    default: return trace<0, 1, 2, false>(origin, dir);
     }
-    return best_leaf < 0 ? -1 : m_leaves[best_leaf].face;
   }
 
 private:
@@ -230,49 +190,229 @@ private:
     int count = 0;
   };
   struct Leaf {
+    Vec3d vertex, edge1, edge2;
     Eigen::AlignedBox<float, 3> box;
-    stl_vertex a, b, c;
     int face;
+    int order;
+  };
+  struct BuildLeaf {
+    Eigen::AlignedBox<float, 3> box;
+    Vec3f center;
+    int face;
+    int order;
   };
 
-  int build(size_t source) {
+  template<int A, int B, int C, bool Flat>
+  int trace(const Vec3f &origin, const Vec3f &dir) const {
+    constexpr float slack = 1.000001f;
+    const Vec3d origin_d = origin.cast<double>(), dir_d = dir.cast<double>(), inv_d = dir_d.cwiseInverse();
+    const Vec3f inv = dir.cwiseInverse();
+    const Box4 origin4[3] = { Box4::Constant(origin.x()), Box4::Constant(origin.y()), Box4::Constant(origin.z()) };
+    const Box4 inv4[3] = { Box4::Constant(inv.x()), Box4::Constant(inv.y()), Box4::Constant(inv.z()) };
+    const int near_side[3] = { dir.x() < 0.f, dir.y() < 0.f, dir.z() < 0.f };
+    const Box4 slack4 = Box4::Constant(slack), zero4 = Box4::Zero(), closed4 = Box4::Constant(std::numeric_limits<float>::infinity());
+
+    float best = std::numeric_limits<float>::infinity(), limit = std::numeric_limits<float>::max();
+    int best_order = -1, best_face = -1;
+    struct Entry { float t; int node; };
+    Entry stack[6 * max_depth + 4];
+    int top = 0;
+    int current = 0;
+    for (;;) {
+      const Node &node = m_nodes[current];
+      Box4 enter = ((node.side[near_side[A]][A] - origin4[A]) * inv4[A]).max((node.side[near_side[B]][B] - origin4[B]) * inv4[B]);
+      Box4 leave = ((node.side[1 - near_side[A]][A] - origin4[A]) * inv4[A]).min((node.side[1 - near_side[B]][B] - origin4[B]) * inv4[B]);
+      if constexpr (!Flat) {
+        enter = enter.max((node.side[near_side[C]][C] - origin4[C]) * inv4[C]).eval();
+        leave = leave.min((node.side[1 - near_side[C]][C] - origin4[C]) * inv4[C]).eval();
+      }
+      enter = (enter <= leave * slack4).select(enter, closed4).eval();
+      enter = (leave > zero4).select(enter, closed4).eval();
+      if constexpr (Flat) {
+        enter = (node.side[0][C] <= origin4[C]).select(enter, closed4).eval();
+        enter = (node.side[1][C] >= origin4[C]).select(enter, closed4).eval();
+      }
+      Entry inner[4];
+      int inner_count = 0;
+      for (int i = 0; i < node.count; ++i) {
+        const float t_enter = enter[i];
+        if (!(t_enter <= limit))
+          continue;
+        if (const int child = node.child[i]; child >= 0) {
+          int at = inner_count++;
+          for (; at > 0 && inner[at - 1].t < t_enter; --at)
+            inner[at] = inner[at - 1];
+          inner[at] = { t_enter, child };
+        } else {
+          const Leaf &l = m_leaves[~child];
+          double t;
+          if (hits(l, origin_d, dir_d, t) && t > 0.) {
+            const float distance = float(t);
+            if ((distance < best || (distance == best && l.order < best_order)) &&
+                AABBTreeIndirect::detail::ray_box_intersect_invdir(origin_d, inv_d, l.box.template cast<double>(), 0., std::numeric_limits<double>::infinity())) {
+              best = distance;
+              limit = std::min(best * slack, std::numeric_limits<float>::max());
+              best_order = l.order;
+              best_face = l.face;
+            }
+          }
+        }
+      }
+      for (int i = 0; i < inner_count; ++i)
+        stack[top++] = inner[i];
+      do {
+        if (top == 0)
+          return best_face;
+        --top;
+      } while (stack[top].t > limit);
+      current = stack[top].node;
+    }
+  }
+
+  static bool hits(const Leaf &l, const Vec3d &origin, const Vec3d &dir, double &t) {
+    const Vec3d pvec = dir.cross(l.edge2);
+    const double det = l.edge1.dot(pvec);
+    if (!(det > 0.000001 || det < -0.000001))
+      return false;
+    const Vec3d tvec = origin - l.vertex;
+    const double u = tvec.dot(pvec);
+    if (det > 0. ? u < 0. || u > det : u > 0. || u < det)
+      return false;
+    const Vec3d qvec = tvec.cross(l.edge1);
+    const double v = dir.dot(qvec);
+    if (det > 0. ? v < 0. || u + v > det : v > 0. || u + v < det)
+      return false;
+    t = l.edge2.dot(qvec) * (1. / det);
+    return true;
+  }
+
+  void collect(size_t source, std::vector<BuildLeaf> &out) const {
+    const auto &node = m_source.node(source);
+    if (node.is_leaf())
+      out.push_back({ node.bbox, node.bbox.min() + node.bbox.max(), int(node.idx), int(out.size()) });
+    else {
+      collect(source * 2 + 1, out);
+      collect(source * 2 + 2, out);
+    }
+  }
+
+  static float half_area(const Eigen::AlignedBox<float, 3> &box) {
+    const Vec3f size = box.max() - box.min();
+    return size.x() * size.y() + size.y() * size.z() + size.z() * size.x();
+  }
+
+  static BuildLeaf* split(BuildLeaf *begin, BuildLeaf *end, int depth) {
+    BuildLeaf *const middle = begin + (end - begin) / 2;
+    Eigen::AlignedBox<float, 3> centers;
+    for (const BuildLeaf *leaf = begin; leaf != end; ++leaf)
+      centers.extend(leaf->center);
+    const Vec3f size = centers.max() - centers.min();
+    const auto halve = [&](int axis) {
+      std::nth_element(begin, middle, end, [axis](const BuildLeaf &l, const BuildLeaf &r) { return l.center[axis] < r.center[axis]; });
+      return middle;
+    };
+    int widest;
+    if (!(size.maxCoeff(&widest) > 0.f) || depth > max_depth)
+      return halve(widest);
+    constexpr int bins = 16;
+    float best_cost = std::numeric_limits<float>::infinity();
+    int best_axis = -1, best_bin = 0;
+    const auto bin_of = [&](const BuildLeaf &leaf, int axis) {
+      return std::min(int((leaf.center[axis] - centers.min()[axis]) * (float(bins) / size[axis])), bins - 1);
+    };
+    for (int axis = 0; axis < 3; ++axis) {
+      if (!(float(bins) / size[axis] < std::numeric_limits<float>::max()))
+        continue;
+      Eigen::AlignedBox<float, 3> boxes[bins];
+      int counts[bins] = {};
+      for (const BuildLeaf *leaf = begin; leaf != end; ++leaf) {
+        const int bin = bin_of(*leaf, axis);
+        boxes[bin].extend(leaf->box);
+        ++counts[bin];
+      }
+      float right_cost[bins];
+      Eigen::AlignedBox<float, 3> box;
+      int count = 0;
+      for (int bin = bins - 1; bin > 0; --bin) {
+        box.extend(boxes[bin]);
+        count += counts[bin];
+        right_cost[bin] = count == 0 ? 0.f : half_area(box) * float(count);
+      }
+      box.setEmpty();
+      count = 0;
+      for (int bin = 0; bin + 1 < bins; ++bin) {
+        box.extend(boxes[bin]);
+        count += counts[bin];
+        if (count == 0 || count == end - begin)
+          continue;
+        const float cost = half_area(box) * float(count) + right_cost[bin + 1];
+        if (cost < best_cost) {
+          best_cost = cost;
+          best_axis = axis;
+          best_bin = bin;
+        }
+      }
+    }
+    if (best_axis < 0)
+      return halve(widest);
+    return std::partition(begin, end, [&](const BuildLeaf &leaf) { return bin_of(leaf, best_axis) <= best_bin; });
+  }
+
+  int build(BuildLeaf *begin, BuildLeaf *end, int depth = 0) {
     const int index = int(m_nodes.size());
     m_nodes.emplace_back();
-    size_t slots[4];
-    int count = 0;
-    if (m_source.node(source).is_leaf())
-      slots[count++] = source;
-    else
-      for (size_t child : { source * 2 + 1, source * 2 + 2 })
-        if (m_source.node(child).is_leaf())
-          slots[count++] = child;
-        else {
-          slots[count++] = child * 2 + 1;
-          slots[count++] = child * 2 + 2;
+    std::pair<BuildLeaf*, BuildLeaf*> slots[4] = { { begin, end } };
+    int count = 1;
+    while (count < 4) {
+      int widest = -1;
+      float widest_area = -1.f;
+      for (int i = 0; i < count; ++i)
+        if (slots[i].second - slots[i].first > 1) {
+          const float area = half_area(bounds(slots[i].first, slots[i].second));
+          if (area > widest_area) {
+            widest_area = area;
+            widest = i;
+          }
         }
+      if (widest < 0)
+        break;
+      BuildLeaf *const middle = split(slots[widest].first, slots[widest].second, depth);
+      slots[count++] = { middle, slots[widest].second };
+      slots[widest].second = middle;
+    }
     for (int axis = 0; axis < 3; ++axis) {
       m_nodes[index].side[0][axis].setConstant(std::numeric_limits<float>::infinity());
       m_nodes[index].side[1][axis].setConstant(-std::numeric_limits<float>::infinity());
-      for (int i = 0; i < count; ++i) {
-        m_nodes[index].side[0][axis][i] = m_source.node(slots[i]).bbox.min()[axis];
-        m_nodes[index].side[1][axis][i] = m_source.node(slots[i]).bbox.max()[axis];
-      }
     }
     m_nodes[index].count = count;
     for (int i = 0; i < count; ++i) {
-      const auto &node = m_source.node(slots[i]);
+      const Eigen::AlignedBox<float, 3> box = bounds(slots[i].first, slots[i].second);
+      for (int axis = 0; axis < 3; ++axis) {
+        m_nodes[index].side[0][axis][i] = box.min()[axis];
+        m_nodes[index].side[1][axis][i] = box.max()[axis];
+      }
       int child;
-      if (node.is_leaf()) {
-        const auto &face = m_its.indices[node.idx];
+      if (slots[i].second - slots[i].first == 1) {
+        const BuildLeaf &leaf = *slots[i].first;
+        const auto &face = m_its.indices[leaf.face];
+        const Vec3d vertex = m_its.vertices[face(0)].cast<double>();
         child = ~int(m_leaves.size());
-        m_leaves.push_back({ node.bbox, m_its.vertices[face(0)], m_its.vertices[face(1)], m_its.vertices[face(2)], int(node.idx) });
+        m_leaves.push_back({ vertex, m_its.vertices[face(1)].cast<double>() - vertex, m_its.vertices[face(2)].cast<double>() - vertex, leaf.box, leaf.face, leaf.order });
       } else
-        child = build(slots[i]);
+        child = build(slots[i].first, slots[i].second, depth + 1);
       m_nodes[index].child[i] = child;
     }
     return index;
   }
 
+  static Eigen::AlignedBox<float, 3> bounds(const BuildLeaf *begin, const BuildLeaf *end) {
+    Eigen::AlignedBox<float, 3> box;
+    for (; begin != end; ++begin)
+      box.extend(begin->box);
+    return box;
+  }
+
+  static constexpr int max_depth = 32;
   const AABBTreeIndirect::Tree<3, float> &m_source;
   const indexed_triangle_set &m_its;
   std::vector<Node> m_nodes;
