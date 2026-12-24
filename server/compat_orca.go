@@ -12,7 +12,6 @@ import (
 	"maps"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -72,7 +71,7 @@ func (s *Server) compatHandler() http.Handler {
 		if first, tail, ok := compatTokenSegment(rest); ok {
 			if token = s.tokens.bySecret(first); token == nil && s.tokens.required() {
 				if s.tokens.throttled(s.clientIP(r)) {
-					compatError(w, 429, "Too many wrong slice tokens", "Wait a few minutes, then try again.")
+					compatError(w, 429, "Too many wrong slice tokens.", "Wait a few minutes and try again.")
 					return
 				}
 				s.tokens.authFailed(s.clientIP(r))
@@ -92,7 +91,9 @@ func (s *Server) compatHandler() http.Handler {
 			}
 		}
 		if token != nil {
-			r = withToken(r, token)
+			bound, release := s.tokens.bind(r, token)
+			defer release()
+			r = bound
 		}
 		switch {
 		case r.Method == "GET" && rest == "health":
@@ -319,7 +320,7 @@ func (s *Server) compatSlice(w http.ResponseWriter, r *http.Request) {
 		compatError(w, 422, "Hold on—that path hits the print head", j.curveRefusal())
 		return
 	}
-	out, err := os.Open(j.OutputPath(j.Request.Output))
+	out, err := openStored(j.OutputPath(j.Request.Output))
 	if err != nil {
 		compatError(w, 500, "Couldn't find the sliced file", err.Error())
 		return

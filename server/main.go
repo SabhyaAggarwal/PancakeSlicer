@@ -107,7 +107,7 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	flags.DurationVar(&c.JobTimeout, "job-timeout", envDuration("ORCA_WEB_JOB_TIMEOUT", 15*time.Minute), "wall-clock limit of one slice; 0 disables (ORCA_WEB_JOB_TIMEOUT)")
 	flags.DurationVar(&c.JobTTL, "job-ttl", envDuration("ORCA_WEB_JOB_TTL", 2*time.Hour), "finished job retention; 0 disables automatic expiry (ORCA_WEB_JOB_TTL)")
 	flags.Int64Var(&c.MaxUploadSize, "max-upload", int64(envInt("ORCA_WEB_MAX_UPLOAD_MB", 512))<<20, "largest accepted upload in bytes (ORCA_WEB_MAX_UPLOAD_MB in MB)")
-	flags.Int64Var(&c.UploadMinRate, "upload-min-rate", int64(envInt("ORCA_WEB_UPLOAD_MIN_RATE", 256<<10)), "minimum multipart bytes per second after ten-second grace (ORCA_WEB_UPLOAD_MIN_RATE)")
+	flags.Int64Var(&c.UploadMinRate, "upload-min-rate", int64(envInt("ORCA_WEB_UPLOAD_MIN_RATE", 4096)), "minimum upload bytes per second after a 60-second grace (ORCA_WEB_UPLOAD_MIN_RATE)")
 	rate, _ := strconv.ParseFloat(env("ORCA_WEB_SUBMIT_RATE", "0"), 64)
 	flags.Float64Var(&c.SubmitRate, "submit-rate", rate, "job submission tokens per second per IP; 0 disables (ORCA_WEB_SUBMIT_RATE)")
 	flags.IntVar(&c.SubmitBurst, "submit-burst", envInt("ORCA_WEB_SUBMIT_BURST", 1), "submission bucket capacity (ORCA_WEB_SUBMIT_BURST)")
@@ -185,10 +185,10 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 		return nil, nil, err
 	}
 	if cfg.BearerToken != "" && len(strings.TrimSpace(cfg.BearerToken)) < 20 {
-		return nil, nil, errors.New("ORCA_WEB_BEARER_TOKEN must be at least 20 characters; use a long random value")
+		log.Printf("WARNING: ORCA_WEB_BEARER_TOKEN is shorter than 20 characters; use a long random value")
 	}
 	if len(cfg.TrustedProxies) > 0 && cfg.BearerToken == "" && !tokens.required() {
-		return nil, nil, errors.New("ORCA_WEB_TRUSTED_PROXIES is set but no access token exists; set ORCA_WEB_BEARER_TOKEN so the service isn't open to everyone behind the proxy")
+		log.Printf("WARNING: trusted proxies are set without an access token; anyone the proxy lets through can use this service")
 	}
 	if st, err := os.Stat(filepath.Join(cfg.Resources, "profiles")); err != nil || !st.IsDir() {
 		return nil, nil, fmt.Errorf("no profiles directory under %s", cfg.Resources)

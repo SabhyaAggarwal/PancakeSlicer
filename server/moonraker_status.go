@@ -40,15 +40,15 @@ type moonrakerStatus struct {
 
 func (s *moonrakerStatus) UnmarshalJSON(raw []byte) error {
 	type plain moonrakerStatus
-	if err := json.Unmarshal(raw, (*plain)(s)); err != nil {
+	if err := decodeLoose(raw, (*plain)(s)); err != nil {
 		return err
 	}
 	return json.Unmarshal(raw, &s.Objects)
 }
 
 type moonrakerHeater struct {
-	Temperature float64 `json:"temperature"`
-	Target      float64 `json:"target"`
+	Temperature *float64 `json:"temperature"`
+	Target      float64  `json:"target"`
 }
 
 type moonrakerMetadata struct {
@@ -67,6 +67,9 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	}
 	layout := moonrakerLayoutOf(ctx, h, base)
 	objects := append([]string{"print_stats", "virtual_sdcard", "display_status", "extruder", "heater_bed"}, layout.extra()...)
+	if layout.exclude {
+		objects = append(objects, "exclude_object")
+	}
 	for i, name := range objects {
 		objects[i] = strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
 	}
@@ -96,11 +99,12 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 		}
 	}
 	applyMoonrakerJob(&st, s, metadata)
-	if s.Extruder != nil {
-		st.Nozzle = &Temp{Actual: s.Extruder.Temperature, Target: s.Extruder.Target}
+	st.applyMoonrakerObjects(s.Objects["exclude_object"])
+	if s.Extruder != nil && s.Extruder.Temperature != nil {
+		st.Nozzle = &Temp{Actual: *s.Extruder.Temperature, Target: s.Extruder.Target}
 	}
-	if s.Bed != nil {
-		st.Bed = &Temp{Actual: s.Bed.Temperature, Target: s.Bed.Target}
+	if s.Bed != nil && s.Bed.Temperature != nil {
+		st.Bed = &Temp{Actual: *s.Bed.Temperature, Target: s.Bed.Target}
 	}
 	layout.apply(&st, s.Objects)
 	return st, nil
@@ -110,6 +114,7 @@ type moonrakerLayout struct {
 	chamber    string
 	chamberMax int
 	m141       bool
+	exclude    bool
 	fans       []string
 	at         time.Time
 }
@@ -143,6 +148,8 @@ func moonrakerLayoutOf(ctx context.Context, h *hostSession, base *url.URL) *moon
 			heater = name
 		case kind == "temperature_sensor" && chamber && (sensor == "" || strings.EqualFold(id, "chamber")):
 			sensor = name
+		case name == "exclude_object":
+			layout.exclude = true
 		case strings.EqualFold(name, "gcode_macro M141"):
 			layout.m141 = true
 		}
@@ -186,7 +193,7 @@ func (l *moonrakerLayout) apply(st *PrinterStatus, objects map[string]json.RawMe
 			Temperature *float64 `json:"temperature"`
 			Target      float64  `json:"target"`
 		}
-		if json.Unmarshal(raw, &reading) == nil && reading.Temperature != nil {
+		if decodeLoose(raw, &reading) == nil && reading.Temperature != nil {
 			st.Chamber = &Temp{Actual: *reading.Temperature, Target: reading.Target}
 			if strings.HasPrefix(l.chamber, "heater_generic ") && l.chamberMax > 0 {
 				heater := strings.TrimPrefix(l.chamber, "heater_generic ")
@@ -202,7 +209,7 @@ func (l *moonrakerLayout) apply(st *PrinterStatus, objects map[string]json.RawMe
 		var reading struct {
 			Speed *float64 `json:"speed"`
 		}
-		if raw, ok := objects[object]; !ok || json.Unmarshal(raw, &reading) != nil || reading.Speed == nil {
+		if raw, ok := objects[object]; !ok || decodeLoose(raw, &reading) != nil || reading.Speed == nil {
 			continue
 		}
 		name, script := "part", func(v int) string { return fmt.Sprintf("M106 S%d", int(math.Round(float64(v)*255/100))) }
@@ -226,36 +233,39 @@ func (l *moonrakerLayout) apply(st *PrinterStatus, objects map[string]json.RawMe
 
 func moonrakerControlScript(st PrinterStatus, in bambuControlRequest) (string, error) {
 	if st.Controls == nil || in.Value == nil {
-		return "", fmt.Errorf("This printer doesn't report a settable %s.", in.Control)
+		return "", fmt.Errorf("No controllable %s on this printer.", in.Control)
 	}
 	value := *in.Value
 	switch in.Control {
 	case "chamber":
 		c := st.Controls.Chamber
 		if c == nil || c.script == nil {
-			return "", fmt.Errorf("This printer doesn't report a settable chamber heater.")
+			return "", fmt.Errorf("No controllable chamber heater on this printer.")
 		}
 		if value < c.Min || value > c.Max {
-			return "", fmt.Errorf("That chamber temperature is outside your printer's supported range.")
+			return "", fmt.Errorf("%d °C is outside the chamber range (%d–%d °C).", value, c.Min, c.Max)
 		}
 		return c.script(value), nil
 	case "fan":
 		c, ok := st.Controls.Fans[in.Fan]
 		if !ok || c.script == nil {
-			return "", fmt.Errorf("This printer doesn't report a settable fan named %q.", in.Fan)
+			return "", fmt.Errorf("No controllable fan named %q.", in.Fan)
 		}
 		if value < c.Min || value > c.Max {
-			return "", fmt.Errorf("Fan speed must be between %d and %d%%.", c.Min, c.Max)
+			return "", fmt.Errorf("Fan speed must be between %d%% and %d%%.", c.Min, c.Max)
 		}
 		return c.script(value), nil
 	}
-	return "", fmt.Errorf("Unrecognized printer control.")
+	return "", fmt.Errorf("Unknown printer control.")
 }
 
 func applyMoonrakerJob(st *PrinterStatus, s moonrakerStatus, metadata moonrakerMetadata) {
 	stats := s.PrintStats
 	st.Detail, st.File = stats.State, stats.Filename
 	st.State = map[string]string{"standby": "idle", "printing": "printing", "paused": "paused", "complete": "finished", "cancelled": "idle", "error": "failed"}[stats.State]
+	if st.State == "" {
+		st.State = "busy"
+	}
 	if stats.State == "error" && stats.Message != "" {
 		st.Detail = stats.Message
 	}

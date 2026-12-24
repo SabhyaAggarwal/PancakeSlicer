@@ -1,7 +1,7 @@
 import { beginBusy } from '../state/busy';
 import * as THREE from 'three';
 import { responseError } from '../api/access';
-import { getState, logNotice, markStale, setState, toast, type PlateObject } from '../state/store';
+import { getState, logNotice, setState, toast, type PlateObject } from '../state/store';
 import { undoable } from '../state/history';
 import { bakeStl, instanceBox, instanceMatrix, loadMesh } from './geometry';
 import { appendLibrary } from '../slice-input';
@@ -49,7 +49,7 @@ const run = async (o: PlateObject, operation: 'repair' | 'simplify', fields: Rec
 
 function replace(before: PlateObject, file: File, geometry: THREE.BufferGeometry, name: string) {
   const o = getState().objects.find((x) => x.id === before.id);
-  if (!o || o.geometry !== before.geometry) throw new Error('Heads up—the model changed while we were working on it. Give it another try!');
+  if (!o || o.geometry !== before.geometry) throw new Error('The model changed while processing. Try again.');
   const c = new THREE.Vector3(...(geometry.userData.sourceCentre as [number, number, number] ?? [0, 0, 0]));
   geometry.computeBoundingBox();
   const next = { ...o, geometry, source: file, simplification: undefined, paint: undefined };
@@ -59,7 +59,7 @@ function replace(before: PlateObject, file: File, geometry: THREE.BufferGeometry
     const d = was.getCenter(new THREE.Vector3()).sub(now.getCenter(new THREE.Vector3()));
     return { ...i, x: i.x + d.x, y: i.y + d.y };
   });
-  undoable(name, () => setState((st) => ({ objects: st.objects.map((x) => (x.id === o.id ? next : x)), job: markStale(st.job) })));
+  undoable(name, () => setState((st) => ({ objects: st.objects.map((x) => (x.id === o.id ? next : x)) })));
 }
 
 export async function fixModel(objectId: number) {

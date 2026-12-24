@@ -31,7 +31,7 @@ export async function pickSlotFilament(printer: string, tray: string, filament: 
   await editSetup(printer, (setup) => {
     const laid = layoutSetup(setup, units, true);
     const at = laid.slots.findIndex((slot) => slot.tray === tray);
-    if (at < 0) throw new Error('Heads up: this tray isn\'t one of the printer\'s filament slots (AMS HT trays aren\'t supported yet), so a filament can\'t be picked for it.');
+    if (at < 0) throw new Error('This tray isn\'t a supported filament slot (AMS HT isn\'t supported yet).');
     return { ...laid, slots: laid.slots.map((slot, i) => i === at ? { ...slot, filament } : slot) };
   }, units);
   if (spool) await rememberSpool(printer, tray, filament || null);

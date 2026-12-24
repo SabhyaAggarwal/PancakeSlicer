@@ -21,6 +21,7 @@ import { useDeviceControl, type DeviceCommand } from './device-controls';
 import './printers.css';
 import './device.css';
 import { SlotsCard } from './DeviceSlots';
+import { SkipObjects } from './SkipObjects';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { RecordProblem } from '../profiles/RecordProblem';
 
@@ -56,9 +57,9 @@ function FanRow({ printer, fan, label, reported, min, max, offline }: { printer:
 
 const fanLabel = (name: string) => {
   if (name === 'part') return 'Part fan';
+  if (name.toLowerCase() === 'fan') return 'Fan';
   const words = name.toLowerCase().split(/[_\s]+/).filter((w) => w && w !== 'fan').map((w) => w === 'auxiliary' ? 'aux' : w);
-  const short = words.length > 1 ? words.filter((w) => w !== 'cooling' && w !== 'circulation') : words;
-  const label = (short.length ? short : words).join(' ') || name;
+  const label = (words[0] === 'aux' ? words.filter((w) => w !== 'cooling') : words).join(' ') || name;
   return `${label[0].toUpperCase()}${label.slice(1)} fan`;
 };
 const duration = (seconds: number) => { const n = Math.max(0, Math.round(seconds / 60)); return n >= 60 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${n} min`; };
@@ -71,6 +72,8 @@ const when = (date: string) => {
 const jobName = (file: string) => file.replace(/\.gcode(\.3mf)?$/i, '').replace(/\.3mf$/i, '');
 const SPEEDS = [{ id: '1', label: 'Silent' }, { id: '2', label: 'Standard' }, { id: '3', label: 'Sport' }, { id: '4', label: 'Ludicrous' }] as const;
 type History = Transfer;
+const sameJob = (a: string, b: string) => jobName(a.split('/').pop()!) === jobName(b.split('/').pop()!);
+const historyKey = (transfers: readonly Transfer[]) => transfers.map((t) => `${t.id}:${t.state}:${t.outcome}:${t.job_end}`).join(',');
 
 function jobEnd(st: PrinterStatus | undefined): { label: string; tone?: StatusTone; reason?: string } {
   if (!st?.online) return { label: statusLine(st) || 'Connecting…', tone: 'offline' };
@@ -146,10 +149,9 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const [thumbnailFailed, failThumbnail] = useState(false);
   const [error, setError] = useState(''), [pending, setPending] = useState(false), [history, setHistory] = useState<History[]>([]), [historyError, setHistoryError] = useState(''), [historyLoaded, setHistoryLoaded] = useState(false);
   const transfers = useStore((s) => s.printerConnections.transfers), [allJobs, showAllJobs] = useState(false);
-  const historyVersion = transfers.filter((t) => t.printer === connection.printer).map((t) => `${t.id}:${t.state}:${t.outcome}`).join(',');
+  const historyVersion = historyKey(transfers.filter((t) => t.printer === connection.printer));
   useEffect(() => {
     const abort = new AbortController();
-    setHistoryLoaded(false);
     void fetch(appUrl(`/api/printer-sends?printer=${encodeURIComponent(connection.printer)}`), { signal: abort.signal }).then(async (r) => {
       if (!r.ok) throw await responseError(r);
       const body = await r.json() as { sends: History[] }; if (!abort.signal.aborted) { setHistory(body.sends); setHistoryError(''); setHistoryLoaded(true); }
@@ -173,6 +175,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const { lightLabel } = capabilities;
   const dual = (readings?.nozzle_temps?.length ?? 0) > 1;
   const active = status?.state === 'printing' || status?.state === 'paused', canStop = active || status?.state === 'busy';
+  const canSkip = active && (status?.objects?.length ?? 0) > 1 && !!status?.objects?.some((o) => !status.skipped_objects?.includes(o.id)), [skipping, setSkipping] = useState<string>();
   const run = (action: 'pause' | 'resume' | 'stop') => void act(async () => {
     if (action === 'stop' && !await confirmDialog('Stop print', `Stop the print on ${connection.name}? Once stopped, it can't be resumed.`, ['Stop print', 'Cancel'], true)) return;
     await controlPrinter(connection.printer, action);
@@ -184,7 +187,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const light = lightCtl.value === undefined ? undefined : lightCtl.value === 1, speed = speedCtl.value;
   const trays = readings?.trays ?? [];
   const lastJob = history.find((job) => job.state === 'done' && job.start);
-  const runningId = canStop && status?.file ? history.find((job) => job.start && job.outcome === 'printing' && !job.job_end && job.filename === status.file)?.id : undefined;
+  const runningId = canStop && status?.file ? history.find((job) => job.start && job.outcome === 'printing' && !job.job_end && sameJob(job.filename, status.file!))?.id : undefined;
   const filename = status?.file || (!canStop ? lastJob?.filename : undefined);
   const end = jobEnd(status);
   const eta = canStop && status?.remaining_s != null ? clock(new Date(status.at).getTime() + status.remaining_s * 1000) : undefined;
@@ -232,8 +235,9 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
             </div>}
             {canStop && <div className="device-job-meta">{status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` / ${status.layers}`}</span>}{status?.remaining_s != null && <span>{jobDuration(status.remaining_s)} left</span>}{eta && <span>ETA {eta}</span>}</div>}
           </div>
-          {canStop && <div className="device-job-actions">{active && !(status?.state === 'paused' && connection.limited_controls) && <button className="btn" type="button" disabled={busy} onClick={() => run(status?.state === 'paused' ? 'resume' : 'pause')}>{status?.state === 'paused' ? 'Resume' : 'Pause'}</button>}<button className="btn btn-danger" type="button" disabled={busy} onClick={() => run('stop')}>Stop</button></div>}
+          {canStop && <div className="device-job-actions">{canSkip && <button className="btn" type="button" disabled={busy} onClick={() => setSkipping(status?.file)}>Skip objects</button>}{active && !(status?.state === 'paused' && connection.limited_controls) && <button className="btn" type="button" disabled={busy} onClick={() => run(status?.state === 'paused' ? 'resume' : 'pause')}>{status?.state === 'paused' ? 'Resume' : 'Pause'}</button>}<button className="btn btn-danger" type="button" disabled={busy} onClick={() => run('stop')}>Stop</button></div>}
         </section>
+        {canSkip && skipping !== undefined && skipping === status?.file && <SkipObjects printer={connection.printer} name={connection.name} status={status} offline={offline} onClose={() => setSkipping(undefined)} />}
         {temperatures ? <Card title="Temperatures" action={staleTag} className={`device-temperatures${stale ? ' device-stale' : ''}`}>{temperatureRows}</Card>
           : waiting && <Card title="Temperatures" className="device-temperatures"><div role="status" aria-busy="true" aria-label="Checking temperatures…">{skelRows(['Nozzle', 'Bed'])}</div></Card>}
         {(fans.length > 0 || speed != null || light != null) && <Card title="Controls" action={staleTag} className={`device-controls${stale ? ' device-stale' : ''}`}>
@@ -245,7 +249,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
       </div>
       {historySkeleton}
       {historyLoaded && (history.length > 0 || historyError) && <Card title={allJobs ? 'All jobs' : 'Recent jobs'} className="device-recent">{historyError && <p role="status" className="device-error">{historyError}</p>}
-        {allJobs ? <AllJobs runningId={runningId} version={transfers.map((t) => `${t.id}:${t.state}:${t.outcome}`).join(',')} collapse={() => showAllJobs(false)} /> : <>
+        {allJobs ? <AllJobs runningId={runningId} version={historyKey(transfers)} collapse={() => showAllJobs(false)} /> : <>
           <ol className="device-history">{history.slice(0, 5).map((job) => <HistoryRow key={job.id} job={job} running={job.id === runningId} />)}</ol>
           <div className="device-history-more"><button type="button" className="link" onClick={() => showAllJobs(true)}>Show all</button></div></>}</Card>}
     </div>

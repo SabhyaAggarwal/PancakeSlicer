@@ -24,6 +24,35 @@ type flashforgeConsole struct {
 	stop func() bool
 }
 
+type flashforgeDriver struct{ baseDriver }
+
+func (flashforgeDriver) capabilities() printerCapabilities {
+	return printerCapabilities{label: "Flashforge (LAN)", hostType: "flashforge", output: "gcode", accessCode: true, ifs: true}
+}
+
+func (flashforgeDriver) importProfile(edit *connectionEdit, config map[string]string) {
+	importHost(edit)
+	edit.Serial, edit.AccessCode = strings.ToUpper(strings.TrimSpace(config["flashforge_serial_number"])), strings.TrimSpace(config["printhost_apikey"])
+}
+
+func (flashforgeDriver) address(edit *connectionEdit, sp *storedPrinter) (*url.URL, error) {
+	sp.Host, sp.Serial = edit.Host, edit.Serial
+	return hostAddress(edit.Host, "8899"), nil
+}
+
+func (flashforgeDriver) validate(p *PrinterConfig, _ string) error {
+	if err := validateHost(p); err != nil {
+		return err
+	}
+	if p.Serial != "" && !bambuSerial.MatchString(p.Serial) {
+		return errors.New("Pop in your printer's serial number here.")
+	}
+	if p.URL != "" || p.TLS != "" {
+		return errors.New("Flashforge printers want the Host IP field instead of a URL.")
+	}
+	return nil
+}
+
 func flashforgeTarget(ctx context.Context, p *PrinterConfig, port string) (string, error) {
 	target, err := p.hosts.resolve(ctx, &url.URL{Scheme: "tcp", Host: net.JoinHostPort(p.Host, port)})
 	if err != nil {
@@ -101,7 +130,7 @@ func flashforgeFilename(name string) string {
 
 func flashforgeAPI(p *PrinterConfig, secret string) bool { return p.Serial != "" && secret != "" }
 
-func sendFlashforge(ctx context.Context, u *upload) (string, error) {
+func (flashforgeDriver) send(ctx context.Context, u *upload) (string, error) {
 	name := flashforgeFilename(u.filename)
 	if flashforgeAPI(u.printer, u.secret) {
 		return sendFlashforgeAPI(ctx, u, name)
@@ -154,21 +183,30 @@ func flashforgeReply(resp *http.Response) error {
 
 func flashforgeBody(resp *http.Response) ([]byte, error) {
 	var reply struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code    *replyCode     `json:"code"`
+		Message string         `json:"message"`
+		Detail  map[string]any `json:"detail"`
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("The printer returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("The printer returned HTTP %d.", resp.StatusCode)
 	}
-	if json.Unmarshal(raw, &reply) != nil {
-		return nil, errors.New("The printer returned an unexpected response format.")
+	if decodeLoose(raw, &reply) != nil {
+		return nil, errors.New("Unreadable response from the printer.")
 	}
-	if reply.Code != 0 {
+	accepted := reply.Detail != nil || strings.EqualFold(reply.Message, "success")
+	if reply.Code != nil {
+		accepted = *reply.Code == 0
+	}
+	if !accepted {
 		if strings.Contains(strings.ToLower(reply.Message), "access code") {
-			return nil, &connError{"access_code", "Oops! The printer rejected that check code — check your serial number and check code in Connection settings."}
+			return nil, &connError{"access_code", "Check code rejected — verify serial and check code in Connection settings."}
 		}
-		return nil, fmt.Errorf("Oops, the printer turned down that request: %s", cmpOr(reply.Message, fmt.Sprintf("code %d", reply.Code)))
+		reason := "it didn't confirm it"
+		if reply.Code != nil {
+			reason = fmt.Sprintf("code %d", *reply.Code)
+		}
+		return nil, fmt.Errorf("The printer rejected that request: %s", cmpOr(reply.Message, reason))
 	}
 	return raw, nil
 }
@@ -187,23 +225,19 @@ func flashforgeKey(m map[string]any, key string) any {
 }
 
 func flashforgeInt(v any) (int, bool) {
-	switch v := v.(type) {
-	case float64:
-		return int(v), true
-	case bool:
-		return map[bool]int{true: 1}[v], true
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		return n, err == nil
+	text, _ := scalarText(v)
+	if n, ok := looseInt(text); ok {
+		return int(n), true
 	}
-	return 0, false
+	b, err := strconv.ParseBool(strings.ToLower(text))
+	return boolInt(b), err == nil
 }
 
 func flashforgeSlots(raw []byte) []flashforgeSlot {
 	var reply struct {
 		Detail map[string]any `json:"detail"`
 	}
-	if json.Unmarshal(raw, &reply) != nil || reply.Detail == nil {
+	if decodeLoose(raw, &reply) != nil || reply.Detail == nil {
 		return nil
 	}
 	station, _ := flashforgeKey(reply.Detail, "matlStationInfo").(map[string]any)
@@ -259,6 +293,9 @@ func gcodeFilaments(r io.Reader) ([]gcodeFilament, error) {
 	}
 	var out []gcodeFilament
 	for i, color := range colors {
+		if used != nil && i >= len(used) {
+			continue
+		}
 		if i < len(used) {
 			if mm, err := strconv.ParseFloat(strings.TrimSpace(used[i]), 64); err == nil && mm <= 0 {
 				continue
@@ -293,15 +330,17 @@ type flashforgeMapping struct {
 	SlotMaterialColor string `json:"slotMaterialColor"`
 }
 
-func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament, overrides map[int]int) ([]flashforgeMapping, error) {
+func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament, picks map[int]int) ([]flashforgeMapping, error) {
+	picked := slices.ContainsFunc(filaments, func(f gcodeFilament) bool { return picks[f.tool] != 0 })
 	var out []flashforgeMapping
 	for _, f := range filaments {
+		pick := picks[f.tool]
 		r, g, b := flashforgeRGB(f.color)
 		var best *flashforgeSlot
 		bestDistance := 0
 		for i := range slots {
 			s := &slots[i]
-			if !s.loaded || s.id < 1 || s.id > 4 || overrides[f.tool] != 0 && s.id != overrides[f.tool] || !strings.EqualFold(strings.TrimSpace(s.material), f.material) {
+			if !s.loaded || s.id < 1 || s.id > 4 || pick != 0 && s.id != pick || f.material != "" && !strings.EqualFold(strings.TrimSpace(s.material), f.material) {
 				continue
 			}
 			sr, sg, sb := flashforgeRGB(s.color)
@@ -309,11 +348,14 @@ func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament, overr
 				best, bestDistance = s, d
 			}
 		}
-		if best == nil && overrides[f.tool] != 0 {
-			return nil, fmt.Errorf("IFS slot %d must contain %s for filament %d.", overrides[f.tool], f.material, f.tool+1)
+		if best == nil && pick != 0 {
+			return nil, fmt.Errorf("IFS slot %d needs %s loaded for filament %d.", pick, cmpOr(f.material, "filament"), f.tool+1)
+		}
+		if best == nil && picked {
+			return nil, fmt.Errorf("No IFS slot has %s loaded for filament %d.", cmpOr(f.material, "filament"), f.tool+1)
 		}
 		if best == nil {
-			return nil, fmt.Errorf("None of the printer's IFS slots has %s loaded for filament %d. Load it in the IFS, then send again.", cmpOr(f.material, "filament"), f.tool+1)
+			return nil, nil
 		}
 		out = append(out, flashforgeMapping{ToolID: f.tool, SlotID: best.id, MaterialName: best.material, ToolMaterialColor: f.color, SlotMaterialColor: best.color})
 	}
@@ -341,20 +383,14 @@ func sendFlashforgeAPI(ctx context.Context, u *upload, name string) (string, err
 		return "", err
 	}
 	station, tools, mappings := "false", "0", []byte("[]")
-	slots := flashforgeSlots(raw)
-	useIFS := slices.ContainsFunc(slots, func(s flashforgeSlot) bool { return s.loaded })
-	if u.options.flashforgeIFS != nil {
-		useIFS = *u.options.flashforgeIFS
-	}
-	if u.start && useIFS {
+	slots, picks := flashforgeSlots(raw), u.options.ifsSlots
+	useIFS := u.start && (u.options.flashforgeIFS == nil || *u.options.flashforgeIFS)
+	if useIFS && (len(picks) > 0 || slices.ContainsFunc(slots, func(s flashforgeSlot) bool { return s.loaded })) {
 		filaments, err := gcodeFilaments(io.NewSectionReader(u.file, 0, u.size))
-		if err != nil {
-			return "", fmt.Errorf("Could not read the sliced filament metadata: %w", err)
+		if len(picks) > 0 && (err != nil || len(filaments) == 0) {
+			return "", errors.New("Couldn't read the print's filaments — reslice to pick IFS slots.")
 		}
-		if len(filaments) == 0 {
-			return "", errors.New("No filament metadata was found in the sliced file. Slice the plate again before printing with IFS.")
-		}
-		mapped, err := flashforgeMappings(slots, filaments, u.options.ifsSlots)
+		mapped, err := flashforgeMappings(slots, filaments, picks)
 		if err != nil {
 			return "", err
 		}
@@ -368,7 +404,7 @@ func sendFlashforgeAPI(ctx context.Context, u *upload, name string) (string, err
 		return "", err
 	}
 	for k, v := range map[string]string{"serialNumber": u.printer.Serial, "checkCode": u.secret, "fileSize": strconv.FormatInt(u.size, 10), "printNow": strconv.FormatBool(u.start),
-		"levelingBeforePrint": strconv.FormatBool(u.start && u.options.flashforgeLeveling), "flowCalibration": "false", "firstLayerInspection": "false", "timeLapseVideo": "false", "useMatlStation": station, "gcodeToolCnt": tools, "materialMappings": base64.StdEncoding.EncodeToString(mappings)} {
+		"levelingBeforePrint": strconv.FormatBool(u.start && u.options.bedLeveling), "flowCalibration": "false", "firstLayerInspection": "false", "timeLapseVideo": "false", "useMatlStation": station, "gcodeToolCnt": tools, "materialMappings": base64.StdEncoding.EncodeToString(mappings)} {
 		req.Header.Set(k, v)
 	}
 	if u.start {
@@ -449,30 +485,18 @@ func statusFlashforge(c *flashforgeConsole) (PrinterStatus, error) {
 	return st, nil
 }
 
-func pollFlashforge(ctx context.Context, p *PrinterConfig, publish func(PrinterStatus), poke chan struct{}) error {
-	for {
-		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		c, err := flashforgeDial(rctx, p)
-		var st PrinterStatus
-		if err == nil {
-			st, err = statusFlashforge(c)
-			c.close()
-		}
-		cancel()
+func (flashforgeDriver) status(ctx context.Context, mon *monitor, _ string) error {
+	return mon.poll(ctx, 15*time.Second, func(ctx context.Context) (PrinterStatus, error) {
+		c, err := flashforgeDial(ctx, mon.cfg)
 		if err != nil {
-			return err
+			return PrinterStatus{}, err
 		}
-		publish(st)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-poke:
-		case <-time.After(pollInterval):
-		}
-	}
+		defer c.close()
+		return statusFlashforge(c)
+	})
 }
 
-func testFlashforge(ctx context.Context, p *PrinterConfig, secret string) PrinterTest {
+func (flashforgeDriver) test(ctx context.Context, p *PrinterConfig, secret string) PrinterTest {
 	c, err := flashforgeDial(ctx, p)
 	if err != nil {
 		return hostFailure(err)
@@ -509,12 +533,12 @@ func testFlashforge(ctx context.Context, p *PrinterConfig, secret string) Printe
 	return PrinterTest{OK: true, Stage: "ok", Message: "Connected to " + cmpOr(model, "the Flashforge printer"), Model: model}
 }
 
-func controlFlashforge(ctx context.Context, p *PrinterConfig, action string) error {
+func (flashforgeDriver) control(ctx context.Context, _ *Server, p *PrinterConfig, _, action string) (*commandResult, error) {
 	c, err := flashforgeDial(ctx, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer c.close()
 	_, err = c.command(map[string]string{"pause": "M25", "resume": "M24", "stop": "M26"}[action], 15*time.Second)
-	return err
+	return nil, err
 }

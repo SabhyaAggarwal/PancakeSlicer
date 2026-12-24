@@ -96,10 +96,10 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const capabilities = printerCapabilities(model);
   const elegoo = kind === 'elegoolink';
   const flashforge = kind === 'flashforge' && !!connection.serial && connection.has_secret;
-  const ad5x = flashforge && /ad5x|adventurer\s*5x/i.test([model, connection.model, connection.serial].join(' '));
+  const ad5x = flashforge && /ad5x|adventurer\s*5x/i.test(`${model} ${connection.model ?? ''}`);
   const [useIFS, setUseIFS] = useState(true);
   const [ifsSlots, setIFSSlots] = useState<Record<number, number>>({});
-  const [leveling, setLeveling] = useState(kind !== 'elegoolink');
+  const [leveling, setLeveling] = useState(kind !== 'elegoolink' && kind !== 'flashforge');
   const [flowCali, setFlowCali] = useState(false);
   const [vibration, setVibration] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
@@ -174,7 +174,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     if (!jobId) return;
     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
     if (start && unexpected.length && !await confirmDialog('Print from these trays?', unexpected.map((row) =>
-      `Filament ${row.filament} (${where(row)}): the printer reports ${row.reported!.type} there; this print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
+      `Filament ${row.filament} (${where(row)}): ${row.reported!.type} loaded, print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
     const options = flashforge ? { bed_leveling: leveling, ...(ad5x ? { flashforge_ifs: useIFS, ifs_slots: useIFS ? ifsSlots : {} } : {}) } : elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
       ...(start && swapping ? { external_change: true } : {}), ...(start && mismatched.length ? { override: mismatched.map((row) => row.slot) } : {}) };
     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });
@@ -246,7 +246,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
         {capabilities.timelapse && <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>}
         {swaps && <label className="modal-check" title="The printer pauses at each color change so you can swap the external spool."><Check checked={externalChange && !offline} disabled={busy || offline} onCheckedChange={setExternalChange} />Multi-color with external</label>}
       </div>}
-      {flashforge && fits && <div className="send-options" role="group" aria-label="Flashforge print options">
+      {flashforge && fits && <div className="send-options" role="group" aria-label="Print options">
         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
         {ad5x && <label className="modal-check"><Check checked={useIFS} disabled={busy} onCheckedChange={setUseIFS} />Use IFS</label>}
       </div>}
