@@ -17,6 +17,7 @@
 #include "libslic3r/ExPolygon.hpp"
 
 #include <Eigen/Core>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -41,6 +42,34 @@ template<int Dim> struct ExtendedPoint
 struct NoKnownDistances
 {
     template<typename P> const double *operator()(const P &) const { return nullptr; }
+    template<typename P> const double *probes(const P &, const P &) const { return nullptr; }
+};
+
+struct LineProbes
+{
+    static constexpr double min_spacing = 2.;
+
+    struct Subspan { double t0, t1; int depth; };
+
+    std::vector<Subspan> pending;
+
+    template<typename Sample> void operator()(double line_len, double spacing, Sample &&sample)
+    {
+        constexpr int max_bisection_depth = 10;
+        if (line_len < spacing)
+            return;
+        pending.push_back({0., 1., max_bisection_depth});
+        while (!pending.empty()) {
+            const Subspan subspan = pending.back();
+            pending.pop_back();
+            if (subspan.depth <= 0 || (subspan.t1 - subspan.t0) * line_len < spacing)
+                continue;
+            const double t = 0.5 * (subspan.t0 + subspan.t1);
+            sample(t);
+            pending.push_back({subspan.t0, t, subspan.depth - 1});
+            pending.push_back({t, subspan.t1, subspan.depth - 1});
+        }
+    }
 };
 
 template<bool SCALED_INPUT, bool ADD_INTERSECTIONS, bool PREV_LAYER_BOUNDARY_OFFSET, bool SIGNED_DISTANCE, bool CURVATURE = true,
@@ -101,7 +130,9 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
         return distance;
     };
 
+    constexpr size_t                   added = size_t(-1);
     std::vector<ExtendedPoint<L::Dim>> points;
+    std::vector<size_t>                sources;
     points.reserve(input_points.size() * (ADD_INTERSECTIONS ? 1.5 : 1));
 
     {
@@ -124,11 +155,17 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                 p.distance = boundary_offset;
                 if ((p.position - prev_point.position).norm() > min_spacing &&
                     (next_point.position - p.position).norm() > min_spacing) {
+                    if (sources.empty())
+                        for (size_t source = 0; source < points.size(); ++source)
+                            sources.push_back(source);
                     points.push_back(p);
+                    sources.push_back(added);
                 }
             }
         }
         points.push_back(next_point);
+        if (!sources.empty())
+            sources.push_back(i);
     }
 
     const float width_inv = 1.f / flow_width;
@@ -143,14 +180,11 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     };
 
     if (PREV_LAYER_BOUNDARY_OFFSET && ADD_INTERSECTIONS && distance_to_speed && (min_distance > 0 || fan_overlap_threshold >= 0.f)) {
-        const double max_probe_spacing = std::max(2., 4. * min_spacing);
-        constexpr int max_bisection_depth = 10;
-
-        struct Subspan { double t0, t1; int depth; };
+        const double max_probe_spacing = std::max(LineProbes::min_spacing, 4. * min_spacing);
 
         std::vector<ExtendedPoint<L::Dim>>    sampled_points;
         std::vector<std::pair<double, float>> interior;
-        std::vector<Subspan>                  pending;
+        LineProbes                            line_probes;
 
         for (size_t point_idx = 0; point_idx + 1 < points.size(); ++point_idx) {
             const ExtendedPoint<L::Dim>& curr     = points[point_idx];
@@ -159,23 +193,20 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
             const double                 line_len = step.norm();
 
             interior.clear();
-            if (line_len >= max_probe_spacing)
-                pending.push_back({0., 1., max_bisection_depth});
-
-            while (!pending.empty()) {
-                const Subspan subspan = pending.back();
-                pending.pop_back();
-                if (subspan.depth <= 0 || (subspan.t1 - subspan.t0) * line_len < max_probe_spacing)
-                    continue;
-
-                const double t = 0.5 * (subspan.t0 + subspan.t1);
-                auto [distance, nearest_line, x] = unscaled_prev_layer.template distance_from_lines_extra<SIGNED_DISTANCE>(
-                    (curr.position + t * step).template cast<AABBScalar>());
-                const float sampled = float(distance + boundary_offset);
-
-                interior.emplace_back(t, sampled);
-                pending.push_back({subspan.t0, t, subspan.depth - 1});
-                pending.push_back({t, subspan.t1, subspan.depth - 1});
+            if (line_len >= max_probe_spacing) {
+                const size_t  source = sources.empty() ? point_idx : sources[point_idx];
+                const size_t  target = sources.empty() ? point_idx + 1 : sources[point_idx + 1];
+                const double *known  = max_probe_spacing == LineProbes::min_spacing && source != added && target != added ?
+                                           known_distance.probes(input_points[source], input_points[target]) : nullptr;
+                line_probes(line_len, max_probe_spacing, [&](double t) {
+                    Distance distance;
+                    if (known != nullptr)
+                        distance = Distance(*known++);
+                    else
+                        distance = std::get<0>(unscaled_prev_layer.template distance_from_lines_extra<SIGNED_DISTANCE>(
+                            (curr.position + t * step).template cast<AABBScalar>()));
+                    interior.emplace_back(t, float(distance + boundary_offset));
+                });
             }
 
             if (!interior.empty()) {
@@ -368,13 +399,35 @@ struct Point3Hash
     size_t operator()(const Vec3crd &pt) const noexcept { return size_t(((89 * 31 + int64_t(pt.x())) * 31 + pt.y()) * 31 + pt.z()); }
 };
 
+struct Point3PairHash
+{
+    size_t operator()(const std::pair<Point3, Point3> &line) const noexcept
+    {
+        return Point3Hash()(line.first) * 1000003 + Point3Hash()(line.second);
+    }
+};
+
 struct PrecomputedOverhangLayer
 {
     const PrintObject                                               *object{nullptr};
     const Layer                                                     *layer{nullptr};
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     lower_boundaries;
     std::shared_ptr<const AABBTreeLines::LinesDistancer<CurledLine>> lower_curled_lines;
-    std::unordered_map<Point3, double, Point3Hash>                   distances;
+    ankerl::unordered_dense::map<Point3, double, Point3Hash>         distances;
+    ankerl::unordered_dense::map<std::pair<Point3, Point3>, size_t, Point3PairHash> probe_offsets;
+    std::vector<double>                                              probe_distances;
+
+    const double *operator()(const Point3 &point) const
+    {
+        auto it = distances.find(point);
+        return it == distances.end() ? nullptr : &it->second;
+    }
+
+    const double *probes(const Point3 &from, const Point3 &to) const
+    {
+        auto it = probe_offsets.find({from, to});
+        return it == probe_offsets.end() ? nullptr : probe_distances.data() + it->second;
+    }
 };
 
 inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true)
@@ -383,9 +436,10 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                                  std::make_shared<const AABBTreeLines::LinesDistancer<Linef3>>(to_unscaled_linesf3(layer.lower_layer->lslices)),
                                  curled_lines ? std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
                                                 nullptr,
-                                 {}};
+                                 {}, {}, {}};
     const AABBTreeLines::LinesDistancer<Linef3> &lower = *out.lower_boundaries;
-    auto add_path = [&out, &lower](const ExtrusionPath &path) {
+    LineProbes                                   line_probes;
+    auto add_path = [&out, &lower, &line_probes](const ExtrusionPath &path) {
         if (!is_bridge(path.role()) && !is_perimeter(path.role()))
             return;
         for (const Point3 &point : path.polyline.points)
@@ -394,6 +448,19 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                 auto [distance, nearest_line, x] = lower.distance_from_lines_extra<true>(position.cast<double>());
                 it->second = distance;
             }
+        using Position = Eigen::Matrix<double, 3, 1, Eigen::DontAlign>;
+        const Points3 &points = path.polyline.points;
+        for (size_t i = 1; i < points.size(); ++i) {
+            const Position from   = unscaled(points[i - 1]);
+            const Position to     = unscaled(points[i]);
+            const Position step   = to - from;
+            const double line_len = step.norm();
+            if (line_len < LineProbes::min_spacing || !out.probe_offsets.try_emplace({points[i - 1], points[i]}, out.probe_distances.size()).second)
+                continue;
+            line_probes(line_len, LineProbes::min_spacing, [&](double t) {
+                out.probe_distances.push_back(std::get<0>(lower.distance_from_lines_extra<true>(from + t * step)));
+            });
+        }
     };
     for (const LayerRegion *region : layer.regions()) {
         for_each_extrusion_path(region->perimeters, add_path);
@@ -534,23 +601,17 @@ public:
             return std::min(calculate_speed(distance), original_speed);
         };
 
-        const std::unordered_map<Point3, double, Point3Hash> *known = nullptr;
+        static const PrecomputedOverhangLayer no_known_distances{};
+        const PrecomputedOverhangLayer       *known = &no_known_distances;
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
             precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
-            known = &precomputed->distances;
+            known = precomputed;
         const Boundaries  &prev_boundaries = or_empty(prev_layer_boundaries[current_object]);
         const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
-        auto known_distance = [known](const Point3 &point) -> const double * {
-            if (known == nullptr)
-                return nullptr;
-            auto it = known->find(point);
-            return it == known->end() ? nullptr : &it->second;
-        };
-
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                smallest_distance_with_lower_speed, effective_speed, fan_overlap_threshold,
-                                                               known_distance);
+                                                               *known);
         const auto width_inv = 1.0f / path.width;
         std::vector<ProcessedPoint> processed_points;
         processed_points.reserve(extended_points.size());
