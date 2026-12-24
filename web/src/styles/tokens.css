@@ -32,7 +32,7 @@
   --danger-tint: #3A2220;
   --warn: #F5A524;
   --status-warn: #DA982F;
-  --scrim: #000000A6;
+  --scrim: #00000080;
   --accent: #7440B8;
   --accent-strong: #8350C9;
   --on-accent: #FFFFFF;
@@ -54,7 +54,7 @@
   --shadow-pop: none;
   --icon-filter: grayscale(1) brightness(1.15);
   --space-section: var(--s-5); --space-head: var(--s-3); --space-row: var(--s-3); --space-group: var(--s-6); --control-pad-x: var(--s-4);
-  --slant-angle: 13.5deg; --slant-radius: 3px; --slant-border: #474747;
+  --slant-angle: 13.5deg; --slant-radius: 3px; --slant-border: var(--line-strong);
   --slant-fill: var(--control-bg); --slant-fill-hover: var(--hover); --slant-fill-pressed: var(--sunken); --accent-pressed: #63349F;
   --info: #A1D2FF; --success: #3DDC84;
   --cover-bg: #3A3A3A;

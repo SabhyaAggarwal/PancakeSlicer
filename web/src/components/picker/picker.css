@@ -14,7 +14,7 @@
 :where(.orca-parity) .pk-body { flex: 1 1 0; display: grid; grid-template-columns: 192px minmax(0, 1fr); min-height: 0; overflow: hidden; }
 :where(.orca-parity) .pk-rail { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--line); padding: var(--s-3); background: var(--sunken); }
 :where(.orca-parity) .pk-rail > button { display: flex; align-items: baseline; gap: var(--s-3); flex: none; min-height: var(--h-compact); padding: 6px 10px; border: 0; border-radius: var(--r-1); background: transparent; color: var(--text); text-align: left; overflow-wrap: break-word; cursor: pointer; }
-@media (hover: hover) { :where(.orca-parity) .pk-rail > button:not(.active):hover { background: color-mix(in srgb, #fff 9%, var(--sunken)); } }
+@media (hover: hover) { :where(.orca-parity) .pk-rail > button:not(.active):hover { background: var(--hover); } }
 :where(.orca-parity) .pk-rail-title { flex: 1; min-width: 0; }
 :where(.orca-parity) .pk-count { flex: none; color: var(--ink-3); font: var(--t-small); font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .pk-rail > button.active .pk-count { color: inherit; }
@@ -25,8 +25,8 @@
 :where(.orca-parity) .pk-tab[data-off] { visibility: hidden; height: 0; overflow: hidden; }
 :where(.orca-parity) .pk-row { display: flex; align-items: stretch; min-height: 28px; border-radius: 3px; }
 :where(.orca-parity) .pk-row:has(> .pk-option[aria-selected=true]) { background: var(--selected); }
-:where(.orca-parity) .pk-row.is-active { background: var(--overlay); }
-:where(.orca-parity) .pk-row.is-active:has(> .pk-option[aria-selected=true]) { background: color-mix(in srgb, #fff 10%, var(--selected)); }
+:where(.orca-parity) .pk-row.is-active { background: var(--hover); }
+:where(.orca-parity) .pk-row.is-active:has(> .pk-option[aria-selected=true]) { background: var(--selected); }
 :where(.orca-parity) .pk-row.is-active .pk-star { color: var(--text); }
 :where(.orca-parity) .pk-row[data-child] > .pk-option { padding-left: calc(var(--s-3) + var(--s-5)); }
 :where(.orca-parity) .pk-option { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 3px; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }

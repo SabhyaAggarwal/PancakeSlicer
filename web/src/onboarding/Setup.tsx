@@ -33,6 +33,7 @@ const toModels = (vendors: CatalogVendor[]): PrinterModel[] => vendors.flatMap((
 const selectedPrinter = (s: State) => { const r = recordOf(s, 'machine', s.printer) as PrinterRecord | undefined; return r && !r.archived ? r : undefined; };
 
 const STEPS = ['printer', 'profiles', 'connect', 'filaments'] as const;
+const STEP_NAMES: Record<(typeof STEPS)[number], string> = { printer: 'Printer', profiles: 'Print settings', connect: 'Connection', filaments: 'Filaments' };
 function Frame({ step, children, foot, title }: { step: string; children: ReactNode; foot?: ReactNode; title?: string }) {
   const at = STEPS.indexOf(step as (typeof STEPS)[number]);
   return (
@@ -41,7 +42,7 @@ function Frame({ step, children, foot, title }: { step: string; children: ReactN
         <header className="setup-head">
           <img src={appUrl('/logo.svg')} width={24} height={24} alt="" />
           {title && <h1 className="setup-title">{title}</h1>}
-          {at >= 0 && <div className="setup-dots" aria-label={`Step ${at + 1} of ${STEPS.length}`}>{STEPS.map((s, i) => <span key={s} className={i <= at ? 'on' : ''} />)}</div>}
+          {at >= 0 && <ol className="setup-steps" aria-label={`Step ${at + 1} of ${STEPS.length}`}>{STEPS.map((s, i) => <li key={s} className={i < at ? 'done' : undefined} aria-current={i === at ? 'step' : undefined}>{STEP_NAMES[s]}</li>)}</ol>}
           <button type="button" className="icon-btn setup-close" aria-label="Close setup" onClick={() => send({ type: 'CLOSE' })}><Glyph name="close" /></button>
         </header>
         <div className="setup-body">{children}</div>

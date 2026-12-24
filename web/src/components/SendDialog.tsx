@@ -230,7 +230,6 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   return <>
     <ModalBody className="send-body">
       {head}
-      {file}
       {nozzleNote && <div className={nozzleNote.error ? 'warning-text' : 'send-meta'} role={nozzleNote.error ? 'alert' : 'status'}>{nozzleNote.text}</div>}
       {blocked && <div className="warning-text">{blocked}</div>}
       {bambu && fits && <div className="send-options" role="group" aria-label="Print options">
@@ -261,7 +260,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
           {plan ? <ul className="send-filaments">{listed.map(({ f, i }) => {
             const row = plan[i], t = trayOf(row);
             return <li key={i}><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name" title={f.name}>{f.name || f.type}</span>
-              {row?.used && row.tray && <><span className="send-arrow" aria-hidden>→</span>{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}{where(row)}</>}</li>;
+              {row?.used && row.tray && <><span className="send-arrow" aria-hidden>→</span>{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}<span>{where(row)}</span></>}</li>;
           })}</ul> : planError || amsError ? <p className="warning-text">{`Oops! Couldn't read your printer's slots: ${planError || amsError}`}</p>
             : <ul className="send-filaments" role="status" aria-busy="true" aria-label="Checking your printer's slots…">{listed.map(({ f, i }) => <li key={i}><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name">{f.name || f.type}</span><Skeleton width={96} height={12}/></li>)}</ul>}
           {unmapped.map((line) => <p key={line} className="warning-text">{line} <button type="button" className="link" onClick={() => { close(); openDevice(); }}>Change slots</button></p>)}
@@ -271,6 +270,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
       {warnings.map((warning) => <div key={warning} className="warning-text">{warning}</div>)}
       {running && <p className="send-note" role="status">{connection.name} is {status!.state === 'paused' ? 'paused mid-print' : 'printing'}. You can start a new print once it finishes, or use Upload only right now.</p>}
       {error && <div role="alert" className="warning-text">{sentence(error)}</div>}
+      {file}
     </ModalBody>
     <ModalFooter>
       {sendState.value === 'failed' && <button type="button" className="btn" onClick={() => void printerSend.retry()}>Reconnect</button>}

@@ -98,15 +98,6 @@
 
 :where(.orca-parity) * { scrollbar-width: none; }
 :where(.orca-parity) *::-webkit-scrollbar { display: none; }
-@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
-@property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
-@keyframes scroll-fade { from { --fade-top: 0px; --fade-bottom: 20px; } 1% { --fade-top: 20px; } 99% { --fade-bottom: 20px; } to { --fade-top: 20px; --fade-bottom: 0px; } }
-@supports (animation-timeline: scroll()) {
-  :where(.orca-parity) :is(.scroll-fade, .page-body, .pk-list, .pk-rail, .dropdown-viewport, .facets) {
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
-    animation: scroll-fade linear both; animation-timeline: scroll(self); }
-}
-
 :where(.orca-parity) .facets { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 :where(.orca-parity) .facets-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: var(--h-compact); color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .facet-group { display: flex; flex-direction: column; min-width: 0; }
