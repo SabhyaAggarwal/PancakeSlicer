@@ -55,6 +55,7 @@ jobs:
       targets: ${{ steps.select.outputs.targets }}
       tag: ${{ steps.select.outputs.tag }}
       publish: ${{ steps.select.outputs.publish }}
+      single: ${{ steps.select.outputs.single }}
     steps:
       - uses: actions/checkout@v7
         if: env.PUBLISH == 'true'
@@ -68,7 +69,8 @@ jobs:
           for t in ${TARGETS:-$all}; do
             case " $all " in *" $t "*) chosen="$chosen$t " ;; *) echo "::error::unknown target $t"; exit 1 ;; esac
           done
-          { echo "targets=$chosen"; echo "tag=$TAG"; echo "publish=$PUBLISH"; } >> "$GITHUB_OUTPUT"
+          { echo "targets=$chosen"; echo "tag=$TAG"; echo "publish=$PUBLISH"
+            [ "$chosen" = " linux-x64 " ] && [ "$PUBLISH" != true ] && echo "single=true" || echo "single=false"; } >> "$GITHUB_OUTPUT"
           echo "Targets:$chosen"
       - name: Create the draft release
         if: env.PUBLISH == 'true'
@@ -166,7 +168,7 @@ jobs:
   reference:
     name: Engine reference
     needs: [prepare, engine-linux-x64]
-    if: always() && needs.prepare.result == 'success' && needs.engine-linux-x64.result != 'failure' && needs.engine-linux-x64.result != 'cancelled'
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.single != 'true' && needs.engine-linux-x64.result != 'failure' && needs.engine-linux-x64.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -305,7 +307,7 @@ jobs:
 
   platform-linux-x64:
     needs: [prepare, engine-linux-x64, reference]
-    if: always() && needs.engine-linux-x64.result == 'success' && needs.reference.result == 'success'
+    if: always() && needs.engine-linux-x64.result == 'success' && (needs.reference.result == 'success' || needs.prepare.outputs.single == 'true')
     uses: ./.github/workflows/release-platform.yml
     permissions:
       contents: write
@@ -319,6 +321,7 @@ jobs:
       tag: '${{ needs.prepare.outputs.tag }}'
       publish: ${{ needs.prepare.outputs.publish == 'true' }}
       engine-artifact: ${{ needs.engine-linux-x64.outputs.prebuilt-artifact }}
+      build-reference: ${{ needs.prepare.outputs.single == 'true' }}
       reference-artifact: ${{ needs.reference.outputs.prebuilt-artifact }}
 
   platform-linux-arm64:

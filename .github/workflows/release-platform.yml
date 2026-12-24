@@ -14,6 +14,7 @@ on:
       publish: {type: boolean, required: true}
       engine-artifact: {type: string, default: ''}
       reference-artifact: {type: string, default: ''}
+      build-reference: {type: boolean, default: false}
     secrets:
       DOCKERHUB_USERNAME: {required: false}
       DOCKERHUB_TOKEN: {required: false}
@@ -97,12 +98,14 @@ jobs:
           artifact-ids: ${{ inputs.reference-artifact }}
           path: ${{ env.PREBUILT_ARTIFACT_DIR }}
       - name: Fetch the engine, its dependencies and the reference
+        id: fetch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/build/prebuilt.sh fetch "${{ steps.keys.outputs.engine }}" build-native/tool
           .github/scripts/build/prebuilt.sh fetch "${{ steps.keys.outputs.deps }}" engine/deps/build
-          .github/scripts/build/prebuilt.sh fetch "${{ steps.keys.outputs.reference }}" desktop/build/reference
+          rc=0; .github/scripts/build/prebuilt.sh fetch "${{ steps.keys.outputs.reference }}" desktop/build/reference || rc=$?
+          if [ $rc = 3 ] && [ "${{ inputs.build-reference }}" = true ]; then echo "new-reference=true" >> "$GITHUB_OUTPUT"; else exit $rc; fi
       - name: Build web UI and desktop shell dependencies
         run: |
           npm ci --prefix web --no-audit --no-fund
@@ -128,6 +131,17 @@ jobs:
           python desktop/scripts/stage-ci.py --os ${{ inputs.os }} --arch ${{ inputs.arch }} \
             --tool "build-native/tool/nonplanar_slice_tool${suffix}" --reference desktop/build/reference \
             --engine-source "${{ steps.keys.outputs.source }}" "${image[@]}"
+      - name: Publish the new reference
+        if: steps.fetch.outputs.new-reference == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/build/prebuilt.sh publish "${{ steps.keys.outputs.reference }}" desktop/build/reference .
+      - name: Compare the engine reference with the base
+        if: inputs.build-reference && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: .github/scripts/build/compare-reference.sh "$BASE" desktop/build/reference "${{ steps.keys.outputs.reference }}"
       - name: Package installers
         run: |
           cp desktop/icon-1024.png desktop/build/icon.png
