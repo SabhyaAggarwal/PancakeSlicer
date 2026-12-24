@@ -88,7 +88,8 @@ function Preferences() {
   return (
     <Modal size="m" label="Preferences" onClose={close}>
       <ModalTitle title="Preferences" onClose={close} />
-      <ModalBody className="modal-fields">
+      <ModalBody className="modal-fields prefs-fields">
+        <h3 className="modal-group">General</h3>
         <div className="form-row"><span>Theme</span><Dropdown className="combo" aria-label="Theme" value={pref} onValueChange={(next) => setThemePref(next as typeof pref)} options={THEMES.map(([value, label]) => ({ value, label }))} /></div>
         <h3 className="modal-group">Camera</h3>
         <div className="form-row"><span>Mouse controls<InfoTip label="Mouse controls">{'Default: Left-drag to rotate, right- or middle-drag to pan.\nTouchpad: Alt+drag to rotate, Shift+drag to pan.'}</InfoTip></span>
