@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -15,13 +14,12 @@ import (
 )
 
 func loadCatalog(dir string) (*resolve.Catalog, error) {
-	files := make([]io.Reader, 3)
+	files := make([]*os.File, 3)
 	for i, kind := range []string{"printers", "filaments", "prints"} {
 		f, err := os.Open(filepath.Join(dir, kind+".jsonl"))
 		if err != nil {
 			return nil, fmt.Errorf("the flattened catalog is missing (%w); build it with nonplanar_slice_tool --flatten-catalog", err)
 		}
-		defer f.Close()
 		files[i] = f
 	}
 	return resolve.LoadCatalog(files[0], files[1], files[2])
