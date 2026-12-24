@@ -128,6 +128,7 @@
 #include <stdio.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_pipeline.h>
+#include <tbb/scalable_allocator.h>
 #ifdef _WIN32
 #include <boost/nowide/convert.hpp>
 #include <io.h>
@@ -136,8 +137,6 @@
 #include <unistd.h>
 #endif
 #if defined(__linux__) || defined(__APPLE__)
-#include <oneapi/tbb/scalable_allocator.h>
-
 static void *scalable_new(std::size_t size, std::size_t alignment = 0) noexcept
 {
     const std::size_t bytes = std::max<std::size_t>(size, 1);
@@ -3643,6 +3642,7 @@ int main(int argc, char **argv)
             return 0;
         }
         args = parse_args(argc, argv);
+        scalable_allocation_mode(TBBMALLOC_SET_SOFT_HEAP_LIMIT, 64 << 20);
         if (!args.json.empty())
             coded.record = &record;
         if (!args.stage_cache.empty())
