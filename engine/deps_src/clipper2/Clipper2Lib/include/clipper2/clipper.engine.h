@@ -254,6 +254,7 @@ namespace Clipper2Lib {
 		LocalMinimaList::const_iterator scanline_locmin_iter_;
 		std::vector<Active*> ending_edges_;
 		size_t ending_count_ = 0;
+		size_t active_count_ = 0;
 		bool beam_sorted_ = false;
 		NodeArena active_nodes_{ sizeof(Active), alignof(Active) };
 		NodeArena outpt_nodes_{ sizeof(OutPt), alignof(OutPt) };
@@ -262,7 +263,7 @@ namespace Clipper2Lib {
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
 		inline void InsertScanline(int64_t y);
-		Active* NewActive() { return new (active_nodes_.Take()) Active(); }
+		Active* NewActive() { ++active_count_; return new (active_nodes_.Take()) Active(); }
 		OutPt* NewOutPt(const Point64& pt, OutRec* outrec) { return new (outpt_nodes_.Take()) OutPt(pt, outrec); }
 		inline OutPt* DuplicateOp(OutPt* op, bool insert_after);
 		inline OutPt* DisposeOutPt(OutPt* op);
@@ -283,8 +284,8 @@ namespace Clipper2Lib {
 		inline void UpdateEdgeIntoAEL(Active *e);
 		void IntersectEdges(Active &e1, Active &e2, const Point64& pt);
 		inline void DeleteFromAEL(Active &e);
-		inline bool AdjustCurrX(const int64_t top_y);
-		void DoIntersections(const int64_t top_y);
+		bool AdjustCurrX(const int64_t top_y);
+		inline void DoIntersections(const int64_t top_y);
 		void AddNewIntersectNode(Active &e1, Active &e2, const int64_t top_y);
 		bool BuildIntersectList(const int64_t top_y);
 		void ProcessIntersectList();
@@ -308,6 +309,8 @@ namespace Clipper2Lib {
 		void ProcessHorzJoins();
 
 		void Split(Active& e, const Point64& pt);
+		void JoinLeft(Active& e, const Point64& pt, bool check_curr_x);
+		void JoinRight(Active& e, const Point64& pt, bool check_curr_x);
 		inline void CheckJoinLeft(Active& e,
 			const Point64& pt, bool check_curr_x = false);
 		inline void CheckJoinRight(Active& e,
@@ -372,6 +375,7 @@ namespace Clipper2Lib {
 		}
 
 		virtual PolyPath* AddChild(const Path64& path) = 0;
+		virtual PolyPath* AddChild(Path64&& path) { return AddChild(static_cast<const Path64&>(path)); }
 
 		virtual void Clear() = 0;
 		virtual size_t Count() const { return 0; }
@@ -406,6 +410,7 @@ namespace Clipper2Lib {
 	public:
 		explicit PolyPath64(PolyPath64* parent = nullptr) : PolyPath(parent) {}
 		explicit PolyPath64(PolyPath64* parent, const Path64& path) : PolyPath(parent) { polygon_ = path; }
+		explicit PolyPath64(PolyPath64* parent, Path64&& path) : PolyPath(parent), polygon_(std::move(path)) {}
 
 		~PolyPath64() {
 			childs_.resize(0);
@@ -427,6 +432,11 @@ namespace Clipper2Lib {
 		PolyPath64* AddChild(const Path64& path) override
 		{
 			return childs_.emplace_back(std::make_unique<PolyPath64>(this, path)).get();
+		}
+
+		PolyPath64* AddChild(Path64&& path) override
+		{
+			return childs_.emplace_back(std::make_unique<PolyPath64>(this, std::move(path))).get();
 		}
 
 		void Clear() override
@@ -456,6 +466,7 @@ namespace Clipper2Lib {
 		double scale_;
 		PathD polygon_;
 	public:
+		using PolyPath::AddChild;
 		explicit PolyPathD(PolyPathD* parent = nullptr) : PolyPath(parent)
 		{
 			scale_ = parent ? parent->scale_ : 1.0;
