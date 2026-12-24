@@ -37,7 +37,7 @@ var brotliSlot = make(chan struct{}, 1)
 
 func cacheResponse(b []byte) *cachedResponse { return precompressedResponse(b, nil, nil) }
 
-func precompressedResponse(b, gzipped, brotliEncoded []byte) *cachedResponse {
+func gzippedResponse(b, gzipped []byte) *cachedResponse {
 	if gzipped == nil {
 		var zipped bytes.Buffer
 		z := gzip.NewWriter(&zipped)
@@ -45,7 +45,11 @@ func precompressedResponse(b, gzipped, brotliEncoded []byte) *cachedResponse {
 		z.Close()
 		gzipped = zipped.Bytes()
 	}
-	c := &cachedResponse{plain: b, zipped: gzipped, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(b))}
+	return &cachedResponse{plain: b, zipped: gzipped, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(b))}
+}
+
+func precompressedResponse(b, gzipped, brotliEncoded []byte) *cachedResponse {
+	c := gzippedResponse(b, gzipped)
 	if brotliEncoded != nil {
 		c.brotli.Store(&brotliEncoded)
 		return c
@@ -357,7 +361,7 @@ func (c *staticCache) serve(w http.ResponseWriter, r *http.Request, path string,
 	}
 	if entry.page != nil && page != nil {
 		if body := page(r, entry.page); body != nil {
-			precompressedResponse(body, nil, nil).serve(w, r, st.Name(), contentType, policy, st.ModTime())
+			gzippedResponse(body, nil).serve(w, r, st.Name(), contentType, policy, st.ModTime())
 			return
 		}
 	}
