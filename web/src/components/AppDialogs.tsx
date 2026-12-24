@@ -10,7 +10,7 @@ import { InfoTip } from './InfoTip';
 import { appUrl } from '../app-url';
 import { writeClipboard } from '../clipboard';
 import { serverUsesAccessTokens } from '../api/client';
-import { Modal, ModalBody, ModalFooter, ModalTitle } from './Modal';
+import { Modal, ModalBody, ModalTitle } from './Modal';
 
 const About = preloadable(() => import('./About'));
 const PlateSettings = preloadable(() => import('./PlateSettings'));
@@ -117,7 +117,6 @@ function Preferences() {
         <label className="modal-check"><Check checked={developerMode} onCheckedChange={(next) => setDeveloperMode(next)} />Developer mode</label>
         {<label className="modal-check"><Check checked={mixed} onCheckedChange={(next) => setMixedTemperatures(next)} />Allow mixed filament temperatures</label>}
       </ModalBody>
-      <ModalFooter><button type="button" className="btn-primary" onClick={close}>Close</button></ModalFooter>
     </Modal>
   );
 }

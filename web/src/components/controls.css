@@ -3,18 +3,18 @@
 :where(.orca-parity) .control-check-mark { font-size: 12px; line-height: 1; }
 :where(.orca-parity) input[type=radio] { appearance: none; width: 16px; height: 16px; padding: 3px; border: 1px solid var(--border-control); border-radius: 50%; background: var(--selector-bg); background-clip: content-box; vertical-align: middle; flex: none; cursor: pointer; }
 :where(.orca-parity) input[type=radio]:checked { background-color: var(--ink); border-color: var(--ink); }
+:where(.orca-parity) :is(input, textarea)::placeholder { color: var(--ink-3); opacity: 1; }
 :where(.orca-parity) input[type=number] { appearance: textfield; }
 :where(.orca-parity) input[type=number]::-webkit-inner-spin-button, :where(.orca-parity) input[type=number]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 :where(.orca-parity) .color-trigger, :where(.orca-parity) .color-swatch { width: 24px; height: 24px; flex: none; padding: 0; border: 0; border-radius: 3px; cursor: pointer; }
 :where(.orca-parity) :is(.color-trigger, .color-swatch, .color-preview, .slot-chip):not([data-unknown=true]) { border: 0; box-shadow: inset 0 0 0 1px var(--swatch-ring); }
-:where(.orca-parity) .slot-chip { display: inline-grid; place-items: center; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; color: #fff; font: var(--t-small); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+:where(.orca-parity) .slot-chip { display: inline-grid; place-items: center; box-sizing: border-box; width: 18px; height: 18px; border-radius: var(--control-radius); color: #fff; font: var(--t-small); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .slot-chip[data-ink=dark] { color: #1a1a1a; }
-:where(.orca-parity) .slot-split { display: inline-flex; height: 18px; border-radius: 9px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--swatch-ring); }
+:where(.orca-parity) .slot-split { display: inline-flex; height: 18px; border-radius: var(--control-radius); overflow: hidden; box-shadow: inset 0 0 0 1px var(--swatch-ring); }
 :where(.orca-parity) .slot-split > span { display: inline-grid; place-items: center; min-width: 13px; padding: 0 2px; color: #fff; font: var(--t-small); font-size: 10px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .slot-split > span + span { box-shadow: inset 1px 0 rgb(0 0 0 / .35); }
 :where(.orca-parity) .slot-split > span[data-ink=dark] { color: #1a1a1a; }
 :where(.orca-parity) .slot-chip.is-empty { background: transparent; box-shadow: none; border: 1px dashed var(--line-strong); color: var(--ink-3); }
-:where(.orca-parity) .color-trigger { border-radius: 50%; }
 :where(.orca-parity) .color-trigger[data-unknown=true] { border: 1px solid var(--line-strong); background: linear-gradient(135deg, transparent calc(50% - .75px), var(--ink-3) calc(50% - .75px), var(--ink-3) calc(50% + .75px), transparent calc(50% + .75px)); }
 :where(.orca-parity) .color-swatch[aria-pressed=true] { outline: 1px solid var(--text); outline-offset: 2px; }
 :where(.orca-parity) .color-popover { width: min(312px, calc(100vw - 24px)); padding: 12px; }

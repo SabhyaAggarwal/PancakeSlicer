@@ -129,12 +129,11 @@ function DropZone() {
         <button type="button" className="btn-primary fr-add" onClick={openFileDialog}>
           Add model<kbd>{MOD}I</kbd>
         </button>
-        <button type="button" className="btn-ghost" onClick={openProjectDialog}>Open project</button>
-        <button type="button" className="btn-ghost" onClick={() => openUrlImport('', true)}>From URL</button>
+        <button type="button" className="btn" onClick={openProjectDialog}>Open project</button>
+        <button type="button" className="btn" onClick={() => openUrlImport('', true)}>From URL</button>
       </div>
       <UrlImportInline />
       <div className="fr-samples">
-        <span>or try</span>
         {SAMPLES.map((s) => <Sample key={s.label} {...s} />)}
       </div>
     </div>

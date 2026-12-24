@@ -17,11 +17,9 @@
 :where(.orca-parity) .fr-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-3); margin-top: var(--s-5); }
 :where(.orca-parity) .fr-add { gap: var(--s-4); }
 :where(.orca-parity) .fr-add kbd { all: unset; font: var(--t-label); opacity: 0.7; }
-:where(.orca-parity) .fr-samples { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin-top: var(--s-5); color: var(--ink-3); font: var(--t-small); }
-:where(.orca-parity) .fr-samples > span { margin-right: var(--s-2); }
-:where(.orca-parity) .fr-sample { background: none; border: 0; border-radius: var(--r-1); padding: var(--s-1) var(--s-3); color: var(--ink); font: var(--t-body); cursor: pointer; -webkit-touch-callout: none; user-select: none;
-  text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-:where(.orca-parity) .fr-sample:hover { background: var(--sunken); text-decoration-color: currentColor; }
+:where(.orca-parity) .fr-samples { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--s-1); margin-top: var(--s-4); }
+:where(.orca-parity) .fr-sample { background: none; border: 0; border-radius: var(--r-1); padding: var(--s-1) var(--s-3); color: var(--ink-3); font: var(--t-body); cursor: pointer; -webkit-touch-callout: none; user-select: none; }
+:where(.orca-parity) .fr-sample:hover { background: var(--hover); color: var(--ink); }
 
 :where(.orca-parity) .canvas-area.drag-over .fr-card { border-color: var(--accent-text); }
 :where(.orca-parity) .canvas-area.drag-over .fr-drop { background: var(--selection-fill); }
@@ -40,7 +38,7 @@
 :where(.orca-parity) .fr-preview .seg.slant-seg > button { flex: 1; padding: 0 var(--s-2); font: var(--t-small); font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .fr-preview .seg.slant-seg > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 @keyframes fr-turn { to { background-position: -3840px 0; } }
-:where(.orca-parity) .fr-sample[data-busy] { position: relative; color: transparent; text-decoration-color: transparent; cursor: progress; }
+:where(.orca-parity) .fr-sample[data-busy] { position: relative; color: transparent; cursor: progress; }
 :where(.orca-parity) .fr-sample[data-busy]::after { content: ''; position: absolute; inset: 0; margin: auto; width: 12px; height: 12px; box-sizing: border-box;
   border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: fr-spin 0.7s linear infinite; }
 @keyframes fr-spin { to { transform: rotate(360deg); } }
