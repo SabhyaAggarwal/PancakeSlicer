@@ -1,5 +1,9 @@
 #include "MoveArchive.hpp"
 
+#include "libslic3r/Exception.hpp"
+
+#include <boost/nowide/cstdio.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -408,13 +412,26 @@ void finish_move(Move &move)
     }
 }
 
-MoveArchive::MoveArchive(std::vector<Vec3d> offsets, bool joints) : m_offsets(std::move(offsets)), m_joints(joints) {}
+MoveArchive::MoveArchive(std::vector<Vec3d> offsets, bool joints, std::string spill_path)
+    : m_offsets(std::move(offsets)), m_joints(joints), m_spill_path(std::move(spill_path))
+{
+    if (m_spill_path.empty())
+        return;
+    if ((m_spill = boost::nowide::fopen(m_spill_path.c_str(), "w+b")) == nullptr)
+        throw RuntimeError("Cannot create the move file " + m_spill_path);
+    m_spill_unlinked = boost::nowide::remove(m_spill_path.c_str()) == 0;
+}
 
 MoveArchive::~MoveArchive()
 {
     try {
         m_tasks.wait();
     } catch (...) {
+    }
+    if (m_spill != nullptr) {
+        std::fclose(m_spill);
+        if (!m_spill_unlinked)
+            boost::nowide::remove(m_spill_path.c_str());
     }
 }
 
@@ -468,9 +485,18 @@ void MoveArchive::pack(Block &block)
         }
     }
     scratch.resize(block_size * MaxMoveBytes + sizeof(uint16_t));
-    block.bytes = pack_bytes(scratch.data(), size_t(BlockCoder(m_offsets).pack(moves, block_size, scratch.data()) - scratch.data()));
+    block.size = size_t(BlockCoder(m_offsets).pack(moves, block_size, scratch.data()) - scratch.data());
+    if (m_spill == nullptr)
+        block.bytes = pack_bytes(scratch.data(), block.size);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_spill != nullptr) {
+            block.offset = m_spilled;
+            this->seek(block.offset);
+            if (std::fwrite(scratch.data(), 1, block.size, m_spill) != block.size)
+                throw RuntimeError("Cannot write the move file " + m_spill_path + "\nIs the disk full?\n");
+            m_spilled += block.size;
+        }
         m_scratch.emplace_back(std::move(scratch));
     }
     if (!m_joints)
@@ -501,10 +527,31 @@ void MoveArchive::pack(Block &block)
     block.joints.shrink_to_fit();
 }
 
+void MoveArchive::seek(size_t offset) const
+{
+#ifdef _WIN32
+    const bool placed = _fseeki64(m_spill, int64_t(offset), SEEK_SET) == 0;
+#else
+    const bool placed = fseeko(m_spill, off_t(offset), SEEK_SET) == 0;
+#endif
+    if (!placed)
+        throw RuntimeError("Cannot seek in the move file " + m_spill_path);
+}
+
 void MoveArchive::read(size_t index, Move *moves, JointPose *joints) const
 {
     const Block &block = m_blocks[index];
-    BlockCoder(m_offsets).unpack(block.bytes.get(), block_size, moves);
+    if (m_spill != nullptr) {
+        std::unique_ptr<uint8_t[]> bytes(new uint8_t[block.size]);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            this->seek(block.offset);
+            if (std::fread(bytes.get(), 1, block.size, m_spill) != block.size)
+                throw RuntimeError("Cannot read the move file " + m_spill_path);
+        }
+        BlockCoder(m_offsets).unpack(bytes.get(), block_size, moves);
+    } else
+        BlockCoder(m_offsets).unpack(block.bytes.get(), block_size, moves);
     size_t hint = 0;
     if (m_lines.size() > 0)
         for (size_t i = 0; i < block_size; ++i)

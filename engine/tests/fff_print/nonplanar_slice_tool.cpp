@@ -126,6 +126,7 @@
 #include <vector>
 
 #include <stdio.h>
+#include <tbb/global_control.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_pipeline.h>
 #include <tbb/scalable_allocator.h>
@@ -201,6 +202,7 @@ struct Args
     uint64_t    stage_cache_max_mb = 1024;
     bool        progress = false;
     bool        moves_extended = false;
+    bool        low_memory = false;
     bool        allow_mixed_temperatures = false;
     int         calib_fit = -1;
     int         plate_index = 0;
@@ -251,6 +253,8 @@ struct Args
     Vec2d       center     = Vec2d::Zero();
 };
 
+constexpr size_t LowMemoryThreads = 4;
+
 struct StepMeshing
 {
     double linear_deflection = 0.003;
@@ -298,7 +302,7 @@ Model read_input(const std::string &file)
                  "       [--atom TOOLPATH] [--verify] [--explain] [--auto-orient | --orient-only | --orient-scores] [--floating] [--save-3mf PROJECT.3mf]\n"
                  "       [--plate-index N] [--layer-profile adaptive:QUALITY | ramp:H_BOTTOM:H_TOP | range:DEPTH:H | file:PATH] [--calib-head ID]\n"
                  "       -o OUT.gcode (MODEL | PROJECT.3mf | --plate PLATE.json | --project SPEC.json | --calib TEST)\n"
-                 "       [--moves-out FILE [--moves-extended]] [--progress] [--calib-params key=value,...]\n"
+                 "       [--moves-out FILE [--moves-extended]] [--progress] [--low-memory] [--calib-params key=value,...]\n"
                  "       [--stage-cache DIR [--stage-cache-max-mb N]]\n"
                  "       [--research NAME=VALUE]...   (a research switch, Nonplanar/Research.hpp; the engine reads no environment)\n"
                  "       (plate JSON objects take \"plate\": N; a plate JSON of several plates slices with --plate-index N)\n"
@@ -551,6 +555,7 @@ Args parse_args(int argc, char **argv)
         else if (arg == "--json") a.json = next();
         else if (arg == "--moves-out") a.moves_out = next();
         else if (arg == "--moves-extended") a.moves_extended = true;
+        else if (arg == "--low-memory") a.low_memory = true;
         else if (arg == "--dump-options") a.dump_options = next();
         else if (arg == "--flatten-catalog") a.flatten_catalog = next();
         else if (arg == "--fold-candidates") a.fold_candidates = next();
@@ -987,9 +992,9 @@ struct MoveStats
     MoveTimes         times;
     TravelTotals      travel;
 
-    MoveStats(const GCodeProcessorResult &result, bool rotary)
+    MoveStats(const GCodeProcessorResult &result, bool rotary, size_t blocks_at_once)
     {
-        constexpr size_t block_size = MoveReader::block_size, blocks_at_once = 12;
+        constexpr size_t block_size = MoveReader::block_size;
         const size_t     total = result.moves.size();
         std::vector<Scan> scans;
         scans.reserve(blocks_at_once);
@@ -3642,7 +3647,10 @@ int main(int argc, char **argv)
             return 0;
         }
         args = parse_args(argc, argv);
-        scalable_allocation_mode(TBBMALLOC_SET_SOFT_HEAP_LIMIT, 64 << 20);
+        scalable_allocation_mode(TBBMALLOC_SET_SOFT_HEAP_LIMIT, args.low_memory ? 1 << 20 : 64 << 20);
+        std::optional<tbb::global_control> thread_limit;
+        if (args.low_memory)
+            thread_limit.emplace(tbb::global_control::max_allowed_parallelism, LowMemoryThreads);
         if (!args.json.empty())
             coded.record = &record;
         if (!args.stage_cache.empty())
@@ -4034,7 +4042,7 @@ int main(int argc, char **argv)
         Print *const print_until_exit = new Print;
         Print &print = *print_until_exit;
         if (!args.verify && !args.floating && !calib_plate)
-            print.set_memory_use(Print::MemoryUse::Release);
+            print.set_memory_use(args.low_memory ? Print::MemoryUse::Low : Print::MemoryUse::Release);
         if (classic_params)
             print.set_calib_params(*classic_params);
         print.is_BBL_printer() = config.opt_string("printer_model").rfind("Bambu Lab", 0) == 0;
@@ -4104,13 +4112,15 @@ int main(int argc, char **argv)
         std::vector<std::array<double, 7>> planned;
         if (!args.planned_out.empty())
             GCodeWriter::planned_moves = &planned;
-        print.export_gcode(args.output, &result, [&model, &mesh, &config](const ThumbnailsParams &params) {
+        print.export_gcode(args.output, &result, [&args, &model, &mesh, &config](const ThumbnailsParams &params) {
             ThumbnailsList list;
             if (!mesh && !params.sizes.empty())
                 mesh = plate_mesh(model);
             for (const Vec2d &size : params.sizes)
                 list.push_back(render_thumbnail(*mesh, unsigned(size.x()), unsigned(size.y()), false,
                     config.option<ConfigOptionStrings>("filament_colour")->get_at(0)));
+            if (args.low_memory)
+                mesh.reset();
             return list;
         }, args.verify || !args.json.empty());
         GCodeWriter::planned_moves = nullptr;
@@ -4153,7 +4163,7 @@ int main(int argc, char **argv)
             }
 
         const bool                rotary_layout = print.config().nonplanar_kinematics.value != RotaryLayout::None;
-        const MoveStats           stats(result, rotary_layout);
+        const MoveStats           stats(result, rotary_layout, args.low_memory ? 2 : 12);
         const WallFragmentation  &frag = stats.walls;
         const double              np_extrude = stats.times.curved_extrude, np_other = stats.times.curved_other;
         const std::map<std::string, double> &np_kind = stats.times.curved_kinds, &role_time = stats.times.roles, &feature_time = stats.times.features;

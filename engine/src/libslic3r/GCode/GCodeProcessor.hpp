@@ -1218,6 +1218,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         uint32_t                        m_native_road_id{ UINT32_MAX };
         bool                            m_keep_tips{ false };
         bool                            m_compact{ false };
+        std::string                     m_move_file;
         struct MoveStateHash
         {
             size_t operator()(const GCodeProcessorResult::MoveState &state) const
@@ -1364,7 +1365,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void apply_config(const PrintConfig& config);
         void set_print(Print* print);
         void set_keep_raw_positions(bool keep) { m_keep_tips = keep; }
-        void set_compact() { m_compact = true; }
+        void set_compact(std::string move_file = {}) { m_compact = true; m_move_file = std::move(move_file); }
         void set_mass_locator(MassLocator locator, std::vector<GCodeProcessorResult::ObjectMass> objects)
         {
             m_mass_locator = std::move(locator);

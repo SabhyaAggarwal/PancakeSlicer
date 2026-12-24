@@ -952,7 +952,7 @@ public:
     Print() = default;
 	virtual ~Print() { this->clear(); }
 
-    enum class MemoryUse { Keep, Release };
+    enum class MemoryUse { Keep, Release, Low };
     MemoryUse           memory_use() const { return m_memory_use; }
     void                set_memory_use(MemoryUse use) { m_memory_use = use; }
     bool                releases_layers() const;

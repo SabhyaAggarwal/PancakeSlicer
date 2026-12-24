@@ -3769,7 +3769,7 @@ void GCodeProcessor::archive_finished_moves(bool is_final)
         std::vector<Vec3d> offsets;
         for (const Vec3f& offset : m_extruder_offsets)
             offsets.emplace_back(Vec3d(m_x_offset, m_y_offset, -m_z_offset) + offset.cast<double>());
-        m_result.archive = std::make_shared<MoveArchive>(std::move(offsets), !m_result.joints.empty());
+        m_result.archive = std::make_shared<MoveArchive>(std::move(offsets), !m_result.joints.empty(), m_move_file);
     }
     MoveArchive& archive = *m_result.archive;
     while ((archive.blocks() + 1) * block_size <= open) {

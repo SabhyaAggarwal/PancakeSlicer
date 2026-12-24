@@ -3000,11 +3000,15 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     std::set<const ModelObject*> models;
     for (const PrintObject *obj : m_objects)
         models.insert(obj->model_object());
-    const bool independent_objects = m_objects.size() > 1 && models.size() == m_objects.size() && !m_pipeline_plugin_active;
-    const auto for_each_object = [this, independent_objects](const auto &step) {
+    const bool low_memory = m_memory_use == MemoryUse::Low;
+    const bool independent_objects = m_objects.size() > 1 && models.size() == m_objects.size() && !m_pipeline_plugin_active && !low_memory;
+    const auto for_each_object = [this, independent_objects, low_memory](const auto &step) {
         if (!independent_objects) {
-            for (PrintObject *obj : m_objects)
+            for (PrintObject *obj : m_objects) {
                 step(obj);
+                if (low_memory)
+                    trim_free_memory();
+            }
             return;
         }
         std::vector<std::exception_ptr> failures(m_objects.size());
@@ -3140,6 +3144,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     std::lock_guard<std::mutex> lock(failures_mutex);
                     failures.push_back({ stage, index, std::current_exception() });
                 }
+                if (low_memory)
+                    trim_free_memory();
             };
             std::vector<size_t> order(m_objects.size());
             std::iota(order.begin(), order.end(), size_t(0));
@@ -3267,11 +3273,13 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     && m_objects[i]->is_step_done(posSupportMaterial))
                     run_pipeline_hook(SlicingPipelineStepPlugin::posSupportMaterial, m_objects[i]);
 
-        const bool releases_sliced = this->releases_layers();
+        const bool releases_sliced = this->releases_layers(), packs_sliced = low_memory && this->packs_layers();
         for_each_object([&](PrintObject *obj) {
             detect_overhangs_for_lift(obj);
             if (releases_sliced && need_slicing_objects.count(obj) != 0)
                 obj->release_sliced();
+            if (packs_sliced)
+                obj->pack_layers();
         });
     }
     else {

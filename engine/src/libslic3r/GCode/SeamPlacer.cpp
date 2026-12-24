@@ -1115,6 +1115,8 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
 
 static constexpr size_t occlusion_cache_capacity = 128;
 
+static bool saves_memory(const PrintObject &object) { return object.print()->memory_use() == Print::MemoryUse::Low; }
+
 struct CachedOcclusion {
   std::string key;
   std::shared_ptr<const Occlusion> occlusion;
@@ -1229,7 +1231,7 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
   {
     std::lock_guard<std::mutex> lock(occlusion_mutex);
     occlusion_cache.push_front({ std::move(key), occlusion });
-    if (occlusion_cache.size() > occlusion_cache_capacity)
+    if (occlusion_cache.size() > (saves_memory(*po) ? 1 : occlusion_cache_capacity))
       occlusion_cache.pop_back();
   }
   result.occlusion = std::move(occlusion);
@@ -1914,7 +1916,7 @@ bool same_occlusion(const PrintObject &l, const PrintObject &r) {
 
 template<typename Body>
 void for_each_object(const std::vector<const PrintObject*> &objects, const Body &body) {
-  constexpr size_t max_facets = 1000000;
+  const size_t max_facets = !objects.empty() && saves_memory(*objects.front()) ? 0 : 1000000;
   std::vector<std::vector<const PrintObject*>> groups;
   for (const PrintObject *object : objects) {
     auto group = std::find_if(groups.begin(), groups.end(), [object](const auto &other) { return same_occlusion(*other.front(), *object); });
@@ -2244,6 +2246,8 @@ void clear_seam_occlusion() {
 }
 
 std::future<void> prepare_seam_occlusion(const Print &print, std::function<void(void)> throw_if_canceled) {
+  if (print.memory_use() == Print::MemoryUse::Low)
+    return {};
   constexpr size_t PreparedFacets = 1000000;
   std::vector<const PrintObject *> objects;
   for (const PrintObject *po : print.objects())

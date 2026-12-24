@@ -10,9 +10,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -50,7 +52,7 @@ public:
     using Move                         = GCodeProcessorResult::MoveVertex;
     static constexpr size_t block_size = GCodeProcessorResult::Moves::chunk_size;
 
-    MoveArchive(std::vector<Vec3d> offsets, bool joints);
+    MoveArchive(std::vector<Vec3d> offsets, bool joints, std::string spill_path = {});
     ~MoveArchive();
     MoveArchive(const MoveArchive &) = delete;
     MoveArchive &operator=(const MoveArchive &) = delete;
@@ -76,10 +78,13 @@ private:
         std::unique_ptr<Move[]>                     open_moves;
         std::unique_ptr<JointPose[]>                open_joints;
         PackedBytes                                 bytes;
+        size_t                                      size{ 0 };
+        size_t                                      offset{ 0 };
         std::vector<uint16_t>                       single_precision;
         std::vector<std::pair<uint32_t, JointPose>> joints;
     };
     void      pack(Block &block);
+    void      seek(size_t offset) const;
     JointPose expected_joint(const Move &move, int single_precision_axes = 0) const;
 
     static constexpr int MaxPending = 8;
@@ -88,6 +93,10 @@ private:
     bool                 m_joints;
     std::deque<Block>    m_blocks;
     LineMap              m_lines;
+    std::string          m_spill_path;
+    std::FILE           *m_spill{ nullptr };
+    bool                 m_spill_unlinked{ false };
+    size_t               m_spilled{ 0 };
     std::atomic<int>     m_pending{ 0 };
     mutable std::mutex   m_mutex;
     std::vector<std::vector<uint8_t>>         m_scratch;
