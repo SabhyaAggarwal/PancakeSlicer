@@ -833,6 +833,17 @@ protected:
     size_t m_cur_layer_idx{0};
     mutable ConfigIndexCache m_filament_index_cache;
     mutable ConfigIndexCache m_nozzle_index_cache;
+    struct OverhangLayers
+    {
+        bool                     valid{false};
+        std::pair<float, float>  z_range;
+        std::vector<LayerPtrs>   layers;
+        std::vector<BoundingBox> boxes;
+        VecOfPoints              shifts;
+        std::vector<size_t>      order;
+        std::vector<bool>        sorted;
+    };
+    OverhangLayers m_overhang_layers;
 
     std::optional<coordf_t> m_belt_brim_z;
     const PrintObject *m_belt_floor_object{nullptr};

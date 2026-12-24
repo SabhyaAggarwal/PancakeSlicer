@@ -3288,6 +3288,7 @@ static float level_height(const ExtrusionEntityCollection &level)
 
 void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb)
 {
+    m_overhang_layers = {};
     PROFILE_FUNC();
 
     m_print = &print;
@@ -12523,12 +12524,18 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
         std::pair<float, float> z_range;
         z_range.second = m_layer ? m_layer->print_z : 0.f;
         z_range.first = std::max(0.f, z_range.second - protect_z);
-        std::vector<LayerPtrs> layers_of_objects;
-        std::vector<BoundingBox> boundingBox_for_objects;
-        VecOfPoints objects_instances_shift;
-        std::vector<size_t> idx_of_object_sorted = m_curr_print->layers_sorted_for_object(z_range.first, z_range.second, layers_of_objects, boundingBox_for_objects, objects_instances_shift);
-
-        std::vector<bool> is_layers_of_objects_sorted(layers_of_objects.size(), false);
+        if (!m_overhang_layers.valid || m_overhang_layers.z_range != z_range) {
+            m_overhang_layers = {};
+            m_overhang_layers.order = m_curr_print->layers_sorted_for_object(z_range.first, z_range.second, m_overhang_layers.layers, m_overhang_layers.boxes, m_overhang_layers.shifts);
+            m_overhang_layers.sorted.assign(m_overhang_layers.layers.size(), false);
+            m_overhang_layers.z_range = z_range;
+            m_overhang_layers.valid = true;
+        }
+        std::vector<LayerPtrs> &layers_of_objects = m_overhang_layers.layers;
+        const std::vector<BoundingBox> &boundingBox_for_objects = m_overhang_layers.boxes;
+        const VecOfPoints &objects_instances_shift = m_overhang_layers.shifts;
+        const std::vector<size_t> &idx_of_object_sorted = m_overhang_layers.order;
+        std::vector<bool> &is_layers_of_objects_sorted = m_overhang_layers.sorted;
 
         for (size_t idx : idx_of_object_sorted) {
             for (const Point & instance_shift : objects_instances_shift[idx]) {

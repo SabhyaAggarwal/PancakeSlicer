@@ -416,18 +416,41 @@ struct PrecomputedOverhangLayer
     ankerl::unordered_dense::map<Point3, double, Point3Hash>         distances;
     ankerl::unordered_dense::map<std::pair<Point3, Point3>, size_t, Point3PairHash> probe_offsets;
     std::vector<double>                                              probe_distances;
+};
+
+class KnownDistances
+{
+public:
+    explicit KnownDistances(const PrecomputedOverhangLayer *layer) : m_layer(layer) {}
 
     const double *operator()(const Point3 &point) const
     {
-        auto it = distances.find(point);
-        return it == distances.end() ? nullptr : &it->second;
+        const auto *found = m_layer == nullptr ? nullptr : find_next(m_layer->distances, point, m_next_point);
+        return found == nullptr ? nullptr : &found->second;
     }
 
     const double *probes(const Point3 &from, const Point3 &to) const
     {
-        auto it = probe_offsets.find({from, to});
-        return it == probe_offsets.end() ? nullptr : probe_distances.data() + it->second;
+        const auto *found = m_layer == nullptr ? nullptr : find_next(m_layer->probe_offsets, std::pair<Point3, Point3>(from, to), m_next_line);
+        return found == nullptr ? nullptr : m_layer->probe_distances.data() + found->second;
     }
+
+private:
+    template<typename Map> static const typename Map::value_type *find_next(const Map &map, const typename Map::key_type &key, size_t &next)
+    {
+        const auto &values = map.values();
+        if (next >= values.size() || !(values[next].first == key)) {
+            const auto it = map.find(key);
+            if (it == map.end())
+                return nullptr;
+            next = size_t(it - map.begin());
+        }
+        return &values[next++];
+    }
+
+    const PrecomputedOverhangLayer *m_layer;
+    mutable size_t                  m_next_point{0};
+    mutable size_t                  m_next_line{0};
 };
 
 inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true)
@@ -601,8 +624,7 @@ public:
             return std::min(calculate_speed(distance), original_speed);
         };
 
-        static const PrecomputedOverhangLayer no_known_distances{};
-        const PrecomputedOverhangLayer       *known = &no_known_distances;
+        const PrecomputedOverhangLayer *known = nullptr;
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
             precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
             known = precomputed;
@@ -611,7 +633,7 @@ public:
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                smallest_distance_with_lower_speed, effective_speed, fan_overlap_threshold,
-                                                               *known);
+                                                               KnownDistances(known));
         const auto width_inv = 1.0f / path.width;
         std::vector<ProcessedPoint> processed_points;
         processed_points.reserve(extended_points.size());
