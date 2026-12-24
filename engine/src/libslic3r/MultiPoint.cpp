@@ -181,7 +181,7 @@ class PolylineBlocks
     static constexpr double max_coord  = 1e12;
     using Vecd      = Vec<Dim, double>;
     using Coords    = std::array<std::vector<double>, Dim>;
-    using Distances = std::array<double, block_size>;
+    using Distances = Eigen::Array<double, int(block_size), 1>;
 
     struct Blocks {
         size_t              count = 0;
@@ -207,6 +207,7 @@ public:
             for (size_t block = 0; block < blocks.count; ++ block)
                 if (blocks.low[axis][block] < - max_coord || blocks.high[axis][block] > max_coord)
                     return;
+        m_flat   = Dim == 2 || std::all_of(pts.begin(), pts.end(), [&pts](const auto &pt) { return pt[Dim - 1] == pts.front()[Dim - 1]; });
         m_large  = group(blocks.low, blocks.high);
         m_blocks = std::move(blocks);
     }
@@ -252,17 +253,25 @@ public:
         const size_t first_large = (first_block + block_size - 1) / block_size;
         const size_t last_large  = std::max(first_large, std::min(last_block / block_size, m_large.count));
         const bool   use_large   = first_large < last_large;
-        auto measure_group = [&](const Coords &coords, const size_t begin, const size_t end) {
-            Distances out;
-            measure(coords, begin, end, origin, v, l2, out.data());
-            return out;
+        const double scale       = l2 > 0. ? 1. / l2 : 0.;
+        auto measure = [&](const Coords &coords, const size_t begin) -> Distances {
+            using Group = Eigen::Map<const Distances>;
+            const Distances x = Group(coords[0].data() + begin) - origin.x();
+            const Distances y = Group(coords[1].data() + begin) - origin.y();
+            if (m_flat) {
+                const Distances t = ((x * v.x() + y * v.y()) * scale).max(0.).min(1.);
+                return (x - t * v.x()).square() + (y - t * v.y()).square();
+            }
+            const Distances z = Group(coords[Dim - 1].data() + begin) - origin[Dim - 1];
+            const Distances t = ((x * v.x() + y * v.y() + z * v[Dim - 1]) * scale).max(0.).min(1.);
+            return (x - t * v.x()).square() + (y - t * v.y()).square() + (z - t * v[Dim - 1]).square();
         };
         auto furthest_center = [&](const Blocks &blocks, const size_t begin, const size_t end) {
             double distance = -1.;
             size_t out      = begin;
             for (size_t block = begin; block < end; block += block_size) {
                 const size_t    count     = std::min(block_size, end - block);
-                const Distances distances = measure_group(blocks.center, block, block + count);
+                const Distances distances = measure(blocks.center, block);
                 for (size_t i = 0; i < count; ++ i)
                     if (distances[i] > distance) {
                         distance = distances[i];
@@ -287,14 +296,16 @@ public:
         auto visit = [&](const Blocks &blocks, const size_t begin, const size_t end, const auto &visit_block) {
             for (size_t block = begin; block < end; block += block_size) {
                 const size_t    count     = std::min(block_size, end - block);
-                const Distances distances = measure_group(blocks.center, block, block + count);
+                const Distances distances = measure(blocks.center, block);
                 for (size_t i = 0; i < count; ++ i)
                     if (const double slack = needed - blocks.radius[block + i]; slack <= 0. || distances[i] >= slack * slack)
                         visit_block(block + i);
             }
         };
         auto visit_points = [&](const size_t block) {
-            const Distances distances = measure_group(m_coords, block * block_size, (block + 1) * block_size);
+            const Distances distances = measure(m_coords, block * block_size);
+            if (distances.maxCoeff() < needed_points)
+                return;
             for (size_t i = 0; i < block_size; ++ i)
                 if (distances[i] >= needed_points)
                     scan(block * block_size + i, block * block_size + i + 1);
@@ -322,7 +333,7 @@ private:
         for (int axis = 0; axis < Dim; ++ axis) {
             out.low[axis].resize(out.count);
             out.high[axis].resize(out.count);
-            out.center[axis].resize(out.count);
+            out.center[axis].resize(out.count + block_size);
             for (size_t block = 0; block < out.count; ++ block) {
                 const double *begin_low = lows[axis].data() + block * block_size, *begin_high = highs[axis].data() + block * block_size;
                 double low = begin_low[0], high = begin_high[0];
@@ -341,30 +352,8 @@ private:
         return out;
     }
 
-    static void measure(const Coords &coords, const size_t begin, const size_t end, const Vecd &a, const Vecd &v, const double l2, double *out)
-    {
-        const double  scale = l2 > 0. ? 1. / l2 : 0.;
-        const double *cx = coords[0].data() + begin, *cy = coords[1].data() + begin, *cz = coords[Dim - 1].data() + begin;
-        const double  ax = a.x(), ay = a.y(), az = a[Dim - 1], vx = v.x(), vy = v.y(), vz = v[Dim - 1];
-        for (size_t i = 0; i < end - begin; ++ i) {
-            const double x = cx[i] - ax, y = cy[i] - ay;
-            double dot = x * vx + y * vy;
-            if constexpr (Dim == 3)
-                dot += (cz[i] - az) * vz;
-            double t = dot * scale;
-            t = t > 0. ? t : 0.;
-            t = t < 1. ? t : 1.;
-            const double dx = x - t * vx, dy = y - t * vy;
-            double dist_sq = dx * dx + dy * dy;
-            if constexpr (Dim == 3) {
-                const double dz = cz[i] - az - t * vz;
-                dist_sq += dz * dz;
-            }
-            out[i] = dist_sq;
-        }
-    }
-
     double m_tolerance;
+    bool   m_flat = true;
     Coords m_coords;
     Blocks m_blocks;
     Blocks m_large;
