@@ -321,6 +321,10 @@ bool PrusaFileParser::check_3mf_from_prusa(const std::string filename)
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, parser_buffer, static_cast<size_t>(xml_size), 0);
             if (res == 0) goto EXIT;
 
+            const std::string_view text(static_cast<const char *>(parser_buffer), size_t(xml_size));
+            const bool             single_byte = text.substr(0, 4).find_first_of(std::string_view("\0\xFE\xFF", 3)) == std::string_view::npos;
+            if (single_byte && text.find("PrusaSlicer") == std::string_view::npos) goto EXIT;
+
             XML_ParseBuffer(m_parser, xml_size, 1);
         }
     }

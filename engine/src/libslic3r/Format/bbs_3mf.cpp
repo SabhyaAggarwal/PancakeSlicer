@@ -1128,6 +1128,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::vector<ObjectImporter*> m_object_importers;
 
         std::map<int, ModelVolume*> m_shared_meshes;
+        std::vector<ModelVolume*>   m_volumes_without_hull;
 
         bool m_is_bbl_3mf { false };
         bool m_parsing_slice_info { false };
@@ -1936,6 +1937,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
         lock.close();
 
+        const auto calculate_convex_hulls = [this]() {
+            const std::vector<ModelVolume*> volumes = std::exchange(m_volumes_without_hull, {});
+            tbb::parallel_for(size_t(0), volumes.size(), [&volumes](size_t i) { volumes[i]->calculate_convex_hull(); });
+        };
+        m_volumes_without_hull.clear();
+        ScopeGuard hull_guard(calculate_convex_hulls);
         if (!m_is_bbl_3mf && !_is_published_3mf()) {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
             for (const IdToModelObjectMap::value_type& object : m_objects) {
@@ -2086,6 +2093,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
         }
 
+        calculate_convex_hulls();
         for (int obj_id = 0; obj_id < int(model.objects.size()); ++obj_id) {
             ModelObject *o = model.objects[obj_id];
             if (o->volumes.size() == 1) {
@@ -4574,7 +4582,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (has_transform)
                 volume->source.transform = Slic3r::Geometry::Transformation(volume_matrix_to_object);
 
-            volume->calculate_convex_hull();
+            m_volumes_without_hull.emplace_back(volume);
 
             Slic3r::Geometry::Transformation comp_transformatino(sub_comp.transform);
             volume->set_transformation(comp_transformatino * volume->get_transformation());
