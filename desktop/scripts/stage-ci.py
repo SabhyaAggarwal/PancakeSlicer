@@ -173,7 +173,11 @@ def main():
     resources = engine / 'resources'
     for name in ['profiles', 'nonplanar', 'info', 'printers', 'filament_mixing', 'fonts', 'handy_models', 'calib', 'cert', 'flush']:
         shutil.copytree(ROOT / 'engine/resources' / name, resources / name)
-    run(native, '--flatten-catalog', resources / 'catalog', '--profiles', ROOT / 'engine/resources/profiles')
+    reference = args.reference.resolve()
+    if (reference / 'catalog').is_dir():
+        shutil.copytree(reference / 'catalog', resources / 'catalog')
+    else:
+        run(native, '--flatten-catalog', resources / 'catalog', '--profiles', ROOT / 'engine/resources/profiles')
     run(sys.executable, ROOT / 'desktop/scripts/compact-profiles.py', resources)
     shutil.copy2(ROOT / 'LICENSE', web / 'licence.txt')
     run(sys.executable, ROOT / 'desktop/scripts/bundle-native-notices.py', '--root', ROOT, '--web', web, '--prefix', prefix)
@@ -212,7 +216,6 @@ def main():
     if qualification.exists():
         shutil.rmtree(qualification)
     qualification.mkdir(parents=True)
-    reference = args.reference.resolve()
     reference.mkdir(parents=True, exist_ok=True)
     command_prefix = []
     image = args.image or f'pancakeslicer:{revision[:10]}'
@@ -231,6 +234,7 @@ def main():
             '--resources', resources, '--engine-source', engine_source, '--output', reference)
         if not json.loads((reference / 'qualification.json').read_text())['audits_passed']:
             raise RuntimeError('The engine reference failed its audits')
+        shutil.copytree(resources / 'catalog', reference / 'catalog', dirs_exist_ok=True)
     if args.reference_only:
         return
     run(sys.executable, ROOT / 'engine/scripts/qualification/qualify.py', '--command-prefix', json.dumps(command_prefix), '--tool', native,
