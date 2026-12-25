@@ -1,0 +1,201 @@
+import { DEMO } from '../demo/config';
+import { hasPrintableObjects, plateSignature } from '../slice-input';
+import { documentGeneration, onLeaveDocument } from '../state/history';
+import { getState, subscribeStore, useStore, type JobView, type State } from '../state/store';
+import { preference, preferenceText, savedPreferencesSnapshot, subscribeSavedPreferences } from '../saved-preferences';
+import { printerReady } from '../workspace-sheet';
+import { plateJob, runJob, type JobSink } from '../actions';
+import { methodsOpen } from '../methods';
+import { slotFilaments } from '../profiles/slots';
+import { filamentColor } from '../plater/filamentColor';
+import { dropStandby, prepareMoves } from '../preview/standby';
+import { loadPreviewView } from '../components/preview-loader';
+import { createMachine, useMachine } from './fsm';
+import { lease } from './project-lease';
+import { summarize, type SliceSummary } from './slice';
+import { versionView } from './version-view';
+
+export const AUTO_SLICE = 'orca.auto_slice';
+export const LOST = 'auto_slice_lost';
+const IDLE_MS = 500, HEAVY_S = 8;
+
+export interface AutoRun {
+  signature: string;
+  colours: string[];
+  id?: string;
+  pct: number;
+  stage: string;
+  submitted: boolean;
+  open: boolean;
+  job?: JobView;
+  sink: JobSink | null;
+  stop(): void;
+}
+
+type AutoState = 'idle' | 'waiting' | 'slicing' | 'ready';
+type AutoEvent = { type: 'EDIT' } | { type: 'STOP' } | { type: 'NOW' } | { type: 'READY'; run: AutoRun } | { type: 'FAIL'; run: AutoRun; again?: boolean } | { type: 'TAKE' } | { type: 'REFUSE'; signature: string };
+interface AutoContext { run: AutoRun | null; refused: string | null }
+
+const drop = (c: AutoContext) => { c.run?.stop(); dropStandby(); return { run: null }; };
+const fail = (c: AutoContext, e: { run: AutoRun; again?: boolean }) => ({ ...drop(c), ...(e.again ? {} : { refused: e.run.signature }) });
+const refuse = { target: 'idle', action: (c: AutoContext, e: { signature: string }) => ({ ...drop(c), refused: e.signature }) } as const;
+const mine = (c: AutoContext, e: { run: AutoRun }) => c.run === e.run;
+const live = { EDIT: { target: 'waiting', action: drop }, STOP: { target: 'idle', action: drop }, TAKE: { target: 'idle', action: () => ({ run: null }) }, REFUSE: refuse } as const;
+
+export const autoSlice = createMachine<AutoState, AutoEvent, AutoContext>({
+  id: 'auto-slice', initial: 'idle', context: { run: null, refused: null },
+  states: {
+    idle: { on: { EDIT: 'waiting', REFUSE: refuse } },
+    waiting: { after: { ms: IDLE_MS, target: 'slicing' }, on: { EDIT: 'waiting', STOP: 'idle', NOW: 'slicing', REFUSE: refuse } },
+    slicing: { entry: () => ({ run: begin() }), on: { ...live,
+      READY: { target: 'ready', guard: mine },
+      FAIL: { target: 'idle', guard: mine, action: fail } } },
+    ready: { on: { ...live, FAIL: { target: 'idle', guard: mine, action: fail } } },
+  },
+});
+
+export const autoSliceOn = () => preferenceText(AUTO_SLICE) !== '0';
+
+const heavy = new Map<string, number[]>();
+const plateKey = (s: State, generation = documentGeneration()) => `${generation}:${s.plateIndex}`;
+export function sliceCost(s: State): NonNullable<JobSink['spent']> {
+  const key = plateKey(s);
+  return (seconds, finished) => {
+    if (seconds > HEAVY_S) heavy.set(key, s.objects.map((o) => o.id));
+    else if (finished) heavy.delete(key);
+  };
+}
+const heavyPlate = (s: State) => heavy.get(plateKey(s))?.every((id) => s.objects.some((o) => o.id === id)) ?? false;
+
+const allowed = (s: State) => !DEMO && !!s.api && !s.api.mock && savedPreferencesSnapshot().hydrated && autoSliceOn()
+  && s.profileLibraryLoad.state === 'ready' && (s.tab === 'prepare' || s.tab === 'preview') && !document.hidden
+  && s.job.state !== 'running' && s.job.state !== 'submitting' && hasPrintableObjects(s) && printerReady(s) && !heavyPlate(s)
+  && !methodsOpen() && !['viewing', 'lost'].includes(lease.get().value) && versionView.get().value === 'latest';
+
+const answered = (s: State, signature: string) => signature === autoSlice.get().context.refused
+  || s.job.plateSignature === signature && !s.job.calib && !s.job.stale && (s.job.state === 'done' || s.job.state === 'failed');
+
+let claims: Promise<unknown> = Promise.resolve();
+function claim(run: AutoRun) {
+  const { api } = getState();
+  if (api && run.id) claims = api.claim(run.id).then((kept) => { if (!kept) run.sink?.failed('', LOST); });
+}
+export function attachAutoSlice(run: AutoRun, sink: JobSink) {
+  run.sink = sink;
+  claim(run);
+}
+
+function begin(): AutoRun | null {
+  const s = getState(), api = s.api;
+  const signature = api && allowed(s) ? plateSignature(s) : null;
+  if (!api || signature === null || answered(s, signature)) {
+    queueMicrotask(() => { if (!autoSlice.get().context.run) autoSlice.send({ type: 'STOP' }); });
+    return null;
+  }
+  let stopped = false, abort = () => {};
+  const run: AutoRun = {
+    signature, colours: slotFilaments(s).map((_, i) => filamentColor(s, i + 1)), pct: 0, stage: 'uploading', submitted: false, open: false, sink: null,
+    stop() {
+      stopped = true;
+      abort();
+      if (run.job?.id && !run.sink) void api.cancel(run.job.id, true).catch(() => undefined);
+    },
+  };
+  void (async () => {
+    await claims;
+    const request = await plateJob(s, false).catch(() => null);
+    if (stopped) return;
+    if (!request || typeof request === 'string') return autoSlice.send({ type: 'FAIL', run });
+    run.submitted = true;
+    abort = runJob(api, { ...request, priority: 'speculative' }, signature, {
+      progress: (p) => {
+        const accepted = !run.id && !!p.id;
+        Object.assign(run, p);
+        if (run.sink && accepted) claim(run);
+        run.sink?.progress(p);
+      },
+      done: (job) => {
+        const first = !run.job;
+        run.job = { ...job, colours: run.colours };
+        if (run.sink) return run.sink.done(run.job);
+        if (!first) return;
+        void loadPreviewView();
+        void prepareMoves(run.job).catch(() => undefined);
+        autoSlice.send({ type: 'READY', run });
+      },
+      failed: (error, code) => {
+        const dropped = code === 'job_canceled' || code === 'couldnt_find_slice_job';
+        if (run.sink) run.sink.failed(error, run.id && !dropped ? code : LOST);
+        else autoSlice.send({ type: 'FAIL', run, again: dropped || code === 'connection_lost' });
+      },
+      spent: sliceCost(s),
+    });
+    if (run.open && getState().tab === 'preview') void import('../actions').then((m) => m.adoptAutoSlice(true));
+  })();
+  return run;
+}
+
+export function takeAutoSlice(signature: string): AutoRun | null {
+  const { run } = autoSlice.get().context;
+  if (!run?.submitted || run.signature !== signature) { stopAutoSlice(); return null; }
+  autoSlice.send({ type: 'TAKE' });
+  return run;
+}
+
+export const stopAutoSlice = () => autoSlice.send({ type: 'STOP' });
+export const refuseAutoSlice = () => autoSlice.send({ type: 'REFUSE', signature: plateSignature(getState()) });
+
+export function openAutoSlice(): boolean {
+  if (autoSlice.get().value === 'waiting') autoSlice.send({ type: 'NOW' });
+  const { run } = autoSlice.get().context;
+  if (!run) return false;
+  if (!run.submitted) run.open = true;
+  return run.submitted;
+}
+
+let started = false;
+export function startAutoSlice() {
+  if (started || DEMO) return;
+  started = true;
+  let seen = getState(), visible = !document.hidden;
+  const arm = () => autoSlice.send({ type: allowed(getState()) ? 'EDIT' : 'STOP' });
+  const settle = () => {
+    const { value, context } = autoSlice.get();
+    if (value === 'waiting') { if (!allowed(getState())) stopAutoSlice(); }
+    else if (value === 'idle' && allowed(getState()) && !getState().job.calib && !answered(getState(), plateSignature(getState()))) arm();
+    else if (context.run && !autoSliceOn()) stopAutoSlice();
+  };
+  subscribeStore(() => {
+    const s = getState(), was = seen;
+    seen = s;
+    if (s.docRevision !== was.docRevision) {
+      const { run } = autoSlice.get().context;
+      if (!run || plateSignature(s) !== run.signature) arm();
+    } else if (s.tab !== was.tab || s.api !== was.api || s.job.state !== was.job.state || s.profileLibraryLoad !== was.profileLibraryLoad) settle();
+  });
+  let on = preference(AUTO_SLICE), hydrated = savedPreferencesSnapshot().hydrated;
+  subscribeSavedPreferences(() => {
+    const next = savedPreferencesSnapshot().hydrated;
+    if (on === preference(AUTO_SLICE) && hydrated === next) return;
+    on = preference(AUTO_SLICE); hydrated = next;
+    settle();
+  });
+  document.addEventListener('visibilitychange', () => { if (visible !== !document.hidden) { visible = !document.hidden; if (visible) settle(); } });
+  lease.subscribe(settle);
+  versionView.subscribe(settle);
+  onLeaveDocument(stopAutoSlice);
+  settle();
+}
+
+export interface Estimate { summary: SliceSummary; fresh: boolean }
+let last: { generation: number; plate: number; summary: SliceSummary; job: JobView } | null = null;
+export function useEstimate(): Estimate | null {
+  const { value, context } = useMachine(autoSlice);
+  const job = useStore((s) => s.job), plate = useStore((s) => s.plateIndex);
+  const generation = documentGeneration();
+  const shown = job.state === 'done' && !job.stale && !job.calib ? job : value === 'ready' ? context.run?.job : undefined;
+  if (shown && last?.job !== shown) last = { generation, plate, summary: summarize(shown), job: shown };
+  if (!last || last.generation !== generation || last.plate !== plate) return null;
+  if (shown) return { summary: last.summary, fresh: true };
+  return value === 'waiting' || value === 'slicing' || job.state === 'running' || job.state === 'submitting' ? { summary: last.summary, fresh: false } : null;
+}

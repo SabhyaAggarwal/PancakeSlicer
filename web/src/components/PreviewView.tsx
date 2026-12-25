@@ -6,10 +6,10 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useS
 import { getState, printerPreset, setState, subscribeStore, useStore } from '../state/store';
 import { layerOfMove, peekJump, setGcodeListener, setJumpListener, setLoadedStream, takeGcode, takeJump } from '../preview/jump';
 import { setCompareWanted, useCompareWanted, useStandardData } from '../compare';
-import { wholePartLayers } from '../preview/explain-record';
 import { useMethods } from '../methods';
 import { computeRanges, drawMasks, mergeRanges, EXTENDED_VIEWS, hexToRgb, type ColorContext, type NonplanarColor, type Ranges, type ViewType, type Visibility } from '../preview/colors';
-import { loadMoves, type PreviewData } from '../preview/data';
+import { loadMoves, type LoadHandlers, type PreviewData } from '../preview/data';
+import { extendJob, movesSource, setExtendedView, takeStandby, type MovesSource } from '../preview/standby';
 import { NonplanarHover, explain, type HoverInfo } from '../preview/hover';
 import { PreviewScene } from '../preview/PreviewScene';
 import { loadSurfaceGrid, useSurfaceGrid } from '../preview/surface-grid';
@@ -49,23 +49,25 @@ export function colorContext(d: PreviewData, ui: Pick<PreviewUi, 'view' | 'nonpl
 let current: { key: string; file?: File; data: PreviewData; cancel(): void } | null = null;
 let live: { header(d: PreviewData): void; chunk(d: PreviewData): void; done(d: PreviewData): void; error(d: PreviewData): void } | null = null;
 
-const extendedJobs = new Set<string>();
-let extendedView = false;
 export const canExtend = (d: PreviewData) => !!d.sourceUrl && d.sourceUrl === getState().api?.movesUrl(getState().job.id ?? '');
 
-function startLoad(src: { key: string; url?: string; file?: File; shellLayers?: boolean }) {
+function startLoad(src: MovesSource) {
   current?.cancel();
   loadSource({ id: src.key });
   const mine = (d: PreviewData) => current?.data === d;
   const note = (d: PreviewData) => noteViewerProgress({ id: src.key, loaded: d.loaded, total: d.n, bytes: d.bytes });
-  const handle = loadMoves(src, {
+  const handlers: LoadHandlers = {
     header: (d) => { if (!mine(d)) return; note(d); live?.header(d); },
     chunk: (d) => { if (!mine(d)) return; note(d); live?.chunk(d); viewerFirstMoves(src.key, d.loaded); },
     done: (d) => mine(d) && (live ? live.done(d) : viewerReady(src.key, d.loaded)),
     error: (d) => mine(d) && (live ? live.error(d) : viewerError(src.key, d.error ?? 'Oops! Couldn\'t load the 3D preview')),
-  }, src.key.startsWith('job:') ? getState().job.colours ?? jobColours() : undefined);
+  };
+  const handle = takeStandby(src.key, handlers) ?? loadMoves(src, handlers, src.key.startsWith('job:') ? getState().job.colours ?? jobColours() : undefined);
   current = { key: src.key, file: src.file, ...handle };
   setLoadedStream({ key: src.key, data: handle.data });
+  if (live || !handle.data.loaded) return;
+  note(handle.data);
+  if (handle.data.done) viewerReady(src.key, handle.data.loaded); else viewerFirstMoves(src.key, handle.data.loaded);
 }
 
 subscribeStore(() => {
@@ -81,13 +83,10 @@ subscribeStore(() => {
   }
 });
 
-function source(): { key: string; url?: string; file?: File; shellLayers?: boolean } | null {
+function source(): MovesSource | null {
   const q = new URLSearchParams(location.search).get('moves');
   if (q) return { key: `url:${q}`, url: q };
-  const s = getState();
-  if (s.job.state !== 'done' || !s.job.id || !s.api) return null;
-  const ext = extendedJobs.has(s.job.id) || (extendedView);
-  return { key: `job:${s.job.id}${ext ? ':extended' : ''}`, url: s.api.movesUrl(s.job.id) + (ext ? '?extended=1' : ''), shellLayers: wholePartLayers(s.job.status?.record) };
+  return movesSource(getState().job);
 }
 
 const layerShare = (d: PreviewData, k: number) => {
@@ -280,20 +279,23 @@ export function PreviewView() {
       setMovePos(null);
       return;
     }
-    if (current?.key === src.key && current.file === src.file) {
-      loadSource({id: src.key});
+    const held = current?.key === src.key && current.file === src.file;
+    if (!held) {
+      sceneRef.current?.clear();
+      ranges.current = null;
+      startLoad(src);
+      setLayers([0, Number.MAX_SAFE_INTEGER]);
+      setMovePos(null);
+    }
+    if (current && (held || current.data.header)) {
+      if (held) loadSource({id: src.key});
       if (current.data.error) viewerError(src.key, current.data.error);
       else if (current.data.done) viewerReady(src.key, current.data.loaded);
       setData(current.data);
       restorePreview(current.data);
       return;
     }
-    sceneRef.current?.clear();
-    ranges.current = null;
-    startLoad(src);
     setData(null);
-    setLayers([0, Number.MAX_SAFE_INTEGER]);
-    setMovePos(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.id, job.state, dropped, extendTick]);
 
@@ -433,11 +435,11 @@ export function PreviewView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [record]);
   useEffect(() => {
-    extendedView = EXTENDED_VIEWS.has(ui.view);
+    setExtendedView(EXTENDED_VIEWS.has(ui.view));
     if (!data?.header || data.header.extended || !EXTENDED_VIEWS.has(ui.view)) return;
     const id = getState().job.id;
     if (!dropped && id && canExtend(data)) {
-      extendedJobs.add(id);
+      extendJob(id);
       setExtendTick((t) => t + 1);
     } else setUi((u) => ({ ...u, view: 'feature' }));
   }, [data, ui.view]);

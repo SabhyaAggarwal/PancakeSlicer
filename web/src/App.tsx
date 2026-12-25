@@ -5,7 +5,9 @@ import { openPalette } from './commands/registry';
 import { Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import { isPaint, paintKeyTool, setPaintTool, togglePaint, type PaintKind } from './plater/paint';
 import { toggleViewOption } from './plater/viewOptions';
-import { addInstance, arrangeAll, download, importFiles, newProject, openFileDialog, openProjectDialog, removeInstance, toolbarOperation, saveProject, toggleBoolean, toggleText } from './actions';
+import { addInstance, arrangeAll, download, importFiles, newProject, openFileDialog, openPreview, openProjectDialog, removeInstance, toolbarOperation, saveProject, toggleBoolean, toggleText } from './actions';
+import { autoSlice } from './flow/auto-slice';
+import { PrintEstimate } from './components/PrintEstimate';
 import { setCut, toggleCut } from './plater/cut';
 import { LoadingState } from './components/Notices';
 import { SidebarSkeleton } from './components/SidebarSkeleton';
@@ -145,6 +147,7 @@ export default function App() {
   const [platerLoaded, setPlaterLoaded] = useState(false);
   useEffect(() => { if (!loading && !platerLoaded) void Plater3D.preload().then(() => setPlaterLoaded(true), () => setPlaterLoaded(true)); }, [loading, platerLoaded]);
   const jobDone = useStore((s) => s.job.state === 'done');
+  const autoReady = useMachine(autoSlice, (s) => s.value === 'ready');
   const empty = useStore((s) => !s.objects.length && !s.project && s.projectPlates.length < 2);
   const assemblyOn = useAssembly().on;
   const sidebarHidden = useSidebarHidden(), railWidth = useRailWidth();
@@ -152,7 +155,7 @@ export default function App() {
   const previewOpened = useRef(false);
   const slideOutOpened = useRef(false);
   if (useStore((s) => !!s.slideOut)) slideOutOpened.current = true;
-  if (tab === 'preview' || jobDone) previewOpened.current = true;
+  if (tab === 'preview' || jobDone || autoReady) previewOpened.current = true;
   const previewViewer = useRef<ComponentType>(undefined);
   if (previewOpened.current) previewViewer.current ??= loadedPreviewView() ?? PreviewView;
   const Viewer = previewViewer.current ?? PreviewView;
@@ -196,7 +199,7 @@ export default function App() {
       else if (ctrl) return;
       else if (e.key === 'Tab' && !e.shiftKey && !e.altKey && document.activeElement instanceof HTMLCanvasElement) {
         e.preventDefault();
-        setState((s) => ({ tab: s.tab === 'prepare' ? 'preview' : 'prepare' }));
+        if (getState().tab === 'prepare') openPreview(); else setState({ tab: 'prepare' });
         focusSoon(visibleCanvas);
       }
       else if (!prepare) return;
@@ -341,6 +344,7 @@ export default function App() {
             {gizmo === 'measure' && <Suspense fallback={null}><MeasurePanel /></Suspense>}
             {!empty && <Suspense fallback={null}><CanvasTools /></Suspense>}
             {!empty && <Suspense fallback={null}><ObjectInfo /></Suspense>}
+            {!empty && <PrintEstimate />}
             {gizmo === 'brimears' && <Suspense fallback={null}><BrimEarsPanel /></Suspense>}
             {gizmo === 'boolean' && <Suspense fallback={null}><BooleanPanel /></Suspense>}
             {gizmo === 'text' && <Suspense fallback={null}><TextPanel /></Suspense>}

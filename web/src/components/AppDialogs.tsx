@@ -1,4 +1,5 @@
-import { savePreferences } from '../saved-preferences';
+import { savePreferences, usePreference } from '../saved-preferences';
+import { AUTO_SLICE, autoSliceOn } from '../flow/auto-slice';
 import { Dropdown } from './Dropdown';
 import { preloadable } from '../preloadable';
 import { Check } from './Check';
@@ -43,6 +44,8 @@ function Preferences() {
   const camera = useSyncExternalStore(subscribeCamera, cameraPrefsSnapshot);
   const developerMode = useStore((s) => s.developerMode);
   const mixed = useStore((s) => s.mixedTemperatures);
+  usePreference(AUTO_SLICE);
+  const autoSlice = autoSliceOn();
   const desktop = window.orcaDesktop;
   const [localAccess, setLocalAccess] = useState<{ enabled: boolean; printerControl: boolean; url: string; binaryPath: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -98,6 +101,8 @@ function Preferences() {
             onChange={(e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 2) setCameraPrefs({ orbitMult: v }); }} /></label>
         <label className="modal-check"><Check checked={camera.zoomToMouse} onCheckedChange={(next) => setCameraPrefs({ zoomToMouse: next })} />Zoom to mouse position</label>
         <label className="modal-check"><Check checked={camera.reverseZoom} onCheckedChange={(next) => setCameraPrefs({ reverseZoom: next })} />Reverse zoom direction</label>
+        <h3 className="modal-group">Slicing</h3>
+        <label className="modal-check"><Check checked={autoSlice} onCheckedChange={(next) => savePreferences({ [AUTO_SLICE]: next ? '1' : '0' })} />Auto-slice in background</label>
         {localAccess && (
           <>
             <h3 className="modal-group">CLI &amp; MCP</h3>

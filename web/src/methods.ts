@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { plateJob, runJob } from './actions';
 import { slice, summarize } from './flow/slice';
+import { stopAutoSlice } from './flow/auto-slice';
 import type { Config } from './api/types';
 import { MODE_LABELS } from './nonplanar-mode';
 import { methodAvailability } from './profiles/method-context';
@@ -31,6 +32,8 @@ const update = (method: string, run: Partial<MethodRun>) => {
   session = { ...session, runs: session.runs.map((r) => (r.method === method ? { ...r, ...run } as MethodRun : r)) };
   emit();
 };
+
+export const methodsOpen = () => !!session;
 
 export function useMethods(): MethodsSession | null {
   return useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => session);
@@ -68,6 +71,7 @@ export async function sliceAllMethods() {
   const mine = ++generation;
   session = { runs: comparedMethods(s).map((method) => ({ method, label: MODE_LABELS[method] ?? method, state: 'waiting' })), original: session?.original ?? s.job };
   emit();
+  stopAutoSlice();
   setState({ tab: 'preview' });
   const availability = methodAvailability(s);
   for (const { method } of session.runs) {

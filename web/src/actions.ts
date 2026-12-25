@@ -7,6 +7,8 @@ import { project as projectFlow } from './flow/project';
 import { app } from './flow/app';
 import { importing } from './flow/import';
 import { output } from './flow/output';
+import { LOST, attachAutoSlice, openAutoSlice, refuseAutoSlice, sliceCost, stopAutoSlice, takeAutoSlice } from './flow/auto-slice';
+import { standbyReady } from './preview/standby';
 importing.machine.subscribe((s) => {
   if (s.value === 'running') app.send({ type: 'IMPORT' });
   else if (app.get().value !== 'booting') app.send({ type: 'SETTLED', hasObjects: getState().objects.length > 0 });
@@ -457,15 +459,18 @@ export interface JobSink {
   progress(p: { pct: number; stage: string; id?: string }): void;
   done(job: JobView): void;
   failed(error: string, code: string): void;
+  spent?(seconds: number, finished: boolean): void;
 }
 
 export function runJob(api: Api, request: JobRequest, signature: string, sink: JobSink, calib?: string): () => void {
-  let live = true, id: string | undefined, stop: (() => void) | undefined;
+  let live = true, id: string | undefined, stop: (() => void) | undefined, began = 0, spent = false;
+  const quiet = request.priority === 'speculative';
+  const spend = (finished: boolean) => { if (began && !spent) sink.spent?.((performance.now() - began) / 1000, finished); spent = true; };
   const submission = new AbortController();
   void (async () => {
     try {
       id = await api.submit(request, submission.signal, (fraction) => live && sink.progress({ pct: Math.round(fraction * 100), stage: 'uploading' }));
-      if (!live) return void api.cancel(id).catch(() => undefined);
+      if (!live) return void api.cancel(id, quiet).catch(() => undefined);
       sink.progress({ id, pct: 0, stage: 'queued' });
       const calibLog: string[] = [];
       let pct = 0, resulted = false;
@@ -473,6 +478,8 @@ export function runJob(api: Api, request: JobRequest, signature: string, sink: J
       stop = api.events(id, {
         progress: (e) => {
           if (!live || resulted) return;
+          if (e.stage === 'cached') spent = true;
+          else if (e.stage !== 'queued') began ||= performance.now();
           const progress = sliceProgress(e);
           if (e.stage === 'verify' && e.pct >= 100 && request.output === 'gcode.3mf') progress.stage = 'Packaging sliced plate';
           if (progress.pct >= pct || progress.queuePosition) sink.progress({ id, ...progress });
@@ -481,11 +488,13 @@ export function runJob(api: Api, request: JobRequest, signature: string, sink: J
         result: (status) => {
           if (!live || resulted) return;
           resulted = true;
+          spend(true);
           complete(status);
         },
         done: (status) => {
           if (!live) return;
           live = false;
+          spend(true);
           complete(status);
         },
         error: (msg, code) => {
@@ -508,7 +517,8 @@ export function runJob(api: Api, request: JobRequest, signature: string, sink: J
     live = false;
     submission.abort();
     stop?.();
-    if (wasLive && id) void api.cancel(id).catch(() => undefined);
+    if (wasLive) spend(false);
+    if (wasLive && id) void api.cancel(id, quiet).catch(() => undefined);
   };
 }
 
@@ -543,14 +553,52 @@ export async function plateJob(s = getState(), ask = true, remap?: (apply: () =>
 
 let cancelJob: (() => void) | null = null;
 
+function sliceScope(s: State) {
+  const generation = ++sliceGeneration, document = documentGeneration(), projectId = projectFlow.get().context.id, plate = s.plateIndex;
+  return () => generation === sliceGeneration && document === documentGeneration() && projectId === projectFlow.get().context.id && plate === getState().plateIndex;
+}
+
+const sliceSink = (signature: string, current: () => boolean, navigation: number, extra: Partial<JobView>, finished?: () => void): JobSink => ({
+  progress: ({ id, ...p }) => { if (!current()) return; bindSlicePreview(navigation, id); setState(st => id ? {job: {...st.job, id, state: 'running', ...p}} : st.job.state === 'submitting' ? {job: {...st.job, ...p}} : {}); },
+  done: (job) => { if (!current()) return; bindSlicePreview(navigation, job.id); finished?.(); setState({job: {...job, ...extra, stale: plateSignature(getState()) !== signature}}); },
+  failed: (error, errorCode) => { if (current()) setState(st => ({job: {...st.job, state: 'failed', error, errorCode}})); },
+});
+
+export function adoptAutoSlice(open: boolean): boolean {
+  const s = getState();
+  if (!s.api || s.job.state === 'running' || s.job.state === 'submitting') return false;
+  const signature = plateSignature(s), run = takeAutoSlice(signature);
+  if (!run) return false;
+  const current = sliceScope(s), ready = run.job;
+  const shown = open || !!ready && standbyReady(ready) && !curveRefused({ ...s, job: ready });
+  const navigation = shown ? 0 : beginSlicePreview(signature);
+  if (!shown) bindSlicePreview(navigation, run.id);
+  const sink = sliceSink(signature, current, navigation, { colours: run.colours });
+  cancelJob = run.stop;
+  setState({ tab: shown ? 'preview' : 'prepare', job: ready ?? { id: run.id, state: run.id ? 'running' : 'submitting', pct: run.pct, stage: run.stage, plateSignature: signature } });
+  attachAutoSlice(run, { ...sink, failed: (error, code) => {
+    if (code !== LOST) return sink.failed(error, code);
+    if (!current()) return;
+    cancelJob = null;
+    setState({ job: IDLE_JOB });
+    void slice();
+  } });
+  return true;
+}
+
+export function openPreview() {
+  if (getState().tab !== 'preview' && openAutoSlice() && adoptAutoSlice(true)) return;
+  setState({ tab: 'preview' });
+}
+
 export async function slice(calib?: { kind: string; params: string; head?: string }) {
   if (DEMO) return void toast('demo_no_engine');
   let s = getState();
   if (!s.api || (!calib && !hasPrintableObjects(s)) ||
     s.job.state === 'running' || s.job.state === 'submitting') return;
-  const api = s.api;
-  const generation = ++sliceGeneration, document = documentGeneration(), projectId = projectFlow.get().context.id, plate = s.plateIndex;
-  const current = () => generation === sliceGeneration && document === documentGeneration() && projectId === projectFlow.get().context.id && plate === getState().plateIndex;
+  if (calib) stopAutoSlice();
+  else if (adoptAutoSlice(false)) return true;
+  const api = s.api, current = sliceScope(s);
   let signature = plateSignature(s);
   const unchanged = () => current() && getState().api === api && plateSignature(getState()) === signature;
   const [{methodAvailability}, {methodSelectionProblem}] = await Promise.all([import('./profiles/method-context'), import('./profiles/capabilities')]);
@@ -573,15 +621,15 @@ export async function slice(calib?: { kind: string; params: string; head?: strin
   setState({ tab: 'prepare', job: { state: 'submitting', pct: 0, stage: 'uploading', plateSignature: signature, calib: calib?.kind, calibration } });
   const colours = slotFilaments(s).map((_, i) => filamentColor(s, i + 1));
   cancelJob = runJob(api, request, signature, {
-    progress: ({ id, ...p }) => { if (!current()) return; bindSlicePreview(navigation, id); setState(st => id ? {job: {...st.job, id, state: 'running', ...p}} : st.job.state === 'submitting' ? {job: {...st.job, ...p}} : {}); },
-    done: (job) => { if (!current()) return; bindSlicePreview(navigation, job.id); if (calibration) rememberCalibration(calibration); setState({job: {...job, calibration, colours, stale: plateSignature(getState()) !== signature}}); },
-    failed: (error, errorCode) => { if (current()) setState(st => ({job: {...st.job, state: 'failed', error, errorCode}})); },
+    ...sliceSink(signature, current, navigation, { calibration, colours }, () => { if (calibration) rememberCalibration(calibration); }),
+    ...(calib ? {} : { spent: sliceCost(s) }),
   }, calib?.kind);
   return true;
 }
 
 export function cancelSlice() {
   void import('./flow/slice').then((m) => m.cancelSlice());
+  refuseAutoSlice();
   ++sliceGeneration;
   cancelJob?.();
   cancelJob = null;
