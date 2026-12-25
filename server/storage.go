@@ -135,7 +135,7 @@ func (s *Server) clearFinishedJobs() error {
 	return nil
 }
 
-func (s *Server) storageRoutes(mux *http.ServeMux) {
+func (s *Server) storageRoutes(mux router) {
 	mux.HandleFunc("GET /api/storage", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, s.storage())

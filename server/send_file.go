@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"unicode"
@@ -88,7 +89,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 	}
 	s.jobs.addFinished(j)
 	body, _ := json.Marshal(map[string]any{"printer": p.Printer, "start": start, "filename": name})
-	forward, err := http.NewRequestWithContext(r.Context(), "POST", "/api/jobs/"+j.ID+"/send", bytes.NewReader(body))
+	forward, err := http.NewRequestWithContext(r.Context(), "POST", "/api/jobs/"+j.ID+"/send?wait="+url.QueryEscape(r.URL.Query().Get("wait")), bytes.NewReader(body))
 	if err != nil {
 		drop()
 		fail(w, 500, "http_internal", err.Error())
@@ -100,7 +101,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 	forward.SetPathValue("id", j.ID)
 	rec := &sendFileWriter{ResponseWriter: w}
 	s.sendJob(rec, forward)
-	if rec.status != 202 {
+	if rec.status != 202 && rec.status != 200 {
 		drop()
 	}
 }

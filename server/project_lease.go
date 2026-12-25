@@ -142,7 +142,7 @@ func leaseFailure(w http.ResponseWriter, l *projectLease, session string, revisi
 	writeJSON(w, 409, body)
 }
 
-func (st *workspaceStore) leaseRoutes(mux *http.ServeMux) {
+func (st *workspaceStore) leaseRoutes(mux router) {
 	mux.HandleFunc("GET /api/project-leases/{id}", func(w http.ResponseWriter, r *http.Request) {
 		st.locked(w, func(d *workspaceData) {
 			id, err := canonicalWorkspaceProject(d, r.PathValue("id"))

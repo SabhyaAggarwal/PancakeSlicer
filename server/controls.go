@@ -362,10 +362,10 @@ func logFailure(r *http.Request, recorder *requestWriter) {
 func (s *Server) middleware(next http.Handler) http.Handler {
 	loopbackListen := loopbackHost(s.cfg.Listen)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		canonical, versioned := apiPath(r.URL.Path)
+		_, versioned := apiPath(r.URL.Path)
 		if versioned {
 			r = r.Clone(r.Context())
-			r.URL.Path, r.URL.RawPath = canonical, ""
+			canonicalAPIPath(r.URL)
 		}
 		recorder := &requestWriter{ResponseWriter: w, problem: versioned}
 		logged := s.cfg.live().RequestLog

@@ -394,7 +394,7 @@ func (s *Server) restoreBackup(b *backupFiles, allow func(*Config) error) (*back
 	return report, nil
 }
 
-func (s *Server) backupRoutes(mux *http.ServeMux) {
+func (s *Server) backupRoutes(mux router) {
 	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := s.writeBackup()
 		if err != nil {

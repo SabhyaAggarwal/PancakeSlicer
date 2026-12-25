@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -245,7 +246,7 @@ func (h *sendHistory) accepted(id string) bool {
 	return slices.ContainsFunc(h.list, func(t Transfer) bool { return t.ID == id && t.State == TransferDone })
 }
 
-func (s *Server) printQueueRoutes(mux *http.ServeMux) {
+func (s *Server) printQueueRoutes(mux router) {
 	guarded := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if !s.sends.enabled() {
@@ -256,11 +257,16 @@ func (s *Server) printQueueRoutes(mux *http.ServeMux) {
 		}
 	}
 	mux.HandleFunc("GET /api/print-queue", s.listPrintQueue)
+	mux.HandleFunc("GET /api/print-queue/{id}", s.getQueuedPrint)
 	mux.HandleFunc("POST /api/print-queue", guarded(s.queuePrint))
 	mux.HandleFunc("PATCH /api/print-queue/{id}", guarded(s.editQueuedPrint))
 	mux.HandleFunc("DELETE /api/print-queue/{id}", guarded(s.removeQueuedPrint))
 	mux.HandleFunc("POST /api/print-queue/{id}/start", guarded(s.startQueuedPrint))
 	mux.HandleFunc("GET /api/jobs/{id}/printers", s.jobPrinters)
+	mux.HandleFunc("GET /api/prints", s.listPrints)
+	mux.HandleFunc("GET /api/prints/{id}", s.getPrint)
+	mux.HandleFunc("DELETE /api/prints/{id}", s.deletePrint)
+	mux.HandleFunc("GET /api/prints/{id}/gcode", s.downloadPrint)
 	mux.HandleFunc("GET /api/prints/{id}/printers", s.printPrinters)
 	mux.HandleFunc("GET /api/prints/{id}/thumbnail", s.printThumbnail)
 	mux.HandleFunc("POST /api/prints/{id}/start", guarded(s.reprint))
@@ -284,18 +290,16 @@ func readBody(w http.ResponseWriter, r *http.Request, into any) bool {
 	return err == nil && json.Unmarshal(raw, into) == nil
 }
 
-func (s *Server) listPrintQueue(w http.ResponseWriter, r *http.Request) {
+func (s *Server) queueView(ctx context.Context) (printQueueView, error) {
 	view := printQueueView{Items: []queuedView{}, Next: map[string]string{}}
 	items := s.sends.queue.list()
 	if len(items) == 0 {
-		writeJSON(w, 200, view)
-		return
+		return view, nil
 	}
 	defer s.sends.hub.subscribe()()
 	lib, err := s.libraryDocument()
 	if err != nil {
-		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
-		return
+		return view, err
 	}
 	recs := []*printRecord{}
 	for _, item := range items {
@@ -303,7 +307,7 @@ func (s *Server) listPrintQueue(w http.ResponseWriter, r *http.Request) {
 			recs = append(recs, rec)
 		}
 	}
-	targets := s.printTargets(r.Context(), lib, recs...)
+	targets := s.printTargets(ctx, lib, recs...)
 	for _, item := range items {
 		row := queuedView{queuedPrint: item, Summary: s.sends.archive.summary(item.Print), Matches: []printMatch{}}
 		if rec := s.sends.archive.get(item.Print); rec != nil {
@@ -321,7 +325,31 @@ func (s *Server) listPrintQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		view.Items = append(view.Items, row)
 	}
+	return view, nil
+}
+
+func (s *Server) listPrintQueue(w http.ResponseWriter, r *http.Request) {
+	view, err := s.queueView(r.Context())
+	if err != nil {
+		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
+		return
+	}
 	writeJSON(w, 200, view)
+}
+
+func (s *Server) getQueuedPrint(w http.ResponseWriter, r *http.Request) {
+	view, err := s.queueView(r.Context())
+	if err != nil {
+		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
+		return
+	}
+	for _, item := range view.Items {
+		if item.ID == r.PathValue("id") {
+			writeJSON(w, 200, item)
+			return
+		}
+	}
+	fail(w, 404, "print_queue_missing")
 }
 
 func (s *Server) queueTarget(w http.ResponseWriter, r *http.Request, rec *printRecord, printer string) bool {
@@ -359,7 +387,7 @@ func (s *Server) queuePrint(w http.ResponseWriter, r *http.Request) {
 		options = *body.Options
 	}
 	filename := options.Filename
-	options.Printer, options.Start, options.Filename, options.Override, options.Trays = "", nil, "", nil, nil
+	options.Printer, options.Start, options.Filename, options.Override, options.Trays, options.DryRun = "", nil, "", nil, nil, false
 	var rec *printRecord
 	var err error
 	if body.Job != "" {

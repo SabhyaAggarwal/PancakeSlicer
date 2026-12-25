@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
 type apiOperation struct {
@@ -33,7 +35,11 @@ func apiOperations() []apiOperation {
 		{"get", "/logs", "getLogs", nil, nil, "text/plain"},
 		{"get", "/backup", "exportBackup", nil, nil, "application/zip"},
 		{"post", "/backup", "importBackup", nil, backupReport{}, "application/zip"},
-		{"get", "/openapi.json", "openAPI", nil, nil, ""},
+		{"get", "/diagnostics", "getDiagnostics", nil, diagnostics{}, ""},
+		{"get", "/update", "getUpdate", nil, updateView{}, ""},
+		{"get", "/source", "downloadSource", nil, nil, "application/gzip"},
+		{"get", "/openapi.json", "openAPI", nil, object{}, ""},
+		{"get", "/api-catalog", "apiCatalog", nil, object{}, "application/linkset+json"},
 		{"get", "/llms.txt", "llmsText", nil, nil, "text/plain"},
 		{"post", "/files", "uploadFile", nil, map[string]string{}, "application/octet-stream"},
 		{"put", "/files/{sha256}", "uploadDigest", nil, map[string]string{}, "application/octet-stream"},
@@ -56,19 +62,20 @@ func apiOperations() []apiOperation {
 		{"post", "/slices/{id}/retry", "retrySlice", nil, SliceView{}, ""},
 		{"get", "/slices/{id}/gcode", "downloadSlice", nil, nil, "application/octet-stream"},
 		{"get", "/slices/{id}/moves", "getSliceMoves", nil, nil, "application/octet-stream"},
+		{"get", "/slices/{id}/wait", "waitForSlice", nil, jobWait{}, ""},
+		{"post", "/slices/{id}/wait", "waitForJob", waitRequest{}, jobWait{}, ""},
+		{"post", "/slices/{id}/claim", "claimSlice", nil, nil, ""},
 		{"get", "/slices/{id}/inspect", "inspectSlice", nil, SliceInspect{}, ""},
 		{"get", "/slices/{id}/compare", "compareSlices", nil, SliceCompare{}, ""},
 		{"get", "/slices/{id}/render", "renderSlice", nil, nil, "image/png"},
 		{"get", "/slices/{id}/gcode-lines", "getGcodeLines", nil, nil, "application/octet-stream"},
 		{"get", "/slices/{id}/surface-grid", "getSurfaceGrid", nil, object{}, ""},
-		{"get", "/slices/{id}/bambu-mapping", "getBambuMapping", nil, object{}, ""},
+		{"get", "/slices/{id}/bambu-mapping", "getBambuMapping", nil, BambuJobMapping{}, ""},
 		{"get", "/slices/{id}/exploded/{name}", "getExplodedPart", nil, nil, "application/octet-stream"},
-		{"post", "/slices/{id}/send", "sendSlice", struct {
-			Printer string `json:"printer"`
-			Start   *bool  `json:"start,omitempty"`
-		}{}, Transfer{}, ""},
+		{"get", "/slices/{id}/preflight", "preflightSlice", nil, preflightReport{}, ""},
+		{"post", "/slices/{id}/send", "sendSlice", sendBody{}, Transfer{}, ""},
 		{"get", "/slices/{id}/send", "sliceTransfer", nil, Transfer{}, ""},
-		{"get", "/slices/{id}/send/plan", "sendPlan", nil, object{}, ""},
+		{"get", "/slices/{id}/send/plan", "sendPlan", nil, sendPlan{}, ""},
 		{"get", "/slices/{id}/printers", "matchSlicePrinters", nil, printMatches{}, ""},
 		{"post", "/slices/{id}/send/cancel", "cancelSend", nil, Transfer{}, ""},
 		{"post", "/patch-preview", "patchPreview", SliceSpec{}, SliceView{}, ""},
@@ -80,47 +87,51 @@ func apiOperations() []apiOperation {
 			} `json:"meshes"`
 		}{}, object{}, ""},
 		{"post", "/top-surfaces/plan", "planTopSurfaces", SliceSpec{}, SliceView{}, ""},
-		{"post", "/resolve", "resolveProfiles", object{}, object{}, ""},
+		{"post", "/resolve", "resolveProfiles", resolve.Query{}, resolve.Answer{}, ""},
+		{"get", "/emboss-fonts", "listFonts", nil, fontList{}, ""},
+		{"get", "/handy-models/{name}", "downloadSampleModel", nil, nil, "application/octet-stream"},
 		{"get", "/options", "listOptions", nil, object{}, ""},
 		{"get", "/options/tooltips", "optionTooltips", nil, object{}, ""},
 		{"get", "/methods", "listMethods", nil, []methodDecision{}, ""},
+		{"get", "/fleet/summary", "fleetSummary", nil, fleetSummary{}, ""},
 		{"get", "/printers", "listPrinters", nil, object{}, ""},
 		{"get", "/printers/{id}/status", "printerStatus", nil, PrinterStatus{}, ""},
 		{"get", "/filaments", "listFilaments", nil, object{}, ""},
 		{"get", "/processes", "listProcesses", nil, object{}, ""},
-		{"get", "/printer-connections", "listConnections", nil, struct {
-			Enabled     bool             `json:"enabled"`
-			Connections []ConnectionView `json:"connections"`
-		}{}, ""},
-		{"post", "/printer-connections/discover", "discoverPrinters", nil, object{}, ""},
+		{"get", "/printer-connections", "listConnections", nil, connectionList{}, ""},
+		{"get", "/printer-connections/{printer}", "getConnection", nil, connectionDetail{}, ""},
+		{"get", "/printer-connections/{printer}/credentials", "getPrinterCredentials", nil, printerCredentials{}, ""},
+		{"post", "/printer-connections/{printer}/gcode", "sendRawGcode", gcodeRequest{}, gcodeReply{}, ""},
+		{"post", "/printer-connections/discover", "discoverPrinters", nil, discoveryView{}, ""},
 		{"post", "/printer-connections/test", "testConnection", connectionEdit{}, PrinterTest{}, ""},
-		{"put", "/printer-connections/{printer}", "saveConnection", connectionEdit{}, object{}, ""},
+		{"put", "/printer-connections/{printer}", "saveConnection", connectionEdit{}, ConnectionView{}, ""},
 		{"delete", "/printer-connections/{printer}", "deleteConnection", nil, nil, ""},
 		{"post", "/printer-connections/{printer}/adopt", "adoptConnection", struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
-		}{}, object{}, ""},
+		}{}, ConnectionView{}, ""},
+		{"post", "/printer-connections/{printer}/legacy", "importLegacyConnection", legacyConnection{}, ConnectionView{}, ""},
 		{"post", "/printer-connections/{printer}/control", "controlPrinter", struct {
-			Action string `json:"action" doc:"pause, resume, stop, clear_error or restart_firmware"`
-		}{}, object{}, ""},
+			Action string `json:"action" doc:"pause, resume, stop, clear_error (Bambu) or restart_firmware (Klipper)"`
+		}{}, commandResult{}, ""},
 		{"post", "/printer-connections/{printer}/device", "deviceControl", struct {
 			Control  string `json:"control" doc:"nozzle, bed, chamber, fan, speed (1-4), speed_percent, flow_percent, z_offset (micrometres), light (0/1), ams_auto_refill, ams_read_insert, ams_read_startup or ams_remaining (0/1), or option (0/1)"`
 			Fan      string `json:"fan,omitempty"`
 			Option   string `json:"option,omitempty" doc:"Name from options in the printer status"`
 			Extruder *int   `json:"extruder,omitempty"`
 			Value    *int   `json:"value"`
-		}{}, object{}, ""},
+		}{}, commandResult{}, ""},
 		{"post", "/printer-connections/{printer}/macro", "runMacro", struct {
 			Name string `json:"name" doc:"Name from macros in the printer status"`
-		}{}, object{}, ""},
+		}{}, macroResult{}, ""},
 		{"post", "/printer-connections/{printer}/skip", "skipObjects", struct {
 			Objects []string `json:"objects" doc:"IDs from the objects list in the printer status"`
-		}{}, object{}, ""},
-		{"get", "/printer-connections/{printer}/camera", "listCameras", nil, object{}, ""},
-		{"get", "/printer-connections/{printer}/cfs", "readCFSFilaments", nil, object{}, ""},
+		}{}, commandResult{}, ""},
+		{"get", "/printer-connections/{printer}/camera", "listCameras", nil, cameraView{}, ""},
+		{"get", "/printer-connections/{printer}/cfs", "readCFSFilaments", nil, cfsView{}, ""},
 		{"get", "/printer-connections/{printer}/camera/{camera}", "cameraStream", nil, nil, "multipart/x-mixed-replace"},
 		{"get", "/printer-connections/{printer}/job-thumbnail", "jobThumbnail", nil, nil, "image/png"},
-		{"post", "/printer-connections/{printer}/ams", "refreshAMS", nil, object{}, ""},
+		{"post", "/printer-connections/{printer}/ams", "refreshAMS", nil, trayView{}, ""},
 		{"post", "/printer-connections/{printer}/files", "sendFile", nil, Transfer{}, "application/octet-stream"},
 		{"post", "/printer-connections/{printer}/tray", "setTray", struct {
 			Slot          string `json:"slot"`
@@ -130,78 +141,107 @@ func apiOperations() []apiOperation {
 			TrayInfoIdx   string `json:"tray_info_idx,omitempty"`
 			NozzleTempMin *int   `json:"nozzle_temp_min,omitempty"`
 			NozzleTempMax *int   `json:"nozzle_temp_max,omitempty"`
-		}{}, object{}, ""},
-		{"post", "/printer-connections/{printer}/unload", "unloadFilament", nil, object{}, ""},
+		}{}, commandResult{}, ""},
+		{"post", "/printer-connections/{printer}/unload", "unloadFilament", nil, commandResult{}, ""},
 		{"post", "/printer-connections/{printer}/load", "loadFilament", struct {
-			Slot string `json:"slot"`
-		}{}, object{}, ""},
+			Slot string `json:"slot" doc:"Tray from the fleet summary, such as ams0.2 or ext"`
+		}{}, commandResult{}, ""},
 		{"post", "/printer-connections/{printer}/tag", "readSpoolTag", struct {
 			Slot string `json:"slot"`
-		}{}, object{}, ""},
+		}{}, commandResult{}, ""},
 		{"post", "/printer-connections/{printer}/dry", "dryFilament", struct {
 			Unit  int `json:"unit" doc:"AMS ID from ams_units in the printer status"`
 			Temp  int `json:"temp"`
 			Hours int `json:"hours" doc:"1-24, or 0 to stop"`
-		}{}, object{}, ""},
-		{"get", "/printer-slots", "listPrinterSlots", nil, object{}, ""},
-		{"get", "/printer-slots/{printer}", "printerSlots", nil, object{}, ""},
+		}{}, commandResult{}, ""},
+		{"get", "/printer-slots", "listPrinterSlots", nil, slotList{}, ""},
+		{"get", "/printer-slots/{printer}", "printerSlots", nil, printerSlots{}, ""},
 		{"put", "/printer-slots/{printer}/{slot}", "chooseSlotFilament", struct {
 			Filament string `json:"filament"`
-		}{}, object{}, ""},
-		{"delete", "/printer-slots/{printer}/{slot}", "clearSlotFilament", nil, object{}, ""},
-		{"post", "/slot-offer", "slotOffer", object{}, object{}, ""},
+		}{}, printerSlots{}, ""},
+		{"delete", "/printer-slots/{printer}/{slot}", "clearSlotFilament", nil, printerSlots{}, ""},
+		{"post", "/slot-offer", "slotOffer", resolve.SlotOfferRequest{}, resolve.SlotOffer{}, ""},
 		{"get", "/printer-sends", "listSends", nil, struct {
 			Sends []sendView `json:"sends"`
 			Total int        `json:"total"`
 		}{}, ""},
 		{"get", "/print-queue", "listPrintQueue", nil, printQueueView{}, ""},
 		{"post", "/print-queue", "queuePrint", queueRequest{}, queuedPrint{}, ""},
+		{"get", "/print-queue/{id}", "getQueuedPrint", nil, queuedView{}, ""},
 		{"patch", "/print-queue/{id}", "editQueuedPrint", queueEdit{}, queuedPrint{}, ""},
 		{"delete", "/print-queue/{id}", "removeQueuedPrint", nil, nil, ""},
 		{"post", "/print-queue/{id}/start", "startQueuedPrint", startRequest{}, Transfer{}, ""},
+		{"get", "/prints", "listPrints", nil, archivedPrints{}, ""},
+		{"get", "/prints/{id}", "getPrint", nil, archivedPrint{}, ""},
+		{"delete", "/prints/{id}", "forgetPrint", nil, nil, ""},
+		{"get", "/prints/{id}/gcode", "downloadPrint", nil, nil, "application/octet-stream"},
 		{"get", "/prints/{id}/printers", "matchPrinters", nil, printMatches{}, ""},
 		{"get", "/prints/{id}/thumbnail", "printThumbnail", nil, nil, "image/png"},
 		{"post", "/prints/{id}/start", "reprint", startRequest{}, Transfer{}, ""},
 		{"get", "/events", "liveEvents", nil, nil, "text/event-stream"},
-		{"get", "/projects", "listProjects", nil, object{}, ""},
-		{"get", "/projects/{id}", "getProject", nil, object{}, ""},
-		{"put", "/projects/{id}", "saveProject", object{}, object{}, ""},
-		{"post", "/projects/{id}/{action}", "projectAction", object{}, object{}, ""},
-		{"get", "/workspace", "getWorkspace", nil, object{}, ""},
-		{"patch", "/workspace", "saveWorkspaceView", object{}, nil, ""},
-		{"get", "/project-leases/{id}", "getProjectLease", nil, object{}, ""},
+		{"get", "/projects", "listProjects", nil, []projectListing{}, ""},
+		{"get", "/projects/references", "projectReferences", nil, object{}, ""},
+		{"get", "/projects/{id}", "getProject", nil, projectFile{}, ""},
+		{"put", "/projects/{id}", "saveProject", projectSave{}, projectSaved{}, ""},
+		{"post", "/projects/{id}/rename", "renameProject", projectRename{}, writeReceipt{}, ""},
+		{"post", "/projects/{id}/duplicate", "duplicateProject", projectCopy{}, projectListing{}, ""},
+		{"post", "/projects/{id}/archive", "archiveProject", writeRequest{}, writeReceipt{}, ""},
+		{"post", "/projects/{id}/restore", "restoreProject", writeRequest{}, writeReceipt{}, ""},
+		{"get", "/project-thumbnails/{id}", "projectThumbnail", nil, nil, "image/png"},
+		{"get", "/drafts", "listDrafts", nil, []workspaceDraft{}, ""},
+		{"get", "/drafts/{id}", "getDraft", nil, workspaceDraft{}, ""},
+		{"put", "/drafts/{id}", "saveDraft", draftSave{}, draftReceipt{}, ""},
+		{"delete", "/drafts/{id}", "deleteDraft", nil, nil, ""},
+		{"post", "/assets/missing", "missingAssets", digestList{}, missingList{}, ""},
+		{"put", "/assets/{key}", "uploadAsset", nil, assetReceipt{}, "application/octet-stream"},
+		{"get", "/assets/{key}", "downloadAsset", nil, nil, "application/octet-stream"},
+		{"get", "/session", "getSessionValue", nil, workspaceValue{}, ""},
+		{"patch", "/session", "saveSessionValue", valueSave{}, writeReceipt{}, ""},
+		{"get", "/preferences", "getPreferences", nil, workspaceValue{}, ""},
+		{"put", "/preferences", "savePreferences", valueSave{}, writeReceipt{}, ""},
+		{"get", "/boot", "getBoot", nil, object{}, ""},
+		{"get", "/workspace", "getWorkspace", nil, workspaceBootstrap{}, ""},
+		{"patch", "/workspace", "saveWorkspaceView", workspaceViewSave{}, nil, ""},
+		{"get", "/project-leases/{id}", "getProjectLease", nil, leaseView{}, ""},
 		{"post", "/project-leases/{id}", "claimProjectLease", struct {
 			Session string `json:"session"`
 			Label   string `json:"label,omitempty"`
 			Take    bool   `json:"take,omitempty"`
-		}{}, object{}, ""},
+		}{}, leaseView{}, ""},
 		{"post", "/project-leases/{id}/release", "releaseProjectLease", struct {
 			Session string `json:"session"`
 		}{}, nil, ""},
 		{"get", "/versions/{id}", "listVersions", nil, object{}, ""},
 		{"get", "/versions/{id}/{v}", "getVersion", nil, object{}, ""},
 		{"get", "/versions/{id}/{v}/summary", "versionSummary", nil, object{}, ""},
-		{"post", "/versions/{id}/seal", "sealVersion", revisionBody{}, object{}, ""},
+		{"post", "/versions/{id}/seal", "sealVersion", revisionBody{}, projectVersion{}, ""},
 		{"post", "/versions/{id}/{v}/slice", "attachVersionSlice", struct {
 			Revision uint64 `json:"revision"`
 			Job      string `json:"jobId"`
-		}{}, object{}, ""},
-		{"post", "/versions/{id}/{v}/open-slice", "openVersionSlice", nil, object{}, ""},
-		{"get", "/folders", "listFolders", nil, object{}, ""},
-		{"post", "/folders", "createFolder", object{}, object{}, ""},
-		{"patch", "/folders/{id}", "updateFolder", object{}, object{}, ""},
-		{"post", "/folders/{id}/delete", "deleteFolder", object{}, object{}, ""},
-		{"post", "/folders/move", "moveToFolder", object{}, object{}, ""},
-		{"get", "/library", "getLibrary", nil, object{}, ""},
-		{"put", "/library", "saveLibrary", object{}, object{}, ""},
+		}{}, projectVersion{}, ""},
+		{"post", "/versions/{id}/{v}/open-slice", "openVersionSlice", nil, JobView{}, ""},
+		{"get", "/folders", "listFolders", nil, folderList{}, ""},
+		{"post", "/folders", "createFolder", folderCreate{}, writeReceipt{}, ""},
+		{"patch", "/folders/{id}", "updateFolder", folderUpdate{}, writeReceipt{}, ""},
+		{"post", "/folders/{id}/delete", "deleteFolder", writeRequest{}, writeReceipt{}, ""},
+		{"post", "/folders/move", "moveToFolder", folderMove{}, writeReceipt{}, ""},
+		{"get", "/library", "getLibrary", nil, libraryView{}, ""},
+		{"put", "/library", "saveLibrary", librarySave{}, libraryView{}, ""},
+		{"get", "/library/{kind}", "listLibraryItems", nil, libraryItems{}, ""},
+		{"post", "/library/{kind}", "addLibraryItem", object{}, libraryItem{}, ""},
+		{"get", "/library/{kind}/{id}", "getLibraryItem", nil, libraryItem{}, ""},
+		{"patch", "/library/{kind}/{id}", "changeLibraryItem", object{}, libraryItem{}, ""},
+		{"delete", "/library/{kind}/{id}", "deleteLibraryItem", nil, nil, ""},
 		{"post", "/library/import", "previewLibraryImport", nil, object{}, "multipart/form-data"},
 		{"post", "/library/import/resolve", "resolveLibraryImport", []object{}, object{}, ""},
-		{"post", "/library/export", "exportLibrary", object{}, nil, "application/octet-stream"},
-		{"get", "/print-catalog", "printCatalog", nil, object{}, ""},
+		{"post", "/library/export", "exportLibrary", libraryExport{}, nil, "application/octet-stream"},
+		{"get", "/print-catalog", "printCatalog", nil, []object{}, ""},
 		{"get", "/catalog/{kind}", "listCatalog", nil, object{}, ""},
+		{"get", "/catalog/covers/{vendor}/{model}", "printerCover", nil, nil, "image/png"},
 		{"get", "/catalog/{kind}/{id}", "getCatalogEntry", nil, object{}, ""},
-		{"get", "/user-heads", "listUserHeads", nil, object{}, ""},
+		{"get", "/user-heads", "listUserHeads", nil, []object{}, ""},
 		{"post", "/user-heads", "saveUserHead", object{}, object{}, ""},
+		{"get", "/sessions", "whoAmI", nil, accessView{}, ""},
 		{"post", "/sessions", "signIn", struct {
 			Token string `json:"token"`
 		}{}, nil, ""},
@@ -215,14 +255,10 @@ func apiOperations() []apiOperation {
 		}{}, ""},
 		{"post", "/tokens", "createToken", tokenRequest{}, createdToken{}, ""},
 		{"delete", "/tokens/{id}", "revokeToken", nil, nil, ""},
+		{"post", "/dev/reset", "devReset", struct {
+			OperationID string `json:"operationId,omitempty"`
+		}{}, object{}, ""},
 	}
-}
-
-var apiQueries = map[string][]string{
-	"getSlice": {"request", "full"}, "listSlices": {"full"}, "downloadSlice": {"piece"}, "getSliceMoves": {"extended"}, "compareSlices": {"to"},
-	"renderSlice": {"mode", "layer", "z", "bbox", "zoom", "color_by", "show_travels", "compare_to"}, "getGcodeLines": {"block"},
-	"sendPlan": {"printer"}, "matchSlicePrinters": {"printer", "trays"}, "matchPrinters": {"printer", "trays"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
-	"sendFile": {"name", "start"}, "getLogs": {"lines", "download"}, "listProjects": {"archived"}, "getProject": {"archived"},
 }
 
 func (op apiOperation) scope() string {
@@ -231,113 +267,10 @@ func (op apiOperation) scope() string {
 	return routeScope(r)
 }
 
-func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
-	operations := apiOperations()
-	g := schemaGen{defs: map[string]any{}}
-	g.defs["Problem"] = map[string]any{"type": "object", "required": []string{"type", "title", "status", "detail", "code"}, "properties": map[string]any{
-		"type":  map[string]string{"type": "string", "format": "uri-reference"},
-		"title": map[string]string{"type": "string"}, "status": map[string]string{"type": "integer"},
-		"detail": map[string]string{"type": "string"}, "code": map[string]string{"type": "string"},
-		"recovery": map[string]string{"type": "string"},
-	}}
-	content := func(media string, schema any) map[string]any {
-		return map[string]any{media: map[string]any{"schema": schema}}
-	}
-	binary := map[string]string{"type": "string", "format": "binary"}
-	paths := map[string]map[string]any{}
-	for _, route := range operations {
-		responses := map[string]any{"default": map[string]any{"description": "Something went wrong", "content": content("application/problem+json", map[string]string{"$ref": "#/components/schemas/Problem"})}}
-		op := map[string]any{"operationId": route.id, "responses": responses}
-		if scope := route.scope(); scope != "" {
-			op["x-scope"] = scope
-		}
-		parameters := []any{}
-		for _, part := range strings.Split(route.path, "/") {
-			if strings.HasPrefix(part, "{") {
-				schema := map[string]any{"type": "string"}
-				if part == "{action}" {
-					schema["enum"] = []string{"rename", "duplicate", "archive", "restore"}
-				}
-				parameters = append(parameters, map[string]any{"name": strings.Trim(part, "{}"), "in": "path", "required": true, "schema": schema})
-			}
-		}
-		if route.id == "createSlice" || route.id == "getSlice" {
-			parameters = append(parameters, map[string]any{"name": "Prefer", "in": "header", "description": "wait=N, up to 60 seconds", "schema": map[string]string{"type": "string"}})
-		}
-		if route.id == "createSlice" {
-			parameters = append(parameters, map[string]any{"name": "Idempotency-Key", "in": "header", "schema": map[string]string{"type": "string"}})
-		}
-		if route.id == "saveProject" || route.id == "projectAction" || route.id == "getProjectLease" {
-			parameters = append(parameters, map[string]any{"name": sessionHeader, "in": "header", "description": "Your project lease session", "schema": map[string]string{"type": "string"}})
-		}
-		for _, name := range apiQueries[route.id] {
-			parameters = append(parameters, map[string]any{"name": name, "in": "query", "schema": map[string]string{"type": "string"}})
-		}
-		if len(parameters) > 0 {
-			op["parameters"] = parameters
-		}
-		if route.id == "health" || route.path == "/sessions" || route.scope() == "" {
-			op["security"] = []any{}
-		}
-		status := "200"
-		if route.method == "delete" && route.id != "clearSlotFilament" && route.output == nil || route.id == "signIn" || route.id == "releaseProjectLease" {
-			status = "204"
-		}
-		if route.id == "createToken" || route.id == "issueTicket" || route.id == "uploadFile" || route.id == "queuePrint" {
-			status = "201"
-		}
-		if route.id == "retrySlice" || route.id == "sendSlice" || route.id == "startQueuedPrint" || route.id == "reprint" || route.id == "cancelSend" || route.id == "patchPreview" || route.id == "planTopSurfaces" {
-			status = "202"
-		}
-		ok := map[string]any{"description": "Success"}
-		if route.output != nil {
-			ok["content"] = content("application/json", g.schema(reflect.TypeOf(route.output)))
-		}
-		if route.input != nil {
-			op["requestBody"] = map[string]any{"required": true, "content": content("application/json", g.schema(reflect.TypeOf(route.input)))}
-		}
-		if route.content != "" {
-			if route.method == "get" {
-				ok["content"] = content(route.content, binary)
-			} else if route.content == "multipart/form-data" {
-				op["requestBody"] = map[string]any{"required": true, "content": content(route.content, map[string]any{"type": "object",
-					"properties": map[string]any{"file": map[string]any{"type": "array", "items": binary}}})}
-			} else if route.input == nil {
-				op["requestBody"] = map[string]any{"required": true, "content": content(route.content, binary)}
-			} else {
-				ok["content"] = content(route.content, binary)
-			}
-		}
-		responses[status] = ok
-		if route.id == "createSlice" {
-			header := map[string]any{"schema": map[string]string{"type": "string"}}
-			ok["headers"] = map[string]any{"Location": header, "Preference-Applied": header}
-			responses["202"] = ok
-		}
-		if route.id == "uploadDigest" {
-			responses["201"] = ok
-		}
-		if route.id == "deleteSlice" {
-			responses["202"] = map[string]any{"description": "Cancelling", "content": content("application/json", map[string]any{"type": "object",
-				"properties": map[string]any{"id": map[string]string{"type": "string"}, "state": map[string]string{"type": "string"}}})}
-		}
-		if paths[route.path] == nil {
-			paths[route.path] = map[string]any{}
-		}
-		paths[route.path][route.method] = op
-	}
-	writeJSON(w, 200, map[string]any{
-		"openapi": "3.1.0", "info": map[string]string{"title": "PancakeSlicer API", "version": "1.0.0"},
-		"servers": []map[string]string{{"url": apiBase(r)}}, "paths": paths,
-		"security": []any{map[string]any{"bearerAuth": []string{}}, map[string]any{"sessionCookie": []string{}}, map[string]any{}},
-		"components": map[string]any{"schemas": g.defs, "securitySchemes": map[string]any{
-			"bearerAuth":    map[string]string{"type": "http", "scheme": "bearer"},
-			"sessionCookie": map[string]string{"type": "apiKey", "in": "cookie", "name": sessionCookie},
-		}},
-	})
+type schemaGen struct {
+	defs  map[string]any
+	names map[string]reflect.Type
 }
-
-type schemaGen struct{ defs map[string]any }
 
 var (
 	rawMessageType = reflect.TypeOf(json.RawMessage{})
@@ -381,6 +314,10 @@ func (g *schemaGen) schema(t reflect.Type) map[string]any {
 		if name == "" {
 			return g.object(t)
 		}
+		if had := g.names[name]; had != nil && had != t {
+			name = "Resolve" + name
+		}
+		g.names[name] = t
 		ref := map[string]any{"$ref": "#/components/schemas/" + name}
 		if _, done := g.defs[name]; !done {
 			g.defs[name] = map[string]any{}

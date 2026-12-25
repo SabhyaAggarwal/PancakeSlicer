@@ -528,7 +528,7 @@ func projectMeta(p workspaceProject) json.RawMessage {
 	raw, _ := json.Marshal(meta)
 	return raw
 }
-func (st *workspaceStore) register(mux *http.ServeMux) {
+func (st *workspaceStore) register(mux router) {
 	st.leaseRoutes(mux)
 	st.folderRoutes(mux)
 	st.thumbnailRoutes(mux)

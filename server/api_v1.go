@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -118,6 +117,13 @@ func waitForJob(ctx context.Context, job *Job) {
 }
 
 func waitPreference(r *http.Request) time.Duration {
+	if raw := r.URL.Query().Get("wait"); raw != "" {
+		if raw == "true" {
+			return time.Minute
+		}
+		n, _ := strconv.Atoi(raw)
+		return time.Duration(max(0, min(n, 60))) * time.Second
+	}
 	for _, header := range r.Header.Values("Prefer") {
 		for _, entry := range strings.Split(header, ",") {
 			name, raw, ok := strings.Cut(strings.TrimSpace(strings.SplitN(entry, ";", 2)[0]), "=")
@@ -265,6 +271,10 @@ func (s *Server) writeSliceAccepted(w http.ResponseWriter, r *http.Request, j *J
 		return
 	}
 	w.Header().Set("Location", "/api/jobs/"+j.ID)
+	if waitPreference(r) > 0 {
+		s.writeSliceStatus(w, r, j, true)
+		return
+	}
 	writeJSON(w, 202, map[string]string{"id": j.ID})
 }
 
@@ -292,7 +302,7 @@ func (s *Server) writeSliceStatus(w http.ResponseWriter, r *http.Request, j *Job
 	writeJSON(w, status, view)
 }
 
-func (s *Server) v1Routes(mux *http.ServeMux) {
+func (s *Server) v1Routes(mux router) {
 	mux.HandleFunc("POST /api/blobs", s.uploadFile)
 	mux.HandleFunc("GET /api/jobs", s.listSlices)
 	mux.HandleFunc("GET /api/methods", func(w http.ResponseWriter, r *http.Request) {
@@ -338,29 +348,8 @@ func (s *Server) v1Routes(mux *http.ServeMux) {
 			writeJSON(w, 200, map[string]any{"library": records, "catalog": s.catalog.List(kind)})
 		})
 	}
-	mux.HandleFunc("GET /api/api-catalog", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/linkset+json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"linkset": []any{map[string]any{"anchor": apiBase(r), "service-desc": []any{map[string]string{"href": apiBase(r) + "/openapi.json", "type": "application/json"}}}}})
-	})
-	mux.HandleFunc("GET /api/llms.txt", func(w http.ResponseWriter, r *http.Request) {
-		base := apiBase(r)
-		var b strings.Builder
-		fmt.Fprintf(&b, "# PancakeSlicer\n\nOpenAPI spec: %s/openapi.json\n\n", base)
-		fmt.Fprintf(&b, "Quick slice: POST %[1]s/files with your model bytes, then POST %[1]s/slices with {\"files\":[{\"name\",\"sha256\"}],\"printer\",\"process\",\"filaments\"}. Poll GET %[1]s/slices/{id} using Prefer: wait=60, then grab the result at GET %[1]s/slices/{id}/gcode.\n\n", base)
-		fmt.Fprintf(&b, "Auth: pass Authorization: Bearer <token> when tokens are enabled. Scopes are read, slice, print, and admin (slice and print include read; admin includes everything). Need a one-time URL? POST %s/tickets gives you a single-use ?ticket= for read GETs.\n\nErrors return application/problem+json with a stable code and a recovery hint.\n\n## Endpoints\n\n", base)
-		for _, op := range apiOperations() {
-			fmt.Fprintf(&b, "%s %s%s %s", strings.ToUpper(op.method), base, op.path, op.id)
-			if scope := op.scope(); scope != "" {
-				fmt.Fprintf(&b, " [%s]", scope)
-			}
-			b.WriteString("\n")
-		}
-		fmt.Fprintf(&b, "\nBambuddy & Orca slicer-api clients: %s<slice token>/\n\n## CLI\n\n", strings.TrimSuffix(requestCookiePath(r), "/")+compatPrefix)
-		b.WriteString(cliHelp)
-		b.WriteString("\n")
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte(b.String()))
-	})
+	mux.HandleFunc("GET /api/api-catalog", s.apiCatalog)
+	mux.HandleFunc("GET /api/llms.txt", s.llmsText)
 	mux.HandleFunc("GET /api/openapi.json", s.openAPI)
 	mux.HandleFunc("GET /api/printers/{id}/status", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -376,21 +365,25 @@ func (s *Server) v1Routes(mux *http.ServeMux) {
 	})
 }
 
-func (s *Server) listSlices(w http.ResponseWriter, r *http.Request) {
+func (s *Server) visibleJobs(r *http.Request) []*Job {
 	owner := ""
 	if t := requestToken(r); t != nil && !t.allows("admin") {
 		owner = t.ID
 	}
 	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
 	jobs := make([]*Job, 0, len(s.jobs.jobs))
 	for _, j := range s.jobs.jobs {
 		if (owner == "" || j.Owner == owner) && !j.speculative() {
 			jobs = append(jobs, j)
 		}
 	}
-	s.jobs.mu.Unlock()
-	views := make([]SliceView, 0, len(jobs))
-	for _, j := range jobs {
+	return jobs
+}
+
+func (s *Server) listSlices(w http.ResponseWriter, r *http.Request) {
+	views := []SliceView{}
+	for _, j := range s.visibleJobs(r) {
 		views = append(views, sliceView(r, j))
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Created.After(views[j].Created) })
