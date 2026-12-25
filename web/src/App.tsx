@@ -13,7 +13,7 @@ import WorkspaceRail from './components/WorkspaceRail';
 import { AskHost } from './components/Ask';
 import { StepImportHost } from './components/StepImportDialog';
 import { TopBar } from './components/TopBar';
-import { graphicsCapability } from './browser-support';
+import { graphicsCapability, graphicsWarm } from './browser-support';
 const overlays = () => import('./components/CanvasOverlays'), heights = () => import('./components/LayerHeight');
 const CanvasToolbar = preloadable(() => overlays().then(m => ({default: m.CanvasToolbar})));
 const CutPanel = preloadable(() => overlays().then(m => ({default: m.CutPanel})));
@@ -46,7 +46,7 @@ const Setup = preloadable(() => import('./onboarding/Setup'));
 const ProjectStatus = preloadable(() => import('./projects/ProjectStatus').then((m) => ({ default: m.ProjectStatus })));
 const HeldProjectBanner = preloadable(() => import('./projects/ProjectBanner').then((m) => ({ default: m.HeldProjectBanner })));
 const ProjectBanner = preloadable(() => import('./projects/ProjectBanner').then((m) => ({ default: m.ProjectBanner })));
-const Plater3D = preloadable(() => Promise.all([import('./plater/Plater3D'), threeReady])
+const Plater3D = preloadable(() => Promise.all([import('./plater/Plater3D'), threeReady, graphicsWarm])
   .then(([m]) => graphicsCapability().webgl2 ? m : { default: NoGraphics }));
 import { deleteAll, getState, isSelected, removeSelected, setState, subscribeStore, togglePrintable, updateInstance, useStore } from './state/store';
 import { ownsKeys } from './keys';
@@ -72,7 +72,7 @@ const Palette = preloadable(() => import('./commands/Palette'));
 
 import { useSyncExternalStore } from 'react';
 import { paletteQuery, subscribePalette } from './commands/registry';
-import { preloadable } from './preloadable';
+import { preloadable, whenIdle } from './preloadable';
 import { useMachine } from './flow/fsm';
 import { setup as setupFlow } from './onboarding/setup-flow';
 const useSetup = <T,>(sel: (s: ReturnType<typeof setupFlow.get>) => T) => useMachine(setupFlow, sel);
@@ -143,7 +143,7 @@ export default function App() {
   const gizmo = useStore((s) => s.gizmo);
   const loading = useStore((s) => s.loading);
   const [platerLoaded, setPlaterLoaded] = useState(false);
-  useEffect(() => { if (!loading && !platerLoaded) void Plater3D.preload().then(() => setPlaterLoaded(true), () => setPlaterLoaded(true)); }, [loading, platerLoaded]);
+  useEffect(() => { if (!loading && !platerLoaded) void Plater3D.preload().catch(() => {}).then(() => whenIdle(() => setPlaterLoaded(true), 200)); }, [loading, platerLoaded]);
   const jobDone = useStore((s) => s.job.state === 'done');
   const empty = useStore((s) => !s.objects.length && !s.project && s.projectPlates.length < 2);
   const assemblyOn = useAssembly().on;

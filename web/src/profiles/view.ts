@@ -5,6 +5,7 @@ import { lineRead, listRead, loadedLine, loadedList, tuningFor } from '../catalo
 import type { CatalogEntry, CatalogPrinter, CatalogVariant } from '../catalog/types';
 import type { LayerValues, ProfileAsk, ResolvedLayer, ResolvedNozzleSpeeds, ResolveRequest, ResolveStatus } from '../flow/resolved';
 import { OPTIONS } from '../options';
+import { whenIdle } from '../preloadable';
 import { jobValue, normalizeConfigValue, toolValue } from '../config-values';
 import { getRecord, recordKey, type FilamentRecord, type LibraryRecords, type PrinterRecord, type ProcessRecord } from './records';
 import { slotFilaments } from './slots';
@@ -126,19 +127,28 @@ export function watchCatalogLines(): void {
   if (watching) return;
   watching = true;
   const seen = new Set<object>();
-  const track = (m: { subscribe(l: (snap: { value: string }) => void): () => void }) => {
+  const bump = () => setState((st) => ({ catalogReads: st.catalogReads + 1 }));
+  let bumping = false;
+  const bumpLater = () => { if (bumping) return; bumping = true; setTimeout(() => { bumping = false; bump(); }, 50); };
+  const track = (m: { subscribe(l: (snap: { value: string }) => void): () => void }, ready = bump) => {
     if (seen.has(m)) return;
     seen.add(m);
-    m.subscribe((snap) => { if (snap.value === 'ready') setState((st) => ({ catalogReads: st.catalogReads + 1 })); });
+    m.subscribe((snap) => { if (snap.value === 'ready') ready(); });
   };
   track(listRead('filaments')); track(listRead('prints'));
-  let last: LibraryRecords | null = null;
+  let last: LibraryRecords | null = null, lastPrinter = '';
   const check = () => {
-    const doc = getState().records;
-    if (doc === last) return;
-    last = doc;
-    for (const p of doc.printers) if (!p.archived && p.model) track(lineRead('printers', p.model));
-    for (const f of doc.filaments) if (!f.archived && f.product) track(lineRead('filaments', f.product));
+    const { records: doc, printer } = getState();
+    if (doc === last && printer === lastPrinter) return;
+    last = doc; lastPrinter = printer;
+    const active = doc.printers.find((p) => p.id === printer), loaded = new Set(active?.slots.map((slot) => slot.filament));
+    if (active && !active.archived && active.model) track(lineRead('printers', active.model));
+    for (const f of doc.filaments) if (loaded.has(f.id) && !f.archived && f.product) track(lineRead('filaments', f.product));
+    whenIdle(() => {
+      if (last !== doc) return;
+      for (const p of doc.printers) if (!p.archived && p.model) track(lineRead('printers', p.model), bumpLater);
+      for (const f of doc.filaments) if (!f.archived && f.product) track(lineRead('filaments', f.product), bumpLater);
+    });
   };
   subscribeStore(check); check();
 }
