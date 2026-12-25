@@ -18,7 +18,7 @@ export const SHORT_LABELS: Record<string, string> = {
   nonplanar_sublayer_walls: 'Half-height walls',
   nonplanar_ignore_duct: 'Ignore cooling duct', nonplanar_curved_max_angle: 'Max surface angle', nonplanar_collision_check: 'Clearance check',
   nonplanar_repair_iterations: 'Repair passes',
-  nonplanar_curved_top_layers: 'Top layers', nonplanar_top_direction: 'Top direction', nonplanar_top_finish_flow: 'Top flow', nonplanar_top_order: 'Line order',
+  nonplanar_curved_top_layers: 'Curved top layers', nonplanar_top_direction: 'Curved top direction', nonplanar_top_finish_flow: 'Top flow', nonplanar_top_order: 'Line order',
   nonplanar_top_speed_factor: 'Top speed', nonplanar_top_fan_boost: 'Top fan boost', nonplanar_road_cooling: 'Line cooling',
   nonplanar_curved_shell_flow: 'Shell flow', nonplanar_curved_shell_speed: 'Shell speed', nonplanar_curved_min_area: 'Min top area',
   nonplanar_max_patch_height: 'Max band height', nonplanar_conformal_ramp_layers: 'Ramp layers', nonplanar_conformal_rounding: 'Shell rounding',
