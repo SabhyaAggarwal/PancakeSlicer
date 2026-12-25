@@ -1301,7 +1301,7 @@ static int infill_body(const Layer &layer, const SurfaceFill &fill, const ExPoly
         for (size_t i = 0; i < layer.lslices.size() && i < layer.lslices_separated_component_ids.size(); ++i) {
             if (! layer.lslices_bboxes[i].overlap(box))
                 continue;
-            const double overlap = area(intersection_ex(layer.lslices[i], expoly));
+            const double overlap = area(intersection(layer.lslices[i], expoly));
             if (overlap > best_overlap) {
                 best_overlap = overlap;
                 body         = int(layer.lslices_separated_component_ids[i]);
