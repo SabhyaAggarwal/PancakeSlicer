@@ -40,8 +40,10 @@ orcaslicer_add_cmake_project(OCCT
         -DUSE_FFMPEG=OFF
         -DUSE_VTK=OFF
         -DBUILD_DOC_Overview=OFF
+        -DBUILD_ADDITIONAL_TOOLKITS=TKDESTEP
         -DBUILD_MODULE_ApplicationFramework=OFF
         #-DBUILD_MODULE_DataExchange=OFF
+        -DBUILD_MODULE_DataExchange=OFF
         -DBUILD_MODULE_Draw=OFF
         -DBUILD_MODULE_FoundationClasses=OFF
         -DBUILD_MODULE_ModelingAlgorithms=OFF
