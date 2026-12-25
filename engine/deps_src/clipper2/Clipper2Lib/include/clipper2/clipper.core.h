@@ -23,6 +23,9 @@
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
 #endif
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 #ifdef USINGZ
 namespace Clipper2Lib_Z {
@@ -768,6 +771,11 @@ namespace Clipper2Lib {
     const auto ab = static_cast<__int128_t>(a) * static_cast<__int128_t>(b);
     const auto cd = static_cast<__int128_t>(c) * static_cast<__int128_t>(d);
     return ab == cd;
+#elif defined(_MSC_VER) && defined(_M_X64)
+    int64_t ab_hi, cd_hi;
+    const int64_t ab_lo = _mul128(a, b, &ab_hi);
+    const int64_t cd_lo = _mul128(c, d, &cd_hi);
+    return ab_lo == cd_lo && ab_hi == cd_hi;
 #else
     // nb: unsigned values needed for calculating overflow carry
     const auto abs_a = static_cast<uint64_t>(std::abs(a));
@@ -800,6 +808,12 @@ namespace Clipper2Lib {
     if (ab > cd) return 1;
     else if (ab < cd) return -1;
     else return 0;
+#elif defined(_MSC_VER) && defined(_M_X64)
+    int64_t ab_hi, cd_hi;
+    const uint64_t ab_lo = static_cast<uint64_t>(_mul128(static_cast<int64_t>(a), static_cast<int64_t>(b), &ab_hi));
+    const uint64_t cd_lo = static_cast<uint64_t>(_mul128(static_cast<int64_t>(c), static_cast<int64_t>(d), &cd_hi));
+    if (ab_hi != cd_hi) return ab_hi > cd_hi ? 1 : -1;
+    return static_cast<int>(ab_lo > cd_lo) - static_cast<int>(ab_lo < cd_lo);
 #else
     const auto ab = MultiplyUInt64(std::abs(a), std::abs(b));
     const auto cd = MultiplyUInt64(std::abs(c), std::abs(d));

@@ -13,9 +13,79 @@
 #include <type_traits>
 #include <utility>
 
+#if defined(__SIZEOF_INT128__)
+#define SLIC3R_VORONOI_LIMBS
+#elif defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#define SLIC3R_VORONOI_LIMBS
+#endif
+
 namespace Slic3r::Geometry {
 
+#ifdef SLIC3R_VORONOI_LIMBS
+
 #ifdef __SIZEOF_INT128__
+inline uint64_t add_limbs(uint64_t a, uint64_t b, uint64_t &carry)
+{
+    const unsigned __int128 total = (unsigned __int128) a + b + carry;
+    carry                         = uint64_t(total >> 64);
+    return uint64_t(total);
+}
+
+inline uint64_t subtract_limbs(uint64_t a, uint64_t b, uint64_t &borrow)
+{
+    const unsigned __int128 total = (unsigned __int128) a - b - borrow;
+    borrow                        = uint64_t(total >> 64) & 1;
+    return uint64_t(total);
+}
+
+inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t &carry)
+{
+    const unsigned __int128 total = (unsigned __int128) a * b + carry;
+    carry                         = uint64_t(total >> 64);
+    return uint64_t(total);
+}
+
+inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t add, uint64_t &carry)
+{
+    const unsigned __int128 total = (unsigned __int128) a * b + add + carry;
+    carry                         = uint64_t(total >> 64);
+    return uint64_t(total);
+}
+#else
+inline uint64_t add_limbs(uint64_t a, uint64_t b, uint64_t &carry)
+{
+    unsigned long long total;
+    carry = _addcarry_u64((unsigned char) carry, a, b, &total);
+    return total;
+}
+
+inline uint64_t subtract_limbs(uint64_t a, uint64_t b, uint64_t &borrow)
+{
+    unsigned long long total;
+    borrow = _subborrow_u64((unsigned char) borrow, a, b, &total);
+    return total;
+}
+
+inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t &carry)
+{
+    unsigned long long low, high;
+    low = _umul128(a, b, &high);
+    _addcarry_u64(_addcarry_u64(0, low, carry, &low), high, 0, &high);
+    carry = high;
+    return low;
+}
+
+inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t add, uint64_t &carry)
+{
+    unsigned long long low, high;
+    low = _umul128(a, b, &high);
+    _addcarry_u64(_addcarry_u64(0, low, add, &low), high, 0, &high);
+    _addcarry_u64(_addcarry_u64(0, low, carry, &low), high, 0, &high);
+    carry = high;
+    return low;
+}
+#endif
 
 class VoronoiInt
 {
@@ -69,10 +139,10 @@ public:
     {
         VoronoiInt out;
         if (single() && other.single()) {
-            const unsigned __int128 product = (unsigned __int128) m_limbs[0] * other.m_limbs[0];
-            const int               size    = this->size() + other.size();
-            out.m_limbs[0]                  = uint64_t(product);
-            out.m_limbs[1]                  = uint64_t(product >> 64);
+            const int size = this->size() + other.size();
+            uint64_t  high = 0;
+            out.m_limbs[0] = multiply_limbs(m_limbs[0], other.m_limbs[0], high);
+            out.m_limbs[1] = high;
             out.set_count(size, (m_count ^ other.m_count) < 0);
         } else
             out.multiply(*this, other);
@@ -185,11 +255,8 @@ private:
         const int         size = a.size(), a_limbs = a.limbs(), b_limbs = b.limbs();
         uint64_t          carry = 0;
         int               i     = 0;
-        for (; i < b_limbs; ++i) {
-            const unsigned __int128 total = (unsigned __int128) a.m_limbs[i] + b.m_limbs[i] + carry;
-            m_limbs[i]                    = uint64_t(total);
-            carry                         = uint64_t(total >> 64);
-        }
+        for (; i < b_limbs; ++i)
+            m_limbs[i] = add_limbs(a.m_limbs[i], b.m_limbs[i], carry);
         for (; i < a_limbs; ++i) {
             m_limbs[i] = a.m_limbs[i] + carry;
             carry      = m_limbs[i] < carry;
@@ -228,11 +295,8 @@ private:
         const int       a_limbs = (size + 1) >> 1, b_limbs = (smaller + 1) >> 1;
         uint64_t        borrow = 0;
         int             i      = 0;
-        for (; i < b_limbs; ++i) {
-            const unsigned __int128 total = (unsigned __int128) a[i] - b[i] - borrow;
-            m_limbs[i]                    = uint64_t(total);
-            borrow                        = uint64_t(total >> 64) & 1;
-        }
+        for (; i < b_limbs; ++i)
+            m_limbs[i] = subtract_limbs(a[i], b[i], borrow);
         for (; i < a_limbs; ++i) {
             const uint64_t limb = a[i];
             m_limbs[i]          = limb - borrow;
@@ -257,33 +321,27 @@ private:
         }
         const int out_limbs = (size + 1) >> 1;
         switch (r_limbs) {
-        case 1: multiply_limbs<1>(l, r, l_limbs, 1, out_limbs); break;
-        case 2: multiply_limbs<2>(l, r, l_limbs, 2, out_limbs); break;
-        case 3: multiply_limbs<3>(l, r, l_limbs, 3, out_limbs); break;
-        case 4: multiply_limbs<4>(l, r, l_limbs, 4, out_limbs); break;
-        default: multiply_limbs<0>(l, r, l_limbs, r_limbs, out_limbs); break;
+        case 1: multiply_fixed<1>(l, r, l_limbs, 1, out_limbs); break;
+        case 2: multiply_fixed<2>(l, r, l_limbs, 2, out_limbs); break;
+        case 3: multiply_fixed<3>(l, r, l_limbs, 3, out_limbs); break;
+        case 4: multiply_fixed<4>(l, r, l_limbs, 4, out_limbs); break;
+        default: multiply_fixed<0>(l, r, l_limbs, r_limbs, out_limbs); break;
         }
         set_count(size, (l.m_count > 0) != (r.m_count > 0));
     }
 
-    template<int Fixed> void multiply_limbs(const VoronoiInt &l, const VoronoiInt &r, int l_limbs, int r_count, int out_limbs)
+    template<int Fixed> void multiply_fixed(const VoronoiInt &l, const VoronoiInt &r, int l_limbs, int r_count, int out_limbs)
     {
         const int r_limbs = Fixed == 0 ? r_count : Fixed;
         uint64_t  carry   = 0;
-        for (int j = 0; j < r_limbs; ++j) {
-            const unsigned __int128 total = (unsigned __int128) l.m_limbs[0] * r.m_limbs[j] + carry;
-            m_limbs[j]                    = uint64_t(total);
-            carry                         = uint64_t(total >> 64);
-        }
+        for (int j = 0; j < r_limbs; ++j)
+            m_limbs[j] = multiply_limbs(l.m_limbs[0], r.m_limbs[j], carry);
         if (r_limbs < out_limbs)
             m_limbs[r_limbs] = carry;
         for (int i = 1; i < l_limbs; ++i) {
             carry = 0;
-            for (int j = 0; j < r_limbs; ++j) {
-                const unsigned __int128 total = (unsigned __int128) l.m_limbs[i] * r.m_limbs[j] + m_limbs[i + j] + carry;
-                m_limbs[i + j]                = uint64_t(total);
-                carry                         = uint64_t(total >> 64);
-            }
+            for (int j = 0; j < r_limbs; ++j)
+                m_limbs[i + j] = multiply_limbs(l.m_limbs[i], r.m_limbs[j], m_limbs[i + j], carry);
             if (i + r_limbs < out_limbs)
                 m_limbs[i + r_limbs] = carry;
         }
@@ -295,11 +353,8 @@ private:
         std::fill_n(m_limbs, out_limbs, 0);
         for (int i = 0; i < l_limbs; ++i) {
             uint64_t carry = 0;
-            for (int j = 0; j < r_limbs && i + j < out_limbs; ++j) {
-                const unsigned __int128 total = (unsigned __int128) l.m_limbs[i] * r.m_limbs[j] + m_limbs[i + j] + carry;
-                m_limbs[i + j]                = uint64_t(total);
-                carry                         = uint64_t(total >> 64);
-            }
+            for (int j = 0; j < r_limbs && i + j < out_limbs; ++j)
+                m_limbs[i + j] = multiply_limbs(l.m_limbs[i], r.m_limbs[j], m_limbs[i + j], carry);
             if (i + r_limbs < out_limbs)
                 m_limbs[i + r_limbs] = carry;
         }
