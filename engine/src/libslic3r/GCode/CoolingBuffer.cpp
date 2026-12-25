@@ -250,19 +250,6 @@ struct CoolingBuffer::SpareLines
     std::vector<const CoolingLine *>      sorted;
 };
 
-CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_current_nozzle(0), m_spare_lines(std::make_shared<SpareLines>())
-{
-    this->reset(gcodegen.writer().get_position());
-
-    const std::vector<Extruder> &extruders = gcodegen.writer().extruders();
-    m_extruder_ids.reserve(extruders.size());
-    for (const Extruder &ex : extruders) {
-        m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
-        m_extruder_ids.emplace_back(ex.id());
-    }
-
-}
-
 float new_feedrate_to_reach_time_stretch(
     std::vector<PerExtruderAdjustments*>::const_iterator it_begin, std::vector<PerExtruderAdjustments*>::const_iterator it_end,
     float min_feedrate, float time_stretch, size_t max_iter = 20)
@@ -326,7 +313,7 @@ static constexpr float  smoothed_range       = 10.f;
 static constexpr size_t max_layers_lookahead = 32;
 static constexpr float  min_stretched_speed  = 10.f;
 
-CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_parsed_extruder(0), m_current_nozzle(0)
+CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_parsed_extruder(0), m_current_nozzle(0), m_spare_lines(std::make_shared<SpareLines>())
 {
     m_wall_speed_ratio = 1.f + 0.01f * float(m_config.max_outer_wall_speed_change.value);
     m_layer_time_ratio = 1.f + 0.01f * float(m_config.max_layer_time_change.value);
