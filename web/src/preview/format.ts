@@ -135,11 +135,21 @@ export interface LayerRun {
   colorPrintOpt: boolean;
 }
 
+export interface LabelStat {
+  label: number;
+  timeS: number;
+  mmByExtruder: number[];
+  box: [number, number, number, number];
+}
+
 export interface ChunkStats {
   roleTime: Float64Array;
   roleFilament: Float64Array;
   roleFilamentByExtruder: (Float64Array | undefined)[];
   travelTime: number;
+  postPrintTravelTime: number;
+  hasPrint: boolean;
+  labelStats: LabelStat[];
   filamentMm: number[];
   bboxMin: [number, number, number];
   bboxMax: [number, number, number];

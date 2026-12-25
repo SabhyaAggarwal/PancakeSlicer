@@ -9,10 +9,10 @@ import { DEMO, NO_ENGINE, SAMPLE_JOB } from '../demo/config';
 import { hasWhatYouCanDo } from './what-you-can-do-page';
 import { ProjectTitle } from '../projects/ProjectTitle';
 import { MenuButton, type MenuEntry } from './Menu';
-import { showProjects } from '../flow/project';
+import { showProjects, useProject } from '../flow/project';
 import { openPalette } from '../commands/registry';
 import { Suspense, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { arrangeAll, canExport, STALE_RESULT_TIP, download, newProject, openFileDialog, openProjectDialog, outputKind, outsideVolumeWarning, saveProject, slice } from '../actions';
+import { arrangeAll, canExport, STALE_RESULT_TIP, download, newProject, openFileDialog, openProjectDialog, outputKind, outsideVolumeWarning, saveProject, slice, sliceAndSend } from '../actions';
 import { deleteAll, removeSelected, setState, useStore } from '../state/store';
 import { canPaste, copySelection, cutSelection, pasteClipboard, selectAll } from '../edit';
 import { historyVersion, redo, redoName, redoNames, redoSteps, subscribeHistory, undo, undoName, undoNames, undoSteps } from '../state/history';
@@ -20,8 +20,8 @@ import { CAMERA_VIEWS, VIEW_DIRECTIONS, cameraCommand, cameraSnapshot, subscribe
 import { startOver, useDevReset } from '../dev-reset';
 import { promptDialog } from './Ask';
 import { openSetup } from '../onboarding/setup-flow';
-import { renameProject } from '../projects/api';
-import { useProject } from '../flow/project';
+import { openProject as openSavedProject, renameProject, useProjects } from '../projects/api';
+import { sinceSaved } from '../projects/since';
 import { toggleHistory } from '../projects/versions';
 import { openUpdate, startUpdateChecks, useUpdate } from '../update-check';
 import { APP_VERSION, reportProblem } from '../build-info';
@@ -81,9 +81,12 @@ export function TopBar() {
   const kind = useStore(outputKind);
   const exportTip = kind === 'gcode.3mf' ? 'Export current sliced file' : 'Export current plate as G-code';
   const hasPrinters = useStore((s) => s.printerConnections.enabled);
+  const projectList = useProjects(), openId = useProject((p) => p.context.id);
+  const recent = (projectList ?? []).filter((p) => p.id !== openId).sort((a, b) => b.savedAt - a.savedAt).slice(0, 10);
   const fileItems: MenuItem[] = [
           { label: 'New project', shortcut: `${MOD}+N`, action: newProject, tip: 'Start a new project' },
           { label: 'Open project…', shortcut: `${MOD}+O`, action: openProjectDialog, tip: 'Open a project file' },
+          recent.length ? { label: 'Recent projects', sub: [...recent.map((p): MenuItem => ({ label: p.name, shortcut: sinceSaved(p.savedAt), action: () => void openSavedProject(p.id) })), 'sep', { label: 'All projects', action: showProjects }] } : { label: 'Recent projects', action: showProjects },
           { label: 'Save project', shortcut: `${MOD}+S`, action: () => void saveProject(), disabled: !hasProjectObjects, tip: 'Save current project to file' },
           { label: 'Save project as…', shortcut: `${MOD}+Shift+S`, action: () => void saveProject(true), disabled: !hasProjectObjects, tip: 'Save current project as' },
           'sep',
@@ -232,11 +235,12 @@ export function TabBar() {
   const methods = useMethods(), changed = useStore(settingsChangedSinceSlice) && !methods;
   const compareSlice = () => { sliceAndCompare(slice); setState({ tab: 'preview' }); };
   const sliceMethods: MenuEntry = {label: 'Slice all methods', action: () => void sliceAllMethods(), disabled: !hasObjects || !printer || busy || !!outside};
+  const sliceSend: MenuEntry[] = hasPrinters ? [{label: 'Slice and send', action: () => void sliceAndSend(), disabled: !hasObjects || !printer || busy || !!outside}] : [];
   const allExport = wide && plates && exportMode === 'all';
   const exportPlainGcode: MenuEntry = { label: 'Export plain G-code (.gcode)', output: true, action: () => void download('gcode'), disabled: !exportEnabled };
   const more: MenuEntry[] = [
     ...(next ? [{label: 'Slice plate', action: () => void slice(), disabled: !hasObjects || !printer || busy || !!outside}] : []),
-    ...(folded ? [sliceMethods] : []),
+    ...(folded ? [...sliceSend, sliceMethods] : []),
     ...(folded && changed ? [{label: 'Slice and compare', action: compareSlice, disabled: !printer || busy || !!outside, tip: 'Slice with your updated settings and compare side by side with the previous slice'}] : []),
     ...(folded && (!next || online) ? [{label: exportLabel, action: () => void download(), disabled: !exportEnabled, tip: job.stale ? STALE_RESULT_TIP : 'Slice the plate first'}] : []),
     ...(folded && kind === 'gcode.3mf' ? [exportPlainGcode] : []),
@@ -277,7 +281,7 @@ export function TabBar() {
         )}
         {!folded && <SideOptions className={ready ? `${sliceKind} is-quiet` : sliceKind} options={wide && plates ? ['Slice all', 'Slice plate'] : []} value={sliceMode}
           onChange={(v) => { setSliceMode(v); if (v === 'Slice all') void sliceAll(); else void slice(); }}
-          actions={[sliceMethods]} disabled={!printer || busy || (!plates && !hasObjects)} />}
+          actions={[...sliceSend, sliceMethods]} disabled={!printer || busy || (!plates && !hasObjects)} />}
         {!allSlice && !folded && changed && <button className="btn slant" disabled={!printer || busy || !!outside} onClick={compareSlice}>Slice and compare</button>}
         {!folded && <span className="export-actions" data-output>{allExport ? (
           <button className={exportClass} disabled={!exportAllEnabled} onClick={() => void exportAll()}>Export all sliced plates</button>

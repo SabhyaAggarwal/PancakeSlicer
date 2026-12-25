@@ -1,5 +1,5 @@
 import { timeInteraction } from '../interaction-metrics';
-import { CUM_TIME_STRIDE, MoveType, ROLE_COUNT, allocStateArray, putStates, readStatistics, type ChunkStats, type Header, type LayerRec, type MoveChunk, type RangeBuckets, type StateArray, type States, type StreamMeta } from './format';
+import { CUM_TIME_STRIDE, MoveType, ROLE_COUNT, allocStateArray, putStates, readStatistics, type ChunkStats, type Header, type LabelStat, type LayerRec, type MoveChunk, type RangeBuckets, type StateArray, type States, type StreamMeta } from './format';
 import { emptyRangeBuckets, mergeRangeBuckets } from './lod';
 import type { WorkerIn, WorkerOut } from './loader.worker';
 import type { SegWorkerIn, SegWorkerOut } from './segment.worker';
@@ -68,6 +68,8 @@ export class PreviewData {
   roleFilament = new Float64Array(ROLE_COUNT);
   roleFilamentByExtruder: Float64Array[] = [];
   travelTime = 0;
+  private printing = false;
+  labelStats = new Map<number, LabelStat>();
   filamentMm: number[] = [];
   bbox = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   optionIds: number[] = [];
@@ -142,7 +144,6 @@ export class PreviewData {
     this.time.set(c.time, s);
     this.state.set(c.state, s);
     this.gcode.set(c.gcode, s);
-
     const runs = stats.layerRuns;
     for (let r = 0; r < runs.length; ++r) {
       const run = runs[r];
@@ -190,7 +191,32 @@ export class PreviewData {
     for (let e = 0; e < stats.filamentMm.length; ++e) {
       if (stats.filamentMm[e]) this.filamentMm[e] = (this.filamentMm[e] ?? 0) + stats.filamentMm[e];
     }
-    this.travelTime += stats.travelTime;
+    if (this.printing) {
+      this.travelTime += stats.travelTime;
+    } else if (stats.hasPrint) {
+      this.printing = true;
+      this.travelTime += stats.postPrintTravelTime;
+    }
+    for (const ls of stats.labelStats) {
+      const dst = this.labelStats.get(ls.label);
+      if (!dst) {
+        this.labelStats.set(ls.label, {
+          label: ls.label,
+          timeS: ls.timeS,
+          mmByExtruder: ls.mmByExtruder.slice(),
+          box: [ls.box[0], ls.box[1], ls.box[2], ls.box[3]],
+        });
+      } else {
+        dst.timeS += ls.timeS;
+        for (let e = 0; e < ls.mmByExtruder.length; ++e) {
+          if (ls.mmByExtruder[e]) dst.mmByExtruder[e] = (dst.mmByExtruder[e] ?? 0) + ls.mmByExtruder[e];
+        }
+        if (ls.box[0] < dst.box[0]) dst.box[0] = ls.box[0];
+        if (ls.box[1] < dst.box[1]) dst.box[1] = ls.box[1];
+        if (ls.box[2] > dst.box[2]) dst.box[2] = ls.box[2];
+        if (ls.box[3] > dst.box[3]) dst.box[3] = ls.box[3];
+      }
+    }
     for (let k = 0; k < 3; ++k) {
       if (stats.bboxMin[k] < this.bbox.min[k]) this.bbox.min[k] = stats.bboxMin[k];
       if (stats.bboxMax[k] > this.bbox.max[k]) this.bbox.max[k] = stats.bboxMax[k];

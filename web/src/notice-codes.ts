@@ -83,6 +83,9 @@ export const NOTICES = {
   simplify_model: { kind: 'error', text: (p: { detail: Param }) => `Simplify Model: ${p.detail}` },
   objectops_failed: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
   operations_failed: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
+  already_best_orientation: { kind: 'info', text: (p: { n: number }) => p.n === 1 ? `Already in the best orientation` : `All ${p.n} objects are already in the best orientation`, interrupt: true },
+  no_pauses_in_print: { kind: 'info', text: () => `No pauses in this print`, interrupt: true },
+  no_filament_changes_in_print: { kind: 'info', text: () => `No filament changes in this print`, interrupt: true },
   support_fins_added: { kind: 'success', text: (p: { name: Param }) => `Support Fins added to ${p.name}.`, interrupt: true },
   support_fins_none: { kind: 'info', text: (p: { name: Param }) => `${p.name} needs no Support Fins in its current pose.`, interrupt: true },
   copyx_couldnt_fit_plate: { kind: 'error', text: (p: { away: Param; value: Param }) => `${p.away} copy${p.value} couldn't fit on the plate` },
@@ -222,4 +225,4 @@ const SLICE_FAILURES: Record<string, { title: string; step: string | null }> = {
   multi_plate_project_pick: { title: 'The slicing service needs an update', step: 'Update your slicing service (or ask your server admin) and try again.' },
 };
 const SLICE_FAILED = { title: 'Oops! Slicing didn\'t finish', step: 'Open Details to see what went wrong, then try slicing again.' };
-export const sliceFailure = (code: string) => SLICE_FAILURES[code] ?? SLICE_FAILED;
+export const sliceFailure = (code: string) => ({ ...SLICE_FAILURES[code] ?? SLICE_FAILED, known: code in SLICE_FAILURES });

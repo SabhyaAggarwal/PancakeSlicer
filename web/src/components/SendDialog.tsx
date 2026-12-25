@@ -32,6 +32,10 @@ import { slotFilaments } from '../profiles/slots';
 import { summarize } from '../flow/slice';
 import { plainName } from '../plater/object-names';
 import { spacedTime } from '../preview/format';
+import { preferenceJson, savePreferences } from '../saved-preferences';
+
+const OPTIONS_KEY = 'orca.web.sendOptions';
+const savedOptions = () => preferenceJson<Record<string, Record<string, boolean>>>(OPTIONS_KEY, {});
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const errorText = (e: unknown) => sentence(e instanceof Error ? e.message : String(e));
@@ -104,12 +108,13 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const elegoo = kind === 'elegoolink';
   const flashforge = kind === 'flashforge' && !!connection.serial && connection.has_secret;
   const ad5x = flashforge && /ad5x|adventurer\s*5x/i.test(`${model} ${connection.model ?? ''}`);
-  const [useIFS, setUseIFS] = useState(true);
+  const [saved] = useState(() => savedOptions()[printer] ?? {});
+  const [useIFS, setUseIFS] = useState(saved.useIFS ?? true);
   const [ifsSlots, setIFSSlots] = useState<Record<number, number>>({});
-  const [leveling, setLeveling] = useState(kind !== 'elegoolink' && kind !== 'flashforge');
-  const [flowCali, setFlowCali] = useState(false);
-  const [vibration, setVibration] = useState(true);
-  const [timelapse, setTimelapse] = useState(false);
+  const [leveling, setLeveling] = useState(saved.leveling ?? (kind !== 'elegoolink' && kind !== 'flashforge'));
+  const [flowCali, setFlowCali] = useState(saved.flowCali ?? false);
+  const [vibration, setVibration] = useState(saved.vibration ?? true);
+  const [timelapse, setTimelapse] = useState(saved.timelapse ?? false);
   const products = useStore((s) => slotFilaments(s).map((id) => profileInfo(s, 'filament', id).product ?? '').join('\n')).split('\n');
   const lines = useFilamentLines(products), variant = useStore((s) => variantOf(s, printer).id);
   const filamentKey = useStore((s) => JSON.stringify(slotFilaments(s).map((key, i) => {
@@ -180,6 +185,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
       `Filament ${row.filament} (${where(row)}): ${row.reported!.type} loaded, print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
     const options = flashforge ? { bed_leveling: leveling, ...(ad5x ? { flashforge_ifs: useIFS, ifs_slots: useIFS ? ifsSlots : {} } : {}) } : elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
       ...(start && mismatched.length ? { override: mismatched.map((row) => row.slot) } : {}) };
+    savePreferences({ [OPTIONS_KEY]: { ...savedOptions(), [printer]: { leveling, flowCali, vibration, timelapse, useIFS } } });
     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });
   };
   const handOff = async () => {
@@ -202,7 +208,8 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     : unmappedNozzle?.length ? { error: true, text: `Filament ${unmappedNozzle.join(', ')} ${unmappedNozzle.length > 1 ? "aren't" : "isn't"} assigned to a nozzle in this slice. Slice again.` } : null;
   const needsNozzleMap = !!nozzleNote;
   const needsMap = needsNozzleMap || bambu && (!plan || unmapped.length > 0);
-  const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>Plate {plateIndex}</span></p>;
+  const facts = [`Plate ${plateIndex}`, ...(jobReady && stats.timeS ? [spacedTime(stats.timeS)] : []), ...(jobReady && stats.grams ? [`${stats.grams.toFixed(1)} g`] : [])].join(SEP);
+  const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>{facts}</span></p>;
 
   if (outcome && (busy || sendState.value === 'sent' || mine?.state === 'failed' || mine?.state === 'cancelled')) {
     const t = shownTransfer, settled = !busy, failedSend = outcome.tone === 'error';

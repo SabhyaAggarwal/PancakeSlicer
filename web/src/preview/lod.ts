@@ -1,4 +1,4 @@
-import { BLOCK, MoveType, ROLE_COUNT, chunkBytes, chunkOn, type ChunkStats, type LayerRun, type MoveChunk, type RangeBuckets, type RangeStat, type States } from './format';
+import { BLOCK, MoveType, ROLE_COUNT, chunkBytes, chunkOn, type ChunkStats, type LabelStat, type LayerRun, type MoveChunk, type RangeBuckets, type RangeStat, type States } from './format';
 
 const LOD1_TOL2 = 0.05 * 0.05;
 const LOD2_TOL2 = 0.35 * 0.35;
@@ -254,7 +254,8 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
   const roleFilament = new Float64Array(ROLE_COUNT);
   const roleFilamentByExtruder: (Float64Array | undefined)[] = [];
   const filamentMm: number[] = [];
-  let travelTime = 0, totalTime = 0;
+  const labelMap = new Map<number, LabelStat>();
+  let travelTime = 0, postPrintTravelTime = 0, hasPrint = false, totalTime = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const opts: number[] = [];
@@ -303,8 +304,27 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
     curRun.time += dt;
     totalTime += dt;
 
+    const label = states.label[st];
+    const r = roleArr[i];
+    if (label >= 0 && r !== 12 && r !== 17 && r !== 18) {
+      let own = labelMap.get(label);
+      if (!own) labelMap.set(label, (own = { label, timeS: 0, mmByExtruder: [], box: [Infinity, Infinity, -Infinity, -Infinity] }));
+      own.timeS += dt;
+      if (t === MoveType.Extrude) {
+        if (!(rawType & 0x80)) {
+          const e = extArr[i];
+          own.mmByExtruder[e] = (own.mmByExtruder[e] ?? 0) + deArr[i];
+        }
+        const ox = pos[i * 3], oy = pos[i * 3 + 1], b = own.box;
+        if (ox < b[0]) b[0] = ox;
+        if (oy < b[1]) b[1] = oy;
+        if (ox > b[2]) b[2] = ox;
+        if (oy > b[3]) b[3] = oy;
+      }
+    }
+
     if (t === MoveType.Extrude) {
-      const r = roleArr[i];
+      if (r !== 0 && r !== CUSTOM_ROLE) hasPrint = true;
       roleTime[r] += dt;
       if (!(rawType & 0x80)) {
         const de = deArr[i];
@@ -360,6 +380,7 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
       if (ext && actArr[i] !== lastActExt) { lastActExt = actArr[i]; addStat(ranges.actualSpeedExt, lastActExt); }
     } else if (t === MoveType.Travel) {
       travelTime += dt;
+      if (hasPrint) postPrintTravelTime += dt;
       const f = feedArr[i];
       if (f !== lastFeedTrv) { lastFeedTrv = f; addStat(ranges.speedTravel, f); }
       if (ext && actArr[i] !== lastActTrv) { lastActTrv = actArr[i]; addStat(ranges.actualSpeedTravel, lastActTrv); }
@@ -388,6 +409,9 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
     roleFilament,
     roleFilamentByExtruder,
     travelTime,
+    postPrintTravelTime,
+    hasPrint,
+    labelStats: [...labelMap.values()],
     filamentMm,
     bboxMin: [minX, minY, minZ],
     bboxMax: [maxX, maxY, maxZ],

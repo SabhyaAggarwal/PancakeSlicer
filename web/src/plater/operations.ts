@@ -4,7 +4,7 @@ import { arrangeSettings } from './arrangeSettings';
 import { appendLibrary, firstLayer, plateSignature } from '../slice-input';
 import { jobValue } from '../options';
 import { responseError } from '../api/access';
-import { getState, newId, setState, toast, type Instance, type PlateObject, type State, type Volume } from '../state/store';
+import { getState, newId, selectedObjectIds, setState, toast, type Instance, type PlateObject, type State, type Volume } from '../state/store';
 import { listedPlates } from './plates';
 import { undoable } from '../state/history';
 import { bakeStl, centred, instanceBox, instanceMatrix, loadMesh, objectMatrix, plateJson, request } from './geometry';
@@ -102,7 +102,8 @@ export async function run(operation: 'orient' | 'split' | 'split-parts', all: bo
   if (busy || s.project || s.tab !== 'prepare') return;
   const plateWide = operation === 'orient' && (all || !s.selected);
   if (plateWide && s.projectPlates.find((p) => p.index === s.plateIndex)?.locked) return toast('plate_locked');
-  const objects = plateWide ? s.objects : s.objects.filter((o) => o.id === s.selected?.object);
+  const picked = operation === 'orient' ? new Set(selectedObjectIds(s)) : new Set([s.selected?.object]);
+  const objects = plateWide ? s.objects : s.objects.filter((o) => picked.has(o.id));
   if (!objects.length) return;
   busy = true;
   const signature = plateSignature(s);
@@ -118,8 +119,12 @@ export async function run(operation: 'orient' | 'split' | 'split-parts', all: bo
     }
     if (signature !== plateSignature(getState())) throw new Error('The plate changed while that tool was running. Give it another try!');
     const next = s.objects.flatMap((o) => replacements.get(o.id) ?? [o]);
+    if (operation === 'orient') {
+      if (next.every((o, i) => o === s.objects[i])) return toast('already_best_orientation', { n: objects.length });
+      return undoable('Orient', () => setState({ objects: next, toast: null }));
+    }
     const first = replacements.get(objects[0].id)![0];
-    undoable(operation === 'orient' ? 'Orient' : operation === 'split' ? 'Split to Objects' : 'Split to Parts',
+    undoable(operation === 'split' ? 'Split to Objects' : 'Split to Parts',
       () => setState({ objects: next, selected: { object: first.id, instance: first.instances[0].id }, toast: null }));
   } catch (error) {
     created.forEach((o) => o.geometry.dispose());

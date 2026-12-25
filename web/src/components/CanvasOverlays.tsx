@@ -24,6 +24,7 @@ import { ViewMenu } from './CanvasTools';
 import { canPerformCut, cutBlocked, initialCut, setCut, toggleCut } from '../plater/cut';
 import { closeSlantPlane, commitSlant, resetSlantAuto, setSlant } from '../plater/slant';
 import { InTopLayer } from './Modal';
+import { issuesVersion, plateIssues, subscribeIssues } from '../preflight/issues';
 import { useTier } from '../breakpoints';
 import { SliceFailed } from './Notices';
 import { bareName } from '../engine-warnings';
@@ -229,6 +230,8 @@ export function SliceNotification() {
   const plateIndex = useStore((s) => s.plateIndex);
   const job = useStore((s) => s.job);
   const outside = useStore(outsideVolumeWarning);
+  useSyncExternalStore(subscribeIssues, issuesVersion);
+  const bedFix = plateIssues().find((i) => i.kind === 'bed')?.fix;
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [expired, setExpired] = useState<Set<string>>(new Set());
   const brief = job.state === 'canceled' ? `canceled` : null;
@@ -344,6 +347,7 @@ export function SliceNotification() {
         <div className="notification warning" role="alert">
           <div className="notif-title">Model extends outside the build volume</div>
           <div className="notif-body">{outside}</div>
+          {bedFix && <div className="notif-body notif-actions"><button type="button" className="notif-link" onClick={() => bedFix.run()}>{bedFix.label}</button></div>}
         </div>
       )}
       {suggest.length > 0 && !closed.has(`pip${suggestIds}`) && (
