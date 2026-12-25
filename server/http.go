@@ -235,8 +235,11 @@ func pageBase(p string) string {
 }
 
 func (s *Server) indexPage(r *http.Request, page []byte) []byte {
-	if script := s.bootScript(r); script != nil {
-		page = withBoot(page, script)
+	if shape := s.pageShape(r); shape != nil {
+		page = withBoot(page, shape)
+	}
+	if clean := path.Clean("/" + r.URL.Path); clean == "/projects" {
+		page = bytes.Replace(page, []byte("<html "), []byte(`<html data-page="projects" `), 1)
 	}
 	return bytes.Replace(page, []byte("<head>"), []byte(`<head><base href="`+pageBase(r.URL.EscapedPath())+`">`), 1)
 }

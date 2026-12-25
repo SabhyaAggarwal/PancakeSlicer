@@ -1,10 +1,12 @@
-import { observePreference, preferenceText, savePreferences } from './saved-preferences';
+import { bootShape } from './boot-shape';
+import { observePreference, preferenceText, savedPreferencesSnapshot, savePreferences } from './saved-preferences';
 export type ThemePref = 'system' | 'light' | 'dark';
 
 const KEY = 'orca.web.theme';
 const media = window.matchMedia('(prefers-color-scheme: dark)');
 const listeners = new Set<() => void>();
-let pref: ThemePref = 'dark';
+const read = (saved: string | undefined): ThemePref => saved === 'system' || saved === 'light' ? saved : 'dark';
+let pref: ThemePref = read(bootShape()?.theme);
 let dark = false;
 
 
@@ -33,4 +35,4 @@ export function subscribeTheme(l: () => void) {
   return () => void listeners.delete(l);
 }
 
-observePreference(KEY, () => { const saved = preferenceText(KEY); pref = saved === 'system' || saved === 'light' ? saved : 'dark'; apply(true); });
+observePreference(KEY, () => { const saved = preferenceText(KEY); if (saved === undefined && !savedPreferencesSnapshot().hydrated) return; pref = read(saved); apply(true); });

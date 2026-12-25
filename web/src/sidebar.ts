@@ -5,7 +5,7 @@ import { bootShape } from './boot-shape';
 
 const KEY = 'orca.web.sidebar';
 const listeners = new Set<() => void>();
-let hidden = false;
+let hidden = bootShape()?.sidebar === 'hidden';
 
 
 export const sidebarHidden = () => hidden;
@@ -48,7 +48,7 @@ export function setObjectsHeight(next: number, persist = true) {
 }
 export const useObjectsHeight = () => useSyncExternalStore(subscribe, () => objectsHeight);
 
-observePreference(KEY, () => { hidden = preferenceText(KEY) === 'hidden'; listeners.forEach(l => l()); });
+observePreference(KEY, () => { const saved = preferenceText(KEY); if (saved === undefined && !savedPreferencesSnapshot().hydrated) return; hidden = saved === 'hidden'; listeners.forEach(l => l()); });
 const followWidth = () => {
   if (!savedPreferencesSnapshot().hydrated) return;
   const saved = Number(preferenceText(WIDTH_KEY)) || null;

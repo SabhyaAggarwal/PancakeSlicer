@@ -1,5 +1,6 @@
 :root.orca-parity, :root.orca-parity body { color: var(--ink); }
 :root.orca-parity {
+  --shell: visible;
   --topbar: var(--chrome);
   --tabbar: var(--chrome);
   --tab-hover: var(--chrome-raised);

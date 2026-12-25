@@ -13,7 +13,8 @@ import { showProjects } from '../flow/project';
 import { openPalette } from '../commands/registry';
 import { Suspense, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { arrangeAll, canExport, STALE_RESULT_TIP, download, newProject, openFileDialog, openProjectDialog, outputKind, outsideVolumeWarning, saveProject, slice } from '../actions';
-import { deleteAll, removeSelected, setState, useStore } from '../state/store';
+import { deleteAll, removeSelected, setState, useStore, type State } from '../state/store';
+import { bootShape, statusLineShown } from '../boot-shape';
 import { canPaste, copySelection, cutSelection, pasteClipboard, selectAll } from '../edit';
 import { historyVersion, redo, redoName, redoNames, redoSteps, subscribeHistory, undo, undoName, undoNames, undoSteps } from '../state/history';
 import { CAMERA_VIEWS, VIEW_DIRECTIONS, cameraCommand, cameraSnapshot, subscribeCamera, perspective, autoPerspective } from '../camera';
@@ -41,6 +42,8 @@ import { sliceAllMethods, useMethods } from '../methods';
 import { settingsChangedSinceSlice } from '../compare-settings';
 import { useMachine } from '../flow/fsm';
 import { choicePending, OFFER_UNDECIDED, projectSlots } from '../flow/project-slots';
+
+const shownOutputKind = (s: State) => !s.printer && s.profileLibraryLoad.state === 'loading' && bootShape()?.picker?.vendor === 'BBL' ? 'gcode.3mf' : outputKind(s);
 
 type MenuItem = MenuEntry;
 function Menu({title, items}: {title: string; items: MenuItem[]}) { return <MenuButton label={title} items={items} className="menu-title" />; }
@@ -78,10 +81,10 @@ export function TopBar() {
   const toolpaths = useSyncExternalStore(subscribeVisibleToolpaths, () => !!visibleToolpaths());
   const tab = useStore((st) => st.tab);
   const exportName = name;
-  const kind = useStore(outputKind);
+  const kind = useStore(shownOutputKind);
   const exportLabel = kind === 'gcode.3mf' ? 'Export plate sliced file' : 'Export G-code';
   const exportTip = kind === 'gcode.3mf' ? 'Export current sliced file' : 'Export current plate as G-code';
-  const hasPrinters = useStore((s) => s.printerConnections.enabled);
+  const hasPrinters = statusLineShown(useStore((s) => s.printerConnections.enabled));
   const fileItems: MenuItem[] = [
           { label: 'New project', shortcut: `${MOD}+N`, action: newProject, tip: 'Start a new project' },
           { label: 'Save project', shortcut: `${MOD}+S`, action: () => void saveProject(), disabled: !hasProjectObjects, tip: 'Save current project to file' },
@@ -184,7 +187,7 @@ export function TopBar() {
           { label: 'Keyboard shortcuts', shortcut: '?', action: () => setState({ appDialog: 'shortcuts' }), tip: 'Show the list of keyboard shortcuts' },
         ]}];
   return <header className="topbar compact-topbar">
-    <div className="topbar-project-context"><MenuButton className="app-menu-button" label="Application menu" items={appItems}><img src={appUrl('/logo.svg')} width={20} height={20} alt="" draggable={false}/><Caret className="app-menu-caret"/></MenuButton>
+    <div className="topbar-project-context"><MenuButton className="app-menu-button" label="Application menu" items={appItems}><img src={appUrl('/logo.svg')} width={20} height={20} alt="" draggable={false} decoding="sync"/><Caret className="app-menu-caret"/></MenuButton>
     <button type="button" className="menu-title projects-button" onClick={showProjects}>Projects</button>
     <Menu title="File" items={fileItems}/>
     {update && <button type="button" className="update-pill" aria-label={`Update available: v${update.version}`} onClick={() => openUpdate(update)}><span>Update</span></button>}
@@ -209,11 +212,11 @@ export function TabBar() {
   const outside = useStore(outsideVolumeWarning);
   const busy = job.state === 'running' || job.state === 'submitting';
   const exportEnabled = useStore(canExport);
-  const kind = useStore(outputKind);
+  const kind = useStore(shownOutputKind);
   const exportLabel = kind === 'gcode.3mf' ? 'Export sliced file' : 'Export G-code';
   const undecided = useMachine(projectSlots, (m) => choicePending(m.value, m.context.offer));
   const printer = useStore(printerReady) && !undecided;
-  const hasPrinters = useStore((s) => s.printerConnections.enabled);
+  const hasPrinters = statusLineShown(useStore((s) => s.printerConnections.enabled));
   const plates = useStore((s) => s.projectPlates.length > 1);
   const saved = useProject((p) => p.value === 'editing' || p.value === 'saved' || p.value === 'saving');
   const [sliceMode, setSliceMode] = useState('Slice plate');
