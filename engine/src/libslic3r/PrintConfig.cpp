@@ -9874,7 +9874,7 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->category = L("Flush options");
     def->label = L("Skip hidden colors");
     def->tooltip = L("Where a color is buried inside a part, at least 1 mm deep or 2.5 mm next to a darker one, print it in the filament "
-                     "around it, so no filament change is spent on something nobody can see. Only for filaments of the same type.");
+                     "around it, so no filament change is spent on something nobody can see. Only for filaments of the same type. Leave it off for clear filament.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 

@@ -17636,7 +17636,7 @@
     "type": "Bool",
     "label": "Skip hidden colors",
     "full_label": "",
-    "tooltip": "Where a color is buried inside a part, at least 1 mm deep or 2.5 mm next to a darker one, print it in the filament around it, so no filament change is spent on something nobody can see. Only for filaments of the same type.",
+    "tooltip": "Where a color is buried inside a part, at least 1 mm deep or 2.5 mm next to a darker one, print it in the filament around it, so no filament change is spent on something nobody can see. Only for filaments of the same type. Leave it off for clear filament.",
     "category": "Flush options",
     "sidetext": "",
     "enum_values": [],

@@ -43,6 +43,10 @@ void merge_hidden_colours(PrintObject &object)
     const LayerPtrs    &layers  = object.layers();
     if (!object.config().skip_hidden_colors || regions < 2)
         return;
+    for (size_t r = 0; r < regions; ++r)
+        if (const int filament = only_filament(object.printing_region(r).config()); filament > 0)
+            if (ColorRGBA colour; decode_color(config.filament_colour.get_at(filament - 1), colour) && colour.a() < 0.99f)
+                return;
 
     constexpr double        cover = 1., cover_over_darker = 2.5;
     std::vector<ExPolygons> outline(layers.size()), inside(layers.size());
