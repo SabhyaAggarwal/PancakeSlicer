@@ -11811,6 +11811,9 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     auto overhang_fan_threshold = FILAMENT_CONFIG(overhang_fan_threshold);
     auto enable_overhang_bridge_fan = FILAMENT_CONFIG(enable_overhang_bridge_fan);
 
+    const bool internal_bridge_fan = path.role() == erInternalBridgeInfill &&
+        (FILAMENT_CONFIG(internal_bridge_fan_speed) >= 0 || m_config.sparse_infill_density.value < 10. ||
+         Nonplanar::road_material(m_config.filament_type.get_at(m_writer.filament()->id())) != Nonplanar::RoadMaterial::Enclosure);
     auto check_overhang_fan = [&overhang_fan_threshold](float overlap, ExtrusionRole role) {
       if (role == erBridgeInfill || role == erOverhangPerimeter) {
         return true;
@@ -11920,7 +11923,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                     append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv,
                                                  (overhang_fan_threshold == Overhang_threshold_none && is_external_perimeter(path.role())) ||
                                                  (path.role() == erBridgeInfill || path.role() == erOverhangPerimeter));
-                    append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);
+                    append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, internal_bridge_fan);
                 }
 
                 apply_role_based_fan_speed();
@@ -12118,7 +12121,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                     append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, pre_fan_enabled && cur_fan_enabled);
                     pre_fan_enabled = cur_fan_enabled;
 
-                    append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);
+                    append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, internal_bridge_fan);
                 }
 
                 apply_role_based_fan_speed();

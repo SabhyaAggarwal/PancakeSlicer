@@ -4047,7 +4047,8 @@ void PrintConfigDef::init_fff_params()
     
     def = this->add("internal_bridge_fan_speed", coInts);
     def->label = L("Internal bridges fan speed");
-    def->tooltip = L("The part cooling fan speed used for all internal bridges. Set to -1 to use the overhang fan speed settings instead.\n\n"
+    def->tooltip = L("The part cooling fan speed used for all internal bridges. Set to -1 to use the overhang fan speed settings instead, "
+                     "or the normal fan speed for plastics that need a warm chamber, such as ABS, ASA, PC and nylon, when the infill is at least 10%.\n\n"
                      "Reducing the internal bridges fan speed, compared to your regular fan speed, can help reduce part warping due to excessive "
                      "cooling applied over a large surface for a prolonged period of time.");
     def->sidetext = "%";

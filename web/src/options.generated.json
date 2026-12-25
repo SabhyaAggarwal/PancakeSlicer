@@ -6269,7 +6269,7 @@
     "type": "Ints",
     "label": "Internal bridges fan speed",
     "full_label": "",
-    "tooltip": "The part cooling fan speed used for all internal bridges. Set to -1 to use the overhang fan speed settings instead.\n\nReducing the internal bridges fan speed, compared to your regular fan speed, can help reduce part warping due to excessive cooling applied over a large surface for a prolonged period of time.",
+    "tooltip": "The part cooling fan speed used for all internal bridges. Set to -1 to use the overhang fan speed settings instead, or the normal fan speed for plastics that need a warm chamber, such as ABS, ASA, PC and nylon, when the infill is at least 10%.\n\nReducing the internal bridges fan speed, compared to your regular fan speed, can help reduce part warping due to excessive cooling applied over a large surface for a prolonged period of time.",
     "category": "",
     "sidetext": "%",
     "enum_values": [],
