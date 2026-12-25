@@ -126,7 +126,8 @@ export function PrinterPicker() {
       const v = vendorLabel({}, e.vendor);
       byVendor.set(v, [...(byVendor.get(v) ?? []), { id: e.key, label: e.mine ? e.name : shortName(e.name), sub: rowDetail(e.name, [{ value: modelLabel({}, e.vendor, e.model) }, nozzleField(e.nozzle ? String(e.nozzle) : '')], [v]) || undefined, search: e.name, image: printerCover(e.vendor, {}, e.model) ?? null, status: pickerStatus(connections, e.key) }]);
     }
-    return byVendorRail(byVendor);
+    const all = [...byVendor.values()].flat();
+    return all.length <= 8 ? [{ id: 'all', title: 'Printers', items: all.sort((a, b) => a.label.localeCompare(b.label)) }] : byVendorRail(byVendor);
   };
   const selected = resolvePreset(getState(), 'machine', printer), pending = usePickerPending(!!selected.name);
   const record = useStore((s) => s.records.printers.find((p) => p.id === s.printer));
@@ -136,7 +137,7 @@ export function PrinterPicker() {
     <Picker label="Printer" value={printer} memory="orca.web.picker.printers" groups={sameStateGroups('printer', profileGroups)} onPick={(name) => name !== printer && requestPreset('machine', 0, name)}
       footer={[{ label: 'Add printer', run: () => openLibrary('machine', { add: true }) }, presets('machine', printer)]}>
       {removed ? <><span className="pk-name pk-empty">Choose printer</span><span className="pk-sub">{removed} was removed</span></>
-        : pending ? <PickerSkeleton/> : <span className="pk-name" title={lines ? record!.nozzles[0].variant : undefined}>{lines?.name || 'Choose printer'}</span>}
+        : pending ? <PickerSkeleton/> : <span className="pk-name" title={lines ? record!.nozzles[0].variant : undefined}>{record?.name || lines?.name || 'Choose printer'}</span>}
       {!removed && !pending && lines?.sub && <span className="pk-sub">{lines.sub}</span>}
     </Picker>
   );
