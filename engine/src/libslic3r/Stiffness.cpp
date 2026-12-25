@@ -5,6 +5,7 @@
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "Layer.hpp"
+#include "Nonplanar/ConformalShells.hpp"
 #include "Print.hpp"
 #include "libslic3r.h"
 
