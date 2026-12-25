@@ -755,9 +755,8 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 return false;
             return overlaps(overhangs, dilate1);
         }
-        bool push_back_if_intersects(const ExPolygon& region, int layer_nr, coordf_t offset) {
+        bool push_back_if_intersects(const ExPolygon& region, int layer_nr, coordf_t offset, std::optional<ExPolygons> &dilated) {
             bool is_intersect = false;
-            ExPolygons dilate1;
             BoundingBox bbox;
             do {
                 if (layer_nr < 1) break;
@@ -766,12 +765,13 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 const ExPolygons &overhangs = it->second;
 
                 this->offset = offset;
-                dilate1 = offset_ex(region, offset);
-                if (dilate1.empty()) break;
-                bbox = get_extents(dilate1);
+                if (!dilated)
+                    dilated = offset_ex(region, offset);
+                if (dilated->empty()) break;
+                bbox = get_extents(*dilated);
                 if (!merged_bbox.overlap(bbox))
                     break;
-                is_intersect = overlaps(overhangs, dilate1);
+                is_intersect = overlaps(overhangs, *dilated);
             } while (0);
             if (is_intersect) {
                 auto it = layer_overhangs.find(layer_nr);
@@ -779,7 +779,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                     layer_overhangs.emplace(layer_nr, ExPolygons{region});
                 else
                     layer_overhangs[layer_nr].emplace_back(region);
-                merged_poly = union_ex(merged_poly, dilate1);
+                merged_poly = union_ex(merged_poly, *dilated);
                 min_layer = std::min(min_layer, layer_nr);
                 max_layer = std::max(max_layer, layer_nr);
                 merged_bbox.merge(bbox);
@@ -791,9 +791,10 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
 
     auto find_and_insert_cluster = [](auto &regionClusters, const ExPolygon &region, int layer_nr, coordf_t offset) {
         OverhangCluster *cluster = nullptr;
+        std::optional<ExPolygons> dilated;
         for (int i = 0; i < regionClusters.size(); i++) {
             auto cluster_i = &regionClusters[i];
-            if (cluster_i->push_back_if_intersects(region, layer_nr, offset)) {
+            if (cluster_i->push_back_if_intersects(region, layer_nr, offset, dilated)) {
                 cluster = cluster_i;
                 break;
             }
@@ -914,6 +915,8 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 }
 
 
+                if (overhangs_all_layers[layer_nr].empty())
+                    continue;
                 lower_layer_offseted = offset_ex(lower_layer_offseted, scale_(std::max(extrusion_width - lower_layer_offset, 0.) + 0.1));
                 for (ExPolygon& poly : overhangs_all_layers[layer_nr]) {
                     auto cluster_boundary_ex = intersection_ex(poly, lower_layer_offseted);
@@ -954,6 +957,8 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 continue;
 
             const ExPolygons& lower_layer_sharptails = lower_layer->sharp_tails;
+            if (lower_layer_sharptails.empty())
+                continue;
             const auto& lower_layer_sharptails_height = lower_layer->sharp_tails_height;
             for (ExPolygon& expoly : layer->lslices_extrudable) {
                 bool  is_sharp_tail = false;
@@ -1084,7 +1089,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
         ExPolygons sharp_tail_overhangs;
         if (lower_layer == nullptr)
             sharp_tail_overhangs = layer->sharp_tails;
-        else {
+        else if (!layer->sharp_tails.empty()) {
             ExPolygons lower_layer_expanded = offset_ex(lower_layer->lslices_extrudable, SCALED_RESOLUTION);
             for (size_t i = 0; i < layer->sharp_tails_height.size();i++) {
                 ExPolygons areas = diff_clipped({ layer->sharp_tails[i]}, lower_layer_expanded);
