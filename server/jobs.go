@@ -29,6 +29,7 @@ import (
 type JobRequest struct {
 	IgnoredSettings        []string         `json:"ignored_settings,omitempty"`
 	AutoOrient             bool             `json:"auto_orient,omitempty"`
+	LowMemory              bool             `json:"low_memory,omitempty"`
 	Library                *resolve.Request `json:"library,omitempty"`
 	Submission             *submittedConfig `json:"submission,omitempty"`
 	SourcePlates           []projectPlate   `json:"source_plates,omitempty"`
@@ -786,7 +787,7 @@ func (m *JobManager) toolArgs(j *Job) []string {
 		"--process", r.Process,
 	}
 	args = append(args, stageCacheArgs(m)...)
-	if m.cfg.live().LowMemory && engineOffers(m.cfg.Tool, "--low-memory") {
+	if (r.LowMemory || m.cfg.live().LowMemory) && engineOffers(m.cfg.Tool, "--low-memory") {
 		args = append(args, "--low-memory")
 	}
 	if r.StepLinearDeflection > 0 {

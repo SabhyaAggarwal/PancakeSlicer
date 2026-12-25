@@ -25,6 +25,34 @@ env:
   PYTHONUTF8: '1'
 
 jobs:
+  cli:
+    name: cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github
+            server
+      - name: Check the tag
+        run: |
+          case "$TAG" in v*-dev*) ;; *) echo "::error::$TAG is not a dev tag"; exit 1 ;; esac
+          at=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)
+          [ -z "$at" ] || [ "$at" = "$(git rev-parse HEAD)" ] || { echo "::error::$TAG points to $at"; exit 1; }
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: server/go.sum
+      - name: Build it for every platform
+        run: .github/scripts/build/cli.sh "${TAG#v}" dist
+      - name: Publish the prerelease
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --prerelease --title "PancakeSlicer ${TAG#v}" --notes '' \
+            || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+
   engine:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
