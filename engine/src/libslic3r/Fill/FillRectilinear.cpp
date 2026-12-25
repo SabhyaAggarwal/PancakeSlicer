@@ -237,6 +237,10 @@ struct SegmentIntersection
     {
         assert(pos_q > 0);
         assert(other.pos_q > 0);
+#if (defined(__clang__) || defined(__GNUC__)) && UINTPTR_MAX >= UINT64_MAX
+        return static_cast<__int128>(pos_p) * static_cast<__int128>(other.pos_q) <
+               static_cast<__int128>(other.pos_p) * static_cast<__int128>(pos_q);
+#else
         if (pos_p == 0 || other.pos_p == 0) {
             return pos_p < other.pos_p;
         } else {
@@ -269,12 +273,17 @@ struct SegmentIntersection
                 return (sign1 < 0) ? (l_hi > r_hi) : (l_hi < r_hi);
             }
         }
+#endif
     }
 
     bool operator==(const SegmentIntersection &other) const 
     {
         assert(pos_q > 0);
         assert(other.pos_q > 0);
+#if (defined(__clang__) || defined(__GNUC__)) && UINTPTR_MAX >= UINT64_MAX
+        return static_cast<__int128>(pos_p) * static_cast<__int128>(other.pos_q) ==
+               static_cast<__int128>(other.pos_p) * static_cast<__int128>(pos_q);
+#else
         if (pos_p == 0 || other.pos_p == 0) {
             return pos_p == other.pos_p;
         }
@@ -291,15 +300,16 @@ struct SegmentIntersection
         uint64_t l_hi = (p1 >> 32) * uint64_t(other.pos_q);
         uint64_t r_hi = (p2 >> 32) * uint64_t(pos_q);
         return l_hi + (l_lo >> 32) == r_hi + (r_lo >> 32);
+#endif
     }
 };
 static_assert(sizeof(SegmentIntersection::pos_q) == 4, "SegmentIntersection::pos_q has to be 32bit long!");
 
 struct SegmentedIntersectionLine
 {
-    size_t                              idx;
-    coord_t                             pos;
-    std::vector<SegmentIntersection>    intersections;
+    size_t                                                  idx;
+    coord_t                                                 pos;
+    boost::container::small_vector<SegmentIntersection, 4>  intersections;
 };
 
 static SegmentIntersection phony_outer_intersection(SegmentIntersection::SegmentIntersectionType type, coord_t pos)
@@ -660,7 +670,11 @@ static std::vector<SegmentedIntersectionLine> slice_region_by_vertical_lines(con
 
     for (size_t i_seg = 0; i_seg < segs.size(); ++ i_seg) {
         SegmentedIntersectionLine &sil = segs[i_seg];
-        std::sort(sil.intersections.begin(), sil.intersections.end());
+        if (sil.intersections.size() == 2) {
+            if (sil.intersections[1] < sil.intersections[0])
+                std::swap(sil.intersections[0], sil.intersections[1]);
+        } else if (sil.intersections.size() > 2)
+            std::sort(sil.intersections.begin(), sil.intersections.end());
         size_t j = 0;
         for (size_t i = 0; i < sil.intersections.size(); ++ i) {
             SegmentIntersection       &is       = sil.intersections[i];
@@ -972,9 +986,9 @@ static void connect_segment_intersections_by_contours(
 
 static void pinch_contours_insert_phony_outer_intersections(std::vector<SegmentedIntersectionLine> &segs)
 {
-    std::vector<size_t>                 insert_after;
-    std::vector<int32_t>                map;
-    std::vector<SegmentIntersection>    temp_intersections;
+    std::vector<size_t>                                     insert_after;
+    std::vector<int32_t>                                    map;
+    boost::container::small_vector<SegmentIntersection, 4>  temp_intersections;
 
     for (size_t i_vline = 1; i_vline < segs.size(); ++ i_vline) {
         SegmentedIntersectionLine &il = segs[i_vline];
@@ -1981,7 +1995,7 @@ static std::vector<MonotonicRegionLink> chain_monotonic_regions(
     }
 
 	auto path_probability = [](AntPath &path) {
-		return pow(path.pheromone, pheromone_alpha) * pow(path.visibility, pheromone_beta);
+		return path.pheromone * (path.visibility * path.visibility);
 	};
 
 #ifdef SLIC3R_DEBUG_ANTS

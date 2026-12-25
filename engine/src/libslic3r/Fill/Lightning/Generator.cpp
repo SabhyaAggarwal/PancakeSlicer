@@ -31,6 +31,7 @@
 #include <cmath>
 #include <utility>
 #include <cassert>
+#include <tbb/parallel_for.h>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 #include "libslic3r/SurfaceCollection.hpp"
@@ -136,22 +137,30 @@ Generator::Generator(PrintObject* m_object, std::vector<Polygons>& contours, std
 
 void Generator::generateInitialInternalOverhangs(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
 {
-    m_overhang_per_layer.resize(print_object.layers().size());
+    const size_t num_layers = print_object.layers().size();
+    m_overhang_per_layer.resize(num_layers);
+    if (num_layers == 0)
+        return;
 
-    Polygons infill_area_above;
-    for (int layer_nr = int(print_object.layers().size()) - 1; layer_nr >= 0; --layer_nr) {
+    std::vector<Polygons> infill_areas(num_layers);
+    for (size_t layer_nr = 0; layer_nr < num_layers; ++layer_nr) {
         throw_on_cancel_callback();
-        Polygons infill_area_here;
+        Polygons &infill_area_here = infill_areas[layer_nr];
         for (const LayerRegion* layerm : print_object.get_layer(layer_nr)->regions())
             for (const Surface& surface : layerm->fill_surfaces.surfaces)
                 if (surface.surface_type == stInternal || surface.surface_type == stInternalVoid)
                     append(infill_area_here, to_polygons(surface.expolygon));
-
-        Polygons overhang = diff(offset(infill_area_here, -float(m_wall_supporting_radius)), infill_area_above);
-
-        m_overhang_per_layer[layer_nr] = overhang;
-        infill_area_above = std::move(infill_area_here);
     }
+
+    const Polygons empty_above;
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
+        [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_nr = range.begin(); layer_nr < range.end(); ++layer_nr) {
+                const Polygons &infill_area_above = (layer_nr + 1 < num_layers) ? infill_areas[layer_nr + 1] : empty_above;
+                m_overhang_per_layer[layer_nr] = diff(offset(infill_areas[layer_nr], -float(m_wall_supporting_radius)), infill_area_above);
+            }
+        });
+    throw_on_cancel_callback();
 }
 
 const Layer& Generator::getTreesForLayer(const size_t& layer_id) const
