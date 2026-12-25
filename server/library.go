@@ -228,7 +228,35 @@ func (l *libraryStore) read() (*libraryEnvelope, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Uh-oh, we couldn't upgrade the profile library: %w", err)
 	}
+	dropHostSecrets(e.Document)
 	return &e, nil
+}
+
+func dropHostSecrets(document map[string]json.RawMessage) {
+	if !bytes.Contains(document["printers"], []byte("printhost_")) {
+		return
+	}
+	var printers []map[string]json.RawMessage
+	if json.Unmarshal(document["printers"], &printers) != nil {
+		return
+	}
+	dropped := false
+	for _, printer := range printers {
+		var machine map[string]json.RawMessage
+		if json.Unmarshal(printer["machine"], &machine) != nil {
+			continue
+		}
+		before := len(machine)
+		delete(machine, "printhost_apikey")
+		delete(machine, "printhost_password")
+		if len(machine) != before {
+			printer["machine"], _ = json.Marshal(machine)
+			dropped = true
+		}
+	}
+	if dropped {
+		document["printers"], _ = json.Marshal(printers)
+	}
 }
 
 func foldFilaments(doc map[string]json.RawMessage, catalog *resolve.Catalog) ([]string, error) {
@@ -1101,6 +1129,7 @@ func (l *libraryStore) put(w http.ResponseWriter, s *Server, operation string, e
 			dropCalibrations(document, dropped)
 		}
 	}
+	dropHostSecrets(document)
 	stampEdited(document, e.Document, time.Now().UTC())
 	if err := l.deviceDefaults(document); err != nil {
 		libraryFailure(w, 400, "library_invalid", err.Error(), "repair_profiles", revision)

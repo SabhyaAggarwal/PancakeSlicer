@@ -94,6 +94,17 @@ func (st *workspaceStore) transition(id string, event leaseEvent, session, label
 	return l, ""
 }
 
+func writeSession(r *http.Request) string {
+	session := r.Header.Get(sessionHeader)
+	if session != "" || r.Header.Get("Origin") != "" {
+		return session
+	}
+	if t := requestToken(r); t != nil {
+		return "script-" + t.ID
+	}
+	return "script-local"
+}
+
 func validSession(s string) bool { return len(s) >= 8 && len(s) <= 100 && workspaceID(s) }
 
 func (st *workspaceStore) leaseTable() map[string]*projectLease {
@@ -123,7 +134,7 @@ func (st *workspaceStore) saveLeases() {
 
 func (st *workspaceStore) leaseConflict(w http.ResponseWriter, id, session string, revision uint64) bool {
 	if !validSession(session) {
-		workspaceFailure(w, 400, "session_required", "This write didn't say which tab it came from. Reload the page, or send an X-Orca-Session header of 8 to 100 characters from a script.", "reload", revision)
+		workspaceFailure(w, 400, "session_required", "This write didn't say which tab it came from. Reload the page.", "reload", revision)
 		return true
 	}
 	l := st.leaseTable()[id]

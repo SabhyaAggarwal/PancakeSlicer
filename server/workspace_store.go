@@ -719,7 +719,7 @@ func (st *workspaceStore) projectWrite(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		p, exists := d.Projects[id]
-		if action != "duplicate" && st.leaseConflict(w, id, r.Header.Get(sessionHeader), p.Revision) {
+		if action != "duplicate" && st.leaseConflict(w, id, writeSession(r), p.Revision) {
 			return
 		}
 		if state := workspaceProjectStateOf(p, exists); !workspaceProjectActions[state][action] {
@@ -804,7 +804,7 @@ func (st *workspaceStore) projectWrite(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		if st.changed != nil {
-			st.changed(id, next, r.Header.Get(sessionHeader))
+			st.changed(id, next, writeSession(r))
 		}
 		st.pruneVersionFiles(id, next.Versions)
 	})
