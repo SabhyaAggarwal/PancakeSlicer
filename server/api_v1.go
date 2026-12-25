@@ -322,7 +322,9 @@ func (s *Server) v1Routes(mux router) {
 			if p := s.catalog.Machine(variant); p != nil {
 				config = decodeMethodConfig(p.Config)
 			} else {
-				fail(w, 422, "http_invalid", "Couldn't find that printer.")
+				lib, _ := s.libraryDocument()
+				err := s.printerMissing(lib, name)
+				writeJSON(w, 422, libraryError{Message: err.Error(), Code: "profile_unknown", Recovery: "choose_profiles", Suggestions: suggestionsIn(err)})
 				return
 			}
 		}
@@ -354,7 +356,7 @@ func (s *Server) v1Routes(mux router) {
 	mux.HandleFunc("GET /api/printers/{id}/status", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if s.sends.printer(id) == nil {
-			fail(w, 404, "printer_isnt_connected_add")
+			s.noPrinter(w, id, "printer_isnt_connected_add")
 			return
 		}
 		status, ok := s.sends.hub.watched(r.Context(), id, 10*time.Second, func(st PrinterStatus) bool { return st.State != "connecting" })

@@ -124,7 +124,7 @@ func readCrealityCFS(ctx context.Context, p *PrinterConfig) ([]crealityCFSSlot, 
 func (s *Server) crealityFilaments(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || !p.capabilities().cfs {
-		fail(w, 404, "printer_doesnt_have_network")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_network")
 		return
 	}
 	if ok, retry := s.sends.allowBurst("cfs "+s.clientIP(r), 10, sendRate); !ok {

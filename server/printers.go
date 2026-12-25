@@ -535,8 +535,12 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.sends.printer(r.URL.Query().Get("printer"))
-	if p == nil || !p.capabilities().ams {
-		fail(w, 404, "printer_isnt_connected_over")
+	if p == nil {
+		s.noPrinter(w, r.URL.Query().Get("printer"), "printer_isnt_connected_add")
+		return
+	}
+	if !p.capabilities().ams {
+		writeJSON(w, 200, sendPlan{Slots: []sendSlot{}})
 		return
 	}
 	if j.AwaitFinished(r.Context()) != StateDone || j.Request.Output != "gcode.3mf" {
@@ -616,7 +620,7 @@ type readySend struct {
 func (s *Server) prepareSend(w http.ResponseWriter, r *http.Request, j *Job, body sendBody) *readySend {
 	p := s.sends.printer(body.Printer)
 	if p == nil {
-		fail(w, 404, "printer_isnt_connected_add")
+		s.noPrinter(w, body.Printer, "printer_isnt_connected_add")
 		return nil
 	}
 	caps := p.capabilities()

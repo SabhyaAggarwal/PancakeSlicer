@@ -87,7 +87,7 @@ func (s *Server) printerGcode(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("printer")
 	p := s.sends.printer(key)
 	if p == nil {
-		fail(w, 404, "printer_doesnt_have_network_2")
+		s.noPrinter(w, key, "printer_doesnt_have_network_2")
 		return
 	}
 	credentials := apiLink(w, r, "printer-connections", key, "credentials")

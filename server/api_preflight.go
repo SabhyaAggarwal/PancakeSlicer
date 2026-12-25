@@ -70,7 +70,7 @@ func (p *preflightReport) add(id, status, message string) *preflightCheck {
 func (s *Server) preflight(w http.ResponseWriter, r *http.Request, j *Job, body sendBody) *preflightReport {
 	p := s.sends.printer(body.Printer)
 	if p == nil {
-		fail(w, 404, "printer_isnt_connected_add")
+		s.noPrinter(w, body.Printer, "printer_isnt_connected_add")
 		return nil
 	}
 	start := body.Start == nil || *body.Start

@@ -164,7 +164,7 @@ func bambuDeviceCommand(status PrinterStatus, in bambuControlRequest) (string, m
 func (s *Server) deviceControl(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || p.capabilities().external {
-		fail(w, 404, "printer_doesnt_have_active")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_active")
 		return
 	}
 	var in bambuControlRequest

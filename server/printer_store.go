@@ -13,9 +13,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/cli"
 )
 
 type printerStore struct {
@@ -300,6 +303,45 @@ func (s *Server) listConnections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"enabled": true, "kinds": connectionKinds(), "network": hosts.String(), "connections": list})
 }
 
+type unknownPrinter struct {
+	failure
+	Suggestions []string `json:"suggestions,omitempty"`
+	Known       []string `json:"known_printers,omitempty"`
+}
+
+func (s *Server) noPrinter(w http.ResponseWriter, key, code string, args ...any) {
+	out := unknownPrinter{failure: newFailure(code, args...)}
+	if s.sends.printer(key) == nil {
+		names := s.connectionNames()
+		out.Suggestions = cli.Closest(strings.TrimPrefix(key, "profile:"), names, 5)
+		if len(out.Suggestions) > 0 {
+			out.Error = strings.TrimSuffix(out.Error, ".") + cli.DidYouMean(out.Suggestions)
+		} else {
+			out.Known = names[:min(5, len(names))]
+		}
+	}
+	writeJSON(w, 404, out)
+}
+
+func (s *Server) connectionNames() []string {
+	labels := map[string]string{}
+	if lib, err := s.libraryDocument(); err == nil {
+		for _, p := range lib.Printers {
+			labels[p.ID] = p.Name
+		}
+	}
+	s.sends.mu.Lock()
+	defer s.sends.mu.Unlock()
+	names := []string{}
+	for _, p := range s.sends.conns {
+		if p.Printer != "" {
+			names = append(names, cmp.Or(labels[p.Printer], p.Name, p.Printer))
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 func (m *SendManager) connectionFor(key string) *PrinterConfig {
 	if id, ok := strings.CutPrefix(key, "unassigned:"); ok {
 		m.mu.Lock()
@@ -398,7 +440,7 @@ func (s *Server) deleteConnection(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("printer")
 	p := m.connectionFor(key)
 	if p == nil {
-		fail(w, 404, "printer_doesnt_have_network")
+		s.noPrinter(w, key, "printer_doesnt_have_network")
 		return
 	}
 	m.mu.Lock()
@@ -606,7 +648,7 @@ func (m *SendManager) setModel(p *PrinterConfig, model string) {
 func (s *Server) amsConnection(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || !p.capabilities().ams {
-		fail(w, 404, "printer_doesnt_have_bambu")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_bambu")
 		return
 	}
 	secret, err := p.secret()
@@ -637,7 +679,7 @@ func (s *Server) amsConnection(w http.ResponseWriter, r *http.Request) {
 func (s *Server) controlConnection(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || p.capabilities().external {
-		fail(w, 404, "printer_doesnt_have_network_2")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_network_2")
 		return
 	}
 	var body struct {

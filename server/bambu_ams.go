@@ -313,7 +313,7 @@ func acceptedOnly(_ bambuHeard, accepted bool) (CommandState, string, []any) {
 func (s *Server) amsAction(w http.ResponseWriter, r *http.Request, event, what string, in any, plan func(*PrinterConfig, PrinterStatus) (map[string]any, string, []any)) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || !p.capabilities().ams {
-		fail(w, 404, "printer_doesnt_have_bambu")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_bambu")
 		return
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(in); err != nil {

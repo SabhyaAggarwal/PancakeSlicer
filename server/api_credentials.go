@@ -189,7 +189,7 @@ func (s *Server) printerCredentials(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("printer")
 	p := s.sends.connectionFor(key)
 	if p == nil {
-		fail(w, 404, "printer_doesnt_have_network")
+		s.noPrinter(w, key, "printer_doesnt_have_network")
 		return
 	}
 	secret, err := p.secret()

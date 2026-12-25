@@ -25,7 +25,13 @@ func (c *call) printer(query string) (Connection, error) {
 		return Connection{}, err
 	}
 	if conn == nil {
-		return Connection{}, &Error{Exit: ExitNotFound, Code: "printer_unknown", Message: fmt.Sprintf("there's no printer connection called %q; run printers connections to see what's saved", query)}
+		names := []string{}
+		list, _ := c.Connections()
+		for _, one := range list {
+			names = append(names, cmp.Or(one.Name, one.Printer))
+		}
+		hint := cmp.Or(DidYouMean(Closest(query, names, 5)), "; run printers connections to see what's saved")
+		return Connection{}, &Error{Exit: ExitNotFound, Code: "printer_unknown", Message: fmt.Sprintf("there's no printer connection called %q%s", query, hint)}
 	}
 	if conn.Printer == "" {
 		conn.Printer = "unassigned:" + conn.ID

@@ -40,7 +40,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || p.capabilities().external {
-		fail(w, 404, "printer_isnt_connected_add")
+		s.noPrinter(w, r.PathValue("printer"), "printer_isnt_connected_add")
 		return
 	}
 	name := r.URL.Query().Get("name")

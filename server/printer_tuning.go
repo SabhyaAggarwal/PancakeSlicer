@@ -82,7 +82,7 @@ func shownMacro(name string) bool {
 func (s *Server) runMacro(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil || !p.capabilities().macros {
-		fail(w, 404, "printer_has_no_macros")
+		s.noPrinter(w, r.PathValue("printer"), "printer_has_no_macros")
 		return
 	}
 	var in struct {

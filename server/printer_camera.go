@@ -218,7 +218,7 @@ func (h *cameraHub) subscribe(p *PrinterConfig, camera cameraSource) (<-chan cam
 func (s *Server) printerCameras(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil {
-		fail(w, 404, "printer_doesnt_have_network")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_network")
 		return
 	}
 	cameras, err := s.sends.cameras.sources(r.Context(), p)
@@ -234,7 +234,7 @@ const cameraPart = "--orca-camera\r\nContent-Type: image/jpeg\r\n\r\n"
 func (s *Server) printerCamera(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil {
-		fail(w, 404, "printer_doesnt_have_network")
+		s.noPrinter(w, r.PathValue("printer"), "printer_doesnt_have_network")
 		return
 	}
 	sources, err := s.sends.cameras.sources(r.Context(), p)

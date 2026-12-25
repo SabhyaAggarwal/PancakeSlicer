@@ -317,7 +317,7 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 		if resolve.ErrorCode(err) == "slot_unpicked" {
 			code = "slot_unpicked"
 		}
-		libraryFailure(w, 422, code, err.Error(), "choose_profiles", 0)
+		writeJSON(w, 422, libraryError{Message: err.Error(), Code: code, Recovery: "choose_profiles", Suggestions: suggestionsIn(err)})
 		return nil
 	}
 	if spec.Arrange && (len(spec.Plate) > 0 || len(spec.Files) > 1 ||

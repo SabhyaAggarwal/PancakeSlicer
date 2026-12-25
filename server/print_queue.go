@@ -358,7 +358,7 @@ func (s *Server) queueTarget(w http.ResponseWriter, r *http.Request, rec *printR
 	}
 	p := s.sends.printer(printer)
 	if p == nil || p.capabilities().external {
-		fail(w, 404, "printer_isnt_connected_add")
+		s.noPrinter(w, printer, "printer_isnt_connected_add")
 		return false
 	}
 	lib, err := s.libraryDocument()
@@ -534,7 +534,7 @@ func (s *Server) startPrint(w http.ResponseWriter, r *http.Request, id string, b
 	}
 	p := m.printer(body.Printer)
 	if p == nil || p.capabilities().external {
-		fail(w, 404, "printer_isnt_connected_add")
+		s.noPrinter(w, body.Printer, "printer_isnt_connected_add")
 		return
 	}
 	if !body.BedCleared {
