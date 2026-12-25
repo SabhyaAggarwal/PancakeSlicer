@@ -457,6 +457,7 @@ coordf_t Layer::get_sparse_infill_max_void_area()
             case ipAdaptiveTriangles:
             case ipStars:
             case ipSupportCubic:
+            case ipOneStroke:
                 max_void_area = std::max(max_void_area, 4.5 * spacing * spacing);
                 break;
             default:

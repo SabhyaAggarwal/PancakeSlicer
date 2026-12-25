@@ -43,6 +43,7 @@
 #include "FillLightning.hpp"
 #include "FillConcentricInternal.hpp"
 #include "FillCrossHatch.hpp"
+#include "FillOneStroke.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/ShortestPath.hpp"
 #include "libslic3r/Line.hpp"
@@ -81,6 +82,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
     case ipArchimedeanChords:   return new FillArchimedeanChords();
     case ipHilbertCurve:        return new FillHilbertCurve();
     case ipOctagramSpiral:      return new FillOctagramSpiral();
+    case ipOneStroke:           return new FillOneStroke();
     case ipAdaptiveCubic:       return new FillAdaptive::Filler();
     case ipSupportCubic:        return new FillAdaptive::Filler();
     case ipAdaptiveTriangles:   return new FillAdaptiveTriangles::Filler();

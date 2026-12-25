@@ -5699,7 +5699,8 @@
       "hilbertcurve",
       "archimedeanchords",
       "octagramspiral",
-      "fastgrid"
+      "fastgrid",
+      "onestroke"
     ],
     "enum_labels": [
       "Rectilinear",
@@ -5729,7 +5730,8 @@
       "Hilbert Curve",
       "Archimedean Chords",
       "Octagram Spiral",
-      "Fast Grid"
+      "Fast Grid",
+      "One Stroke"
     ],
     "min": -3.4028234663852886e+38,
     "max": 3.4028234663852886e+38,
