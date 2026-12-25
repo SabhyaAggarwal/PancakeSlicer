@@ -268,6 +268,14 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
     return out;
 }
 
+static bool is_whole_path(const ClipperZUtils::ZPaths &pieces, const ClipperZUtils::ZPath &path)
+{
+    if (pieces.size() != 1 || pieces.front().size() != path.size())
+        return false;
+    const auto same_place = [](const ClipperZUtils::ZPoint &a, const ClipperZUtils::ZPoint &b) { return a.x() == b.x() && a.y() == b.y(); };
+    return std::equal(path.begin(), path.end(), pieces.front().begin(), same_place) || std::equal(path.begin(), path.end(), pieces.front().rbegin(), same_place);
+}
+
 static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject, const ClipperZUtils::ZPaths& clip, ClipType clipType)
 {
     auto zfill = [](const ClipperZUtils::ZPoint& e1bot, const ClipperZUtils::ZPoint& e1top, const ClipperZUtils::ZPoint& e2bot,
@@ -394,7 +402,9 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection), role,
+            const ClipperZUtils::ZPaths supported = clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection);
+            const bool fully_supported = is_whole_path(supported, extrusion_path);
+            extrusion_paths_append(paths, supported, role,
                                    is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
 
             if (overhangs_reverse && perimeter_generator.has_fuzzy_skin) {
@@ -429,8 +439,9 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
-                perimeter_generator.overhang_flow);
+            if (!fully_supported)
+                extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
+                    perimeter_generator.overhang_flow);
 
             if (!paths.empty()) {
                 Point start_point = paths.front().first_point();
