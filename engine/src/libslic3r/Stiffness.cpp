@@ -402,19 +402,20 @@ Solver build(const Cells &g)
 
 struct Bead { Vec2d a, b; double top, height, width; bool sparse; };
 
-void collect(const ExtrusionEntity &entity, double z, const Vec2d &origin, std::vector<Bead> &out)
+void collect(const ExtrusionEntity &entity, double z, double floor, const Vec2d &origin, std::vector<Bead> &out)
 {
     auto add = [&](const ExtrusionPath &path) {
         if (path.is_force_no_extrusion() || path.width <= 0 || path.height <= 0) return;
         const double height = is_bridge(path.role()) ? path.mm3_per_mm / path.width : path.height;
+        const double from = path.nonplanar_source ? -floor : z;
         const Points3 &p = path.polyline.points;
         for (size_t i = 1; i < p.size(); ++i)
-            out.push_back({ unscale(p[i - 1].to_point()) - origin, unscale(p[i].to_point()) - origin, z + unscale<double>(p[i - 1].z() + p[i].z()) / 2, height, path.width, path.role() == erInternalInfill });
+            out.push_back({ unscale(p[i - 1].to_point()) - origin, unscale(p[i].to_point()) - origin, from + unscale<double>(p[i - 1].z() + p[i].z()) / 2, height, path.width, path.role() == erInternalInfill });
     };
     if (const auto *path = dynamic_cast<const ExtrusionPath *>(&entity)) add(*path);
     else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity)) { for (const ExtrusionPath &p : loop->paths) add(p); for (const ExtrusionPath &p : loop->raised) add(p); }
     else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(&entity)) for (const ExtrusionPath &p : multi->paths) add(p);
-    else if (const auto *all = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) for (const ExtrusionEntity *e : all->entities) collect(*e, z, origin, out);
+    else if (const auto *all = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) for (const ExtrusionEntity *e : all->entities) collect(*e, z, floor, origin, out);
 }
 
 struct Slab { double bottom, top; const Layer *layer = nullptr; std::vector<const Bead *> beads; };
@@ -599,7 +600,8 @@ std::vector<Values> holds_and_pushes(const Level &L, const Values &skin, double 
 
 std::optional<double> stiffness_against_solid(const PrintObject &object, const std::function<void()> &throw_if_canceled)
 {
-    if (object.layers().empty()) return {};
+    const NonplanarMode mode = object.config().nonplanar_mode.value;
+    if (object.layers().empty() || (mode != NonplanarMode::Off && !curved_tops_mode(mode)) || !object.conformal().patches.empty()) return {};
     BoundingBox box;
     double      volume = 0;
     for (const Layer *layer : object.layers()) { box.merge(get_extents(layer->lslices)); volume += area(layer->lslices) * SCALING_FACTOR * SCALING_FACTOR * layer->height; }
@@ -614,8 +616,8 @@ std::optional<double> stiffness_against_solid(const PrintObject &object, const s
     for (const Layer *layer : object.layers()) {
         outlines.push_back({ layer->bottom_z() - floor, layer->print_z - floor, layer });
         for (const LayerRegion *region : layer->regions()) {
-            collect(region->perimeters, layer->print_z - floor, origin, beads);
-            collect(region->fills, layer->print_z - floor, origin, beads);
+            collect(region->perimeters, layer->print_z - floor, floor, origin, beads);
+            collect(region->fills, layer->print_z - floor, floor, origin, beads);
         }
     }
     std::map<std::pair<int, int>, Slab> levels;

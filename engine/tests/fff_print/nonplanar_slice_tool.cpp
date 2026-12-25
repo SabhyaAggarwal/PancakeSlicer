@@ -4011,9 +4011,20 @@ int main(int argc, char **argv)
             const auto statistics = print_statistics_json(print, result);
             if (!args.json.empty()) record["statistics"] = statistics;
             if (args.stiffness && !args.json.empty())
-                for (const PrintObject *object : print.objects())
-                    if (const std::optional<double> share = stiffness_against_solid(*object, [] {}))
-                        record["stiffness"].push_back({ { "object", object->model_object()->name }, { "share", *share } });
+                try {
+                    const auto     until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                    nlohmann::json shares;
+                    for (const PrintObject *object : print.objects())
+                        if (const std::optional<double> share = stiffness_against_solid(*object, [until] {
+                                if (std::chrono::steady_clock::now() > until)
+                                    throw std::runtime_error("out of time");
+                            }))
+                            shares.push_back({ { "object", object->model_object()->name }, { "share", *share } });
+                    if (!shares.is_null())
+                        record["stiffness"] = std::move(shares);
+                } catch (const std::exception &error) {
+                    std::cout << "stiffness not known: " << error.what() << "\n";
+                }
             if (!args.moves_out.empty() && !args.moves_extended)
                 write_moves(args.moves_out, result, args.filaments, statistics, false);
         }

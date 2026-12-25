@@ -3012,7 +3012,7 @@ bool WipingExtrusions::is_overriddable(const ExtrusionEntityCollection& eec, con
     if (object.config().flush_into_objects)
         return true;
 
-    if (object.config().purge_inside_part || !object.config().flush_into_infill || eec.role() != erInternalInfill)
+    if (!object.config().flush_into_infill || eec.role() != erInternalInfill || (object.config().purge_inside_part && hidden_purge_enabled(*object.print())))
         return false;
 
     return true;
@@ -3041,11 +3041,12 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
     const LayerTools& lt = *m_layer_tools;
     const float min_infill_volume = 0.f;
 
-    if (hidden_purge_enabled(print)) {
+    const bool hidden = hidden_purge_enabled(print);
+    if (hidden) {
         LayerTools              &start  = const_cast<LayerTools &>(layer_after_swap(print, lt, new_extruder));
         WipingExtrusions        &wiping = start.wiping_extrusions();
         std::vector<HiddenLines> chosen;
-        const float left = hide_purge(print, start, old_extruder, new_extruder, volume_to_wipe, [&wiping](const HiddenLines &lines) {
+        volume_to_wipe = hide_purge(print, start, old_extruder, new_extruder, volume_to_wipe, [&wiping](const HiddenLines &lines) {
             return lines.infill == nullptr ? wiping.is_support_overridden(lines.object) : wiping.is_entity_overridden(lines.infill, lines.object, lines.copy);
         }, chosen);
         for (const HiddenLines &lines : chosen)
@@ -3053,7 +3054,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                 wiping.set_support_extruder_override(lines.object, lines.copy, new_extruder, lines.object->instances().size());
             else
                 wiping.set_extruder_override(lines.infill, lines.object, lines.copy, new_extruder, lines.object->instances().size());
-        return left;
+        if (&start != &lt)
+            return volume_to_wipe;
     }
 
     if (! this->something_overridable || volume_to_wipe <= 0. || print.config().filament_soluble.get_at(old_extruder) || print.config().filament_soluble.get_at(new_extruder))
@@ -3080,6 +3082,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
         }
 
         const PrintObject* object = object_list[i];
+        if (hidden && object->config().purge_inside_part)
+            continue;
 
         const Layer* this_layer = object->get_layer_at_printz(lt.print_z, EPSILON);
         if (this_layer == nullptr)
@@ -3175,8 +3179,9 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 
 void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
 {
-	if (! this->something_overridable || hidden_purge_enabled(print))
+	if (! this->something_overridable)
 		return;
+    const bool hidden = hidden_purge_enabled(print);
 
     const LayerTools& lt = *m_layer_tools;
     unsigned int first_nonsoluble_extruder = first_nonsoluble_extruder_on_layer(print.config());
@@ -3184,7 +3189,7 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
 
     for (const PrintObject* object : print.objects()) {
         const Layer* this_layer = object->get_layer_at_printz(lt.print_z, EPSILON);
-        if (this_layer == nullptr)
+        if (this_layer == nullptr || (hidden && object->config().purge_inside_part))
         	continue;
         size_t num_of_copies = object->instances().size();
 

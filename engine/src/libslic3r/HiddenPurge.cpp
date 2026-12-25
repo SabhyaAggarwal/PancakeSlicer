@@ -3,6 +3,7 @@
 #include "AABBTreeLines.hpp"
 #include "ClipperUtils.hpp"
 #include "Color.hpp"
+#include "ColourBands.hpp"
 #include "ExPolygon.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "FilamentMixer.hpp"
@@ -13,6 +14,7 @@
 #include "Print.hpp"
 #include "PrintConfig.hpp"
 #include "Surface.hpp"
+#include "VaseSlopes.hpp"
 #include "libslic3r.h"
 
 #include <algorithm>
@@ -315,9 +317,22 @@ const LayerTools &layer_after_swap(const Print &print, const LayerTools &swap, u
         return false;
     };
     const LayerTools *first = &swap;
-    while (first != &ordering.front() && !(first - 1)->has_extruder(to) && prints(*(first - 1)))
-        --first;
+    for (const LayerTools *tools = &swap; tools != &ordering.front() && !(tools - 1)->has_extruder(to);)
+        if (--tools; prints(*tools))
+            first = tools;
     return *first;
+}
+
+static bool see_through(const PrintObject &object)
+{
+    const ConfigOptionStrings &colours = object.print()->config().filament_colour;
+    for (size_t i = 0; i < object.num_printing_regions(); ++i) {
+        const PrintRegionConfig &region = object.printing_region(i).config();
+        for (int filament : { region.outer_wall_filament_id.value, region.inner_wall_filament_id.value, region.top_surface_filament_id.value, region.bottom_surface_filament_id.value })
+            if (ColorRGBA colour; filament > 0 && decode_color(colours.get_at(filament - 1), colour) && colour.a() < 0.99f)
+                return true;
+    }
+    return false;
 }
 
 static double purge_with_tower(const Print &print, const ToolOrdering &ordering, const LayerTools &swap, unsigned int from, unsigned int to)
@@ -341,14 +356,14 @@ float hide_purge(const Print &print, const LayerTools &tools, unsigned int from,
         return ordinary(config, filament) && config.filament_type.get_at(filament) == config.filament_type.get_at(to);
     };
     if (needed <= 0.f || !usable(from) || !usable(to))
-        return needed;
+        return std::max(0.f, needed);
     if (print.has_wipe_tower() && print.wipe_tower_type() != WipeTowerType::Type2)
         needed = std::max(needed, float(smallest_purge));
     std::vector<Pigment> pigments;
     for (const std::string &colour : config.filament_colour.values)
         pigments.emplace_back(pigment(colour));
     const Hotend nozzle        = hotend(config, from);
-    const bool   band          = !tools.has_extruder(to);
+    const bool   band          = !tools.has_extruder(to) || colour_bands_enabled(print);
     const double first_visible = needed + (print.has_wipe_tower() ? config.filament_prime_volume.get_at(to) : 0.);
     const bool   own_infill    = seen_change(pigments[from], pigments[to], old_share(nozzle, first_visible), 0.) <= nearly_clean;
 
@@ -368,7 +383,7 @@ float hide_purge(const Print &print, const LayerTools &tools, unsigned int from,
                 candidates.push_back({ 0., copies * volume / margin, { nullptr, object, 0 } });
         }
         const Layer *layer = object->get_layer_at_printz(tools.print_z, EPSILON);
-        if (layer == nullptr || layer->id() == 0)
+        if (layer == nullptr || layer->id() == 0 || meets_curved_top(*layer) || see_through(*object))
             continue;
         const auto   layers = object->layers();
         const size_t k      = size_t(std::find(layers.begin(), layers.end(), layer) - layers.begin());

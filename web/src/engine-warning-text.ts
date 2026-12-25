@@ -29,6 +29,7 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   sublayer_walls_skipped: () => 'Sub-layer walls were skipped',
   loop_pile_skipped: () => 'Loop pile skipped',
   brick_walls_skipped: () => 'Brick walls were skipped',
+  purge_inside_skipped: () => 'Purge inside the part had no effect—it needs one nozzle, all parts printed together and no flushing into objects',
   brick_walls_limited: () => 'Brick walls stop below the curved tops',
   base_too_small: () => 'This part will fall over even with a weighed down base',
   part_sways: (p) => p.slowed ? `Slowed above ${n(p.height)} mm because it sways on the moving bed—turned ${n(p.turn)}° it would not`

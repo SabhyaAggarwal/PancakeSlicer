@@ -77,12 +77,27 @@ function withStrength(s: State, change: (c: Config) => Config): Partial<State> {
   };
 }
 
+function keepStrength(s: State, wanted: Partial<State>, keys: string[]): Partial<State> {
+  const picked = (c?: Config): Config => Object.fromEntries(keys.filter((k) => c && k in c).map((k) => [k, c![k]]));
+  const settings = <T extends { settings?: Config }>(o: T, from?: { settings?: Config }): T => (from?.settings ? { ...o, settings: { ...o.settings, ...picked(from.settings) } } : o);
+  return {
+    dirty: { ...s.dirty, process: { ...s.dirty.process, ...picked(wanted.dirty!.process) } },
+    objects: s.objects.map((o) => {
+      const from = wanted.objects!.find((w) => w.id === o.id);
+      return from ? { ...settings(o, from), ...(o.volumes && { volumes: o.volumes.map((v, i) => settings(v, from.volumes?.[i])) }), ...(o.ranges && { ranges: o.ranges.map((r, i) => settings(r, from.ranges?.[i])) }) } : o;
+    }),
+  };
+}
+
 function strengthVariants(s: State): Variant[] {
   const n = (c: Config, key: string) => parseFloat(String(c[key])) || 0;
   const more = (key: string, by: number) => (c: Config): Config => ({ [key]: String(n(c, key) + by) });
   const now = { ...effectiveConfig(s, 'process'), ...(s.objects.length === 1 && s.objects[0].settings) };
   const walls = n(now, 'wall_loops'), infill = n(now, 'sparse_infill_density'), top = n(now, 'top_shell_layers'), bottom = n(now, 'bottom_shell_layers');
-  const variant = (method: string, label: string, change: (c: Config) => Config): Variant => ({ method, label, apply: (state) => withStrength(state, change) });
+  const variant = (method: string, label: string, change: (c: Config) => Config): Variant => {
+    const wanted = withStrength(s, change), keys = Object.keys(change(effectiveConfig(s, 'process')));
+    return { method, label, apply: (state) => keepStrength(state, wanted, keys) };
+  };
   return [
     variant('now', `${walls} walls, ${infill}% infill`, () => ({})),
     variant('walls', `${walls + 2} walls`, more('wall_loops', 2)),

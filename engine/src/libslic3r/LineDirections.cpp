@@ -72,9 +72,12 @@ int printed_filament(const PrintObject &object, int filament)
     for (const ModelVolume *volume : object.model_object()->volumes)
         if (volume->is_model_part() && (body == nullptr || volume->mesh().stats().volume > body->mesh().stats().volume))
             body = volume;
-    const ConfigOptionStrings &type = object.print()->config().filament_type;
-    const int                  printed = body == nullptr ? filament : std::max(1, body->extruder_id());
-    return type.get_at(printed - 1) == type.get_at(filament - 1) ? printed : filament;
+    const PrintConfig &config  = object.print()->config();
+    const int          printed = body == nullptr ? filament : std::max(1, body->extruder_id());
+    for (int f : { printed - 1, filament - 1 })
+        if (config.filament_is_support.get_at(f) || config.filament_soluble.get_at(f))
+            return filament;
+    return config.filament_type.get_at(printed - 1) == config.filament_type.get_at(filament - 1) ? printed : filament;
 }
 
 std::vector<size_t> regions_printed_as(const PrintObject &object)

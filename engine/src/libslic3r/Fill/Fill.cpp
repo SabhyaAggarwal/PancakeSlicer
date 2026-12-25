@@ -893,12 +893,13 @@ static std::optional<double> level_shell_angle(const LayerRegion &layerm, int su
 
 static bool runs_along_top_above(const Layer &layer, const Surface &surface, const PrintRegionConfig &config)
 {
-    if (surface.surface_type != stInternalSolid || layer.upper_layer == nullptr || config.top_layer_direction.value < 0. ||
-        !config.solid_infill_rotate_template.value.empty())
+    const double direction = config.top_layer_direction.value >= 0. ? config.top_layer_direction.value :
+                             shows_colours_by_lines(*layer.object()) && layer.regions().size() > 1 ? config.solid_infill_direction.value : -1.;
+    if (surface.surface_type != stInternalSolid || layer.upper_layer == nullptr || direction < 0. || !config.solid_infill_rotate_template.value.empty())
         return false;
     const bool   alternate = config.internal_solid_infill_pattern.value != ipAlignedRectilinear &&
                              !((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction);
-    const double turn      = config.top_layer_direction.value - config.solid_infill_direction.value - (alternate && layer.id() / std::max<int>(1, surface.thickness_layers) % 2 ? 90. : 0.);
+    const double turn      = direction - config.solid_infill_direction.value - (alternate && layer.id() / std::max<int>(1, surface.thickness_layers) % 2 ? 90. : 0.);
     if (std::abs(std::cos(Geometry::deg2rad(turn))) < 0.72)
         return false;
     const BoundingBox box = get_extents(surface.expolygon);

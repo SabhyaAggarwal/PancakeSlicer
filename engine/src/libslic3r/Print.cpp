@@ -366,7 +366,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             osteps.emplace_back(posSlice);
         if (hidden_colours && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
             osteps.emplace_back(posSlice);
-        if (opt_key == "filament_type" && std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return shows_colours_by_lines(*object); }))
+        if ((opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble") && std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return shows_colours_by_lines(*object); }))
             osteps.emplace_back(posSlice);
         if (steps_gcode.find(opt_key) != steps_gcode.end()) {
             steps.emplace_back(psGCodeExport);
@@ -644,7 +644,7 @@ std::vector<unsigned int> Print::object_extruders() const
             if (layer_range.second.has("extruder")) {
                 auto value = layer_range.second.option("extruder")->getInt();
                 if (value > 0)
-                    extruders.push_back(value - 1);
+                    extruders.push_back(printed_filament(*object, value) - 1);
             }
         }
     }
@@ -3279,6 +3279,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
             plan_hidden_purges(*this, m_tool_ordering);
         }
+        if (this->extruders().size() > 1 && !hidden_purge_enabled(*this) &&
+            std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().purge_inside_part.value; }))
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "purge_inside_skipped" },
+                                          L("Purge inside the part had no effect. It needs a printer with one nozzle, all parts printed together, flat layers or curved tops, and no flushing into objects."));
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
     }
