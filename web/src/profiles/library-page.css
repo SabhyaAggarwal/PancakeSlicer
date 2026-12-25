@@ -3,13 +3,14 @@
 :where(.orca-parity) .pf-types { grid-area: types; display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-4) var(--s-3) var(--s-3); }
 :where(.orca-parity) .pf-types > button { display: flex; align-items: center; height: 32px; min-height: 32px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-body); text-align: left; cursor: pointer; }
 :where(.orca-parity) .pf-types > button:hover { background: var(--hover); color: var(--ink); }
-:where(.orca-parity) .pf-types > button[aria-pressed=true] { background: var(--selection-fill); color: var(--ink); font-weight: 600; }
+:where(.orca-parity) .pf-types > button[aria-pressed=true] { color: var(--ink); font-weight: 600; }
 :where(.orca-parity) .pf-window .profile-library-notice { padding: var(--s-3) var(--s-5); }
 :where(.orca-parity) .pf-copy-pending { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); background: var(--surface); font: var(--t-body); overflow-wrap: anywhere; }
 :where(.orca-parity) .pf-copy-pending > span { flex: 1 1 200px; min-width: 0; color: var(--label); }
 :where(.orca-parity) .pf-window .np-dialog-body { position: relative; display: flex; flex: 1; min-height: 0; padding: 0; overflow: hidden; gap: 0; }
 
 :where(.orca-parity) .pf-page .page-flow { max-width: 900px; }
+:root.orca-parity .pf-page .page-flow[data-short] { max-width: none; column-width: 380px; column-gap: 0; }
 :where(.orca-parity) .pf-window .pf-split { position: relative; display: grid; flex: 1; min-width: 0; min-height: 0; --pf-head: 56px; grid-template-columns: 200px var(--profile-list-width, 263px) 1px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: 'types list resizer detail' 'facets list resizer detail'; overflow: hidden; }
 :where(.orca-parity) .pf-window .pf-split > .pf-facets { grid-area: facets; }
 :where(.orca-parity) .pf-window .pf-split:not([data-rail=none]) > .pf-types { border-right: 1px solid var(--line); }

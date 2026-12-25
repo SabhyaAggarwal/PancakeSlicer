@@ -24,7 +24,7 @@ import { useMachine } from '../flow/fsm';
 import { createResolvedSnapshot, resolveRequestOf, type ResolveRequest } from '../flow/resolved';
 import { normalizeConfig } from '../config-values';
 import { valueAt } from '../multinozzle/config';
-import { SettingsDetail } from '../components/VisibilityControl';
+import { EditorDetail, SettingsDetail, useEditorDetail } from '../components/VisibilityControl';
 import { openPalette } from '../commands/registry';
 import { libraryWrites } from './library-writes';
 import { recordKey } from './records';
@@ -75,7 +75,7 @@ export function ProfileEditor({type, name, draft, initialAux, update: writeDraft
   const profileName = source?.name ?? resolved.base?.name ?? 'Unavailable profile';
   const baseline = draft?.baseline ?? resolved.config, values = draft?.values ?? resolved.config;
   const changes = useMemo(() => changedKeys(values, baseline), [values, baseline]);
-  const mode=useStore(effectiveMode);
+  const shownMode=useStore(effectiveMode), editorMode=useEditorDetail(), mode=type === 'process' ? editorMode : shownMode;
   const scopeSnap = useMachine(filamentScope(name));
   const connections=useStore(s=>s.printerConnections.enabled);
   const m = useMemo(() => profileSaveFor(key), [key]), snap = useMachine(m);
@@ -230,7 +230,7 @@ export function ProfileEditor({type, name, draft, initialAux, update: writeDraft
   const overridden = useCallback((k: string) => dynamic && SPEED_KEYS.has(k) ? k in speedOverrides : undefined, [dynamic, speedOverrides]);
   const editorChanges = useMemo(() => { const moved = [...SPEED_KEYS].filter((k) => (k in speedOverrides) !== (k in savedSpeedOverrides));
     return moved.length ? {...changes, ...Object.fromEntries(moved.map((k) => [k, shown[k]]))} : changes; }, [changes, speedOverrides, savedSpeedOverrides, shown]);
-  const editor: ProfileFields = useMemo(() => ({name, overridden, readOnlyKeys: dynamic ? SPEED_KEYS : swapText ? SWAP_KEYS : undefined, config: shown, baseline, changes: editorChanges, set: type === 'process' ? setOrUnlink : set, reset: resetEdit, mode: type === 'process' ? 'develop' : mode, sources, sourceText, resetToBase: type === 'process' ? relink : resetToBase, state: resolved.state, error: resolved.error}), [name, overridden, shown, baseline, editorChanges, set, setOrUnlink, resetEdit, mode, type, sources, sourceText, resetToBase, relink, dynamic, swapText, resolved.state, resolved.error]);
+  const editor: ProfileFields = useMemo(() => ({name, overridden, readOnlyKeys: dynamic ? SPEED_KEYS : swapText ? SWAP_KEYS : undefined, config: shown, baseline, changes: editorChanges, set: type === 'process' ? setOrUnlink : set, reset: resetEdit, mode, sources, sourceText, resetToBase: type === 'process' ? relink : resetToBase, state: resolved.state, error: resolved.error}), [name, overridden, shown, baseline, editorChanges, set, setOrUnlink, resetEdit, mode, type, sources, sourceText, resetToBase, relink, dynamic, swapText, resolved.state, resolved.error]);
   const dirty = Object.keys(changes).length > 0 || !!draft?.cleared?.length || !!draft?.locked?.length || scalesDirty || speedDirty || overridesDirty || !!draft?.staged;
   const revert = () => {update(key, null); setError(null);};
   const discarded = (e: unknown) => {if ((e as {code?: string}).code === 'discarded') update(key, null);};
@@ -320,7 +320,7 @@ export function ProfileEditor({type, name, draft, initialAux, update: writeDraft
   </DetailPane>;
   if (!resolved.record || resolved.error) return <section className="pf-full-editor"><div className="pf-editor-error" role="alert"><strong>{resolved.record?.name ?? 'Profile unavailable'}</strong><p>{resolved.error ?? 'Oops! We couldn\'t load that profile.'}</p><button type="button" className="btn" onClick={() => void (async () => {try {const {loadCatalog}=await import('../actions');await loadCatalog();const s=getState();if(s.profileLibraryLoad.state==='failed')throw new Error(s.profileLibraryLoad.error);if(!findProfile(s,type,name))throw new Error('That profile is still unavailable.');} catch(e) {setError(e instanceof Error ? e.message : String(e));}})()}>Retry</button>{error && <p>{error}</p>}</div><button type="button" className="btn-ghost" onClick={onBack}>Close profiles</button></section>;
   return <DetailPane label={`Edit ${profileName}`} error={error ?? problem}
-    identity={<>{onClose && <button type="button" className="btn-ghost pf-leave" aria-label="Back to Prepare" onClick={onClose}><Glyph name="back"/>Prepare</button>}{onClose && type === 'process' && naming === null ? <><span className="pf-editor-name"><strong>Print settings</strong></span><PresetCombo type="process" className="pf-editor-preset"/></> : naming !== null ? <input ref={nameInput} autoFocus onFocus={e => e.currentTarget.select()} className="pf-name-input" aria-label="Profile name" aria-invalid={!!nameError} aria-describedby={nameError ? `${key}-name-error` : undefined} value={naming} autoComplete="off" spellCheck={false}
+    identity={<>{onClose && <button type="button" className="btn-ghost pf-leave" aria-label="Back to Prepare" onClick={onClose}><Glyph name="back"/>Back</button>}{onClose && type === 'process' && naming === null ? <><span className="pf-editor-name"><strong>Print settings</strong></span><PresetCombo type="process" className="pf-editor-preset"/></> : naming !== null ? <input ref={nameInput} autoFocus onFocus={e => e.currentTarget.select()} className="pf-name-input" aria-label="Profile name" aria-invalid={!!nameError} aria-describedby={nameError ? `${key}-name-error` : undefined} value={naming} autoComplete="off" spellCheck={false}
         readOnly={snap.value === 'renaming'} onChange={e => m.send({type: 'TYPE', value: e.target.value})} onBlur={() => void commitName()}
         onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault(); void commitName();} else if (e.key === 'Escape' && snap.value === 'naming') {e.preventDefault(); e.stopPropagation(); m.send({type: 'CANCEL'});}}}/>
         : <span className="pf-editor-name"><strong onClick={renamable ? startRename : undefined} data-renamable={renamable || undefined}>{profileName}</strong>{dynamic && <DynamicBadge/>}{renamable && <button type="button" className="reset-icon pf-rename" aria-label="Rename" disabled={saving} onClick={startRename}><Glyph name="edit" size={14}/></button>}</span>}</>}
@@ -335,7 +335,7 @@ export function ProfileEditor({type, name, draft, initialAux, update: writeDraft
           asNew: () => setNewName(profileName.startsWith('My ') ? `${profileName} copy` : `My ${profileName}`)}}/>)}
         {dirty && !foldActions && <button type="button" className="btn" disabled={saving} onClick={revert}>Revert</button>}
         {onClose && <button type="button" className="text pf-search-open" onClick={() => openPalette('/')}>Search settings</button>}
-        {type !== 'process' && <SettingsDetail compact/>}
+        {type === 'process' ? <EditorDetail/> : <SettingsDetail/>}
         <MenuButton label="Profile actions" className="icon-btn" items={[...(renamable ? [{label: 'Rename', disabled: saving, action: startRename}] : []), ...(type === 'process' && source ? [dynamic ? {label: 'Make regular', disabled: saving, action: () => void makeRegular()} : {label: 'Make dynamic', disabled: saving, action: makeDynamic}] : []), ...(foldActions && dirty ? [{label: 'Revert', disabled: saving, action: revert}] : []), ...(onDuplicate ? [{label: 'Duplicate', disabled: saving || dirty || !ready, action: onDuplicate}] : []), {label: type === 'filament' ? 'Use in slot 1' : 'Use in project', disabled:saving || dirty, action:()=>requestPreset(type,0,key && source!.id)}, {label:'Export',output:true,action:()=>void import('./library-io').then(m=>m.exportProfiles({kind:'preset',targets:[{kind:type==='machine'?'printer':type,id:source!.id}]})).catch(e=>toast('profileeditor_failed', { detail: e instanceof Error?e.message:String(e) }))}, {label: 'Reset to base settings', disabled: saving || !Object.keys(ownValues(type, source)).length, action: resetAllToBase}, 'sep', {label:'Delete',disabled:saving,action:onRemove}]}><Glyph name="more"/></MenuButton></>}>
     {snap.context.updated && snap.value !== 'conflict' && <div className="pf-editor-note" role="status" data-updated-elsewhere>Updated in another tab or device: {movesText(snap.context.updated)}.
       <button type="button" className="btn-ghost" onClick={() => m.send({type: 'SEEN'})}>OK</button></div>}

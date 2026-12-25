@@ -152,7 +152,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   const joined = useMemo((): (typeof ownPages[number] & { holds?: string[]; label?: string })[] => {
     const everything = ownPages.flatMap((p) => p.groups), rows = everything.flatMap((g) => g.lines);
     if (editor && type === 'machine' && ownPages.length > 1 && rows.length <= 30 && new Set(everything.map((g) => g.title)).size === everything.length && !rows.some((l) => l.options.some((k) => isGcode(splitKey(k)[0]))))
-      return [{ ...ownPages[0], groups: everything, holds: ownPages.slice(1).map((p) => p.title), label: 'Settings' }];
+      return [{ ...ownPages[0], groups: everything, holds: ownPages.slice(1).map((p) => p.title), label: 'Printer' }];
     const extruder = ownPages.findIndex((p) => p.title === 'Extruder'), [first] = ownPages;
     if (!editor || type !== 'machine' || extruder < 1 || first.groups.flatMap((g) => g.lines).length > 2) return ownPages;
     return [{ ...first, groups: [...first.groups, ...ownPages[extruder].groups], holds: ['Extruder'] }, ...ownPages.filter((_, i) => i && i !== extruder)];
@@ -259,7 +259,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
           <Tabs.Trigger key={`aux-${i}`} value={`aux:${i}`} className={`page-tab ${auxIdx === i ? 'active' : ''} ${a.modified ? 'modified unsaved' : ''}`}><span className="page-tab-label">{a.label}</span></Tabs.Trigger>])}
       </Tabs.List>
       <Tabs.Content forceMount value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx,pages.length-1))} className="page-body" ref={body}>
-        {aux ? aux.content : <><div className="page-flow">
+        {aux ? aux.content : <><div className="page-flow" data-short={short ? '' : undefined}>
         {type === 'machine' && !editor && <NozzleField />}
         {type === 'machine' && !overrides && (lead && page === pages[0] ? <section className="optgroup page-lead"><h3 className="optgroup-title page-lead-title">Nozzle and plate</h3>{lead}{page?.holds?.includes('Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}</section>
           : (page?.title === 'Extruder' || page?.holds?.includes('Extruder')) && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />)}
