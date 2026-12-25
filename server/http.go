@@ -82,6 +82,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	}
 	s.live = newLiveFeed(s)
 	s.reconcileStoredConnections("startup")
+	s.sends.hub.reconcile()
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
 	mux := http.NewServeMux()
@@ -167,6 +168,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("POST /api/printer-connections/{printer}/files", s.sendFile)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
 	mux.HandleFunc("GET /api/printer-sends", s.listSends)
+	s.printQueueRoutes(mux)
 	s.printerSlotRoutes(mux)
 	s.catalogRoutes(mux)
 	s.updateRoutes(mux)

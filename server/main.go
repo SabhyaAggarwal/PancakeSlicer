@@ -49,6 +49,7 @@ type Config struct {
 	MaxQueue              int
 	BearerToken           string
 	DiskQuota             int64
+	PrintArchiveQuota     int64
 	RequestLog            bool
 	Metrics               bool
 	TrustedProxies        []netip.Prefix
@@ -116,6 +117,11 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	flags.StringVar(&c.BearerToken, "bearer-token", env("ORCA_WEB_BEARER_TOKEN", ""), "bootstrap admin bearer token (ORCA_WEB_BEARER_TOKEN)")
 	quota, _ := strconv.ParseInt(env("ORCA_WEB_DISK_QUOTA", "0"), 10, 64)
 	flags.Int64Var(&c.DiskQuota, "disk-quota", quota, "job directory quota in bytes; 0 disables (ORCA_WEB_DISK_QUOTA)")
+	archive, err := strconv.ParseInt(env("ORCA_WEB_PRINT_ARCHIVE_QUOTA", strconv.FormatInt(10<<30, 10)), 10, 64)
+	if err != nil {
+		archive = 10 << 30
+	}
+	flags.Int64Var(&c.PrintArchiveQuota, "print-archive-quota", archive, "bytes of sent prints kept for reprinting, oldest dropped first; 0 keeps all (ORCA_WEB_PRINT_ARCHIVE_QUOTA)")
 	flags.BoolVar(&c.RequestLog, "request-log", envBool("ORCA_WEB_REQUEST_LOG"), "JSON request logging (ORCA_WEB_REQUEST_LOG)")
 	flags.BoolVar(&c.Metrics, "metrics", envBool("ORCA_WEB_METRICS"), "expose GET /metrics (ORCA_WEB_METRICS)")
 	flags.StringVar(&c.PrinterNetwork, "printer-network", env("ORCA_WEB_PRINTER_NETWORK", "lan"), "where printers may live, for printer connections and Send: lan (private IPv4/IPv6 ranges), CIDRs and host names, or off (ORCA_WEB_PRINTER_NETWORK)")
@@ -129,7 +135,7 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	if err := validateSourceURL(c.SourceURL); err != nil {
 		log.Fatal(err)
 	}
-	if c.SubmitRate < 0 || math.IsNaN(c.SubmitRate) || math.IsInf(c.SubmitRate, 0) || c.SubmitBurst < 1 || c.MaxClientJobs < 0 || c.MaxQueue < -1 || c.DiskQuota < 0 {
+	if c.SubmitRate < 0 || math.IsNaN(c.SubmitRate) || math.IsInf(c.SubmitRate, 0) || c.SubmitBurst < 1 || c.MaxClientJobs < 0 || c.MaxQueue < -1 || c.DiskQuota < 0 || c.PrintArchiveQuota < 0 {
 		log.Fatal("invalid public deployment limits")
 	}
 	if *proxies != "" {
@@ -201,6 +207,7 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 		if cfg.PrinterStore, err = loadPrinterStore(filepath.Join(cfg.DataDir, "printers"), cfg.Resources, hosts); err != nil {
 			return nil, nil, err
 		}
+		cfg.PrinterStore.archiveQuota = cfg.PrintArchiveQuota
 		log.Printf("printer connections: %d saved; printers may live at %s", len(cfg.PrinterStore.printers), hosts)
 		if cfg.BearerToken == "" {
 			if !tokens.required() {

@@ -120,7 +120,7 @@ func (f *liveFeed) sample() time.Duration {
 	f.publishRevision("session", s.workspace.sessionRevision())
 
 	snap, now, wait := s.snapshot(), time.Now(), time.Duration(0)
-	same := f.started && snap.Enabled == f.published.Enabled && sameJSON(snap.Connections, f.published.Connections) &&
+	same := f.started && snap.Enabled == f.published.Enabled && snap.Queue == f.published.Queue && sameJSON(snap.Connections, f.published.Connections) &&
 		slices.EqualFunc(snap.Status, f.published.Status, func(a, b PrinterStatus) bool { return a.Printer == b.Printer })
 	if !same {
 		f.started, f.published = true, snap

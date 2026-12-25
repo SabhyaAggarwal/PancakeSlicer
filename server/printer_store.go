@@ -23,6 +23,8 @@ type printerStore struct {
 	resources string
 	hosts     *hostPolicy
 	printers  []*PrinterConfig
+
+	archiveQuota int64
 }
 
 type storedPrinter struct {
