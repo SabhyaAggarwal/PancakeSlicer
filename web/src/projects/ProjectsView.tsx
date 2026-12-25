@@ -40,7 +40,7 @@ const DRAG = 'application/x-orca-projects', FOLDER_DRAG = 'application/x-orca-fo
 let lastPlace: Place = {kind:'home'};
 const collapsed = new Set<string>();
 
-const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'short' });
+const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'narrow' });
 function edited(t: number) {
   if(!t)return '—';
   const s = (t - Date.now()) / 1000;

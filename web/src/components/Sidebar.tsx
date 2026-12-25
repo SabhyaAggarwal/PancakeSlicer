@@ -73,8 +73,8 @@ function PrinterSummary() {
 function RailAction({glyph, label, disabled, onClick}: {glyph: GlyphName; label: string; disabled?: boolean; onClick(): void}) {
   return <button type="button" className="icon-btn rail-act" aria-label={label} disabled={disabled} onClick={onClick}><Glyph name={glyph}/></button>;
 }
-function RailEdit({label, disabled, onClick}: {label: string; disabled?: boolean; onClick(): void}) {
-  return <button type="button" className="rail-menu rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>Edit</button>;
+function RailEdit({label, text = 'Edit', disabled, onClick}: {label: string; text?: string; disabled?: boolean; onClick(): void}) {
+  return <button type="button" className="rail-menu rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>{text}</button>;
 }
 const edit = (type: PresetType, name?: string) => name && openSlideOutEditor(type, name);
 
@@ -174,9 +174,9 @@ function SlotRows() {
   const report = mix ? '' : r ? reportText(r).replace(/^Printer: /, '').replace(/^empty\b/, 'Empty') : 'Empty';
   return <div ref={group} className="rail-slots" role="group" aria-label="Slots" style={kept ? { minHeight: kept } : undefined} data-kept={kept ? '' : undefined}><ProjectSlotsChoice/>
     {cfs && <div className="rail-edit-row"><button type="button" className="btn" style={{ gridColumn: '1 / -1', justifySelf: 'start' }} disabled={syncing} onClick={() => void syncCFS()}>{syncing ? 'Reading CFS…' : 'Sync from CFS'}</button></div>}
-    <div className="rail-tiles" data-live={live ? '' : undefined} onKeyDown={move}>
+    <div className="rail-tiles" data-live={live ? '' : undefined} data-few={total <= 4 ? '' : undefined} onKeyDown={move}>
       {groups.map((g, k) => <div key={k} className="rail-tile-group">
-        {lanes && <span className="rail-tile-lane">{g.label || '\u00a0'}</span>}
+        {lanes && <span className="rail-tile-lane">{groups.length === 1 ? 'Filament' : g.label || '\u00a0'}</span>}
         <div className="rail-tile-row">{g.slots.map(tile)}{addable && k === groups.length - 1 && <button type="button" className="rail-tile rail-tile-add" aria-label="Add slot" onClick={addFilament}><Glyph name="plus"/></button>}</div>
       </div>)}
     </div>
@@ -258,7 +258,7 @@ export function Sidebar() {
     <ProfileLibraryNotice/>
     <PrinterSection/>
     {ready && <>
-      <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailEdit label="Edit print settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
+      <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailEdit label="Edit print settings" text="All settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
         <div className="rail-row rail-row-wide"><PresetCombo type="process"/></div>
         <AutoInputs/>
         <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>

@@ -133,7 +133,7 @@ function DropZone() {
         <button type="button" className="btn" onClick={() => openUrlImport('', true)}>Add from URL</button>
       </div>
       <UrlImportInline />
-      <div className="fr-samples">
+      <div className="fr-samples" role="group" aria-label="Samples"><div className="fr-samples-title">Samples</div>
         {SAMPLES.map((s) => <Sample key={s.label} {...s} />)}
       </div>
     </div>

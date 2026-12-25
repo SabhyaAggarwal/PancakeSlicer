@@ -140,7 +140,7 @@ export function TransformPanel() {
         <div className="xf-grid">
           <span className="xf-key">{local ? 'Relative' : 'Position'}</span>
           {[0, 1].map((a) => <Num key={a} axis={AX[a]} label={`Position ${AX[a]}`} value={at[a]} onCommit={(val) => moveTo(a, val)} />)}
-          {more ? <Num axis="Z" label="Position Z" value={at[2]} onCommit={(val) => moveTo(2, val)} /> : <span/>}<span/></div>
+          {more ? <Num axis="Z" label="Position Z" value={at[2]} onCommit={(val) => moveTo(2, val)} /> : <span/>}<span className="xf-unit">mm</span></div>
         <div className="xf-foot"><button type="button" className="link" aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Less' : 'More'}</button>
           {more && <CoordToggle value={coordinates} enabled onChange={(c) => { moveCoordinates = c; setCoordinates(c); }} />}</div>
       </>;
@@ -175,13 +175,13 @@ export function TransformPanel() {
             : <><Num label="Scale" value={pct[0]} check={aboveZero} onCommit={setAll} />
               <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct[0] - p) < 1e-6} aria-label={`${p}%`} onClick={() => setAll(p)}>{p}</button>)}</span></>}
           <span className="xf-unit">%</span>
-          <span className="xf-key">Size</span>
+          <span className="xf-key xf-key-lock">Size{lock}</span>
           {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)}
             check={aboveZero} onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} />)}
           <span className="xf-unit">mm</span>
         </div>
         <div className="xf-actions"><button type="button" className="btn" onClick={() => void import('../plater/objectOps').then((m) => m.scaleToBuildVolume(o.id))}>Fit to bed</button>
-          <button type="button" className="btn-ghost" disabled={pct.every((x) => Math.abs(x - 100) < 1e-6)} onClick={() => setAll(100)}>Reset</button><span className="xf-lock">{lock}</span></div>
+          <button type="button" className="btn-ghost" disabled={pct.every((x) => Math.abs(x - 100) < 1e-6)} onClick={() => setAll(100)}>Reset</button></div>
       </>;
     }
   }
