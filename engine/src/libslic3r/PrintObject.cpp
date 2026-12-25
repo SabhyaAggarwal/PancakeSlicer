@@ -18,6 +18,7 @@
 
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
+#include "ClipperPrepared.hpp"
 #include "ConnectedBodies.hpp"
 #include "Geometry.hpp"
 #include "I18N.hpp"
@@ -3449,10 +3450,10 @@ void PrintObject::apply_wave_overhang_floor_layer_authority()
                         covered = union_(covered);
 
                     const Polygons &shadow = layer->wave_overhang_shadow_polygons;
-                    std::optional<Polygons> grown_shadow, grown_solid, grown_covered;
-                    const auto grown = [](std::optional<Polygons> &cache, const Polygons &source) -> const Polygons & {
+                    std::optional<PreparedClip> grown_shadow, grown_solid, grown_covered;
+                    const auto grown = [](std::optional<PreparedClip> &cache, const Polygons &source) -> const PreparedClip & {
                         if (! cache)
-                            cache = offset(source, ClipperSafetyOffset);
+                            cache.emplace(offset(source, ClipperSafetyOffset));
                         return *cache;
                     };
                     BoundingBox shadow_box = get_extents(shadow);

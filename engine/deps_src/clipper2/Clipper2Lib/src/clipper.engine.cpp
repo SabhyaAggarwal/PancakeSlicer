@@ -721,6 +721,41 @@ namespace Clipper2Lib {
     }
   }
 
+  static inline Point64 PointAt(const PathView64& path, size_t i)
+  {
+    return Point64(path.xy[i * 2], path.xy[i * 2 + 1]);
+  }
+
+  static void AddPath_(const PathView64& path, PathType polytype, bool is_open,
+    Vertex*& v, LocalMinimaList& locMinList, NodeArena& locMinNodes)
+  {
+    if (path.count == 0) return;
+    Vertex* v0 = v, * curr_v = v, * prev_v = nullptr;
+    v->prev = nullptr;
+    int cnt = 0;
+    for (size_t i = 0; i < path.count; ++i)
+    {
+      const Point64 pt = PointAt(path, i);
+      if (prev_v)
+      {
+        if (prev_v->pt == pt) continue;
+        prev_v->next = curr_v;
+      }
+      curr_v->prev = prev_v;
+      curr_v->pt = pt;
+      curr_v->flags = VertexFlags::Empty;
+      prev_v = curr_v++;
+      cnt++;
+    }
+    if (!prev_v || !prev_v->prev) return;
+    if (!is_open && prev_v->pt == v0->pt)
+      prev_v = prev_v->prev;
+    prev_v->next = v0;
+    v0->prev = prev_v;
+    v = curr_v;
+    FinalizePathVertices(v0, prev_v, cnt, polytype, is_open, locMinList, locMinNodes);
+  }
+
   static Vertex* AllocVertices(size_t count, std::vector<Vertex*>& vertexLists,
     Vertex*& slab, size_t& slab_cap, size_t& slab_used)
   {
@@ -792,36 +827,7 @@ namespace Clipper2Lib {
 
     Vertex* v = AllocVertices(total_vertex_count, vertexLists, slab, slab_cap, slab_used);
     for (size_t i = 0; i < path_count; ++i)
-    {
-      const int64_t* xy = paths[i].xy;
-      const size_t n = paths[i].count;
-      if (n == 0) continue;
-
-      Vertex* v0 = v, * curr_v = v, * prev_v = nullptr;
-      v->prev = nullptr;
-      int cnt = 0;
-      for (size_t j = 0; j < n; ++j)
-      {
-        const Point64 pt(xy[j * 2], xy[j * 2 + 1]);
-        if (prev_v)
-        {
-          if (prev_v->pt == pt) continue;
-          prev_v->next = curr_v;
-        }
-        curr_v->prev = prev_v;
-        curr_v->pt = pt;
-        curr_v->flags = VertexFlags::Empty;
-        prev_v = curr_v++;
-        cnt++;
-      }
-      if (!prev_v || !prev_v->prev) continue;
-      if (!is_open && prev_v->pt == v0->pt)
-        prev_v = prev_v->prev;
-      prev_v->next = v0;
-      v0->prev = prev_v;
-      v = curr_v;
-      FinalizePathVertices(v0, prev_v, cnt, polytype, is_open, locMinList, locMinNodes);
-    }
+      AddPath_(paths[i], polytype, is_open, v, locMinList, locMinNodes);
   }
 
   void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
@@ -831,6 +837,209 @@ namespace Clipper2Lib {
     size_t no_cap = 0, no_used = 0;
     AddPaths64_(paths, polytype, is_open, vertexLists, locMinList, locMinNodes, no_slab, no_cap, no_used);
     if (no_slab) vertexLists.emplace_back(no_slab);
+  }
+
+  static const int64_t near_margin = 1000;
+  static const int64_t no_level = std::numeric_limits<int64_t>::max();
+
+  static inline bool Meets(const Rect64& a, const Rect64& b)
+  {
+    return a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
+  }
+
+  static Rect64 SolutionArea(ClipType ct, const Rect64& subject, const Rect64& clip)
+  {
+    if (ct != ClipType::Intersection) return subject;
+    Rect64 result(false);
+    result.left = std::max(subject.left, clip.left);
+    result.right = std::min(subject.right, clip.right);
+    result.top = std::max(subject.top, clip.top);
+    result.bottom = std::min(subject.bottom, clip.bottom);
+    return result;
+  }
+
+  static Rect64 Widened(Rect64 area)
+  {
+    area.left -= near_margin;
+    area.right += near_margin;
+    return area;
+  }
+
+  PathIndex64::PathIndex64(std::vector<PathView64> paths, PathType polytype, bool is_open)
+    : paths_(std::move(paths)), polytype_(polytype), is_open_(is_open)
+  {
+    boxes_.reserve(paths_.size());
+    for (const PathView64& path : paths_)
+    {
+      Rect64 box(false);
+      for (size_t i = 0; i < path.count; ++i)
+      {
+        const Point64 pt = PointAt(path, i);
+        box.left = std::min(box.left, pt.x);
+        box.right = std::max(box.right, pt.x);
+        box.top = std::min(box.top, pt.y);
+        box.bottom = std::max(box.bottom, pt.y);
+      }
+      boxes_.push_back(box);
+      if (path.count == 0) continue;
+      vertex_count_ += path.count;
+      box_.left = std::min(box_.left, box.left);
+      box_.right = std::max(box_.right, box.right);
+      box_.top = std::min(box_.top, box.top);
+      box_.bottom = std::max(box_.bottom, box.bottom);
+    }
+  }
+
+  PathIndex64::~PathIndex64()
+  {
+    if (vertices_) Vertex::operator delete[](vertices_);
+  }
+
+  double PathIndex64::Work(const Rect64& zone) const
+  {
+    double result = 0;
+    for (size_t i = 0; i < boxes_.size(); ++i)
+    {
+      if (paths_[i].count == 0) continue;
+      const Rect64& box = boxes_[i];
+      const int64_t overlap = std::min(box.bottom, zone.bottom) - std::max(box.top, zone.top);
+      if (overlap < 0) continue;
+      const double share = static_cast<double>(overlap + 1) / static_cast<double>(box.bottom - box.top + 1);
+      result += static_cast<double>(paths_[i].count) * share * (Meets(box, zone) ? 1.0 : 0.15);
+    }
+    return result;
+  }
+
+  bool PathIndex64::WorthNarrowing(ClipType ct, const PathIndex64& subject, const PathIndex64& clip)
+  {
+    if (ct != ClipType::Intersection && ct != ClipType::Difference) return false;
+    const Rect64 zone = Widened(SolutionArea(ct, subject.box_, clip.box_));
+    return subject.Work(zone) + clip.Work(zone) < 0.6 * static_cast<double>(subject.vertex_count_ + clip.vertex_count_);
+  }
+
+  bool PathIndex64::IsScanned(size_t path) const
+  {
+    const PathView64& pts = paths_[path];
+    if (pts.count == 0 || (!is_open_ && boxes_[path].top == boxes_[path].bottom)) return false;
+    int runs = 1;
+    for (size_t i = 1; i < pts.count && runs < 3; ++i)
+      if (PointAt(pts, i) != PointAt(pts, i - 1)) ++runs;
+    return runs >= (is_open_ ? 2 : 3);
+  }
+
+  void PathIndex64::AddBounds(size_t path, Vertex*& vertices)
+  {
+    Vertex* base = vertices;
+    const size_t first = minima_.size();
+    AddPath_(paths_[path], polytype_, is_open_, vertices, minima_, minima_nodes_);
+    if (minima_.size() == first) return;
+    const size_t count = static_cast<size_t>(base->prev - base) + 1;
+    for (size_t i = first; i < minima_.size(); ++i)
+    {
+      const Point64& pt = minima_[i]->vertex->pt;
+      bounds_.push_back({ pt.y, pt.x, minima_[i], base, count, path, { 0, 0 }, { 0, 0 } });
+    }
+  }
+
+  void PathIndex64::Finish()
+  {
+    std::stable_sort(bounds_.begin(), bounds_.end(),
+      [](const Bound& a, const Bound& b) { return a.y != b.y ? a.y > b.y : a.x < b.x; });
+    std::sort(levels_.begin(), levels_.end(), std::greater<int64_t>());
+  }
+
+  void PathIndex64::BuildAll()
+  {
+    complete_ = true;
+    if (!vertex_count_) return;
+    vertices_ = static_cast<Vertex*>(Vertex::operator new[](vertex_count_ * sizeof(Vertex)));
+    levels_.reserve(vertex_count_);
+    Vertex* v = vertices_;
+    for (size_t i = 0; i < paths_.size(); ++i)
+    {
+      if (!IsScanned(i)) continue;
+      AddBounds(i, v);
+      for (size_t k = 0; k < paths_[i].count; ++k) levels_.push_back(paths_[i].xy[2 * k + 1]);
+    }
+    for (Bound& bound : bounds_)
+      for (int side = 0; side < 2 && !is_open_; ++side)
+      {
+        const Vertex* vertex = bound.minima->vertex;
+        do
+        {
+          vertex = side ? vertex->next : vertex->prev;
+          ++bound.reach[side];
+        } while (!IsMaxima(*vertex));
+        bound.peak[side] = vertex->pt.y;
+      }
+    Finish();
+    levels_.erase(std::unique(levels_.begin(), levels_.end()), levels_.end());
+  }
+
+  int64_t PathIndex64::LevelBelow(int64_t y) const
+  {
+    if (complete_)
+    {
+      auto it = std::lower_bound(levels_.begin(), levels_.end(), y, std::greater<int64_t>());
+      return it == levels_.begin() ? no_level : *(it - 1);
+    }
+    int64_t result = no_level;
+    for (size_t i = 0; i < boxes_.size(); ++i)
+      if (boxes_[i].bottom > y && IsScanned(i))
+        for (size_t k = 0; k < paths_[i].count; ++k)
+        {
+          const int64_t level = paths_[i].xy[2 * k + 1];
+          if (level > y && level < result) result = level;
+        }
+    return result;
+  }
+
+  void PathIndex64::Collect(const Rect64& zone, int64_t start)
+  {
+    if (complete_) return;
+    size_t count = 0;
+    for (size_t i = 0; i < boxes_.size(); ++i)
+      if (Meets(boxes_[i], zone)) count += paths_[i].count;
+    if (count) vertices_ = static_cast<Vertex*>(Vertex::operator new[](count * sizeof(Vertex)));
+    Vertex* v = vertices_;
+    for (size_t i = 0; i < boxes_.size(); ++i)
+    {
+      const Rect64& box = boxes_[i];
+      if (Meets(box, zone)) AddBounds(i, v);
+      else if (box.top < start && box.bottom >= zone.top && IsScanned(i))
+        for (size_t k = 0; k < paths_[i].count; ++k)
+        {
+          const int64_t level = paths_[i].xy[2 * k + 1];
+          if (level < start && level >= zone.top) levels_.push_back(level);
+        }
+    }
+    Finish();
+  }
+
+  Vertex* PathIndex64::FindTop(const Bound& bound, int side, int64_t y) const
+  {
+    Vertex* vertex = bound.minima->vertex;
+    if (!complete_)
+      for (;;)
+      {
+        vertex = side ? vertex->next : vertex->prev;
+        if (vertex->pt.y <= y) return vertex;
+        if (IsMaxima(*vertex)) return nullptr;
+      }
+    if (bound.peak[side] > y) return nullptr;
+    const size_t origin = static_cast<size_t>(vertex - bound.base);
+    const auto at = [&](size_t step) {
+      const size_t i = side ? origin + step : origin + bound.count - step;
+      return bound.base + (i >= bound.count ? i - bound.count : i);
+    };
+    size_t low = 1, high = bound.reach[side];
+    while (low < high)
+    {
+      const size_t mid = (low + high) / 2;
+      if (at(mid)->pt.y <= y) high = mid;
+      else low = mid + 1;
+    }
+    return at(low);
   }
 
   //------------------------------------------------------------------------------
@@ -878,6 +1087,7 @@ namespace Clipper2Lib {
   {
     actives_ = nullptr;
     active_count_ = 0;
+    side_active_[0] = side_active_[1] = 0;
     active_nodes_.Reset();
     scanline_list_.clear();
     ending_count_ = 0;
@@ -892,6 +1102,7 @@ namespace Clipper2Lib {
   {
     actives_ = nullptr;
     active_count_ = 0;
+    side_active_[0] = side_active_[1] = 0;
     active_nodes_.Reuse();
     scanline_list_.clear();
     ending_count_ = 0;
@@ -1047,6 +1258,7 @@ namespace Clipper2Lib {
   {
     if (current_locmin_iter_ == minima_list_.end() || (*current_locmin_iter_)->vertex->pt.y != y) return false;
     local_minima = *current_locmin_iter_++;
+    --side_minima_[static_cast<int>(local_minima->polytype)];
     return true;
   }
 
@@ -1433,6 +1645,7 @@ namespace Clipper2Lib {
       else
       {
         left_bound = NewActive();
+        ++side_active_[static_cast<int>(local_minima->polytype)];
         left_bound->bot = local_minima->vertex->pt;
         left_bound->curr_x = left_bound->bot.x;
         left_bound->wind_dx = -1;
@@ -1451,6 +1664,7 @@ namespace Clipper2Lib {
       else
       {
         right_bound = NewActive();
+        ++side_active_[static_cast<int>(local_minima->polytype)];
         right_bound->bot = local_minima->vertex->pt;
         right_bound->curr_x = right_bound->bot.x;
         right_bound->wind_dx = 1;
@@ -2445,6 +2659,7 @@ namespace Clipper2Lib {
     else
       actives_ = next;
     if (next) next->prev_in_ael = prev;
+    --side_active_[static_cast<int>(e.polytype)];
     --active_count_;
     active_nodes_.Give(&e);
   }
@@ -2501,6 +2716,191 @@ namespace Clipper2Lib {
     }
     if (succeeded_) ProcessHorzJoins();
     return succeeded_;
+  }
+
+  bool ClipperBase::PopNearScanline(int64_t& y)
+  {
+    bool found = !scanline_list_.empty();
+    if (found) y = scanline_list_.back();
+    if (scanline_locmin_iter_ != minima_list_.cend())
+    {
+      const int64_t minima_y = (*scanline_locmin_iter_)->vertex->pt.y;
+      y = found ? std::max(y, minima_y) : minima_y;
+      found = true;
+    }
+    for (const LevelRange& range : levels_)
+      if (range.next != range.end)
+      {
+        y = found ? std::max(y, *range.next) : *range.next;
+        found = true;
+      }
+    if (!found) return false;
+    while (!scanline_list_.empty() && scanline_list_.back() == y) scanline_list_.pop_back();
+    while (scanline_locmin_iter_ != minima_list_.cend() && (*scanline_locmin_iter_)->vertex->pt.y == y)
+      ++scanline_locmin_iter_;
+    for (LevelRange& range : levels_)
+      while (range.next != range.end && *range.next == y) ++range.next;
+    return true;
+  }
+
+  bool ClipperBase::StartNear(const PathIndex64* const (&sides)[2], const Rect64& zone, int64_t start)
+  {
+    std::vector<const PathIndex64::Bound*> waiting[2];
+    std::vector<Active*> crossing;
+    for (int side = 0; side < 2; ++side)
+      for (const PathIndex64::Bound& bound : sides[side]->bounds_)
+      {
+        if (bound.y < zone.top) break;
+        if (!Meets(sides[side]->boxes_[bound.path], zone)) continue;
+        if (bound.y <= start)
+        {
+          waiting[side].push_back(&bound);
+          continue;
+        }
+        for (int dir = 0; dir < 2; ++dir)
+        {
+          Vertex* top = sides[side]->FindTop(bound, dir, start);
+          if (!top) continue;
+          Active* edge = NewActive();
+          ++active_count_;
+          ++side_active_[side];
+          edge->polytype = static_cast<PathType>(side);
+          edge->is_open = bound.minima->is_open;
+          edge->bot = (dir ? top->prev : top->next)->pt;
+          edge->top = top->pt;
+          edge->vertex_top = top;
+          edge->wind_dx = dir ? 1 : -1;
+          edge->local_min = bound.minima;
+          SetDx(*edge);
+          edge->curr_x = TopX(*edge, start);
+          crossing.push_back(edge);
+        }
+      }
+
+    side_minima_[0] = waiting[0].size();
+    side_minima_[1] = waiting[1].size();
+    minima_list_.reserve(waiting[0].size() + waiting[1].size());
+    auto subject = waiting[0].cbegin();
+    for (const PathIndex64::Bound* bound : waiting[1])
+    {
+      while (subject != waiting[0].cend() && ((*subject)->y > bound->y || ((*subject)->y == bound->y && (*subject)->x <= bound->x)))
+        minima_list_.push_back((*subject++)->minima);
+      minima_list_.push_back(bound->minima);
+    }
+    while (subject != waiting[0].cend()) minima_list_.push_back((*subject++)->minima);
+    minima_list_sorted_ = true;
+    current_locmin_iter_ = minima_list_.begin();
+    scanline_locmin_iter_ = minima_list_.cbegin();
+
+    std::sort(crossing.begin(), crossing.end(), [](const Active* a, const Active* b) { return a->curr_x < b->curr_x; });
+    for (size_t i = 1; i < crossing.size(); ++i)
+      if (crossing[i]->curr_x == crossing[i - 1]->curr_x &&
+        (crossing[i]->vertex_top != crossing[i - 1]->vertex_top || !IsMaxima(*crossing[i]) || crossing[i]->top.y != start ||
+          (i > 1 && crossing[i - 2]->curr_x == crossing[i]->curr_x)))
+        return false;
+    Active* prev = nullptr;
+    ending_count_ = 0;
+    for (Active* edge : crossing)
+    {
+      edge->prev_in_ael = prev;
+      if (prev) prev->next_in_ael = edge;
+      else actives_ = edge;
+      SetWindCountForClosedPathEdge(*edge);
+      if (edge->top.y != start) InsertScanline(edge->top.y);
+      else ++ending_count_;
+      prev = edge;
+    }
+    return true;
+  }
+
+  bool ClipperBase::NearFinished(ClipType ct) const
+  {
+    const bool finished = (!side_active_[0] && !side_minima_[0]) ||
+      (ct == ClipType::Intersection && !side_active_[1] && !side_minima_[1]);
+    if (!finished) return false;
+    for (const Active* e = actives_; e; e = e->next_in_ael)
+      if (e->outrec || (!IsOpen(*e) && e->wind_cnt2 != 0)) return false;
+    return true;
+  }
+
+  bool ClipperBase::ExecuteNearInternal(ClipType ct, FillRule fillrule, bool use_polytrees, PathIndex64& subject, PathIndex64& clip)
+  {
+    ClearReuse();
+    cliptype_ = ct;
+    fillrule_ = fillrule;
+    using_polytree_ = use_polytrees;
+    has_open_paths_ = subject.is_open_;
+    succeeded_ = true;
+    sel_ = nullptr;
+    if (!subject.vertex_count_ || (ct == ClipType::Intersection && !clip.vertex_count_)) return true;
+
+    const Rect64 area = SolutionArea(ct, subject.box_, clip.box_);
+    if (area.left > area.right || area.top > area.bottom) return true;
+    const Rect64 zone = Widened(area);
+    near_left_ = zone.left;
+    near_right_ = zone.right;
+
+    int64_t low = zone.bottom;
+    if (subject.is_open_)
+      for (const Rect64& box : subject.boxes_)
+        if (Meets(box, zone)) low = std::max(low, box.bottom);
+    const int64_t start = std::min(subject.LevelBelow(low), clip.LevelBelow(low));
+    subject.Collect(zone, start);
+    clip.Collect(zone, start);
+
+    const PathIndex64* const sides[2] = { &subject, &clip };
+    near_exact_ = true;
+    for (int side = 0; side < 2; ++side)
+    {
+      const std::vector<int64_t>& levels = sides[side]->levels_;
+      const int64_t* end = levels.data() + levels.size();
+      levels_[side] = { std::upper_bound(levels.data(), end, start, std::greater<int64_t>()), end };
+      for (const Rect64& box : sides[side]->boxes_)
+        if (!Meets(box, zone) && box.top <= low && box.bottom >= zone.top) near_exact_ = false;
+    }
+    if (!StartNear(sides, zone, start)) return false;
+
+    int64_t y = start;
+    Active* e;
+    if (start != no_level)
+    {
+      while (scanline_locmin_iter_ != minima_list_.cend() && (*scanline_locmin_iter_)->vertex->pt.y == y)
+        ++scanline_locmin_iter_;
+      beam_sorted_ = false;
+      DoTopOfScanbeam(y);
+      while (PopHorz(e)) DoHorizontal(*e);
+    }
+    else if (!PopNearScanline(y)) return true;
+
+    while (succeeded_)
+    {
+      if (current_locmin_iter_ != minima_list_.end() && (*current_locmin_iter_)->vertex->pt.y == y)
+        InsertLocalMinimaIntoAEL(y);
+      while (PopHorz(e)) DoHorizontal(*e);
+      if (horz_seg_list_.size() > 0)
+      {
+        ConvertHorzSegsToJoins();
+        horz_seg_list_.clear();
+      }
+      if (NearFinished(ct))
+      {
+        ProcessHorzJoins();
+        return true;
+      }
+      bot_y_ = y;
+      if (!PopNearScanline(y)) return false;
+      beam_sorted_ = !actives_ || !actives_->next_in_ael || AdjustCurrX(y);
+      if (!beam_sorted_ && BuildIntersectList(y))
+      {
+        if (near_exact_) ProcessIntersectList();
+        else if (!ProcessNearIntersectList()) return false;
+        FinishIntersectList(y);
+      }
+      if (!actives_ || !actives_->next_in_ael) beam_sorted_ = false;
+      DoTopOfScanbeam(y);
+      while (PopHorz(e)) DoHorizontal(*e);
+    }
+    return false;
   }
 
   inline void FixOutRecPts(OutRec* outrec)
@@ -2699,8 +3099,8 @@ namespace Clipper2Lib {
     beam_sorted_ = AdjustCurrX(top_y);
     if (!beam_sorted_ && BuildIntersectList(top_y))
     {
-      ProcessIntersectList(top_y);
-      intersect_nodes_.clear();
+      ProcessIntersectList();
+      FinishIntersectList(top_y);
     }
   }
 
@@ -2781,7 +3181,7 @@ namespace Clipper2Lib {
     return !intersect_nodes_.empty();
   }
 
-  void ClipperBase::ProcessIntersectList(const int64_t top_y)
+  void ClipperBase::ProcessIntersectList()
   {
     if (intersect_nodes_.size() > 1)
       std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSorter());
@@ -2797,21 +3197,64 @@ namespace Clipper2Lib {
         std::swap(*node_iter, *node_iter2);
       }
 
-      IntersectNode& node = *node_iter;
-      IntersectEdges(*node.edge1, *node.edge2, node.pt);
-      SwapPositionsInAEL(*node.edge1, *node.edge2);
-
-      node.edge1->curr_x = node.pt.x;
-      node.edge2->curr_x = node.pt.x;
-      CheckJoinLeft(*node.edge2, node.pt, true);
-      CheckJoinRight(*node.edge1, node.pt, true);
+      ApplyIntersectNode(*node_iter);
     }
+  }
 
+  inline void ClipperBase::ApplyIntersectNode(IntersectNode& node)
+  {
+    IntersectEdges(*node.edge1, *node.edge2, node.pt);
+    SwapPositionsInAEL(*node.edge1, *node.edge2);
+
+    node.edge1->curr_x = node.pt.x;
+    node.edge2->curr_x = node.pt.x;
+    CheckJoinLeft(*node.edge2, node.pt, true);
+    CheckJoinRight(*node.edge1, node.pt, true);
+  }
+
+  void ClipperBase::FinishIntersectList(const int64_t top_y)
+  {
     for (const IntersectNode& node : intersect_nodes_)
     {
       node.edge1->curr_x = TopX(*node.edge1, top_y);
       node.edge2->curr_x = TopX(*node.edge2, top_y);
     }
+    intersect_nodes_.clear();
+  }
+
+  bool ClipperBase::NodesKeepOrder() const
+  {
+    enum { Left = 1, Right = 2, Inside = 4, Across = 8 };
+    const auto place = [this](const Active& e) {
+      const int64_t x = TopX(e, bot_y_);
+      const int64_t low = std::min(x, e.curr_x), high = std::max(x, e.curr_x);
+      if (high < near_left_) return int(Left);
+      if (low > near_right_) return int(Right);
+      return int(low >= near_left_ && high <= near_right_ ? Inside : Across);
+    };
+    const IntersectNode* prev = nullptr;
+    bool across = false;
+    for (const IntersectNode& node : intersect_nodes_)
+    {
+      const int places = place(*node.edge1) | place(*node.edge2);
+      if (places == Left || places == Right) continue;
+      across = across || places != Inside;
+      if (prev && (across || prev->pt == node.pt)) return false;
+      prev = &node;
+    }
+    return true;
+  }
+
+  bool ClipperBase::ProcessNearIntersectList()
+  {
+    std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSorter());
+    if (!NodesKeepOrder()) return false;
+    for (IntersectNode& node : intersect_nodes_)
+    {
+      if (!EdgesAdjacentInAEL(node)) return false;
+      ApplyIntersectNode(node);
+    }
+    return true;
   }
 
   void ClipperBase::SwapPositionsInAEL(Active& e1, Active& e2)

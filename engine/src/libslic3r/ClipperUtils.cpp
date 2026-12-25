@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "ClipperUtils.hpp"
+#include "ClipperPrepared.hpp"
 #include "AABBTreeIndirect.hpp"
 #include "BoundingBox.hpp"
 #include "Exception.hpp"
@@ -599,12 +600,55 @@ private:
     }
 };
 
+bool c2_nothing_left(C2::ClipType type, size_t subject_size, size_t clip_size)
+{
+    return (type == C2::ClipType::Intersection && (subject_size == 0 || clip_size == 0)) || (type == C2::ClipType::Difference && subject_size == 0) ||
+        (subject_size == 0 && clip_size == 0);
+}
+
+static_assert(sizeof(C2::Point64) == 2 * sizeof(int64_t));
+
+inline C2::PathView64 c2_view(const C2::Path64 &path) { return { path.empty() ? nullptr : &path.data()->x, path.size() }; }
+inline C2::PathView64 c2_view(const Points &path) { return { path.empty() ? nullptr : reinterpret_cast<const int64_t *>(path.data()->data()), path.size() }; }
+
+template<class PathsT>
+std::vector<C2::PathView64> c2_views(const PathsT &paths)
+{
+    std::vector<C2::PathView64> out;
+    out.reserve(paths.size());
+    for (const auto &path : paths)
+        out.emplace_back(c2_view(path));
+    return out;
+}
+
+template<class TSubject, class TClip, class... TOut>
+bool c2_clip_near(C2::ClipType type, const TSubject &subject, const TClip &clip, C2::FillRule fill, bool open, TOut &...out)
+{
+    static constexpr size_t too_small = 64;
+    if constexpr (! std::is_same_v<coord_t, int64_t>)
+        return false;
+    if (type != C2::ClipType::Intersection && type != C2::ClipType::Difference)
+        return false;
+    size_t count = 0;
+    for (const auto &path : subject)
+        count += path.size();
+    for (const auto &path : clip)
+        count += path.size();
+    if (count < too_small)
+        return false;
+    C2::PathIndex64 subject_index(c2_views(subject), C2::PathType::Subject, open);
+    C2::PathIndex64 clip_index(c2_views(clip), C2::PathType::Clip, false);
+    if (! C2::PathIndex64::WorthNarrowing(type, subject_index, clip_index))
+        return false;
+    ScopedClipper64 scoped;
+    scoped.get().PreserveCollinear(false);
+    return scoped.get().ExecuteNear(type, fill, subject_index, clip_index, out...);
+}
+
 template<class TOut>
 void c2_clip(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &clip, C2::FillRule fill, TOut &out)
 {
-    if (subject.empty() && (type == C2::ClipType::Intersection || type == C2::ClipType::Difference || clip.empty()))
-        return;
-    if (clip.empty() && type == C2::ClipType::Intersection)
+    if (c2_nothing_left(type, subject.size(), clip.size()) || c2_clip_near(type, subject, clip, fill, false, out))
         return;
     ScopedClipper64 scoped;
     C2::Clipper64  &clipper = scoped.get();
@@ -622,6 +666,8 @@ Polylines c2_clip_open(C2::ClipType type, const C2::Paths64 &subject, const C2::
         return {};
     if (clip.empty() && type == C2::ClipType::Intersection)
         return {};
+    if (C2::Paths64 closed, open; c2_clip_near(type, subject, clip, C2::FillRule::NonZero, true, closed, open))
+        return c2_to_polylines(open);
     ScopedClipper64 scoped;
     C2::Clipper64  &clipper = scoped.get();
     clipper.PreserveCollinear(false);
@@ -954,6 +1000,10 @@ static inline Polygons _clipper(ClipType clipType, TSubj &&subject, TClip &&clip
         c2_offset_closed(std::forward<TClip>(clip), ClipperSafetyOffset, DefaultJoinType, DefaultMiterLimit, safety_clip);
     if (use_safety && safety_clip.empty() && clipType == ctIntersection)
         return {};
+    C2::Paths64 near_out;
+    if (use_safety ? c2_clip_near(to_c2(clipType), subject, safety_clip, C2::FillRule::NonZero, false, near_out) :
+                     c2_clip_near(to_c2(clipType), subject, clip, C2::FillRule::NonZero, false, near_out))
+        return c2_to_polygons(near_out);
     ScopedClipper64 scoped;
     C2::Clipper64  &clipper = scoped.get();
     clipper.PreserveCollinear(false);
@@ -1002,6 +1052,8 @@ Slic3r::Polygons intersection(const Slic3r::Polygons &subject, const Slic3r::Pol
 {
     if (subject.empty() || clip.empty())
         return {};
+    if (C2::Paths64 near_out; c2_clip_near(C2::ClipType::Intersection, ClipperUtils::PolygonsProvider(subject), ClipperUtils::PolygonsProvider(clip), to_c2(fill_type), false, near_out))
+        return c2_to_polygons(near_out);
     ScopedClipper64 scoped;
     C2::Clipper64  &clipper = scoped.get();
     clipper.PreserveCollinear(false);
@@ -1069,6 +1121,10 @@ static ExPolygons _clipper_ex(ClipType clipType, TSubject &&subject,  TClip &&cl
         c2_offset_closed(std::forward<TClip>(clip), ClipperSafetyOffset, DefaultJoinType, DefaultMiterLimit, safety_clip);
     if (use_safety && safety_clip.empty() && clipType == ctIntersection)
         return {};
+    C2::PolyTree64 near_out;
+    if (use_safety ? c2_clip_near(to_c2(clipType), subject, safety_clip, to_c2(fill_type), false, near_out) :
+                     c2_clip_near(to_c2(clipType), subject, clip, to_c2(fill_type), false, near_out))
+        return c2_to_expolygons(near_out);
     ScopedClipper64 scoped;
     C2::Clipper64  &clipper = scoped.get();
     clipper.PreserveCollinear(false);
@@ -1180,6 +1236,75 @@ Slic3r::ExPolygons xor_ex(const Slic3r::ExPolygons &subject, const Slic3r::ExPol
     return _clipper_ex(ctXor, ClipperUtils::ExPolygonsProvider(subject), ClipperUtils::ExPolygonsProvider(clip), do_safety_offset);
 }
 
+struct PreparedClip::Data
+{
+    explicit Data(C2::Paths64 &&src) : paths(std::move(src)), index(c2_views(paths), C2::PathType::Clip, false) { index.BuildAll(); }
+    C2::Paths64             paths;
+    mutable C2::PathIndex64 index;
+};
+
+PreparedClip::PreparedClip(const Polygons &polygons) : m_data(std::make_unique<Data>(to_paths64(ClipperUtils::PolygonsProvider(polygons)))) {}
+PreparedClip::PreparedClip(const ExPolygons &expolygons) : m_data(std::make_unique<Data>(to_paths64(ClipperUtils::ExPolygonsProvider(expolygons)))) {}
+PreparedClip::~PreparedClip() = default;
+PreparedClip::PreparedClip(PreparedClip &&) noexcept = default;
+PreparedClip &PreparedClip::operator=(PreparedClip &&) noexcept = default;
+bool PreparedClip::empty() const { return m_data->paths.empty(); }
+
+template<class TSubject, class... TOut>
+static bool prepared_clip(C2::ClipType type, const TSubject &subject, const PreparedClip::Data &clip, bool open, TOut &...out)
+{
+    C2::PathIndex64 subject_index(c2_views(subject), C2::PathType::Subject, open);
+    ScopedClipper64 scoped;
+    scoped.get().PreserveCollinear(false);
+    return scoped.get().ExecuteNear(type, C2::FillRule::NonZero, subject_index, clip.index, out...);
+}
+
+template<class TOut, class TSubject>
+static TOut prepared_clip_closed(C2::ClipType type, const TSubject &subject, const PreparedClip &clip)
+{
+    const C2::Paths64 &paths = clip.data().paths;
+    std::conditional_t<std::is_same_v<TOut, Polygons>, C2::Paths64, C2::PolyTree64> out;
+    if (! c2_nothing_left(type, subject.size(), paths.size()) && ! prepared_clip(type, subject, clip.data(), false, out))
+        c2_clip(type, to_paths64(subject), paths, C2::FillRule::NonZero, out);
+    if constexpr (std::is_same_v<TOut, Polygons>)
+        return c2_to_polygons(out);
+    else
+        return c2_to_expolygons(out);
+}
+
+static Polylines prepared_clip_open(C2::ClipType type, const Polylines &subject, const PreparedClip &clip)
+{
+    const ClipperUtils::PolylinesProvider provider(subject);
+    if (c2_nothing_left(type, subject.size(), clip.data().paths.size()))
+        return {};
+    if (C2::Paths64 closed, open; prepared_clip(type, provider, clip.data(), true, closed, open))
+        return c2_to_polylines(open);
+    return c2_clip_open(type, to_paths64(provider), clip.data().paths);
+}
+
+ExPolygons intersection_ex(const Polygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<ExPolygons>(C2::ClipType::Intersection, ClipperUtils::PolygonsProvider(subject), clip); }
+ExPolygons intersection_ex(const ExPolygon &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<ExPolygons>(C2::ClipType::Intersection, ClipperUtils::ExPolygonProvider(subject), clip); }
+ExPolygons intersection_ex(const ExPolygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<ExPolygons>(C2::ClipType::Intersection, ClipperUtils::ExPolygonsProvider(subject), clip); }
+ExPolygons diff_ex(const Polygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<ExPolygons>(C2::ClipType::Difference, ClipperUtils::PolygonsProvider(subject), clip); }
+ExPolygons diff_ex(const ExPolygon &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<ExPolygons>(C2::ClipType::Difference, ClipperUtils::ExPolygonProvider(subject), clip); }
+ExPolygons diff_ex(const ExPolygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<ExPolygons>(C2::ClipType::Difference, ClipperUtils::ExPolygonsProvider(subject), clip); }
+Polygons intersection(const Polygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<Polygons>(C2::ClipType::Intersection, ClipperUtils::PolygonsProvider(subject), clip); }
+Polygons intersection(const ExPolygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<Polygons>(C2::ClipType::Intersection, ClipperUtils::ExPolygonsProvider(subject), clip); }
+Polygons diff(const Polygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<Polygons>(C2::ClipType::Difference, ClipperUtils::PolygonsProvider(subject), clip); }
+Polygons diff(const ExPolygons &subject, const PreparedClip &clip)
+    { return prepared_clip_closed<Polygons>(C2::ClipType::Difference, ClipperUtils::ExPolygonsProvider(subject), clip); }
+Polylines intersection_pl(const Polylines &subject, const PreparedClip &clip) { return prepared_clip_open(C2::ClipType::Intersection, subject, clip); }
+Polylines diff_pl(const Polylines &subject, const PreparedClip &clip) { return prepared_clip_open(C2::ClipType::Difference, subject, clip); }
+
 template<typename PathsProvider1, typename PathsProvider2>
 Polylines _clipper_pl_open(ClipType clipType, PathsProvider1 &&subject, PathsProvider2 &&clip)
 {
@@ -1187,6 +1312,8 @@ Polylines _clipper_pl_open(ClipType clipType, PathsProvider1 &&subject, PathsPro
         return {};
     if (clip.size() == 0 && clipType == ctIntersection)
         return {};
+    if (C2::Paths64 closed, open; c2_clip_near(to_c2(clipType), subject, clip, C2::FillRule::NonZero, true, closed, open))
+        return c2_to_polylines(open);
     ScopedClipper64 scoped;
     C2::Clipper64  &clipper = scoped.get();
     clipper.PreserveCollinear(false);
