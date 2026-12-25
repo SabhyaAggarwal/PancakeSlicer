@@ -1,4 +1,5 @@
 #include "ArcFitter.hpp"
+#include "ExPolygon.hpp"
 #include "BoundingBox.hpp"
 #include "Polyline.hpp"
 #include "Exception.hpp"

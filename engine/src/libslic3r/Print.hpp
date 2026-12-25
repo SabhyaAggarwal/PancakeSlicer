@@ -4,16 +4,12 @@
 #include "Config.hpp"
 #include "Model.hpp"
 #include "Polygon.hpp"
-#include "Fill/FillBase.hpp"
 #include "Polyline.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Geometry.hpp"
 #include "CommonDefs.hpp"
 #include "PrintBase.hpp"
-#include "Fill/FillAdaptive.hpp"
-#include "Fill/FillAdaptiveTriangles.hpp"
-#include "Fill/FillLightning.hpp"
-#include "Fill/FillTpmsAdaptive.hpp"
+#include "Fill/FillData.hpp"
 
 #include "BoundingBox.hpp"
 #include "ExtrusionEntityCollection.hpp"
@@ -22,19 +18,14 @@
 #include "PrintConfig.hpp"
 #include "Slicing.hpp"
 #include "TriangleMesh.hpp"
-#include "TriangleMeshSlicer.hpp"
 #include "GCode/ToolOrdering.hpp"
 #include "GCode/WipeTower.hpp"
-#include "GCode/WipeTower2.hpp"
+#include "GCode/ConflictResult.hpp"
 #include "GCode/ThumbnailData.hpp"
-#include "GCode/GCodeProcessor.hpp"
-#include "MultiMaterialSegmentation.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "Nonplanar/SlantChoice.hpp"
 #include "BeltBrim.hpp"
-#include "BeltTransform.hpp"
 #include "ObjectID.hpp"
-#include "TriangleSelector.hpp"
 #include "libslic3r.h"
 
 #include <Eigen/Geometry>
@@ -65,6 +56,7 @@ namespace Nonplanar { struct RegionMaskCache; ExPolygons nonplanar_region_mask(c
 class SlicingErrors;
 
 class GCode;
+struct GCodeProcessorResult;
 class Layer;
 class ModelObject;
 class Print;
@@ -74,6 +66,7 @@ struct NonplanarPlanMemo;
 struct NonplanarClearanceModel;
 class CurvedTopsAccessError;
 class SupportLayer;
+class Surface;
 class TreeSupportData;
 class SupportNeighborFootprints;
 class TreeSupport;
@@ -101,17 +94,6 @@ enum SupportNecessaryType {
     LargeOverhang,
 };
 
-namespace FillAdaptive {
-    struct Octree;
-    struct OctreeDeleter;
-    using OctreePtr = std::unique_ptr<Octree, OctreeDeleter>;
-};
-
-namespace FillLightning {
-    class Generator;
-    struct GeneratorDeleter;
-    using GeneratorPtr = std::unique_ptr<Generator, GeneratorDeleter>;
-};
 enum PrintStep {
     psWipeTower,
     psToolOrdering = psWipeTower,
@@ -745,75 +727,7 @@ struct FakeWipeTower
 
     ExtrusionLayers getTrueExtrusionLayersFromWipeTower() const;
 
-    std::vector<ExtrusionPaths> getFakeExtrusionPathsFromWipeTower2() const
-    {
-        float h = height;
-        float lh = layer_height;
-        int   d = scale_(depth);
-        int   w = scale_(width);
-        int   bd = scale_(brim_width);
-        Point minCorner = { -bd, -bd };
-        Point maxCorner = { minCorner.x() + w + bd, minCorner.y() + d + bd };
-
-        const auto [cone_base_R, cone_scale_x] = WipeTower2::get_wipe_tower_cone_base(width, height, depth, cone_angle);
-
-        std::vector<ExtrusionPaths> paths;
-        for (float hh = 0.f; hh < h; hh += lh) {
-            
-            if (hh != 0.f) {
-                size_t i = 0;
-                for (i=0; i<z_and_depth_pairs.size()-1; ++i)
-                    if (hh >= z_and_depth_pairs[i].first && hh < z_and_depth_pairs[i+1].first)
-                        break;
-                d = scale_(z_and_depth_pairs[i].second);
-                minCorner = {0.f, -d/2 + scale_(z_and_depth_pairs.front().second/2.f)};
-                maxCorner = { minCorner.x() + w, minCorner.y() + d };
-            }
-
-
-            ExtrusionPath path(ExtrusionRole::erWipeTower, 0.0, 0.0, lh);
-            path.polyline = Polyline3(Polyline{{ minCorner, {maxCorner.x(), minCorner.y()}, maxCorner, {minCorner.x(), maxCorner.y()}, minCorner }});
-            paths.push_back({ path });
-
-            for (coord_t y=minCorner.y()+scale_(3.); y<maxCorner.y(); y+=scale_(3.)) {
-                path.polyline = Polyline3(Polyline{{ {minCorner.x(), y}, {maxCorner.x(), y} }});
-                paths.back().emplace_back(path);
-            }
-
-            if (cone_base_R > 0.) {
-                path.polyline.clear();
-                double r = cone_base_R * (1 - hh/height);
-                for (double alpha=0; alpha<2.01*M_PI; alpha+=2*M_PI/20.)
-                    path.polyline.points.emplace_back(Point::new_scale(width/2. + r * std::cos(alpha)/cone_scale_x, depth/2. + r * std::sin(alpha)));
-                paths.back().emplace_back(path);
-                if (hh == 0.f) {
-                    for (float bw=brim_width; bw>0.f; bw-=3.f) {
-                        path.polyline.clear();
-                        for (double alpha=0; alpha<2.01*M_PI; alpha+=2*M_PI/20.)
-                            path.polyline.points.emplace_back(Point::new_scale(
-                                width/2. + cone_base_R * std::cos(alpha)/cone_scale_x * (1. + cone_scale_x*bw/cone_base_R),
-                                depth/2. + cone_base_R * std::sin(alpha) * (1. + bw/cone_base_R))
-                            );
-                        paths.back().emplace_back(path);
-                    }
-                }
-            }
-
-            if (hh == 0.f) {
-                minCorner = minCorner + Point(bd, bd);
-                maxCorner = maxCorner - Point(bd, bd);
-            }
-        }
-
-        for (ExtrusionPaths& ps : paths) {
-            for (ExtrusionPath& p : ps) {
-                p.polyline.rotate(Geometry::deg2rad(rotation_angle));
-                p.polyline.translate(scale_(pos.x()), scale_(pos.y()));
-            }
-        }
-
-        return paths;
-    }
+    std::vector<ExtrusionPaths> getFakeExtrusionPathsFromWipeTower2() const;
 };
 
 struct WipeTowerData

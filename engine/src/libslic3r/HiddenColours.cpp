@@ -45,7 +45,7 @@ void merge_hidden_colours(PrintObject &object)
         return;
     for (size_t r = 0; r < regions; ++r)
         if (const int filament = only_filament(object.printing_region(r).config()); filament > 0)
-            if (ColorRGBA colour; decode_color(config.filament_colour.get_at(filament - 1), colour) && colour.a() < 0.99f)
+            if (const auto colour = decode_color(config.filament_colour.get_at(filament - 1)); colour && (*colour)[3] < 0.99f)
                 return;
 
     constexpr double        cover = 1., cover_over_darker = 2.5;
@@ -73,8 +73,8 @@ void merge_hidden_colours(PrintObject &object)
     };
 
     auto brightness = [&config](int filament) {
-        ColorRGB colour;
-        return decode_color(config.filament_colour.get_at(filament - 1), colour) ? 0.3 * colour.r() + 0.59 * colour.g() + 0.11 * colour.b() : 0.5;
+        const auto colour = decode_color(config.filament_colour.get_at(filament - 1));
+        return colour ? 0.3 * (*colour)[0] + 0.59 * (*colour)[1] + 0.11 * (*colour)[2] : 0.5;
     };
 
     for (size_t k = 0; k < layers.size(); ++k) {

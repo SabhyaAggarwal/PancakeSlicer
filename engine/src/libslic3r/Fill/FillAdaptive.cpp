@@ -1,4 +1,5 @@
 #include "../AABBTreeLines.hpp"
+#include "libslic3r/SVG.hpp"
 #include "../ClipperUtils.hpp"
 #include "../ExPolygon.hpp"
 #include "../Surface.hpp"

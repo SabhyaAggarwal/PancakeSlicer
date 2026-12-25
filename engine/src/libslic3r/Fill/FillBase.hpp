@@ -20,7 +20,7 @@
 #include "../Exception.hpp"
 #include "../Utils.hpp"
 #include "../ExPolygon.hpp"
-#include "../PrintConfig.hpp"
+#include "../DynamicPrintConfig.hpp"
 #include "../Flow.hpp"
 #include "../ExtrusionEntity.hpp"
 #include "libslic3r/Polyline.hpp"

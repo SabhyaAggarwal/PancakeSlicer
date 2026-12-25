@@ -1,4 +1,5 @@
 #include "MultiPoint.hpp"
+#include "SVG.hpp"
 #include "BoundingBox.hpp"
 #include "Point.hpp"
 #include "libslic3r.h"

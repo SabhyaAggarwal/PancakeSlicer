@@ -138,6 +138,7 @@ def main():
     parser.add_argument('--dependency-prefix',type=Path)
     parser.add_argument('--reference-only', action='store_true', help='Generate the Linux x64 reference and stop before qualifying the payload')
     parser.add_argument('--native', action='store_true', help='Linux: run the engine directly instead of in a Docker image, as inside the root Dockerfile')
+    parser.add_argument('--skip-final-image', action='store_true', help='Linux: skip rebuilding the self-hosted image after qualification')
     parser.add_argument('--source-sha256', help='SHA-256 of the source archive served beside this build, compiled into the service')
     args = parser.parse_args()
     if args.native and args.os != 'linux':
@@ -266,7 +267,7 @@ def main():
     payload_modes(engine, {native, server})
     payload_modes(web, set())
     if args.os == 'linux':
-        if args.native:
+        if args.native or args.skip_final_image:
             print(f'Staged {revision}: {count} resources for linux/{args.arch}')
             return
         run('docker', 'build', '--file', ROOT / 'server/Dockerfile', '--build-arg', f'ENGINE={engine.name}', '--tag', image, build)

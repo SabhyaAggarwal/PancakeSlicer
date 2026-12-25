@@ -15,7 +15,7 @@
 #include "libslic3r/Point.hpp"
 #include "utils/ExtrusionLine.hpp"
 #include "../Polygon.hpp"
-#include "../PrintConfig.hpp"
+#include "../DynamicPrintConfig.hpp"
 
 namespace Slic3r::Arachne
 {

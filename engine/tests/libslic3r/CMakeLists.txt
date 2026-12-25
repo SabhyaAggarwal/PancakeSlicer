@@ -2,6 +2,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests.cpp
+    Zipper.cpp
     test_3mf.cpp
     test_amf.cpp
     test_precise_seam_3mf.cpp
@@ -63,7 +64,6 @@ add_executable(${_TEST_NAME}_tests
     test_ordering_strategies.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
-    test_texture_displacement.cpp
     test_instance_lock.cpp
     test_nonplanar_bead.cpp
     test_nonplanar_kinematics.cpp

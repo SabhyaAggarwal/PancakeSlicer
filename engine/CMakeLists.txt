@@ -77,12 +77,8 @@ endif()
 
 if (DEFINED BBL_RELEASE_TO_PUBLIC)
     add_compile_definitions("BBL_RELEASE_TO_PUBLIC=${BBL_RELEASE_TO_PUBLIC}")
-    if (BBL_RELEASE_TO_PUBLIC)
-        add_compile_definitions(WXINSPECTOR_DISABLE)
-    endif ()
 else ()
     add_compile_definitions("BBL_RELEASE_TO_PUBLIC=$<CONFIG:Release>")
-    add_compile_definitions("$<$<CONFIG:Release>:WXINSPECTOR_DISABLE>")
 endif ()
 
 if(DEFINED ENV{SLIC3R_STATIC})
@@ -96,9 +92,9 @@ option(SLIC3R_GUI               "Build the retired OrcaSlicer GUI" OFF)
 if (SLIC3R_GUI)
     message(FATAL_ERROR "The engine is headless. Configure with SLIC3R_GUI=OFF.")
 endif ()
-option(SLIC3R_CAD               "Compile OrcaSlicer with the parametric Design/CAD tab (needs OCCT ModelingAlgorithms)" 1)
 option(SLIC3R_PROFILE           "Compile OrcaSlicer with an invasive Shiny profiler" 0)
 option(SLIC3R_PCH               "Use precompiled headers" 1)
+option(SLIC3R_FAST_LINKER       "Link with mold, or gold (GCC) / lld (Clang), when installed" OFF)
 option(SLIC3R_WARNINGS          "Emit compiler warnings for OrcaSlicer sources" 1)
 option(SLIC3R_BUNDLED_WARNINGS  "Emit compiler warnings for bundled third-party sources" 0)
 option(SLIC3R_MSVC_COMPILE_PARALLEL "Compile on Visual Studio in parallel" 1)
@@ -106,7 +102,7 @@ option(SLIC3R_MSVC_PDB          "Generate PDB files on MSVC in Release mode" 1)
 option(SLIC3R_RELATIVE_DEBUG_PATHS "Record a relative compilation directory in debug info (clang-cl)" 0)
 option(SLIC3R_ASAN              "Enable ASan on Clang and GCC" 0)
 
-if (SLIC3R_PCH AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "(^|/)ccache$")
+if (SLIC3R_PCH AND NOT MSVC AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "(^|/)ccache$")
     get_filename_component(_ccache_basedir "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
     set(_ccache_env)
     foreach (_setting "SLOPPINESS=pch_defines,time_macros" "BASEDIR=${_ccache_basedir}" "NOHASHDIR=1")
@@ -124,8 +120,6 @@ if (SLIC3R_PCH AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "(^|/)ccache$")
         add_compile_options(-fpch-preprocess)
     endif ()
 endif ()
-
-set(OPENVDB_FIND_MODULE_PATH "" CACHE PATH "Path to OpenVDB installation's find modules.")
 
 set(IS_CROSS_COMPILE FALSE)
 
@@ -164,7 +158,6 @@ endif ()
 option(SLIC3R_BUILD_SANDBOXES   "Build development sandboxes" OFF)
 option(BUILD_TESTS       "Build unit tests" OFF)
 option(SLIC3R_BUILD_SLICE_TOOL "Build nonplanar_slice_tool without requiring unit tests" OFF)
-option(ORCA_TOOLS       "Build Orca tools" OFF)
 option(PANCAKE_ENABLE_RESEARCH_OPTIMIZERS "Build the One-shot field solver and other research optimizers" OFF)
 
 if (IS_CROSS_COMPILE)
@@ -179,10 +172,6 @@ foreach (_cache_var ${_cache_vars})
         message(STATUS "${_cache_var}: ${${_cache_var}}")
     endif ()
 endforeach()
-
-if (SLIC3R_CAD)
-    add_definitions(-DSLIC3R_CAD)
-endif ()
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     message(STATUS "Automatically setting CMAKE_INSTALL_PREFIX")
@@ -224,6 +213,17 @@ if (MSVC)
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} /LTCG")
 endif ()
 
+if (SLIC3R_FAST_LINKER AND NOT MSVC AND NOT APPLE)
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        find_program(SLIC3R_LINKER NAMES mold ld.gold)
+    else ()
+        find_program(SLIC3R_LINKER NAMES mold ld.lld)
+    endif ()
+    if (SLIC3R_LINKER MATCHES "(mold|lld|gold)$")
+        add_link_options(-fuse-ld=${CMAKE_MATCH_1})
+    endif ()
+endif ()
+
 if (SLIC3R_RELATIVE_DEBUG_PATHS)
     if (IS_CLANG_CL)
         add_compile_options(-ffile-compilation-dir=.)
@@ -242,6 +242,11 @@ endif ()
 
 if (NOT MSVC)
     add_compile_options(-fsigned-char)
+endif ()
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_compile_options(-ffunction-sections -fdata-sections)
+    add_link_options(-Wl,--gc-sections)
 endif ()
 
 if ("${DEP_BUILD_DIR}" STREQUAL "")
@@ -450,9 +455,7 @@ if(WIN32)
     endif(MSVC)
 endif(WIN32)
 
-add_definitions(-DwxUSE_UNICODE -D_UNICODE -DUNICODE -DWXINTL_NO_GETTEXT_MACRO)
-
-add_definitions(-DwxNO_UNSAFE_WXSTRING_CONV)
+add_definitions(-D_UNICODE -DUNICODE)
 
 if (SLIC3R_PROFILE)
     message("OrcaSlicer will be built with a Shiny invasive profiler")
@@ -540,47 +543,9 @@ if ("${CMAKE_BUILD_TYPE}" STREQUAL "RelWithDebInfo" OR MSVC)
 endif()
 find_package(TBB REQUIRED)
 
-find_package(OpenSSL REQUIRED)
-find_package(CURL REQUIRED)
 find_package(Freetype REQUIRED)
-
-add_library(libcurl INTERFACE)
-target_link_libraries(libcurl INTERFACE CURL::libcurl)
-
 find_package(ZLIB REQUIRED)
-target_link_libraries(libcurl INTERFACE ZLIB::ZLIB)
-
-if (NOT WIN32)
-else()
-    target_link_libraries(libcurl INTERFACE crypt32)
-endif()
-
-if (SLIC3R_STATIC AND NOT SLIC3R_STATIC_EXCLUDE_CURL)
-    if (NOT APPLE)
-        target_compile_definitions(libcurl INTERFACE CURL_STATICLIB)
-    endif()
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        find_package(OpenSSL REQUIRED)
-        message("OpenSSL include dir: ${OPENSSL_INCLUDE_DIR}")
-        message("OpenSSL libraries: ${OPENSSL_LIBRARIES}")
-        target_include_directories(libcurl SYSTEM INTERFACE ${OPENSSL_INCLUDE_DIR})
-        target_link_libraries(libcurl INTERFACE ${OPENSSL_LIBRARIES})
-    endif()
-endif()
-
-find_package(EXPAT)
-
-if (NOT EXPAT_FOUND)
-    add_library(expat STATIC
-        ${LIBDIR}/expat/xmlparse.c
-        ${LIBDIR}/expat/xmlrole.c
-        ${LIBDIR}/expat/xmltok.c
-    )
-    set(EXPAT_FOUND 1)
-    set(EXPAT_INCLUDE_DIRS ${LIBDIR}/expat/)
-    set(EXPAT_LIBRARIES expat)
-endif ()
-
+find_package(EXPAT REQUIRED)
 find_package(PNG REQUIRED)
 
 find_package(cereal REQUIRED)
@@ -592,100 +557,6 @@ else ()
 endif ()
 
 find_package(NLopt 1.4 REQUIRED)
-
-set(_bundled_python_version "3.12.13")
-set(_bundled_python_abi "312")
-string(REGEX REPLACE "^([0-9]+\\.[0-9]+)\\..*$" "\\1" _bundled_python_version_short "${_bundled_python_version}")
-set(_bundled_python_root "${CMAKE_PREFIX_PATH}/libpython")
-set(Python3_ROOT_DIR "${_bundled_python_root}" CACHE PATH "Root directory for bundled Python" FORCE)
-set(Python3_USE_STATIC_LIBS OFF)
-set(Python3_FIND_STRATEGY LOCATION)
-set(Python3_FIND_IMPLEMENTATIONS CPython)
-
-if(WIN32)
-    set(_bundled_python_executable "${_bundled_python_root}/python.exe")
-    set(_bundled_python_library "${_bundled_python_root}/libs/python${_bundled_python_abi}.lib")
-    if(EXISTS "${_bundled_python_root}/python_d.exe")
-        set(_bundled_python_executable "${_bundled_python_root}/python_d.exe")
-    endif()
-    if(EXISTS "${_bundled_python_root}/libs/python${_bundled_python_abi}_d.lib")
-        set(_bundled_python_library "${_bundled_python_root}/libs/python${_bundled_python_abi}_d.lib")
-    endif()
-
-    set(Python3_FIND_REGISTRY NEVER)
-    set(Python3_EXECUTABLE "${_bundled_python_executable}" CACHE FILEPATH "Bundled Python executable" FORCE)
-    set(Python3_INCLUDE_DIR "${_bundled_python_root}/include" CACHE PATH "Bundled Python include directory" FORCE)
-    set(Python3_LIBRARY "${_bundled_python_library}" CACHE FILEPATH "Bundled Python embed import library" FORCE)
-elseif(APPLE)
-    set(Python3_FIND_FRAMEWORK NEVER)
-
-    find_program(_bundled_python_executable
-        NAMES python${_bundled_python_version_short} python3
-        PATHS "${_bundled_python_root}/bin"
-        NO_DEFAULT_PATH
-    )
-    find_path(_bundled_python_include_dir
-        NAMES Python.h
-        PATHS
-            "${_bundled_python_root}/include/python${_bundled_python_version_short}"
-            "${_bundled_python_root}/include"
-        NO_DEFAULT_PATH
-    )
-    find_library(_bundled_python_library
-        NAMES python${_bundled_python_version_short} libpython${_bundled_python_version_short}
-        PATHS "${_bundled_python_root}/lib"
-        NO_DEFAULT_PATH
-    )
-
-    if(NOT _bundled_python_executable)
-        message(FATAL_ERROR "Bundled Python executable not found under ${_bundled_python_root}/bin")
-    endif()
-    if(NOT _bundled_python_include_dir)
-        message(FATAL_ERROR "Bundled Python headers not found under ${_bundled_python_root}/include")
-    endif()
-    if(NOT _bundled_python_library)
-        message(FATAL_ERROR "Bundled Python library not found under ${_bundled_python_root}/lib")
-    endif()
-
-    set(Python3_EXECUTABLE "${_bundled_python_executable}" CACHE FILEPATH "Bundled Python executable" FORCE)
-    set(Python3_INCLUDE_DIR "${_bundled_python_include_dir}" CACHE PATH "Bundled Python include directory" FORCE)
-    set(Python3_LIBRARY "${_bundled_python_library}" CACHE FILEPATH "Bundled Python embed library" FORCE)
-endif()
-
-find_package(Python3 ${_bundled_python_version} EXACT REQUIRED
-    COMPONENTS Interpreter Development.Embed
-)
-
-set(PYBIND11_SOURCE_DIR "${CMAKE_SOURCE_DIR}/deps_src/pybind11")
-if(NOT EXISTS "${PYBIND11_SOURCE_DIR}/include/pybind11/pybind11.h")
-    message(FATAL_ERROR "pybind11 headers not found in ${PYBIND11_SOURCE_DIR}. Did you initialize submodules?")
-endif()
-
-add_library(pybind11_headers INTERFACE)
-target_include_directories(pybind11_headers INTERFACE "${PYBIND11_SOURCE_DIR}/include")
-add_library(pybind11::headers ALIAS pybind11_headers)
-add_library(pybind11::pybind11 ALIAS pybind11_headers)
-
-add_library(pybind11_embed INTERFACE)
-target_link_libraries(pybind11_embed INTERFACE pybind11_headers Python3::Python)
-target_compile_definitions(pybind11_embed INTERFACE PYBIND11_SIMPLE_GIL_MANAGEMENT)
-add_library(pybind11::embed ALIAS pybind11_embed)
-
-
-if(SLIC3R_STATIC)
-    set(OPENVDB_USE_STATIC_LIBS ON)
-    set(USE_BLOSC TRUE)
-endif ()
-
-find_package(OpenVDB 5.0 COMPONENTS openvdb)
-if(OpenVDB_FOUND)
-    slic3r_remap_configs(IlmBase::Half RelWithDebInfo Release)
-    slic3r_remap_configs(Blosc::blosc RelWithDebInfo Release)
-else ()
-    message(FATAL_ERROR "OpenVDB could not be found with the bundled find module. "
-                   "You can try to specify the find module location of your "
-                   "OpenVDB installation with the OPENVDB_FIND_MODULE_PATH cache variable.")
-endif ()
 
 set(TOP_LEVEL_PROJECT_DIR ${PROJECT_SOURCE_DIR})
 function(orcaslicer_copy_dlls config)
@@ -727,8 +598,7 @@ function(orcaslicer_copy_dlls config)
     if (_missing_occt)
         message(FATAL_ERROR
             "OCCT DLLs missing from ${_occt_bin}/: ${_missing_occt}\n"
-            "Rebuild the dependencies (build_release_vs2022.bat deps) with the same "
-            "SLIC3R_CAD setting as this project.")
+            "Rebuild the dependencies.")
     endif ()
     file(COPY ${_occt_dlls}
             ${CMAKE_PREFIX_PATH}/bin/freetype.dll

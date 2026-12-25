@@ -1,4 +1,5 @@
 #include "ExtrusionEntity.hpp"
+#include "SVG.hpp"
 #include <vector>
 #include <utility>
 #include <cstddef>

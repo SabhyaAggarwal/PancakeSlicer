@@ -20,6 +20,7 @@
 #include <string>
 
 #include "../ClipperUtils.hpp"
+#include "libslic3r/format.hpp"
 #include "../ExPolygon.hpp"
 #include "../Geometry.hpp"
 #include "../Surface.hpp"
@@ -34,7 +35,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Utils.hpp"
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
 #include "FillRectilinear.hpp"
 

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "FillBase.hpp"
+#include "FillData.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -22,7 +23,7 @@ namespace FillAdaptiveTriangles {
 class Field
 {
 public:
-    Field(const PrintObject &object, size_t region_id, const std::function<void()> &throw_if_canceled);
+    Field(const PrintObject &object, size_t region_id, double angle, const std::function<void()> &throw_if_canceled);
 
     Polylines lines(double z, const ExPolygon &expolygon) const;
 
@@ -51,8 +52,6 @@ private:
     int                  m_lines{0};
     int                  m_columns{0};
 };
-
-using Fields = std::vector<std::unique_ptr<Field>>;
 
 class Filler : public Fill
 {

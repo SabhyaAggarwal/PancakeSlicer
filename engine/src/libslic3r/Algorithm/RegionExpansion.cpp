@@ -1,4 +1,5 @@
 #include "RegionExpansion.hpp"
+#include "libslic3r/SVG.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/libslic3r.h"

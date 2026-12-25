@@ -19,7 +19,7 @@
 #include <limits>
 #include "Model.hpp"
 #include "BoundingBox.hpp"
-#include "PrintConfig.hpp"
+#include "DynamicPrintConfig.hpp"
 #include <numeric>
 #include <boost/log/trivial.hpp>
 #include <string>

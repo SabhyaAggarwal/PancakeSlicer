@@ -34,7 +34,7 @@
 #include "libslic3r/Nonplanar/Wave.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include "libslic3r/format.hpp"
 #include "libslic3r/libslic3r.h"
 

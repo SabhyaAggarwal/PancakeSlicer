@@ -64,11 +64,9 @@ static Channels solid_colour(const Channels &absorbs, const Channels &scatters)
 
 static Pigment pigment(const std::string &hex)
 {
-    ColorRGB colour;
-    if (!decode_color(hex, colour))
-        colour = ColorRGB::WHITE();
-    Channels reflects{ linear(colour.r()), linear(colour.g()), linear(colour.b()) }, ratio;
-    const double lightness = FlushPredict::RGB2LAB({ (unsigned char)(255.f * colour.r()), (unsigned char)(255.f * colour.g()), (unsigned char)(255.f * colour.b()) }).l;
+    const auto [r, g, b, a] = decode_color(hex).value_or(RGBA{ 1.f, 1.f, 1.f, 1.f });
+    Channels reflects{ linear(r), linear(g), linear(b) }, ratio;
+    const double lightness = FlushPredict::RGB2LAB({ (unsigned char)(255.f * r), (unsigned char)(255.f * g), (unsigned char)(255.f * b) }).l;
     size_t brightest = 0;
     for (size_t i = 0; i < 3; ++i) {
         const double r = std::clamp(reflects[i], 0.015, 0.92);
@@ -329,7 +327,7 @@ static bool see_through(const PrintObject &object)
     for (size_t i = 0; i < object.num_printing_regions(); ++i) {
         const PrintRegionConfig &region = object.printing_region(i).config();
         for (int filament : { region.outer_wall_filament_id.value, region.inner_wall_filament_id.value, region.top_surface_filament_id.value, region.bottom_surface_filament_id.value })
-            if (ColorRGBA colour; filament > 0 && decode_color(colours.get_at(filament - 1), colour) && colour.a() < 0.99f)
+            if (const auto colour = filament > 0 ? decode_color(colours.get_at(filament - 1)) : std::nullopt; colour && (*colour)[3] < 0.99f)
                 return true;
     }
     return false;

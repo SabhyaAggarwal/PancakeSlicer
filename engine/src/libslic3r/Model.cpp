@@ -115,17 +115,7 @@ Model& Model::assign_copy(const Model &rhs)
 
     this->plates_custom_gcodes = rhs.plates_custom_gcodes;
     this->curr_plate_index = rhs.curr_plate_index;
-    this->calib_pa_pattern.reset();
-
-    if (rhs.calib_pa_pattern) {
-        this->calib_pa_pattern = std::make_unique<CalibPressureAdvancePattern>(
-            CalibPressureAdvancePattern(*rhs.calib_pa_pattern)
-        );
-    }
-
-    if (rhs.calib_pa_pattern) {
-        this->calib_pa_pattern = std::make_unique<CalibPressureAdvancePattern>(CalibPressureAdvancePattern(*rhs.calib_pa_pattern));
-    }
+    this->calib_pa_pattern = rhs.calib_pa_pattern ? std::make_shared<CalibPressureAdvancePattern>(*rhs.calib_pa_pattern) : nullptr;
 
     this->design_info = rhs.design_info;
     this->model_info = rhs.model_info;
@@ -160,8 +150,7 @@ Model& Model::assign_copy(Model &&rhs)
 
     this->plates_custom_gcodes = std::move(rhs.plates_custom_gcodes);
     this->curr_plate_index = rhs.curr_plate_index;
-    this->calib_pa_pattern.reset();
-    this->calib_pa_pattern.swap(rhs.calib_pa_pattern);
+    this->calib_pa_pattern = std::move(rhs.calib_pa_pattern);
 
     this->stl_design_id = rhs.stl_design_id;
     this->stl_design_country = rhs.stl_design_country;

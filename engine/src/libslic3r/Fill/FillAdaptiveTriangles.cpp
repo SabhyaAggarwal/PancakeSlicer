@@ -20,7 +20,7 @@ static constexpr double MaxGap    = 5.;
 static constexpr int    MaxLevels = 3;
 static constexpr int    Full      = 250;
 
-Field::Field(const PrintObject &object, size_t region_id, const std::function<void()> &throw_if_canceled)
+Field::Field(const PrintObject &object, size_t region_id, double angle, const std::function<void()> &throw_if_canceled) : m_angle(angle)
 {
     const PrintRegion       &region = object.printing_region(region_id);
     const PrintRegionConfig &config = region.config();
@@ -29,8 +29,6 @@ Field::Field(const PrintObject &object, size_t region_id, const std::function<vo
     m_width   = rows * flow.width();
     m_spacing = rows * flow.spacing();
     m_center  = object.bounding_box().center();
-    m_angle   = calculate_infill_rotation_angle(&object, object.get_layer(0)->id(), config.infill_direction.value,
-                                                config.sparse_infill_rotate_template.value);
     if (config.align_infill_direction_to_model) {
         const auto m = object.trafo().matrix();
         m_angle += std::atan2(m(1, 0), m(0, 0));

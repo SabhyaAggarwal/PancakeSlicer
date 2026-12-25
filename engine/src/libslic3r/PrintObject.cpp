@@ -76,6 +76,7 @@
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
 #include "Fill/FillAdaptive.hpp"
+#include "Fill/FillAdaptiveTriangles.hpp"
 #include "Fill/Fill.hpp"
 #include "Fill/FillLightning.hpp"
 #include "Fill/FillTpmsAdaptive.hpp"
@@ -156,17 +157,6 @@ namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 using namespace std::literals;
 
 #define L(s) Slic3r::I18N::translate(s)
-
-#ifdef PRINT_OBJECT_TIMING
-    #define PRINT_OBJECT_TIME_LIMIT_DEFAULT 50
-    #include <boost/current_function.hpp>
-    #include "Timer.hpp"
-    #define PRINT_OBJECT_TIME_LIMIT_SECONDS(limit) Timing::TimeLimitAlarm time_limit_alarm(uint64_t(limit) * 1000000000l, BOOST_CURRENT_FUNCTION)
-    #define PRINT_OBJECT_TIME_LIMIT_MILLIS(limit) Timing::TimeLimitAlarm time_limit_alarm(uint64_t(limit) * 1000000l, BOOST_CURRENT_FUNCTION)
-#else
-    #define PRINT_OBJECT_TIME_LIMIT_SECONDS(limit) do {} while(false)
-    #define PRINT_OBJECT_TIME_LIMIT_MILLIS(limit) do {} while(false)
-#endif
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 #define SLIC3R_DEBUG
@@ -1800,7 +1790,6 @@ FillAdaptive::RegionOctrees PrintObject::prepare_adaptive_infill_data(
     std::vector<std::vector<Vec3d>> overhangs(std::max(surfaces_w_layer.size(), size_t(1)));
     tbb::parallel_for(tbb::blocked_range<int>(0, surfaces_w_layer.size()),
         [this, &to_octree, &overhangs, &surfaces_w_layer](const tbb::blocked_range<int> &range) {
-            PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
             for (int surface_idx = range.begin(); surface_idx < range.end(); ++surface_idx) {
                 std::vector<Vec3d> &out = overhangs[surface_idx];
                 m_print->throw_if_canceled();
@@ -1904,7 +1893,10 @@ FillAdaptiveTriangles::Fields PrintObject::prepare_adaptive_triangles_fields() c
         for (size_t region_id = 0; region_id < fields.size(); ++region_id)
             if (const PrintRegionConfig &config = this->printing_region(region_id).config();
                 config.sparse_infill_density > 0 && config.sparse_infill_density < 100 && config.sparse_infill_pattern == ipAdaptiveTriangles)
-                fields[region_id] = std::make_unique<FillAdaptiveTriangles::Field>(*this, region_id, [this]() { m_print->throw_if_canceled(); });
+                fields[region_id] = std::make_unique<FillAdaptiveTriangles::Field>(
+                    *this, region_id,
+                    calculate_infill_rotation_angle(this, m_layers.front()->id(), config.infill_direction.value, config.sparse_infill_rotate_template.value),
+                    [this]() { m_print->throw_if_canceled(); });
     return fields;
 }
 
@@ -4251,7 +4243,6 @@ void PrintObject::bridge_over_infill()
     {
         tbb::concurrent_vector<CandidateSurface> candidate_surfaces;
         tbb::parallel_for(tbb::blocked_range<size_t>(0, this->layers().size()), [po = static_cast<const PrintObject *>(this), &candidate_surfaces](tbb::blocked_range<size_t> r) {
-            PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
             for (size_t lidx = r.begin(); lidx < r.end(); lidx++) {
                 const Layer *layer = po->get_layer(lidx);
                 if (layer->lower_layer == nullptr) {
@@ -4341,7 +4332,6 @@ void PrintObject::bridge_over_infill()
         std::vector<char> needs_lightning_expansion(this->layers().size(), 0);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, this->layers().size()), [po = this, &surfaces_by_layer,
                                                                                  &needs_lightning_expansion](tbb::blocked_range<size_t> r) {
-            PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
             for (size_t lidx = r.begin(); lidx < r.end(); lidx++) {
                 if (surfaces_by_layer.find(lidx) == surfaces_by_layer.end())
                     continue;
@@ -4362,7 +4352,6 @@ void PrintObject::bridge_over_infill()
         tbb::parallel_for(tbb::blocked_range<size_t>(0, this->layers().size()), [po = this, &backup_surfaces,
                                                                                  &surfaces_by_layer,
                                                                                  &needs_lightning_expansion](tbb::blocked_range<size_t> r) {
-            PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
             for (size_t lidx = r.begin(); lidx < r.end(); lidx++) {
                 if (! needs_lightning_expansion[lidx])
                     continue;
@@ -4438,7 +4427,6 @@ void PrintObject::bridge_over_infill()
         tbb::parallel_for(tbb::blocked_range<size_t>(0, layers_to_generate_infill.size()), [po = static_cast<const PrintObject *>(this),
                                                                                             &layers_to_generate_infill,
                                                                                             &infill_lines](tbb::blocked_range<size_t> r) {
-            PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
             for (size_t job_idx = r.begin(); job_idx < r.end(); job_idx++) {
                 size_t lidx = layers_to_generate_infill[job_idx];
                 infill_lines.at(
@@ -4466,7 +4454,6 @@ void PrintObject::bridge_over_infill()
         tbb::parallel_for(tbb::blocked_range<size_t>(0, layers_with_candidates.size()), [&layers_with_candidates, &surfaces_by_layer,
                                                                                          &layer_area_covered_by_candidates](
                                                                                             tbb::blocked_range<size_t> r) {
-            PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
             for (size_t job_idx = r.begin(); job_idx < r.end(); job_idx++) {
                 size_t lidx = layers_with_candidates[job_idx];
                 for (const auto &candidate : surfaces_by_layer.at(lidx)) {
@@ -4833,7 +4820,6 @@ void PrintObject::bridge_over_infill()
                                                                                            determine_bridging_angle,
                                                                                            construct_anchored_polygon](
                                                                                               tbb::blocked_range<size_t> r) {
-        PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
         for (size_t cluster_idx = r.begin(); cluster_idx < r.end(); cluster_idx++) {
             const std::vector<size_t> &cluster = clustered_layers_for_threads[cluster_idx];
             auto expand_layer = [&](LayerAreas &areas) {
@@ -5036,7 +5022,6 @@ void PrintObject::bridge_over_infill()
     BOOST_LOG_TRIVIAL(info) << "Bridge over infill - Directions and expanded surfaces computed" << log_memory_info();
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, this->layers().size()), [po = this, &surfaces_by_layer](tbb::blocked_range<size_t> r) {
-        PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
         for (size_t lidx = r.begin(); lidx < r.end(); lidx++) {
             if (surfaces_by_layer.find(lidx) == surfaces_by_layer.end() && surfaces_by_layer.find(lidx + 1) == surfaces_by_layer.end())
                 continue;

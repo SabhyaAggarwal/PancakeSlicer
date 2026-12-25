@@ -69,16 +69,15 @@ static bool can_share(const Print &print, const PrintRegion &a, const PrintRegio
 
 static double brightness(const PrintConfig &config, const PrintRegion &region)
 {
-    ColorRGB colour;
-    return decode_color(config.filament_colour.get_at(only_filament(region.config()) - 1), colour) ?
-               0.3 * colour.r() + 0.59 * colour.g() + 0.11 * colour.b() : 0.5;
+    const auto colour = decode_color(config.filament_colour.get_at(only_filament(region.config()) - 1));
+    return colour ? 0.3 * (*colour)[0] + 0.59 * (*colour)[1] + 0.11 * (*colour)[2] : 0.5;
 }
 
 static bool see_through(const PrintConfig &config, const PrintRegion &region)
 {
-    ColorRGBA colour;
     const int filament = only_filament(region.config());
-    return filament > 0 && decode_color(config.filament_colour.get_at(filament - 1), colour) && colour.a() < 0.99f;
+    const auto colour = filament > 0 ? decode_color(config.filament_colour.get_at(filament - 1)) : std::nullopt;
+    return colour && (*colour)[3] < 0.99f;
 }
 
 struct Owner

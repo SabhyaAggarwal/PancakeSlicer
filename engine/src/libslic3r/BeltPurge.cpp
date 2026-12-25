@@ -1,5 +1,5 @@
 #include "Print.hpp"
-#include "PrintConfig.hpp"
+#include "DynamicPrintConfig.hpp"
 #include "Exception.hpp"
 #include "GCode/ToolOrdering.hpp"
 #include "Layer.hpp"
