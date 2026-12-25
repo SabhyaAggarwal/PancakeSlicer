@@ -1251,6 +1251,15 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     }
     const holdMean = bA > 0 ? hs2 / bA : 0;
     if (bA <= 0) continue;
+    let tA = 0, tX = 0, tY = 0, tXX = 0, tYY = 0, tXY = 0;
+    for (let t = 0; t < nz; ++t) { const o = k0 * nz + t; tA += SA[o]; tX += SXm[o]; tY += SYm[o]; tXX += SXX[o]; tYY += SYY[o]; tXY += SXY[o]; }
+    let cdx = 1, cdy = 0;
+    if (tA > 0) {
+      const mx = tX / tA, my = tY / tA, sxx = tXX - tA * mx * mx, syy = tYY - tA * my * my, sxy = tXY - tA * mx * my;
+      const ang = Math.abs(sxx - syy) < 1e-6 * (sxx + syy) && Math.abs(sxy) < 1e-6 * (sxx + syy) ? 0 : 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      cdx = -Math.sin(ang); cdy = Math.cos(ang);
+      if (cdx < 0 || (cdx === 0 && cdy < 0)) { cdx = -cdx; cdy = -cdy; }
+    }
     let vol = 0, pk = 0, s0 = 0, s1 = 0, s2 = 0;
     for (let t = 0; t < nz; ++t) {
       const o = k0 * nz + t, A = SA[o];
@@ -1259,8 +1268,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       const ix2 = SYY[o] - A * cy * cy, iy2 = SXX[o] - A * cx * cx, ixy = SXY[o] - A * cx * cy;
       const half = 0.5 * (ix2 + iy2), rad = Math.sqrt(0.25 * (ix2 - iy2) ** 2 + ixy * ixy);
       Iz[t] = Math.max(half - rad, A * dx * dx / 12) * 1e-12;
-      const ang = 0.5 * Math.atan2(2 * ixy, iy2 - ix2);
-      dirX[o] = -Math.sin(ang); dirY[o] = Math.cos(ang);
+      dirX[o] = cdx; dirY[o] = cdy;
       vol += A * dz;
       const zt = (t + 0.5) * dz * 1e-3;
       const v = levL[t] > 0 ? levS[t] / levL[t] : 50;

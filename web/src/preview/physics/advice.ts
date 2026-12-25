@@ -166,5 +166,6 @@ export function analyze(inp: SimInput, env: SimEnv, r: SimResult, layerZ: (l: nu
       ],
     });
   }
-  return out;
+  const rank: Record<string, number> = { lean: 0, crack: 1, warp: 2, curl: 3, flow: 4, sag: 5, foot: 6, heat: 7, sheen: 8, string: 9 };
+  return out.sort((a, b) => (rank[a.id] ?? 9) - (rank[b.id] ?? 9));
 }
