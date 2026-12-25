@@ -170,14 +170,8 @@
 :where(.orca-parity) .menu-note { margin-left: auto; padding-left: var(--s-4); color: var(--ink-3); font: var(--t-small); white-space: nowrap; }
 :where(.orca-parity) .dropdown .menu-note { display: none; }
 :where(.orca-parity) .surface-settings .surface-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin: 0; padding: 0 var(--space-section, var(--s-5)) var(--s-2); color: var(--warn); font: var(--t-small); }
-:where(.orca-parity) .opt-undo:has(> .source-glyph) { justify-content: flex-start; overflow: visible; }
-:where(.orca-parity) .opt-field .control-number > .control-unit:has(> .source-glyph) { position: static; overflow: visible; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
 :root.orca-parity .control-number { isolation: isolate; }
 :root.orca-parity .control-number::before { z-index: -1; }
-:root.orca-parity .control-number > .control-unit:has(> .source-glyph) { position: static; }
-:where(.orca-parity) .control-unit > .source-glyph { position: absolute; left: 6px; flex: none; }
-:where(.orca-parity) .source-glyph { color: var(--ink-3); font: var(--t-small); cursor: default; }
-:where(.orca-parity) .source-glyph:hover { color: var(--ink); }
 
 :where(.orca-parity) .dynamic-badge { display: inline-block; margin-left: 0.3em; color: var(--accent-text); font-size: 0.9em; line-height: 1; vertical-align: baseline; }
 
@@ -200,15 +194,16 @@
 :where(.orca-parity) .sidebar .optgroup-aside { box-sizing: content-box; width: max(clamp(104px, calc(0.32 * (100% - 2 * var(--space-section, var(--s-5)))), 140px), min(calc(0.5 * (100% - 2 * var(--space-section, var(--s-5)))), 176px)); padding-right: var(--space-section, var(--s-5)); }
 :where(.orca-parity) .sidebar .optgroup-aside .opt-field { flex: 1; }
 :where(.orca-parity) .sidebar .optgroup-aside .opt-undo { order: -1; margin-left: calc(-1 * (var(--opt-end, 20px) + var(--s-3))); }
-:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number { position: relative; grid-template-columns: minmax(0, 1fr) minmax(38px, max-content); column-gap: 0; }
-:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--field-h); box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: var(--control-radius); background: var(--selector-bg); pointer-events: none; transition: border-color var(--dur-1) var(--ease); }
+:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number { position: relative; --unit-w: 54px; grid-template-columns: minmax(0, 1fr) var(--unit-w); column-gap: 0; }
+:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--field-h); box-sizing: border-box; border: 1px solid var(--border-control); border-radius: var(--control-radius); background: var(--selector-bg); pointer-events: none; transition: border-color var(--dur-1) var(--ease); }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number:hover:not(:focus-within)::before { border-color: var(--ink-3); }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number:focus-within::before { border-color: var(--ink); }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number:has(> input:focus-visible)::before { outline: 2px solid var(--focus); outline-offset: -1px; }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number:has(> input[aria-invalid=true])::before { border-color: var(--danger); }
-:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field .control-number > input.text { position: relative; border-color: transparent; background: transparent; outline: 0; }
-:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field .control-number > input.text.has-unit { padding-right: 3px; }
-:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field .control-number > .control-unit { position: relative; display: flex; align-items: center; gap: 4px; height: var(--field-h); padding-right: 6px; overflow: visible; }
+:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field .control-number > input.text { position: relative; padding: 0 4px 0 8px; border-color: transparent; background: transparent; outline: 0; }
+:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field .control-number > .control-unit { position: relative; display: flex; align-items: center; gap: 4px; height: var(--field-h); padding-top: 1px; overflow: visible; }
+:where(.orca-parity) .device-row .opt-field > .control-number { --unit-w: 30px; }
+:where(.orca-parity) .opt-auto { margin-left: var(--s-2); color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .sidebar .opt-field > .btn { flex: 1 1 0; min-width: 0; height: var(--field-h); min-height: var(--field-h); font: 400 13px/18px var(--font-ui); }
 :where(.orca-parity) .sidebar :is(.opt-line, .option-row) { --ctl-w: clamp(104px, calc(32% + 0.32 * (var(--row-inset, var(--space-section, var(--s-5))) - var(--space-section, var(--s-5)))), 140px); }
 

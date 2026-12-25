@@ -32,6 +32,7 @@ import type { ObjectOverrides } from './ObjectOverrides';
 import { undoable } from '../state/history';
 import './settings.css';
 import { slotFilaments } from '../profiles/slots';
+import { availableHeights } from '../profiles/context';
 import { unsavedRule } from '../state/changes';
 
 const BedShapeDialog = preloadable(() => import('./BedShapeDialog'));
@@ -132,11 +133,13 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   }, [config, machineConfig, processConfig, printer, bedType, uiMode, editor?.name, editor?.printer, sideMachine, !!overrides, type, slot, records, catalogReads, extruderSelection]);
   const availability = useMemo(() => methodAvailability(getState(), type === 'machine' && editor ? config : machineConfig), [machineConfig,config,type,!!editor,engine,records]);
   const states = useMemo(() => desc ? optionState(desc, env) : {}, [desc, env]);
+  const focusKey = useStore((s) => (s.settingsFocus?.type === type ? s.settingsFocus.key : null));
+  const stripped = useStore((s) => type === 'process' && !!compact && !editor && !overrides && availableHeights(s).length > 0) && uiMode === 'simple';
   const fieldVisible = (k: string, line: TabLine) => {
     const key = splitKey(k)[0], rank = lineMode(line, k);
+    if (stripped && key === 'layer_height' && key !== focusKey) return false;
     return OPTIONS[key] && rank && !isHidden(key) && modeVisible(rank, uiMode) && (type === 'machine' || hiddenReason(k, getState(), type, slot) !== 'not applicable') && (overrides ? overrides.keys.has(key) : type !== 'process' || !TOP_METHOD_KEYS.has(key)) && isMethodSettingSupported(key,config,availability);
   };
-  const focusKey = useStore((s) => (s.settingsFocus?.type === type ? s.settingsFocus.key : null));
   const ownPages = useMemo(() => (desc?.pages ?? []).filter((p) => !p.condition || condition(p.condition, env) !== false)
     .map((p) => ({ ...p, groups: p.groups.filter((g) => (!g.condition || condition(g.condition, env) !== false) && !(type === 'process' && !overrides && RETIRED_GROUPS.has(g.title)))
       .map((g) => ({ ...g, lines: g.lines.filter((line) =>
@@ -144,7 +147,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
         .map((line) => ({ ...line, options: line.options.filter((k) => fieldVisible(k, line)) }))
         .filter((line, _, all) => line.options.length || (customRow(line) && all.some((l) => l.options.includes('nonplanar_head')))) }))
       .filter((g) => g.lines.length) }))
-    .filter((p) => p.groups.length), [desc, env, states, uiMode, config, availability, type, focusKey, overrides?.keys]);
+    .filter((p) => p.groups.length), [desc, env, states, uiMode, config, availability, type, focusKey, overrides?.keys, stripped]);
   const joined = useMemo((): (typeof ownPages[number] & { holds?: string })[] => {
     const extruder = ownPages.findIndex((p) => p.title === 'Extruder'), [first] = ownPages;
     if (!editor || type !== 'machine' || extruder < 1 || first.groups.flatMap((g) => g.lines).length > 2) return ownPages;
