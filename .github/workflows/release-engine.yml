@@ -25,26 +25,22 @@ jobs:
   engine:
     name: engine ${{ inputs.target }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     outputs:
       prebuilt-artifact: ${{ steps.upload-prebuilt.outputs.artifact-id }}
     env:
       PREBUILT_ARTIFACT_DIR: build-native/prebuilt
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CCACHE_NOHASHDIR: '1'
       CCACHE_COMPILERCHECK: content
       CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
       CCACHE_DEPEND: '1'
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
     defaults:
       run: {shell: bash}
     steps:
       - uses: actions/checkout@v7
       - name: Name prebuilt assets
         id: keys
-        run: .github/scripts/build/keys.sh ${{ inputs.target }} ${{ inputs.os }}
+        run: .github/scripts/build/keys.sh ${{ inputs.target }} ${{ inputs.os }} ${{ inputs.runner }}
       - name: Fetch compiled engine
         id: engine
         env: {GH_TOKEN: '${{ github.token }}'}
@@ -58,21 +54,17 @@ jobs:
         run: |
           rc=0; .github/scripts/build/prebuilt.sh fetch "${{ steps.keys.outputs.deps }}" engine/deps/build || rc=$?
           case $rc in 0) echo "hit=true" >> "$GITHUB_OUTPUT" ;; 3) echo "hit=false" >> "$GITHUB_OUTPUT" ;; *) exit $rc ;; esac
-      - name: Cache deps (PR fallback)
+      - name: Restore deps built earlier in this pull request
         id: deps-cache
-        if: steps.engine.outputs.hit == 'false' && steps.deps.outputs.hit == 'false' && inputs.deps_from_run == ''
-        uses: actions/cache@v6
+        if: github.event_name == 'pull_request' && steps.engine.outputs.hit == 'false' && steps.deps.outputs.hit == 'false'
+        uses: actions/cache/restore@v6
         with:
           path: engine/deps/build/OrcaSlicer_dep
           key: deps-${{ steps.keys.outputs.deps }}
-          lookup-only: ${{ github.event_name != 'pull_request' }}
       - name: Set up MSVC
         if: steps.engine.outputs.hit == 'false' && runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with: {arch: x64}
-      - name: Set up sccache (Windows)
-        if: steps.engine.outputs.hit == 'false' && runner.os == 'Windows'
-        uses: mozilla-actions/sccache-action@v0.0.9
       - name: Install build tools (macOS)
         if: steps.engine.outputs.hit == 'false' && runner.os == 'macOS'
         run: |
@@ -87,15 +79,15 @@ jobs:
         run: |
           extra=()
           if [ "${{ steps.deps.outputs.hit }}" = false ] && [ "${{ steps.deps-cache.outputs.cache-hit }}" != true ]; then extra+=(--deps-tools); fi
-          .github/scripts/build/apt-install.sh build-essential cmake ninja-build pkgconf ccache lld wayland-protocols extra-cmake-modules --engine-libs "${extra[@]}"
+          .github/scripts/build/apt-install.sh build-essential cmake ninja-build pkgconf ccache --engine-libs "${extra[@]}"
       - name: Install build tools (Windows)
         if: steps.engine.outputs.hit == 'false' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          $need = @()
+          $need = @('ccache')
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { $need += 'ninja' }
           if ('${{ steps.deps.outputs.hit }}' -eq 'false' -and '${{ steps.deps-cache.outputs.cache-hit }}' -ne 'true') { $need += 'nasm' }
-          if ($need.Count -gt 0) { choco install @need --no-progress -y }
+          choco install @need --no-progress -y
           python -m pip install --quiet 'cmake<4.3'
           python -c "import cmake; print(cmake.CMAKE_BIN_DIR)" >> $env:GITHUB_PATH
           if (Test-Path 'C:\Program Files\NASM') { 'C:\Program Files\NASM' >> $env:GITHUB_PATH }
@@ -126,6 +118,12 @@ jobs:
         run: |
           if [ "${{ steps.deps-cache.outputs.cache-hit }}" != true ]; then .github/scripts/build/engine.sh ${{ inputs.os }} ${{ inputs.arch }} --configure-only; fi
           .github/scripts/build/prebuilt.sh publish "${{ steps.keys.outputs.deps }}" engine/deps/build OrcaSlicer_dep
+      - name: Save deps for later pushes to this pull request
+        if: github.event_name == 'pull_request' && steps.engine.outputs.hit == 'false' && steps.deps.outputs.hit == 'false' && steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: engine/deps/build/OrcaSlicer_dep
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
       - name: Save deps prefix on failure
         if: failure() && steps.deps.outputs.hit == 'false' && steps.deps-cache.outputs.cache-hit != 'true'
         run: tar -cf deps-prefix.tar -C engine/deps/build OrcaSlicer_dep
@@ -138,7 +136,7 @@ jobs:
         id: cache
         uses: actions/cache/restore@v6
         with:
-          path: ${{ runner.os == 'Windows' && '.sccache' || '.ccache' }}
+          path: .ccache
           key: ccache-v3-${{ inputs.runner }}-${{ inputs.arch }}-${{ steps.keys.outputs.engine }}
           restore-keys: ccache-v3-${{ inputs.runner }}-${{ inputs.arch }}-
       - name: Build engine
@@ -152,7 +150,7 @@ jobs:
         if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ${{ runner.os == 'Windows' && '.sccache' || '.ccache' }}
+          path: .ccache
           key: ${{ steps.cache.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && format('-failed-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       - name: Store compiled engine
         if: steps.engine.outputs.hit == 'false'

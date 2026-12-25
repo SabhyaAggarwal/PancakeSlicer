@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Name prebuilt assets
         id: keys
-        run: .github/scripts/build/keys.sh ${{ inputs.target }} ${{ inputs.os }}
+        run: .github/scripts/build/keys.sh ${{ inputs.target }} ${{ inputs.os }} ${{ inputs.runner }}
       - name: Check published reference
         id: refcheck
         if: inputs.reference-only

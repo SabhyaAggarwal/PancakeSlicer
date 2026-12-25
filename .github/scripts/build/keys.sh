@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
-target=$1 os=$2
+target=$1 os=$2 runner=${3:-}
+if [ -z "$runner" ]; then
+  case "$target" in
+    mac-*) runner=macos-15 ;;
+    win-*) runner=windows-2025 ;;
+    linux-arm64) runner=ubuntu-24.04-arm ;;
+    *) runner=ubuntu-24.04 ;;
+  esac
+fi
 cd "$(git rev-parse --show-toplevel)"
 b=.github/scripts/build
 h() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-16; }
 code_files() { git ls-files -s -- "$@" | awk -F '\t' '$2 !~ /\.md$/'; }
 code_tree() { code_files "$@" | h; }
 deps_files() {
-  git ls-files -s -- engine/deps "$b/deps.sh" "$b/deps-targets.txt" "$b/deps-$os.sh" \
+  git ls-files -s -- engine/deps engine/cmake/modules "$b/deps.sh" "$b/deps-targets.txt" "$b/deps-$os.sh" \
     | awk -F '\t' '$2 !~ /\.md$/ && $2 !~ /^engine\/deps\/(wxWidgets|wxInspector|WebView2|GLFW|FFMPEG|DataChannel|SLVS)\//'
 }
-deps_hash=$(printf '%s\n%s\n' "$target" "$(deps_files | h)" | h)
-code=(engine/src engine/deps_src engine/tests/fff_print engine/cmake engine/CMakeLists.txt)
+deps_hash=$(printf '%s\n%s\n%s\n' "$target" "$runner" "$(deps_files | h)" | h)
+code=(engine/src engine/deps_src engine/tests/fff_print engine/tests/CMakeLists.txt engine/cmake engine/CMakeLists.txt engine/version.inc)
 source_sha=$(code_files "${code[@]}" | if command -v sha1sum >/dev/null; then sha1sum; else shasum -a 1; fi | cut -c1-40)
 engine_hash=$(printf '%s\n%s\n' "$deps_hash" "$(code_tree "${code[@]}" "$b/engine.sh" "$b/engine-$os.sh")" | h)
 reference_hash=$(printf '%s\n%s\n' "$source_sha" "$(code_tree engine/resources engine/scripts/qualification)" | h)
