@@ -331,7 +331,7 @@ export default function App() {
         <div className="canvas-area" data-viewport={tab}>
           <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
           {sidebarHidden && (
-            <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Print settings</button>
+            <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Printer and settings</button>
           )}
           <div style={{ display: tab === 'prepare' ? 'contents' : 'none' }}>
             {platerLoaded && <Suspense fallback={null}><Plater3D /></Suspense>}

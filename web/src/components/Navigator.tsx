@@ -1,22 +1,16 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { cameraCommand, type CameraView } from '../camera';
+import { cameraCommand } from '../camera';
 import { activeCamera } from '../plater/CameraViews';
 import { useViewOptions } from '../plater/viewOptions';
+import { Caret } from './Caret';
 import { MenuButton } from './Menu';
+import { CAMERA_FACES, useViewItems } from './view-menu';
 
-export const CAMERA_FACES: { view: CameraView; label: string; n: [number, number, number]; u: [number, number, number]; v: [number, number, number] }[] = [
-  { view: 'top', label: 'Top', n: [0, 0, 1], u: [1, 0, 0], v: [0, -1, 0] },
-  { view: 'bottom', label: 'Bottom', n: [0, 0, -1], u: [1, 0, 0], v: [0, 1, 0] },
-  { view: 'front', label: 'Front', n: [0, -1, 0], u: [1, 0, 0], v: [0, 0, -1] },
-  { view: 'rear', label: 'Back', n: [0, 1, 0], u: [-1, 0, 0], v: [0, 0, -1] },
-  { view: 'left', label: 'Left', n: [-1, 0, 0], u: [0, -1, 0], v: [0, 0, -1] },
-  { view: 'right', label: 'Right', n: [1, 0, 0], u: [0, 1, 0], v: [0, 0, -1] },
-];
 const SIZE = 56, DEPTH = 640;
 
 export function Navigator() {
-  const { navigator } = useViewOptions();
+  const { navigator } = useViewOptions(), items = useViewItems();
   const faces = useRef<(HTMLButtonElement | null)[]>([]), names = useRef<(HTMLSpanElement | null)[]>([]);
   const cube=useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -56,6 +50,6 @@ export function Navigator() {
         <button key={f.view} type="button" tabIndex={-1} ref={(el) => { faces.current[k] = el; }} className="nav3d-face"
           onClick={() => cameraCommand(f.view)}/>
       ))}
-    </div><div className="nav3d-names" aria-hidden="true">{CAMERA_FACES.map((f, k) => <span key={f.view} ref={(el) => { names.current[k] = el; }}>{f.label}</span>)}</div><MenuButton className="btn canvas-chip nav-view-control" label="Camera view" items={[{label:'Default view',action:()=>cameraCommand('plate')},...CAMERA_FACES.map(face=>({label:`${face.label} view`,action:()=>cameraCommand(face.view)}))]}>View</MenuButton></>
+    </div><div className="nav3d-names" aria-hidden="true">{CAMERA_FACES.map((f, k) => <span key={f.view} ref={(el) => { names.current[k] = el; }}>{f.label}</span>)}</div><MenuButton className="btn canvas-chip nav-view-control" label="View options" items={items}>View<Caret/></MenuButton></>
   );
 }

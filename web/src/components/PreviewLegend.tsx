@@ -229,6 +229,7 @@ export const Legend = memo(function Legend(props: {
     ['seam', 'Seams', OPTION_COLORS.seam],
   ];
   const stats = props.scene?.lastFrame;
+  const fold = <button type="button" className="lg-collapse" aria-expanded={open} aria-label={open ? 'Fold legend' : 'Open legend'} onClick={() => setOpen(!open)}><Caret dir={open ? 'up' : 'down'} /></button>;
   const totalG = printStats?.total_weight_g ?? filG;
   const totalMm = totalsByExtruder.reduce((a, f) => a + f.mm, 0);
   return (
@@ -241,14 +242,14 @@ export const Legend = memo(function Legend(props: {
           {!!printStats?.total_toolchanges && <div className="lg-stat"><span className="lg-stat-v">{printStats.total_toolchanges}</span><span className="lg-stat-k">{manualSwap ? 'Pauses' : 'Filament changes'}</span></div>}
         </div>
       )}
-        <button type="button" className="lg-collapse" aria-expanded={open} aria-label={open ? 'Fold legend' : 'Open legend'} onClick={() => setOpen(!open)}><Caret dir={open ? 'up' : 'down'} /></button>
+        {!open && fold}
       </div>
       {open && (
         <div className="lg-scroll">
-          {props.explainOnly && props.explain}
+          {props.explainOnly && <><div className="lg-head lg-head-end">{fold}</div>{props.explain}</>}
           {!props.explainOnly && (
             <>
-              <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}</div>
+              <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}{fold}</div>
               <div className="lg-body">{body()}</div>
               {props.explain}
               <Fold id="show" title="Travel, seams and shells">

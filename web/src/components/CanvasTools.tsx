@@ -2,23 +2,13 @@ import { Range } from './Range';
 import { useSyncExternalStore } from 'react';
 import { alignSection, sectionView, setSection, subscribeSection } from '../plater/section';
 import { SURFACE_LEGEND, toggleTopSurfaces, useSurfaceSource, useTopSurfaces } from '../top-surfaces';
-import { cameraCommand } from '../camera';
-import { CAMERA_FACES } from './Navigator';
 import { Caret } from './Caret';
 import { Glyph } from './Glyph';
-import { MenuButton, type MenuEntry } from './Menu';
+import { MenuButton } from './Menu';
+import { useViewItems } from './view-menu';
 
-export function ViewMenu({ hasObjects }: { hasObjects: boolean }) {
-  const s = useSyncExternalStore(subscribeSection, sectionView), surfaces = useTopSurfaces();
-  const items: MenuEntry[] = [
-    { label: 'Fit view', disabled: !hasObjects, action: () => window.dispatchEvent(new CustomEvent('camera-fit')) },
-    { label: 'Default view', action: () => cameraCommand('plate') },
-    ...CAMERA_FACES.map((face) => ({ label: `${face.label} view`, action: () => cameraCommand(face.view) })),
-    'sep',
-    { label: 'Section view', checked: s.open || s.ratio > 0, disabled: !hasObjects, action: () => s.open || s.ratio > 0 ? setSection({ open: false, ratio: 0 }) : setSection({ open: true, ratio: 0.5 }) },
-    { label: 'Top surfaces', checked: surfaces !== 'off', disabled: !hasObjects, action: () => toggleTopSurfaces() },
-  ];
-  return <MenuButton className="btn-ghost canvas-more canvas-view" label="View options" items={items}>View<Caret/></MenuButton>;
+export function ViewMenu() {
+  return <MenuButton className="btn-ghost canvas-more canvas-view" label="View options" items={useViewItems()}>View<Caret/></MenuButton>;
 }
 
 export default function CanvasTools() {

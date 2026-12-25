@@ -62,7 +62,7 @@ export default function WorkspaceRail({ children }: { children: ReactNode }) {
   };
 
   return <>
-    {overlay && !phone && !open && <button ref={launch} type="button" className="btn canvas-chip workspace-settings-launch" aria-controls="workspace-settings" aria-expanded={false} onClick={() => setSettingsSheet(true)}>Print settings</button>}
+    {overlay && !phone && !open && <button ref={launch} type="button" className="btn canvas-chip workspace-settings-launch" aria-controls="workspace-settings" aria-expanded={false} onClick={() => setSettingsSheet(true)}>Printer and settings</button>}
     {modal && <div className="workspace-scrim" aria-hidden onClick={close} />}
     <div ref={panel} id="workspace-settings" className="workspace-rail" data-overlay={overlay} data-phone={phone} data-open={open} data-snap={snap}
       role={modal ? 'dialog' : undefined} aria-modal={modal || undefined} aria-label={overlay ? 'Settings' : undefined}

@@ -118,11 +118,10 @@ export function CanvasToolbar() {
     <ToolButton icon="rotate" name="Rotate" keys="R" active={gizmo === 'rotate'} unavailable={!edit && needSelection} onClick={() => toggle('rotate')}/>
     <ToolButton icon="scale" name="Scale" keys="S" active={gizmo === 'scale'} unavailable={!edit && !scalable && needSelection} onClick={() => toggle('scale')}/>
     <span className="tb-sep"/>
-    <span ref={arrangeAt} style={{display: 'inline-flex'}}><ToolButton icon="arrange" name="Arrange" keys="A" active={arranging} unavailable={!hasObjects && !arranging && 'add an object'} onClick={() => setArranging(!arranging)}/></span>
+    <span ref={arrangeAt} style={{display: 'inline-flex'}}><button type="button" className={`btn-ghost canvas-more${arranging ? ' active' : ''}`} aria-pressed={arranging} disabled={!hasObjects && !arranging} onClick={() => setArranging(!arranging)}>Arrange</button></span>
     {arranging && <ArrangeOptions at={arrangeAt.current}/>}
-    <ToolButton icon="orient" name="Auto orient" keys="Q" unavailable={!hasObjects ? 'add an object' : project && 'not in an opened 3MF project'} onClick={e => toolbarOperation('orient', e.shiftKey)}/>
     <MenuButton className="btn-ghost canvas-more" label="Model tools" items={rare}>Tools<Caret/></MenuButton>
-    <ViewMenu hasObjects={hasObjects}/>
+    <ViewMenu/>
   </div>;
 }
 
