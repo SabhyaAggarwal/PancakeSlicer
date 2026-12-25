@@ -35,7 +35,7 @@ import { toggleSidebar, useSidebarHidden } from '../sidebar';
 import { printerReady, showSettings, usePhoneSheet } from '../workspace-sheet';
 import { useTier } from '../breakpoints';
 import { Glyph } from './Glyph';
-import { PrintingChip } from '../printers/PrintingChip';
+import { PrintingLink } from '../printers/PrintingLink';
 import { sliceAndCompare } from '../compare';
 import { sliceAllMethods, useMethods } from '../methods';
 import { settingsChangedSinceSlice } from '../compare-settings';
@@ -257,14 +257,14 @@ export function TabBar() {
           <span>Preview</span>
         </button>
         <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" onClick={() => setState({ tab: 'device' })}>
-          <span>Device</span><PrintingChip/>
+          <span>Device</span>
         </button>
         <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>
         </button>
       </div>
-      <div className="title-zone"><ProjectTitle/></div>
-      {working && <div className="tabbar-actions">
+      <div className="title-zone">{tab !== 'projects' && <ProjectTitle/>}{tab !== 'device' && <PrintingLink/>}</div>
+      {working && <div className="tabbar-actions" data-sliced={ready || undefined}>
         {undecided && !DEMO && <span className="demo-result-notice" role="note" data-offer-undecided>{OFFER_UNDECIDED}</span>}
         {DEMO ? <><span className="demo-result-notice" role="note">{NO_ENGINE}</span>
           <button className={sliceClass} disabled>{tier === 'phone' ? 'Slice' : 'Slice plate'}</button></> : <>
