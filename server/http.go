@@ -256,8 +256,11 @@ func pageBase(p string) string {
 }
 
 func (s *Server) indexPage(r *http.Request, page []byte) []byte {
-	if script := s.bootScript(r); script != nil {
-		page = withBoot(page, script)
+	if shape, workspace := s.pageShape(r); shape != nil {
+		page = withBoot(page, shape, s.workspacePage(workspace))
+	}
+	if clean := path.Clean("/" + r.URL.Path); clean == "/projects" {
+		page = bytes.Replace(page, []byte("<html "), []byte(`<html data-page="projects" `), 1)
 	}
 	return bytes.Replace(page, []byte("<head>"), []byte(`<head><base href="`+pageBase(r.URL.EscapedPath())+`">`), 1)
 }
@@ -898,6 +901,16 @@ func (h *engineHealth) setEngine(next HealthState) {
 	}
 }
 
+func (h *engineHealth) degrade(reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state == HealthDegraded {
+		return
+	}
+	h.reason, h.manifest = reason, nil
+	h.setEngine(HealthDegraded)
+}
+
 func (h *engineHealth) setArtifact(next HealthState) {
 	moveHealth(artifactTransitions, &h.artifactState, next, "artifact qualification")
 }
@@ -928,7 +941,7 @@ func bundleFileHash(name string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func bundleResourceHash(root string) (string, error) {
+func bundleResourceHash(root string, workers int) (string, error) {
 	var names []string
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -946,24 +959,24 @@ func bundleResourceHash(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	digests, failures := make([]string, len(names)), make([]error, len(names))
+	digests, failures := make([]string, len(names)), make([]error, workers)
 	var next atomic.Int64
-	var workers sync.WaitGroup
-	for range min(16, 2*runtime.GOMAXPROCS(0)) {
-		workers.Add(1)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
 		go func() {
-			defer workers.Done()
-			for i := int(next.Add(1)) - 1; i < len(names); i = int(next.Add(1)) - 1 {
-				digests[i], failures[i] = bundleFileHash(names[i])
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(names) && failures[w] == nil; i = int(next.Add(1)) - 1 {
+				digests[i], failures[w] = bundleFileHash(names[i])
 			}
 		}()
 	}
-	workers.Wait()
+	wg.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return "", err
+	}
 	h := sha256.New()
 	for i, name := range names {
-		if failures[i] != nil {
-			return "", failures[i]
-		}
 		relative, err := filepath.Rel(root, name)
 		if err != nil {
 			return "", err

@@ -36,16 +36,18 @@ let seq = 0;
 const waiting = new Map<number, { resolve(o: PreflightOut): void; reject(e: Error): void; key: string }>();
 const cache = new Map<string, Promise<PreflightOut>>();
 function mesh(o: PlateObject) {
-  const pieces = [{ geometry: o.geometry, at: new THREE.Matrix4() }, ...parts(o).map((v) => ({ geometry: v.geometry, at: new THREE.Matrix4().fromArray(v.matrix) }))];
+  const pieces = [{ geometry: o.geometry, at: null }, ...parts(o).map((v) => ({ geometry: v.geometry, at: new THREE.Matrix4().fromArray(v.matrix) }))];
   const count = (g: THREE.BufferGeometry) => g.attributes.position.count;
   const positions = new Float32Array(3 * pieces.reduce((n, p) => n + count(p.geometry), 0));
   const index = new Uint32Array(pieces.reduce((n, p) => n + (p.geometry.index?.count ?? count(p.geometry)), 0));
   const v = new THREE.Vector3();
   let vertices = 0, corners = 0;
   for (const { geometry, at } of pieces) {
-    const pos = geometry.attributes.position, n = geometry.index?.count ?? pos.count;
-    for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(at).toArray(positions, 3 * (vertices + i));
-    for (let i = 0; i < n; i++) index[corners + i] = vertices + (geometry.index ? geometry.index.getX(i) : i);
+    const pos = geometry.attributes.position, of = geometry.index?.array, n = of?.length ?? pos.count;
+    if (at) for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(at).toArray(positions, 3 * (vertices + i));
+    else positions.set(pos.array, 3 * vertices);
+    if (of && !vertices) index.set(of, corners);
+    else for (let i = 0; i < n; i++) index[corners + i] = vertices + (of ? of[i] : i);
     vertices += pos.count, corners += n;
   }
   return { positions, index };
@@ -87,15 +89,22 @@ const withSettings = (s: State, id: number, patch: Config) => ({ objects: s.obje
 const settingsFix = (label: string, id: number, patch: Config): Fix => ({
   label, run: () => undoable(label, () => setState((s) => withSettings(s, id, patch))),
 });
-async function layFlat(o: PlateObject, cfg: Config, nozzle: number): Promise<Fix | null> {
+const flattest = new WeakMap<THREE.BufferGeometry, { pose: string; normal: THREE.Vector3 | null }>();
+function flattestNormal(o: PlateObject, inst: PlateObject['instances'][number]): THREE.Vector3 | null {
+  const linear = linearOf(o, inst), pose = linear.elements.join(), known = flattest.get(o.geometry);
+  if (known?.pose === pose) return known.normal;
   const hull = (o.geometry.userData.hull as Float32Array | undefined) ?? (o.geometry.attributes.position.count <= 50_000 ? o.geometry.attributes.position.array : null);
-  const inst = o.instances[0];
-  if (!hull || !inst) return null;
-  const planes = layOnFacePlanes(hull, linearOf(o, inst)), best = largestPlane(planes);
-  if (best < 0) return null;
-  const turned = await analysis(layOnFace(o, inst.id, planes[best].normal), cfg, nozzle).catch(() => null);
+  if (!hull) return null;
+  const planes = layOnFacePlanes(hull, linear), best = largestPlane(planes), normal = best < 0 ? null : planes[best].normal;
+  flattest.set(o.geometry, { pose, normal });
+  return normal;
+}
+async function layFlat(o: PlateObject, cfg: Config, nozzle: number): Promise<Fix | null> {
+  const inst = o.instances[0], normal = inst && flattestNormal(o, inst);
+  if (!normal) return null;
+  const turned = await analysis(layOnFace(o, inst.id, normal), cfg, nozzle).catch(() => null);
   if (!turned || turned.contact < POINT_CONTACT_MM2) return null;
-  const next = (s: State) => ({ objects: s.objects.map((x) => (x.id === o.id ? layOnFace(x, inst.id, planes[best].normal) : x)) });
+  const next = (s: State) => ({ objects: s.objects.map((x) => (x.id === o.id ? layOnFace(x, inst.id, normal) : x)) });
   return { label: 'Lay flat', run: () => undoable('Lay flat', () => setState(next)) };
 }
 

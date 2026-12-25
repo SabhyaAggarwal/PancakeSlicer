@@ -13,6 +13,7 @@ import { SegmentRenderer, type DrawState, type FrameStats } from './renderer';
 import { binOf, type SurfaceGrid } from './surface-grid';
 import { toolAxis } from './pose';
 import { VOXEL_MM, voxelCentre } from './results';
+import { takePreviewCanvas } from './warm-canvas';
 
 const SURFACE_LIFT_MM = 0.15;
 
@@ -72,7 +73,8 @@ export class PreviewScene {
   private unwatchRatio = watchPixelRatio(() => this.resize());
 
   constructor(private host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas: takePreviewCanvas(), antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.setClearColor(sceneColors().background);
     this.renderer.autoClear = true;
     host.appendChild(this.renderer.domElement);
@@ -139,6 +141,7 @@ export class PreviewScene {
     this.scene.add(this.bed);
     this.area = parsePoints(machine?.config.printable_area);
     this.views.setBed(this.area);
+    if (!this.hostW) void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
   }
 
   setShells(objects: PlateObject[], visible: boolean) {

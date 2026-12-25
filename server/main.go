@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -306,27 +307,30 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 			}
 		}
 	}
-	var options *cachedResponse
 	var catalog *resolve.Catalog
-	read := *cfg
-	if err := checkEngineBuild(cfg, func() (err error) {
-		if options, err = loadOptions(read); err != nil {
+	catalogLoaded := make(chan error, 1)
+	go func(dir string) {
+		var err error
+		catalog, err = loadCatalog(dir)
+		catalogLoaded <- err
+	}(filepath.Join(cfg.Resources, "catalog"))
+	if err := checkEngineBuild(cfg, func(c *Config) (err error) {
+		if c.Options, err = loadOptions(c); err != nil {
 			return err
 		}
-		if err = checkMethodModes(options); err != nil {
+		if err = checkMethodModes(c.Options); err != nil {
 			return err
 		}
-		if err = configureResolve(options.plain); err != nil {
-			return err
-		}
-		if catalog, err = loadCatalog(filepath.Join(read.Resources, "catalog")); err != nil {
-			return err
-		}
-		return checkStarters(catalog)
+		return configureResolve(c.Options.plain)
 	}); err != nil {
 		return nil, nil, err
 	}
-	cfg.Options = options
+	if err := <-catalogLoaded; err != nil {
+		return nil, nil, err
+	}
+	if err := checkStarters(catalog); err != nil {
+		return nil, nil, err
+	}
 	log.Printf("catalog %s: %d printers, %d prints, %d filaments", catalog.Version, len(catalog.Printers), len(catalog.Prints), len(catalog.Filaments))
 	jobs, err := NewJobManager(*cfg)
 	if err != nil {
@@ -362,10 +366,15 @@ func main() {
 			file.Close()
 		}
 	}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		log.Fatal(err)
+	}
 	jobs, catalog, err := startService(&cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
+	go recheckEngine(cfg, jobs.cfg.NativeHealth)
 	handler, closePrinters := NewServer(cfg, jobs, catalog)
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, MaxHeaderBytes: 2 << 20}
 
@@ -387,7 +396,7 @@ func main() {
 		jobs.Cleanup()
 	}()
 	log.Printf("listening on %s (tool %s, resources %s, jobs %s, %d at once)", cfg.Listen, cfg.Tool, cfg.Resources, cfg.JobRoot, cfg.live().MaxJobs)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 	<-shutdownDone

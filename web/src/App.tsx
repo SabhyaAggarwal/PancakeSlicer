@@ -17,7 +17,7 @@ import WorkspaceRail from './components/WorkspaceRail';
 import { AskHost } from './components/Ask';
 import { StepImportHost } from './components/StepImportDialog';
 import { TopBar } from './components/TopBar';
-import { graphicsCapability } from './browser-support';
+import { graphicsCapability, graphicsWarm } from './browser-support';
 const overlays = () => import('./components/CanvasOverlays'), heights = () => import('./components/LayerHeight');
 const CanvasToolbar = preloadable(() => overlays().then(m => ({default: m.CanvasToolbar})));
 const CutPanel = preloadable(() => overlays().then(m => ({default: m.CutPanel})));
@@ -50,7 +50,7 @@ const Setup = preloadable(() => import('./onboarding/Setup'));
 const ProjectStatus = preloadable(() => import('./projects/ProjectStatus').then((m) => ({ default: m.ProjectStatus })));
 const HeldProjectBanner = preloadable(() => import('./projects/ProjectBanner').then((m) => ({ default: m.HeldProjectBanner })));
 const ProjectBanner = preloadable(() => import('./projects/ProjectBanner').then((m) => ({ default: m.ProjectBanner })));
-const Plater3D = preloadable(() => Promise.all([import('./plater/Plater3D'), threeReady])
+const Plater3D = preloadable(() => Promise.all([import('./plater/Plater3D'), threeReady, graphicsWarm])
   .then(([m]) => graphicsCapability().webgl2 ? m : { default: NoGraphics }));
 import { deleteAll, getState, isSelected, removeSelected, setState, subscribeStore, togglePrintable, updateInstances, useStore, type Instance, type PlateObject } from './state/store';
 import { inText, ownsKeys } from './keys';
@@ -63,21 +63,22 @@ import { assembly, setAssembly, useAssembly } from './plater/assembly';
 import { toggleSidebar, useRailWidth, useSidebarHidden } from './sidebar';
 import { RailResizer } from './components/RailResizer';
 import { loadedPreviewView, loadPreviewView } from './components/preview-loader';
+import { warmPreviewCanvas } from './preview/warm-canvas';
 
 const PresetDialog = preloadable(() => import('./components/Dialogs').then((m) => ({ default: m.PresetDialog })));
 const PresetUx = preloadable(() => import('./components/PresetUx'));
 const FlushDialog = preloadable(() => import('./components/FlushDialog').then((m) => ({ default: m.FlushDialog })));
-const LibraryPage = preloadable(() => import('./profiles/LibraryPage').then((m) => ({ default: m.LibraryPage })));
-const SettingsPage = preloadable(() => import('./app-settings/SettingsPage'));
-const DeviceView = preloadable(() => import('./printers/DeviceView').then((m) => ({ default: m.DeviceView })));
-const PreviewView = preloadable(() => loadPreviewView().then((viewer) => ({ default: viewer })));
-const ProjectsView = preloadable(() => import('./projects/ProjectsView'));
+const LibraryPage = preloadable(() => import('./profiles/LibraryPage').then((m) => ({ default: m.LibraryPage })), { page: 'library' });
+const SettingsPage = preloadable(() => import('./app-settings/SettingsPage'), { page: 'settings' });
+const DeviceView = preloadable(() => import('./printers/DeviceView').then((m) => ({ default: m.DeviceView })), { page: 'device' });
+const PreviewView = preloadable(() => loadPreviewView().then((viewer) => ({ default: viewer })), { page: 'preview' });
+const ProjectsView = preloadable(() => import('./projects/ProjectsView'), { page: 'projects' });
 export const preloadProjects = ProjectsView.preload;
 const Palette = preloadable(() => import('./commands/Palette'));
 
 import { useSyncExternalStore } from 'react';
 import { paletteQuery, subscribePalette } from './commands/registry';
-import { preloadable } from './preloadable';
+import { preloadable, whenIdle, whenQuiet } from './preloadable';
 import { useMachine } from './flow/fsm';
 import { setup as setupFlow } from './onboarding/setup-flow';
 const useSetup = <T,>(sel: (s: ReturnType<typeof setupFlow.get>) => T) => useMachine(setupFlow, sel);
@@ -148,7 +149,7 @@ export default function App() {
   const gizmo = useStore((s) => s.gizmo);
   const loading = useStore((s) => s.loading);
   const [platerLoaded, setPlaterLoaded] = useState(false);
-  useEffect(() => { if (!loading && !platerLoaded) void Plater3D.preload().then(() => setPlaterLoaded(true), () => setPlaterLoaded(true)); }, [loading, platerLoaded]);
+  useEffect(() => { if (!loading && !platerLoaded) void Plater3D.preload().catch(() => {}).then(() => whenIdle(() => setPlaterLoaded(true), 200)); }, [loading, platerLoaded]);
   const jobDone = useStore((s) => s.job.state === 'done');
   const autoReady = useMachine(autoSlice, (s) => s.value === 'ready');
   const empty = useStore((s) => !s.objects.length && !s.project && s.projectPlates.length < 2);
@@ -158,7 +159,18 @@ export default function App() {
   const previewOpened = useRef(false);
   const slideOutOpened = useRef(false);
   if (useStore((s) => !!s.slideOut)) slideOutOpened.current = true;
-  if (tab === 'preview' || jobDone || autoReady) previewOpened.current = true;
+  const [previewWarm, setPreviewWarm] = useState(false);
+  if (tab === 'preview' || jobDone || autoReady || previewWarm) previewOpened.current = true;
+  useEffect(() => {
+    if (!platerLoaded || empty || !graphicsCapability().webgl2) return;
+    let stop = whenQuiet(() => {
+      if (previewOpened.current) return;
+      warmPreviewCanvas();
+      const timer = window.setTimeout(() => { stop = whenQuiet(() => void PreviewView.preload().then(() => setPreviewWarm(true), () => {})); }, 1000);
+      stop = () => clearTimeout(timer);
+    });
+    return () => stop();
+  }, [platerLoaded, empty]);
   const previewViewer = useRef<ComponentType>(undefined);
   if (previewOpened.current) previewViewer.current ??= loadedPreviewView() ?? PreviewView;
   const Viewer = previewViewer.current ?? PreviewView;
@@ -344,7 +356,7 @@ export default function App() {
         <Suspense fallback={<SidebarSkeleton />}><WorkspaceRail><Suspense fallback={<SidebarSkeleton />}><Sidebar /></Suspense></WorkspaceRail></Suspense>
         {!sidebarHidden && <RailResizer />}
         <div className="canvas-area" data-viewport={tab}>
-          <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
+          <PageScope page="prepare">{!empty && <div style={{ display: tab === 'prepare' ? 'contents' : 'none' }}><Suspense fallback={null}><ObjectsPanel/></Suspense></div>}
           {sidebarHidden && tab === 'preview' && <RailSwitch panel="result"/>}
           {sidebarHidden && tab !== 'preview' && (
             <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Settings</button>

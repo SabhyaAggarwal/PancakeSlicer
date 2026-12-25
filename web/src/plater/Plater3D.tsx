@@ -71,6 +71,7 @@ export default function Plater3D() {
   useEffect(() => {
     const el = host.current!;
     const renderer = new THREE.WebGLRenderer({ canvas: takeProbedCanvas(), antialias: true, preserveDrawingBuffer: true });
+    renderer.debug.checkShaderErrors = import.meta.env.DEV;
     renderer.setClearColor(sceneColors().background);
     renderer.localClippingEnabled = true;
     el.appendChild(renderer.domElement);

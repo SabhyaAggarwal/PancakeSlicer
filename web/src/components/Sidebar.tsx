@@ -46,6 +46,7 @@ import { ProjectNoticeRow } from './ProjectNotice';
 import { RecordProblem } from '../profiles/RecordProblem';
 import { messageDialog } from './Ask';
 const SettingsTab = preloadable(() => import('./SettingsTab').then(m => ({default: m.SettingsTab})));
+void SettingsTab.preload().catch(() => {});
 
 function RailSection({title, summary, meta, actions, className = '', children}: {title: string; summary?: ReactNode; meta?: ReactNode; actions?: ReactNode; className?: string; children: ReactNode}) {
   const folded = (usePreference('orca.rail_folded') ? preferenceText('orca.rail_folded')! : '').split(',').includes(title);

@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -356,7 +357,7 @@ func cacheForManager(m *JobManager) (*managerResultCache, error) {
 		}
 	}
 	if state != nil || resourceSHA == "" {
-		if resourceSHA, err = bundleResourceHash(m.cfg.Resources); err != nil {
+		if resourceSHA, err = bundleResourceHash(m.cfg.Resources, min(16, 2*runtime.GOMAXPROCS(0))); err != nil {
 			return nil, err
 		}
 	}

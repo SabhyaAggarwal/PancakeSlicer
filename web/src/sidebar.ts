@@ -8,7 +8,7 @@ import { getState, subscribeStore } from './state/store';
 
 const KEY = 'orca.web.sidebar', PREVIEW_KEY = 'orca.web.sidebar.preview';
 const listeners = new Set<() => void>();
-let hidden = false, shownInPreview = false;
+let hidden = bootShape()?.sidebar === 'hidden', shownInPreview = bootShape()?.previewSidebar === 'shown';
 const previewing = () => getState().tab === 'preview' && !narrowQuery.matches;
 
 
@@ -52,8 +52,14 @@ export function setObjectsHeight(next: number, persist = true) {
   listeners.forEach((l) => l());
 }
 
-observePreference(KEY, () => { hidden = preferenceText(KEY) === 'hidden'; listeners.forEach(l => l()); });
-observePreference(PREVIEW_KEY, () => { shownInPreview = preferenceText(PREVIEW_KEY) === 'shown'; listeners.forEach(l => l()); });
+const saved = (key: string, set: (value: string | undefined) => void) => observePreference(key, () => {
+  const value = preferenceText(key);
+  if (value === undefined && !savedPreferencesSnapshot().hydrated) return;
+  set(value);
+  listeners.forEach((l) => l());
+});
+saved(KEY, (value) => { hidden = value === 'hidden'; });
+saved(PREVIEW_KEY, (value) => { shownInPreview = value === 'shown'; });
 const followWidth = () => {
   if (!savedPreferencesSnapshot().hydrated) return;
   const saved = Number(preferenceText(WIDTH_KEY)) || null;

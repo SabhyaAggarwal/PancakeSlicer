@@ -49,8 +49,8 @@ export async function loadCatalog() {
   const settings = loadTab('process');
   const library = catalogLibraryTail.then(async () => {
     try {
-      const [storage,{watchPrinterSetups},{libraryWritesIdle,knowLibrary}]=await Promise.all([
-        import('../persist/profile-library'),import('./printer-setups'),import('./library-writes'),import('./transactions')]);
+      const [storage,{watchPrinterSetups},{libraryWritesIdle,knowLibrary},,{watchResolved}]=await Promise.all([
+        import('../persist/profile-library'),import('./printer-setups'),import('./library-writes'),import('./transactions'),import('../flow/resolved')]);
       const {libraryWrites}=await import('./library-writes');
       await libraryWritesIdle();
       if(!current())return;
@@ -70,9 +70,9 @@ export async function loadCatalog() {
       setState({...patch,profileLibraryLoad:{state:'ready'}});
       painted=null;
       libraryWrites.send({type:'LIBRARY_READY'});
+      watchResolved();
       knowLibrary(records);watchPrinterSetups();retryDelay=1000;
       void import('./library-events').then(m=>m.watchLibraryRevisions());
-      void import('../flow/resolved').then(m=>m.watchResolved());
       void import('./view').then(m=>m.watchCatalogLines());
     } catch (error) {
       if(current()){

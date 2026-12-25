@@ -289,6 +289,24 @@ export const subscribeProjectList=(listener:()=>void)=>{listeners.add(listener);
 export async function refreshProjects(){try{if(!store)store=await projectStore(true);refreshList();}catch(error){listStatus={state:'failed',error:errorText(error)};listeners.forEach(f=>f());}}
 const listeners = new Set<() => void>();
 let listing = false, listAgain = false;
+export type ListEdit = { id: string; change: Partial<ProjectMeta> & { folderId?: string | null } | null; added?: ProjectMeta };
+let edits: readonly ListEdit[] = [], shown: { from: ProjectMeta[] | null; edits: readonly ListEdit[]; list: ProjectMeta[] | null } = { from: null, edits, list: null };
+const editList = (next: readonly ListEdit[]) => { edits = next; listeners.forEach((f) => f()); };
+function editedList(): ProjectMeta[] | null {
+  if (shown.from !== list || shown.edits !== edits) shown = { from: list, edits, list: list && edits.reduce<ProjectMeta[]>((rows, { id, change, added }) =>
+    change === null ? rows.filter((p) => p.id !== id) : added && !rows.some((p) => p.id === id) ? [...rows, added].sort((a, b) => b.savedAt - a.savedAt)
+      : rows.map((p) => p.id === id ? { ...p, ...change } : p), list) };
+  return shown.list;
+}
+const listSettled = () => new Promise<void>((resolve) => {
+  const check = () => { if (listing) return; listeners.delete(check); resolve(); };
+  listeners.add(check); check();
+});
+export async function showBeforeSaved<T>(changes: readonly ListEdit[], work: () => Promise<T>): Promise<T> {
+  editList([...edits, ...changes]);
+  try { const result = await work(); await listSettled(); return result; }
+  finally { editList(edits.filter((e) => !changes.includes(e))); }
+}
 function refreshList() {
   listStatus={state:'loading',error:null};listeners.forEach(f=>f());
   if (!store) { listStatus={state:'failed',error:'Oops! Can\'t reach project storage right now. Try reconnecting to the service.'};listeners.forEach(f=>f());return; }
@@ -300,7 +318,7 @@ function refreshList() {
     const { value, context: c } = project.get(), latest = l.find((p) => p.id === c.id)?.revision ?? 0;
     if (value !== 'opening' && value !== 'saving' && c.loaded && latest > c.revision) void catchUp(c.id);
   }).catch((e: unknown) => {if(listAgain)return;listStatus={state:'failed',error:errorText(e)};listeners.forEach(f=>f());})
-    .finally(() => { listing = false; if (listAgain) { listAgain = false; refreshList(); } });
+    .finally(() => { listing = false; if (listAgain) { listAgain = false; refreshList(); } else listeners.forEach((f) => f()); });
 }
 function projectSaved(meta: ProjectMeta | undefined) {
   if (!meta || !list || listStatus.state !== 'ready') { refreshList(); return; }
@@ -400,6 +418,7 @@ async function start(ready: Promise<unknown>) {
   const modules = Promise.all([import('./project-recovery'), import('../persist/drafts'), journalTools(), import('../persist/leaving-draft')]);
   const listed = projectStore();
   const page = urlProject();
+  if (page) void import('../plater/geometry').then(({ request }) => request({ type: 'stats', positions: new Float32Array(9), index: null }, () => {})).catch(() => {});
   void listed.then(async (s) => {
     if (!s || !page) return;
     await leftDraftStored();
@@ -591,9 +610,16 @@ const recoveryRuntime: import('./project-recovery-actions').RecoveryRuntime = {
 export const keepProjectVersion = async () => { if (await leaseForSave()) await (await recoveryActions()).keepProjectVersion(recoveryRuntime); };
 export const reloadProject = async () => (await recoveryActions()).reloadProject(recoveryRuntime);
 
-export const renameProject = async (id: string, name: string) => (await recoveryActions()).renameProject(recoveryRuntime, id, name);
+export const renameProject = (id: string, name: string) => showBeforeSaved(name.trim() ? [{ id, change: { name: name.trim() } }] : [], async () => {
+  await (await recoveryActions()).renameProject(recoveryRuntime, id, name);
+  if (id === project.get().context.id) await flushProject().catch(() => {});
+});
 export const duplicateProject = async (id: string): Promise<ProjectMeta | null> => (await recoveryActions()).duplicateProject(recoveryRuntime, id);
-export const deleteProject = async (id: string): Promise<() => Promise<void>> => (await recoveryActions()).deleteProject(recoveryRuntime, id);
+export const deleteProject = async (id: string): Promise<() => Promise<void>> => {
+  const meta = list?.find((p) => p.id === id);
+  const undo = await showBeforeSaved([{ id, change: null }], async () => (await recoveryActions()).deleteProject(recoveryRuntime, id));
+  return () => showBeforeSaved(meta ? [{ id, change: {}, added: meta }] : [], undo);
+};
 export const restoreArchivedProject = async (id: string, expectedRevision?: number) => (await recoveryActions()).restoreArchivedProject(recoveryRuntime, id, expectedRevision);
 export async function restoreAndSave() {
   const c = project.get().context;
@@ -607,7 +633,7 @@ export type ProjectSnapshot = Snapshot<ProjectStateName, ProjectContext>;
 export function useProject(): ProjectSnapshot;
 export function useProject<T>(sel: (s: ProjectSnapshot) => T): T;
 export function useProject<T>(sel?: (s: ProjectSnapshot) => T) { return useMachine(project, sel); }
-export const projectList = () => list;
-export const useProjects = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => list);
+export const projectList = editedList;
+export const useProjects = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), editedList);
 (window as unknown as { __project: unknown }).__project = { machine: project, list: () => list };
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
@@ -38,17 +39,20 @@ func stringList(raw json.RawMessage) []string {
 }
 
 func (s *Server) catalogRoutes(mux *http.ServeMux) {
-	lists := map[string]*cachedResponse{}
+	lists := map[string]func() *cachedResponse{}
 	for _, kind := range []string{"printers", "filaments", "prints"} {
-		var entries any = s.catalog.List(kind)
-		if kind == "printers" {
-			entries = s.catalogPrinters()
-		}
-		list, err := cacheJSON(map[string]any{"version": s.catalog.Version, kind: entries})
-		if err != nil {
-			log.Fatalf("catalog %s: %v", kind, err)
-		}
-		lists[kind] = list
+		lists[kind] = sync.OnceValue(func() *cachedResponse {
+			var entries any = s.catalog.List(kind)
+			if kind == "printers" {
+				entries = s.catalogPrinters()
+			}
+			list, err := cacheJSON(map[string]any{"version": s.catalog.Version, kind: entries})
+			if err != nil {
+				log.Fatalf("catalog %s: %v", kind, err)
+			}
+			return list
+		})
+		go lists[kind]()
 	}
 	mux.HandleFunc("GET /api/catalog/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		kind := r.PathValue("kind")
@@ -56,7 +60,7 @@ func (s *Server) catalogRoutes(mux *http.ServeMux) {
 			fail(w, 404, "unknown_catalog_kind")
 			return
 		}
-		lists[kind].serve(w, r, kind+".json", "application/json", catalogCache, time.Time{})
+		lists[kind]().serve(w, r, kind+".json", "application/json", catalogCache, time.Time{})
 	})
 	mux.HandleFunc("GET /api/catalog/covers/{vendor}/{model}", s.catalogCover)
 	mux.HandleFunc("GET /api/catalog/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {

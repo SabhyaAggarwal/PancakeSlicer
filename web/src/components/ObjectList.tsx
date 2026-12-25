@@ -267,7 +267,7 @@ export const ObjectList = memo(function ObjectList() {
   const [viewport, setViewport] = useState(() => ({top: 0, height: 400, row: matchMedia('(pointer: coarse)').matches ? 36 : 28}));
   const refreshViewport = useCallback(() => {
     const box = list.current?.closest<HTMLElement>('.op-body'), body = grid.current;
-    if (!box || !body) return;
+    if (!box?.clientHeight || !body) return;
     const row = body.querySelector<HTMLElement>('.ol-row')?.getBoundingClientRect().height;
     const next = {top: Math.max(0, box.getBoundingClientRect().top - body.getBoundingClientRect().top), height: box.clientHeight};
     setViewport(prior => prior.top === next.top && prior.height === next.height && (!row || prior.row === row) ? prior : {...next, row: row || prior.row});
@@ -303,7 +303,7 @@ export const ObjectList = memo(function ObjectList() {
   useLayoutEffect(() => {
     if (revealed.current === selected) return;
     const box = list.current?.closest<HTMLElement>('.op-body'), body = grid.current;
-    if (!box || !body) return;
+    if (!box?.clientHeight || !body) return;
     const row = body.querySelector<HTMLElement>('.ol-row.selected');
     if (row) {
       const b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
