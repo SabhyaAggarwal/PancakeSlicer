@@ -236,7 +236,9 @@ std::vector<WaveSeed> wave_seeds(
                 } else {
                     if (aabb_tree.empty())
                         aabb_tree = build_aabb_tree_over_expolygons(boundary);
-                    int boundary_id = sample_in_expolygons(aabb_tree, boundary, Point(front.x(), front.y()));
+                    int boundary_id = -1;
+                    for (size_t i = 1; i < path.size() && boundary_id < 0; ++ i)
+                        boundary_id = sample_in_expolygons(aabb_tree, boundary, Point((path[i - 1].x() + path[i].x()) / 2, (path[i - 1].y() + path[i].y()) / 2));
                     if (boundary_id >= 0)
                         out.push_back({ src_id, uint32_t(boundary_id), ClipperZUtils::from_zpath(path) });
                 }
