@@ -128,6 +128,8 @@ set(lisbslic3r_sources
     InterfaceSwaps.hpp
     BedSway.cpp
     BedSway.hpp
+    VaseSlopes.cpp
+    VaseSlopes.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

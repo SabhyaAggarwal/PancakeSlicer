@@ -8498,6 +8498,16 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("vase_close_slopes", coBool);
+    def->label    = L("Close gaps on slopes");
+    def->category = L("Others");
+    def->tooltip  = L("On a shallow slope each loop of a spiral vase can miss the loop below it, which leaves gaps and a wall that "
+                      "pulls apart. This makes the line wider towards the inside there, up to twice the nozzle size, so half of a "
+                      "normal line always rests on the loop below. Where that is not enough, such as a round bottom or a flat "
+                      "shoulder, it adds loops instead. Steep walls stay as they are.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("timelapse_type", coEnum);
     def->label = L("Timelapse");
     def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes. If smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melt filament may leak from the nozzle during the process of taking a snapshot, a prime tower is required for smooth mode to wipe the nozzle.");

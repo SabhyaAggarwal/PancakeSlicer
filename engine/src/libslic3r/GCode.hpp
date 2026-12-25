@@ -216,6 +216,7 @@ struct LayerResult {
     bool        nop_layer_result { false };
     std::shared_ptr<const Nonplanar::WaveVase> wave_vase {};
     SpiralVase::WaveLimits wave_limits {};
+    bool        spiral_vase_ends { false };
 
     static LayerResult make_nop_layer_result() { return {"", std::numeric_limits<size_t>::max(), false, false, true}; }
 };

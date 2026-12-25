@@ -4712,6 +4712,7 @@
             "spiral_mode_max_xy_smoothing",
             "spiral_starting_flow_ratio",
             "spiral_finishing_flow_ratio",
+            "vase_close_slopes",
             "vase_rim_waves",
             "vase_rim_height",
             "vase_rim_twist",
@@ -4816,6 +4817,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3312",
               "modes": {
                 "spiral_finishing_flow_ratio": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "vase_close_slopes"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "vase_close_slopes": "Simple"
               }
             },
             {
@@ -5692,6 +5702,7 @@
     "spiral_mode_max_xy_smoothing": "Advanced",
     "spiral_starting_flow_ratio": "Advanced",
     "spiral_finishing_flow_ratio": "Advanced",
+    "vase_close_slopes": "Simple",
     "vase_rim_waves": "Simple",
     "vase_rim_height": "Simple",
     "vase_rim_twist": "Simple",
@@ -6218,6 +6229,7 @@
     },
     {
       "options": [
+        "vase_close_slopes",
         "vase_rim_waves",
         "vase_rim_height",
         "vase_rim_twist"

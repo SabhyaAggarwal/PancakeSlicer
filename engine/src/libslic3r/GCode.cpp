@@ -53,6 +53,7 @@
 #include "ObjectID.hpp"
 #include "Layer.hpp"
 #include "LayerGaps.hpp"
+#include "VaseSlopes.hpp"
 #include "Polygon.hpp"
 #include "Polyline.hpp"
 #include "PrintBase.hpp"
@@ -5029,7 +5030,7 @@ void GCode::process_layers(
             spiral_mode.enable(in.spiral_vase_enable);
             bool last_layer = in.layer_id == layers_to_print.size() - 1;
             std::string gcode = in.wave_vase ? spiral_mode.process_wave_layer(in.gcode, *in.wave_vase, in.wave_limits, in.layer_id) :
-                                               spiral_mode.process_layer(in.gcode, last_layer);
+                                               spiral_mode.process_layer(in.gcode, last_layer, in.spiral_vase_ends);
             return { std::move(gcode), in.layer_id, in.spiral_vase_enable, in.cooling_buffer_flush};
         });
     const auto pressure_equalizer = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
@@ -5124,7 +5125,7 @@ void GCode::process_layers(
             spiral_mode.enable(in.spiral_vase_enable);
             bool last_layer = in.layer_id == layers_to_print.size() - 1;
             std::string gcode = in.wave_vase ? spiral_mode.process_wave_layer(in.gcode, *in.wave_vase, in.wave_limits, in.layer_id) :
-                                               spiral_mode.process_layer(in.gcode, last_layer);
+                                               spiral_mode.process_layer(in.gcode, last_layer, in.spiral_vase_ends);
             return { std::move(gcode), in.layer_id, in.spiral_vase_enable, in.cooling_buffer_flush };
         });
     const auto pressure_equalizer = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
@@ -6263,6 +6264,11 @@ LayerResult GCode::process_layer(
                     enable = false;
                     break;
                 }
+        }
+        if (enable && object_layer != nullptr) {
+            const VaseEnds ends     = vase_ends(*object_layer);
+            enable                  = ends != VaseEnds::Flat;
+            result.spiral_vase_ends = ends == VaseEnds::Level;
         }
         result.spiral_vase_enable = enable;
         m_enable_loop_clipping = !enable;
@@ -7772,7 +7778,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls" ||
             key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness" || key == "one_piece_colors" ||
             key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers" ||
-            key == "layer_time_by_height" || key == "steady_tall_parts" || key == "short_strings" || key == "lines_follow_bands")
+            key == "layer_time_by_height" || key == "steady_tall_parts" || key == "short_strings" || key == "lines_follow_bands" ||
+            key == "vase_close_slopes")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

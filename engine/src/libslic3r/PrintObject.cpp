@@ -142,6 +142,7 @@
 #include "SolidTeeth.hpp"
 #include "VaseRibs.hpp"
 #include "InterfaceSwaps.hpp"
+#include "VaseSlopes.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -577,6 +578,12 @@ void PrintObject::make_perimeters()
         BOOST_LOG_TRIVIAL(debug) << "Generating extra perimeters for region " << region_id << " in parallel - end";
     }
 
+    for (Layer *layer : m_layers)
+        for (LayerRegion *region : layer->m_regions)
+            for (Surface &surface : region->slices.surfaces)
+                surface.extra_perimeters = 0;
+    plan_vase_slopes(*this);
+
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, m_layers.size()),
@@ -595,6 +602,9 @@ void PrintObject::make_perimeters()
     if (m_config.brace_tall_parts.value && !m_print->config().spiral_mode.value && !add_tear_off_braces(*this))
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "brace_no_room", warning_object(this->model_object()->name) },
             Slic3r::format(_u8L("%1%: no room for a brace next to some of its thin parts. Leave more space around it."), this->model_object()->name));
+
+    close_vase_slopes(*this);
+    m_print->throw_if_canceled();
 
     this->set_done(posPerimeters);
 }
@@ -2121,6 +2131,7 @@ bool PrintObject::invalidate_state_by_config_options(
                opt_key == "wall_loops"
             || opt_key == "alternate_extra_wall"
             || opt_key == "one_piece_colors"
+            || opt_key == "vase_close_slopes"
             || opt_key == "brick_walls"
             || opt_key == "brick_wall_flow"
             || opt_key == "brace_tall_parts"

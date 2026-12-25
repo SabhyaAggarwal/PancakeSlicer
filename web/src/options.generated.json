@@ -14585,6 +14585,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:8211",
     "type_id": 1
   },
+  "vase_close_slopes": {
+    "key": "vase_close_slopes",
+    "type": "Bool",
+    "label": "Close gaps on slopes",
+    "full_label": "",
+    "tooltip": "On a shallow slope each loop of a spiral vase can miss the loop below it, which leaves gaps and a wall that pulls apart. This makes the line wider towards the inside there, up to twice the nozzle size, so half of a normal line always rests on the loop below. Where that is not enough, such as a round bottom or a flat shoulder, it adds loops instead. Steep walls stay as they are.",
+    "category": "Others",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "vase_rim_waves": {
     "key": "vase_rim_waves",
     "type": "Int",

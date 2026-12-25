@@ -36,7 +36,7 @@ public:
     	m_enabled 		   = en;
     }
 
-    std::string process_layer(const std::string &gcode, bool last_layer);
+    std::string process_layer(const std::string &gcode, bool last_layer, bool level_end = false);
     struct WaveLimits { Vec2d origin { Vec2d::Zero() }; double speed_z = 0., flow_rate = 0., filament_area = 0.; };
     std::string process_wave_layer(const std::string &gcode, const Nonplanar::WaveVase &wave, const WaveLimits &limits, size_t layer_id);
     void set_max_xy_smoothing(float max) {

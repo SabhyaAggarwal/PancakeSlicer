@@ -1074,6 +1074,7 @@ static std::vector<std::string> s_Preset_print_options{
     "spiral_mode_max_xy_smoothing",
     "spiral_starting_flow_ratio",
     "spiral_finishing_flow_ratio",
+    "vase_close_slopes",
     "vase_rim_waves",
     "vase_rim_height",
     "vase_rim_twist",

@@ -1148,6 +1148,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                pause_for_inserts))
     ((ConfigOptionBool,                brace_tall_parts))
     ((ConfigOptionBool,                steady_tall_parts))
+    ((ConfigOptionBool,                vase_close_slopes))
     ((ConfigOptionFloat,               brim_flow_ratio))
     ((ConfigOptionBool,                brim_use_efc_outline))
     ((ConfigOptionEnum<BrimType>,      brim_type))
