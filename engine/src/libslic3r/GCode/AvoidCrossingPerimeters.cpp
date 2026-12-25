@@ -1176,7 +1176,7 @@ void AvoidCrossingPerimeters::init_islands(const Layer &layer, const Point &orig
     }
     for (Island &island : m_islands)
         if (!island.rooms.empty())
-            init_boundary(&island.walk, to_polygons(island.rooms), {});
+            init_boundary(&island.walk, to_polygons(island.rooms), {}, layer);
 }
 
 static double box_gap(const BoundingBox &a, const BoundingBox &b)
