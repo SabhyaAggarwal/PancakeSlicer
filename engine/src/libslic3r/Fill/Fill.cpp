@@ -41,6 +41,7 @@
 #include "FillConcentric.hpp"
 #include "../BridgeEnds.hpp"
 #include "../HoleWashers.hpp"
+#include "../SolidTeeth.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
@@ -1325,10 +1326,14 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 
 	const size_t plain_fills = surface_fills.size();
 	for (size_t i = 0; i < plain_fills; i++) {
-		if (surface_fills[i].surface.surface_type != stInternalSolid ||
-			!layer.regions()[surface_fills[i].region_id]->region().config().reinforce_holes.value)
+		const PrintRegionConfig &config = layer.regions()[surface_fills[i].region_id]->region().config();
+		if (surface_fills[i].surface.surface_type != stInternalSolid || !(config.reinforce_holes.value || config.reinforce_teeth.value))
 			continue;
-		const Polygons washers = offset(washers_around_holes(layer), float(scale_(0.01)));
+		Polygons washers;
+		if (config.reinforce_holes.value)
+			washers = offset(washers_around_holes(layer), float(scale_(0.01)));
+		if (config.reinforce_teeth.value)
+			append(washers, offset(narrow_teeth(layer), float(scale_(1.51))));
 		ExPolygons     rings, others;
 		for (ExPolygon &expolygon : surface_fills[i].expolygons)
 			(diff_ex(ExPolygons{ expolygon }, washers).empty() ? rings : others).emplace_back(std::move(expolygon));

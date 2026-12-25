@@ -114,6 +114,8 @@ set(lisbslic3r_sources
     RoundHoles.hpp
     JoinWalls.cpp
     JoinWalls.hpp
+    SolidTeeth.cpp
+    SolidTeeth.hpp
     JointGaps.cpp
     JointGaps.hpp
     BridgeDetector.cpp

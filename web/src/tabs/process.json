@@ -1869,6 +1869,7 @@
             "reinforce_holes",
             "reinforce_feet",
             "join_hole_walls",
+            "reinforce_teeth",
             "detect_thin_wall"
           ],
           "lines": [
@@ -1933,6 +1934,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "join_hole_walls": "Simple"
+              }
+            },
+            {
+              "options": [
+                "reinforce_teeth"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "reinforce_teeth": "Simple"
               }
             },
             {
@@ -5307,6 +5317,7 @@
     "reinforce_holes": "Simple",
     "reinforce_feet": "Simple",
     "join_hole_walls": "Simple",
+    "reinforce_teeth": "Simple",
     "detect_thin_wall": "Advanced",
     "top_shell_layers": "Simple",
     "top_shell_thickness": "Simple",

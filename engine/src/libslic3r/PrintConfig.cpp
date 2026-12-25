@@ -7422,6 +7422,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                       "of three or more holes touch.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("reinforce_teeth", coBool);
+    def->label    = L("Reinforce gear teeth and clips");
+    def->category = L("Strength");
+    def->tooltip  = L("Gear teeth, clips, hooks and other narrow bits that stick out of a wider part are partly hollow and snap off at the root. "
+                      "This prints the infill solid inside anything that sticks out and is up to 8 mm wide, and a little way into the part behind it.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

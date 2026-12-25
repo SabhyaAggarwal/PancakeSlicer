@@ -1472,6 +1472,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool, reinforce_holes))
     ((ConfigOptionBool, reinforce_feet))
     ((ConfigOptionBool, join_hole_walls))
+    ((ConfigOptionBool, reinforce_teeth))
     ((ConfigOptionFloat, minimum_sparse_infill_area))
     ((ConfigOptionInt, internal_solid_filament_id))
     ((ConfigOptionInt, top_surface_filament_id))

@@ -12366,6 +12366,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "reinforce_teeth": {
+    "key": "reinforce_teeth",
+    "type": "Bool",
+    "label": "Reinforce gear teeth and clips",
+    "full_label": "",
+    "tooltip": "Gear teeth, clips, hooks and other narrow bits that stick out of a wider part are partly hollow and snap off at the root. This prints the infill solid inside anything that sticks out and is up to 8 mm wide, and a little way into the part behind it.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",
