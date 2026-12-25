@@ -48,6 +48,8 @@
 #include "MultiMaterialSegmentation.hpp"
 #include "SurfaceCollection.hpp"
 #include "WaveOverhangs/WaveOverhangs.hpp"
+#include <exception>
+#include <oneapi/tbb/parallel_for.h>
 
 namespace Slic3r {
 
@@ -1304,10 +1306,35 @@ void LayerRegion::project_nonplanar_extrusion(ExtrusionEntityCollection *collect
         output.entities.push_back(entity.get());
         entity.release();
     };
+    struct Projected { std::vector<ExtrusionPath> pieces; std::exception_ptr error; };
+    std::vector<const ExtrusionPath*> sources;
+    for (const ExtrusionEntity *entity : input.entities) {
+        if (auto *path = dynamic_cast<const ExtrusionPath*>(entity))
+            sources.push_back(path);
+        else if (auto *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+            for (const ExtrusionPath &path : loop->paths) sources.push_back(&path);
+        else if (auto *multi = dynamic_cast<const ExtrusionMultiPath*>(entity))
+            for (const ExtrusionPath &path : multi->paths) sources.push_back(&path);
+    }
+    std::vector<Projected> projections(sources.size());
+    tbb::parallel_for(size_t(0), sources.size(), [&](size_t i) {
+        try {
+            projections[i].pieces = project_nonplanar_path(*sources[i], index);
+        } catch (...) {
+            projections[i].error = std::current_exception();
+        }
+    });
+    size_t next_projection = 0;
+    auto take_projection = [&projections, &next_projection]() {
+        Projected &projected = projections[next_projection ++];
+        if (projected.error)
+            std::rethrow_exception(projected.error);
+        return std::move(projected.pieces);
+    };
     for (ExtrusionEntity *&slot : input.entities) {
         std::unique_ptr<ExtrusionEntity> entity(std::exchange(slot, nullptr));
         if (auto *path = dynamic_cast<ExtrusionPath*>(entity.get())) {
-            auto pieces = project_nonplanar_path(*path, index);
+            auto pieces = take_projection();
             if (pieces.size() == 1) {
                 *path = std::move(pieces.front());
                 append(std::move(entity));
@@ -1317,8 +1344,8 @@ void LayerRegion::project_nonplanar_extrusion(ExtrusionEntityCollection *collect
         } else if (auto *loop = dynamic_cast<ExtrusionLoop*>(entity.get())) {
             ExtrusionPaths projected;
             bool split = false;
-            for (const ExtrusionPath &path : loop->paths) {
-                auto pieces = project_nonplanar_path(path, index);
+            for (size_t i = 0; i < loop->paths.size(); ++i) {
+                auto pieces = take_projection();
                 split |= pieces.size() != 1;
                 for (auto &piece : pieces) projected.emplace_back(std::move(piece));
             }
@@ -1331,8 +1358,8 @@ void LayerRegion::project_nonplanar_extrusion(ExtrusionEntityCollection *collect
         } else if (auto *multi = dynamic_cast<ExtrusionMultiPath*>(entity.get())) {
             ExtrusionPaths projected;
             bool split = false;
-            for (const ExtrusionPath &path : multi->paths) {
-                auto pieces = project_nonplanar_path(path, index);
+            for (size_t i = 0; i < multi->paths.size(); ++i) {
+                auto pieces = take_projection();
                 split |= pieces.size() != 1;
                 for (auto &piece : pieces) projected.emplace_back(std::move(piece));
             }

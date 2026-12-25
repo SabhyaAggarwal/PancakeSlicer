@@ -201,8 +201,20 @@ public:
     }
     template<typename Z> void sort_cells(Z &&z_of) {
         tbb::parallel_for(tbb::blocked_range<size_t>(0, m_cells.size(), 8), [&](const tbb::blocked_range<size_t> &range) {
-            for (size_t i = range.begin(); i < range.end(); ++i)
-                std::stable_sort(m_cells[i].begin(), m_cells[i].end(), [&z_of](int a, int b) { return z_of(a) < z_of(b); });
+            std::vector<std::pair<double, int>> keyed;
+            for (size_t i = range.begin(); i < range.end(); ++i) {
+                std::vector<int> &cell = m_cells[i];
+                if (cell.size() < 2)
+                    continue;
+                keyed.clear();
+                for (size_t k = 0; k < cell.size(); ++k)
+                    keyed.emplace_back(z_of(cell[k]), int(k));
+                std::sort(keyed.begin(), keyed.end());
+                std::vector<int> sorted(cell.size());
+                for (size_t k = 0; k < cell.size(); ++k)
+                    sorted[k] = cell[size_t(keyed[k].second)];
+                cell = std::move(sorted);
+            }
         });
     }
     template<typename Z, typename F> void visit_z(double x, double y, double radius, double z_lo, double z_hi, Z &&z_of, F &&f) const {
@@ -812,12 +824,16 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
     CellIndex coarse_index, fine_index;
     std::vector<int> by_height(all.size());
     std::vector<uint32_t> height_rank(all.size());
-    std::iota(by_height.begin(), by_height.end(), 0);
-    tbb::parallel_sort(by_height.begin(), by_height.end(), [&pos](int a, int b) {
-        return pos[size_t(a)].z != pos[size_t(b)].z ? pos[size_t(a)].z > pos[size_t(b)].z : a < b;
-    });
-    for (size_t i = 0; i < by_height.size(); ++ i)
-        height_rank[size_t(by_height[i])] = uint32_t(i);
+    {
+        std::vector<std::pair<double, int>> keyed(pos.size());
+        for (size_t i = 0; i < pos.size(); ++ i)
+            keyed[i] = { -pos[i].z, int(i) };
+        tbb::parallel_sort(keyed.begin(), keyed.end());
+        for (size_t i = 0; i < by_height.size(); ++ i) {
+            by_height[i] = keyed[i].second;
+            height_rank[size_t(by_height[i])] = uint32_t(i);
+        }
+    }
 
     auto collect_box_dependents = [&](int t, int u, std::vector<int> &out, const std::vector<char> *only, double material_top, std::vector<int> &marker, int call) {
         if (boxes_by_bottom.empty())
