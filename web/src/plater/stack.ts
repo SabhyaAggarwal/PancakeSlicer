@@ -107,7 +107,8 @@ export function stackCopies(id: number, count: number, iron: boolean) {
     const [lo, hi] = turn !== 'none' && k % 2 ? [height - r.z[1], height - r.z[0]] : r.z;
     return { ...r, id: k ? newId() : r.id, z: [lo + k * step, hi + k * step] as [number, number] };
   }));
-  const next: PlateObject = { ...o, ranges, layerProfile: undefined, settings: iron && process.ironing_type !== 'solid' ? { ...o.settings, ironing_type: 'top' } : o.settings,
+  const source = new File([o.source], o.source.name.replace(/(\.[^.]+)?$/, ` x${count}$1`), { type: o.source.type });
+  const next: PlateObject = { ...o, source, ranges, layerProfile: undefined, settings: iron && process.ironing_type !== 'solid' ? { ...o.settings, ironing_type: 'top' } : o.settings,
     volumes: [...(o.volumes ?? []), ...copies].sort((a, b) => VOLUME_ORDER.indexOf(a.type) - VOLUME_ORDER.indexOf(b.type)) };
   undoable('Stack copies', () => setState((st) => ({ objects: st.objects.map((x) => x.id === id ? next : x),
     selected: { object: id, instance: inst.id, allInstances: true } })));

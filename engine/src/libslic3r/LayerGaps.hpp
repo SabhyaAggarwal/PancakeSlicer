@@ -17,4 +17,6 @@ void keep_layer_gaps_open(const PrintObject &object, const std::vector<Layer *> 
 
 const Layer *layer_rested_on(const Layer &layer);
 
+bool is_layer_gap(const PrintObject &object, double from, double to);
+
 } // namespace Slic3r

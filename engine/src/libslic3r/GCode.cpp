@@ -2355,8 +2355,6 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 }
                 extra_gap = std::max(extra_gap, object.config().raft_contact_distance.value);
             }
-            if (last_extrusion_layer)
-                extra_gap = std::max(extra_gap, WidestLayerGap);
             double maximal_print_z = (last_extrusion_layer ? last_extrusion_layer->print_z() : 0.)
                 + layer_to_print.layer()->height
                 + std::max(0., extra_gap);
@@ -2364,7 +2362,7 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
             if (has_extrusions && layer_to_print.print_z() > maximal_print_z + 2. * EPSILON) {
                 const bool belt_leading_gap = object.print()->config().belt_printer.value
                                            && last_extrusion_layer == nullptr;
-                if (!belt_leading_gap)
+                if (!belt_leading_gap && !(last_extrusion_layer && is_layer_gap(object, last_extrusion_layer->print_z(), layer_to_print.print_z())))
                     warning_ranges.emplace_back(std::make_pair((last_extrusion_layer ? last_extrusion_layer->print_z() : 0.), layers_to_print.back().print_z()));
             }
         }
@@ -8765,7 +8763,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 
             const double              slow_length = SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold));
             std::vector<JoinedWalls> joined;
-            if (m_config.join_hole_walls && !unsupported_loops_only && m_layer != nullptr && m_deferral_plan == nullptr && !m_config.spiral_mode &&
+            if (m_config.join_hole_walls && !holes_last && !unsupported_loops_only && m_layer != nullptr && m_deferral_plan == nullptr && !m_config.spiral_mode &&
                 (m_config.fuzzy_skin == FuzzySkinType::None || m_config.fuzzy_skin == FuzzySkinType::Disabled_fuzzy) && !Nonplanar::wave_enabled(*m_layer->object()))
                 joined = join_touching_hole_walls(perimeters, m_layer->id(), slow_length, this->last_pos());
             std::vector<const JoinedWalls *> joined_at(perimeters.size(), nullptr);

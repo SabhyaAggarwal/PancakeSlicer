@@ -895,7 +895,7 @@ static bool runs_along_top_above(const Layer &layer, const Surface &surface, con
         return false;
     const bool   alternate = config.internal_solid_infill_pattern.value != ipAlignedRectilinear &&
                              !((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction);
-    const double turn      = config.top_layer_direction.value - config.solid_infill_direction.value - (alternate && layer.id() % 2 ? 90. : 0.);
+    const double turn      = config.top_layer_direction.value - config.solid_infill_direction.value - (alternate && layer.id() / std::max<int>(1, surface.thickness_layers) % 2 ? 90. : 0.);
     if (std::abs(std::cos(Geometry::deg2rad(turn))) < 0.72)
         return false;
     const BoundingBox box = get_extents(surface.expolygon);
@@ -909,12 +909,17 @@ static bool runs_along_top_above(const Layer &layer, const Surface &surface, con
 
 static bool mirrored_in_thin_plate(const Layer &layer, const Surface &surface, const PrintRegionConfig &config)
 {
-    const Layer &first   = *layer.object()->layers().front();
+    const Layer *lowest = &layer;
+    while (lowest->lower_layer != nullptr && !lowest->lower_layer->lslices.empty() && layer.print_z - lowest->bottom_z() < 3.)
+        lowest = lowest->lower_layer;
+    if (lowest->lower_layer != nullptr && !lowest->lower_layer->lslices.empty())
+        return false;
+    const Layer &first   = *lowest;
     const double z_limit = first.bottom_z() + 3. + EPSILON;
     const auto   along   = [&config](double direction) {
         return direction < 0. || std::abs(std::cos(Geometry::deg2rad(direction - config.solid_infill_direction.value))) > 0.72;
     };
-    if (layer.print_z > z_limit || !config.solid_infill_rotate_template.value.empty() || !along(config.top_layer_direction.value) || !along(config.bottom_layer_direction.value) ||
+    if (surface.thickness_layers > 1 || layer.print_z > z_limit || !config.solid_infill_rotate_template.value.empty() || !along(config.top_layer_direction.value) || !along(config.bottom_layer_direction.value) ||
         ((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction))
         return false;
     if (first.id() % 2 != 0 && (config.top_layer_direction.value >= 0. || config.bottom_layer_direction.value >= 0.))
@@ -933,7 +938,7 @@ static bool mirrored_in_thin_plate(const Layer &layer, const Surface &surface, c
     if (count % 2 != 0 || count == 2 || 2 * index < count || !covered(first))
         return false;
     ExPolygons sparse;
-    for (const LayerRegion *partner : layer.object()->get_layer(int(count - 1 - index))->regions())
+    for (const LayerRegion *partner : layer.object()->get_layer(int(first.id() - layer.object()->layers().front()->id() + count - 1 - index))->regions())
         for (const Surface &hollow : partner->fill_surfaces.surfaces)
             if (hollow.surface_type == stInternal && box.overlap(get_extents(hollow.expolygon)))
                 sparse.emplace_back(hollow.expolygon);

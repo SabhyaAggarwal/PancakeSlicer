@@ -49,7 +49,7 @@ void settle_flat_faces(PrintObject &object)
                 hi = std::max(hi, it->hi);
                 (it->lo + it->hi < 2.f * z ? below : above)[it->up] += it->area;
             }
-        if (std::min(below[0], above[0]) + std::min(below[1], above[1]) < MinArea)
+        if (std::min(below[0], above[0]) + std::min(below[1], above[1]) + std::min(below[1], above[0]) < MinArea)
             continue;
         layer->slice_z = hi >= top || below[0] + below[1] > above[0] + above[1] ? hi + Reach : lo - Reach;
     }

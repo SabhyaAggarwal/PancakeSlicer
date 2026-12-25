@@ -220,9 +220,21 @@ std::vector<JoinedWalls> join_touching_hole_walls(const std::vector<const Extrus
         return out;
 
     std::vector<Side> sides;
-    for (size_t a = 0; a < rings.size(); ++a)
-        for (size_t b = a + 1; b < rings.size(); ++b)
-            touching_sides(rings, a, b, sides);
+    std::vector<size_t> by_left(rings.size());
+    std::iota(by_left.begin(), by_left.end(), size_t(0));
+    std::sort(by_left.begin(), by_left.end(), [&rings](size_t l, size_t r) { return rings[l].box.min.x() < rings[r].box.min.x(); });
+    double widest = 0.;
+    for (const Ring &ring : rings)
+        widest = std::max<double>(widest, ring.src.front()->width);
+    const coord_t reach = coord_t(1.4 * scale_(widest)) + 1;
+    std::vector<std::pair<size_t, size_t>> pairs;
+    for (size_t i = 0; i < by_left.size(); ++i)
+        for (size_t j = i + 1; j < by_left.size() && rings[by_left[j]].box.min.x() <= rings[by_left[i]].box.max.x() + reach; ++j)
+            if (const BoundingBox &l = rings[by_left[i]].box, &r = rings[by_left[j]].box; r.min.y() <= l.max.y() + reach && l.min.y() <= r.max.y() + reach)
+                pairs.emplace_back(std::minmax(by_left[i], by_left[j]));
+    std::sort(pairs.begin(), pairs.end());
+    for (const auto &[a, b] : pairs)
+        touching_sides(rings, a, b, sides);
     for (Side &side : sides) {
         const Vec2d mid = unscale<double>(1.) * rings[side.a].point(side.spots[side.spots.size() / 2].a);
         side.turn = frac(0.1271 * mid.x() + 0.3117 * mid.y() + 0.6180339887 * double(layer_id));

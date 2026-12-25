@@ -4666,7 +4666,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("infill_combination", coBool);
     def->label = L("Infill combination");
     def->category = L("Strength");
-    def->tooltip = L("Prints the sparse infill of several thin layers together to save time. With flat layers, hidden solid layers are printed together too. Walls and visible faces keep the original layer height.");
+    def->tooltip = L("Prints the sparse infill of several thin layers together to save time. With flat layers, hidden solid layers are printed together too. Walls and visible faces keep the original layer height. "
+                     "Does nothing with Fast Grid, which already prints lines two layers tall.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 

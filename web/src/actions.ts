@@ -244,7 +244,7 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   if (news.length) undoable('Update from file', () => { setState((s) => reimport.putVersions(s, versions, area)); place(fresh); });
   else place(fresh);
   const back = captureUndo();
-  if (news.length) toast(dated.some((o) => o.paint) ? 'object_updated_paint' : 'object_updated', { name: news.length > 1 ? `${news.length} parts` : dated[0].name },
+  if (news.length) toast('object_updated', { name: news.length > 1 ? `${news.length} parts` : dated[0].name },
     { action: opts.link ? { label: 'Undo', run: back } : { label: 'Keep both', run: () => { if (back()) place([...news, ...fresh]); } } });
   else if (copies.length) toast('copies_from_name', { n: copies.reduce((n, o) => n + o.instances.length, 0), value: copies.length > 1 ? 's' : '' },
     { action: { label: copies.length > 1 ? 'One of each' : 'Only one', run: () => { if (back()) place(fresh.map((o) => ({ ...o, instances: [o.instances[0]] }))); } } });
