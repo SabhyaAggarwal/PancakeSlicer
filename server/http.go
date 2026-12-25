@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
@@ -875,6 +876,16 @@ func (h *engineHealth) setEngine(next HealthState) {
 	}
 }
 
+func (h *engineHealth) degrade(reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state == HealthDegraded {
+		return
+	}
+	h.reason, h.manifest = reason, nil
+	h.setEngine(HealthDegraded)
+}
+
 func (h *engineHealth) setArtifact(next HealthState) {
 	moveHealth(artifactTransitions, &h.artifactState, next, "artifact qualification")
 }
@@ -905,8 +916,8 @@ func bundleFileHash(name string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func bundleResourceHash(root string) (string, error) {
-	h := sha256.New()
+func bundleResourceHash(root string, workers int) (string, error) {
+	var names []string
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -917,19 +928,35 @@ func bundleResourceHash(root string) (string, error) {
 		if !d.Type().IsRegular() {
 			return errors.New("nonregular resource")
 		}
-		digest, err := bundleFileHash(name)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, name)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(h, "%s\x00%s\n", filepath.ToSlash(relative), digest)
+		names = append(names, name)
 		return nil
 	})
 	if err != nil {
 		return "", err
+	}
+	digests, failures := make([]string, len(names)), make([]error, workers)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(names) && failures[w] == nil; i = int(next.Add(1)) - 1 {
+				digests[i], failures[w] = bundleFileHash(names[i])
+			}
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for i, name := range names {
+		relative, err := filepath.Rel(root, name)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%s\n", filepath.ToSlash(relative), digests[i])
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

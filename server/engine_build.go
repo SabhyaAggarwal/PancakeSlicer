@@ -5,8 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"time"
 )
 
 type EngineBuild struct {
@@ -16,6 +21,77 @@ type EngineBuild struct {
 	Qualified   bool
 	Unqualified string
 	Outputs     map[string]bool
+	Stamp       engineStamp
+	Options     []byte
+}
+
+type engineStamp struct {
+	Manifest  string `json:"manifest"`
+	Tool      string `json:"tool"`
+	Resources string `json:"resources"`
+}
+
+type engineRecord struct {
+	engineStamp
+	Options []byte `json:"options"`
+}
+
+func engineRecordPath(c Config) string { return filepath.Join(c.DataDir, "engine-check.json") }
+
+func stampEngine(c Config, manifest []byte) (engineStamp, error) {
+	sum := sha256.Sum256(manifest)
+	stamp := engineStamp{Manifest: hex.EncodeToString(sum[:])}
+	mark := func(st fs.FileInfo) string { return fmt.Sprintf("%d %d", st.Size(), st.ModTime().UnixNano()) }
+	tool, err := os.Stat(c.Tool)
+	if err != nil {
+		return stamp, err
+	}
+	stamp.Tool = c.Tool + " " + mark(tool)
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\n", c.Resources)
+	err = filepath.WalkDir(c.Resources, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		st, err := d.Info()
+		if err == nil {
+			fmt.Fprintf(h, "%s\x00%s\n", name, mark(st))
+		}
+		return err
+	})
+	stamp.Resources = hex.EncodeToString(h.Sum(nil))
+	return stamp, err
+}
+
+func rememberedEngine(c Config, stamp engineStamp) (engineRecord, bool) {
+	var record engineRecord
+	b, err := os.ReadFile(engineRecordPath(c))
+	return record, err == nil && json.Unmarshal(b, &record) == nil && record.engineStamp == stamp && len(record.Options) > 0
+}
+
+func rememberEngine(c Config, options []byte) {
+	if c.Engine.Stamp.Resources == "" {
+		return
+	}
+	b, err := json.Marshal(engineRecord{c.Engine.Stamp, options})
+	if err == nil {
+		err = durableWrite(engineRecordPath(c), b)
+	}
+	if err != nil {
+		log.Printf("engine check not remembered: %v", err)
+	}
+}
+
+func recheckEngine(c Config, health *engineHealth) {
+	if c.Engine.Options == nil {
+		return
+	}
+	time.Sleep(time.Minute)
+	if err := compareEngine(c, 1); err != nil {
+		os.Remove(engineRecordPath(c))
+		log.Printf("engine check: %v", err)
+		health.degrade(err.Error())
+	}
 }
 
 func checkEngineBuild(c *Config) error {
@@ -26,21 +102,60 @@ func checkEngineBuild(c *Config) error {
 	if err != nil {
 		return fmt.Errorf("engine build manifest unreadable: %w", err)
 	}
-	var manifest struct {
-		Source    string `json:"source_sha"`
-		Binary    string `json:"binary_sha256"`
-		Resources string `json:"resources_sha256"`
+	manifest, err := engineManifest(*c, raw)
+	if err != nil {
+		return err
 	}
+	c.Engine = EngineBuild{Manifest: raw, Binary: manifest.Binary, Resources: manifest.Resources}
+	if stamp, err := stampEngine(*c, raw); err == nil {
+		c.Engine.Stamp = stamp
+		if record, ok := rememberedEngine(*c, stamp); ok {
+			c.Engine.Options = record.Options
+		}
+	}
+	if c.Engine.Options == nil {
+		if err := compareEngine(*c, min(8, runtime.GOMAXPROCS(0))); err != nil {
+			return err
+		}
+	}
+	c.Engine.Outputs, c.Engine.Unqualified = qualifyEngine(c.ArtifactQualification, raw, manifest.Binary, manifest.Resources)
+	c.Engine.Qualified = c.Engine.Unqualified == ""
+	return nil
+}
+
+type engineIdentity struct {
+	Source    string `json:"source_sha"`
+	Binary    string `json:"binary_sha256"`
+	Resources string `json:"resources_sha256"`
+}
+
+func engineManifest(c Config, raw []byte) (engineIdentity, error) {
+	var manifest engineIdentity
 	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Binary == "" || manifest.Resources == "" {
-		return fmt.Errorf("engine build manifest %s has no binary_sha256 and resources_sha256", c.SurfaceManifest)
+		return manifest, fmt.Errorf("engine build manifest %s has no binary_sha256 and resources_sha256", c.SurfaceManifest)
 	}
+	return manifest, nil
+}
+
+func compareEngine(c Config, workers int) error {
+	manifest, err := engineManifest(c, c.Engine.Manifest)
+	if err != nil {
+		return err
+	}
+	var resources string
+	var resourcesErr error
+	hashed := make(chan struct{})
+	go func() {
+		defer close(hashed)
+		resources, resourcesErr = bundleResourceHash(c.Resources, workers)
+	}()
 	binary, err := bundleFileHash(c.Tool)
+	<-hashed
 	if err != nil {
 		return fmt.Errorf("engine %s unreadable: %w", c.Tool, err)
 	}
-	resources, err := bundleResourceHash(c.Resources)
-	if err != nil {
-		return fmt.Errorf("engine resources %s unreadable: %w", c.Resources, err)
+	if resourcesErr != nil {
+		return fmt.Errorf("engine resources %s unreadable: %w", c.Resources, resourcesErr)
 	}
 	if binary != manifest.Binary {
 		return fmt.Errorf("engine %s is not the engine this service was built with (sha256 %s, manifest %s names %s for engine %s); install the engine from the same release as the service", c.Tool, binary, c.SurfaceManifest, manifest.Binary, manifest.Source)
@@ -48,9 +163,6 @@ func checkEngineBuild(c *Config) error {
 	if resources != manifest.Resources {
 		return fmt.Errorf("engine resources %s are not the ones this service was built with (sha256 %s, manifest %s names %s for engine %s); install the resources from the same release as the service", c.Resources, resources, c.SurfaceManifest, manifest.Resources, manifest.Source)
 	}
-	c.Engine = EngineBuild{Manifest: raw, Binary: binary, Resources: resources}
-	c.Engine.Outputs, c.Engine.Unqualified = qualifyEngine(c.ArtifactQualification, raw, binary, resources)
-	c.Engine.Qualified = c.Engine.Unqualified == ""
 	return nil
 }
 

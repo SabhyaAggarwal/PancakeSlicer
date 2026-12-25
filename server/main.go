@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -208,6 +209,13 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 			}
 		}
 	}
+	var catalog *resolve.Catalog
+	catalogLoaded := make(chan error, 1)
+	go func() {
+		var err error
+		catalog, err = loadCatalog(filepath.Join(cfg.Resources, "catalog"))
+		catalogLoaded <- err
+	}()
 	if err := checkEngineBuild(cfg); err != nil {
 		return nil, nil, err
 	}
@@ -220,8 +228,7 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 	if err := configureResolve(cfg.Options.plain); err != nil {
 		return nil, nil, err
 	}
-	catalog, err := loadCatalog(filepath.Join(cfg.Resources, "catalog"))
-	if err != nil {
+	if err := <-catalogLoaded; err != nil {
 		return nil, nil, err
 	}
 	if err := checkStarters(catalog); err != nil {
@@ -261,10 +268,15 @@ func main() {
 			file.Close()
 		}
 	}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		log.Fatal(err)
+	}
 	jobs, catalog, err := startService(&cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
+	go recheckEngine(cfg, jobs.cfg.NativeHealth)
 	srv := &http.Server{Addr: cfg.Listen, Handler: NewServer(cfg, jobs, catalog), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, MaxHeaderBytes: 2 << 20}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -284,7 +296,7 @@ func main() {
 		jobs.Cleanup()
 	}()
 	log.Printf("listening on %s (tool %s, resources %s, jobs %s, %d at once)", cfg.Listen, cfg.Tool, cfg.Resources, cfg.JobRoot, cfg.MaxJobs)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 	<-shutdownDone
