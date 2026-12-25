@@ -34,6 +34,9 @@ static thread_local int s_numeric_locale_depth = 0;
 CNumericLocalesSetter::CNumericLocalesSetter()
 {
     if (s_numeric_locale_depth > 0 && is_decimal_separator_point()) {
+#ifdef __APPLE__
+        m_original_locale = uselocale((locale_t)0);
+#endif
         m_nested = true;
         ++ s_numeric_locale_depth;
         return;
@@ -67,8 +70,13 @@ CNumericLocalesSetter::CNumericLocalesSetter()
 CNumericLocalesSetter::~CNumericLocalesSetter()
 {
     -- s_numeric_locale_depth;
-    if (m_nested)
+    if (m_nested) {
+#ifdef __APPLE__
+        if (uselocale((locale_t)0) != m_original_locale)
+            uselocale(m_original_locale);
+#endif
         return;
+    }
 #ifdef _WIN32
     std::setlocale(LC_NUMERIC, m_orig_numeric_locale.data());
 #else
