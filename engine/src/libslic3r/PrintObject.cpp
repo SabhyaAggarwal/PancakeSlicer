@@ -1116,8 +1116,10 @@ void PrintObject::contour_z()
 void PrintObject::clear_overhangs_for_lift()
 {
     if (!m_shared_object) {
-        for (Layer* l : m_layers)
-            l->loverhangs.clear();
+        for (Layer* l : m_layers) {
+            ExPolygons().swap(l->loverhangs);
+            l->loverhangs_bbox = BoundingBox();
+        }
     }
 }
 
@@ -1126,6 +1128,16 @@ static const float g_min_overhang_percent_for_lift = 0.3f;
 void PrintObject::detect_overhangs_for_lift()
 {
     if (this->set_started(posDetectOverhangsForLift)) {
+        const auto &z_hop_types = m_print->config().z_hop_types.values;
+        const bool need_overhangs_for_lift = z_hop_types.empty() ||
+            std::any_of(z_hop_types.begin(), z_hop_types.end(),
+                        [](int v) { return ZHopType(v) == ZHopType::zhtAuto; });
+        this->clear_overhangs_for_lift();
+        if (!need_overhangs_for_lift) {
+            this->set_done(posDetectOverhangsForLift);
+            return;
+        }
+
         const double nozzle_diameter = m_print->config().nozzle_diameter.get_at(0);
         const coordf_t line_width = this->config().get_abs_value("line_width", nozzle_diameter);
 
@@ -1134,8 +1146,6 @@ void PrintObject::detect_overhangs_for_lift()
         size_t num_raft_layers = m_slicing_params.raft_layers();
 
         m_print->set_status(71, L("Detect overhangs for auto-lift"));
-
-        this->clear_overhangs_for_lift();
 
         tbb::spin_mutex layer_storage_mutex;
         tbb::parallel_for(tbb::blocked_range<size_t>(num_raft_layers + 1, num_layers),
