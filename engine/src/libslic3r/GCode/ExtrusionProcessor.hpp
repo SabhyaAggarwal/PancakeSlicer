@@ -559,14 +559,16 @@ class ExtrusionQualityEstimator
     std::unordered_map<const PrintObject*, std::shared_ptr<const CurledLines>> prev_curled_extrusions;
     std::unordered_map<const PrintObject*, const Layer*>                      prev_layer_sources;
     std::unordered_map<const PrintObject*, const Layer*>                      last_prepared_layers;
-    std::vector<PrecomputedOverhangLayer>                                     precomputed_layers;
-    const PrintObject                                                        *current_object;
+    std::shared_ptr<const std::vector<PrecomputedOverhangLayer>>              precomputed_layers;
+    const PrintObject                                                        *current_object{ nullptr };
 
     const PrecomputedOverhangLayer *precomputed_for(const PrintObject *object) const
     {
-        auto it = std::find_if(precomputed_layers.begin(), precomputed_layers.end(),
+        if (!precomputed_layers)
+            return nullptr;
+        auto it = std::find_if(precomputed_layers->begin(), precomputed_layers->end(),
                                [object](const PrecomputedOverhangLayer &layer) { return layer.object == object; });
-        return it == precomputed_layers.end() ? nullptr : &*it;
+        return it == precomputed_layers->end() ? nullptr : &*it;
     }
 
     template<typename T> static const T &or_empty(const std::shared_ptr<const T> &tree)
@@ -577,13 +579,29 @@ class ExtrusionQualityEstimator
 
 public:
     void set_current_object(const PrintObject *object) { current_object = object; }
+    const PrintObject *get_current_object() const { return current_object; }
+
+    void assume_prepared(const PrintObject *object, const Layer *layer) { last_prepared_layers[object] = layer; }
+    const Layer *previous_layer(const PrintObject *object) const
+    {
+        const auto it = prev_layer_sources.find(object);
+        return it == prev_layer_sources.end() ? nullptr : it->second;
+    }
+    void forget_layers()
+    {
+        prev_layer_boundaries.clear();
+        prev_curled_extrusions.clear();
+        prev_layer_sources.clear();
+        last_prepared_layers.clear();
+        precomputed_layers.reset();
+    }
 
     bool holds(const Layer *layer) const
     {
         return std::any_of(last_prepared_layers.begin(), last_prepared_layers.end(), [layer](const auto &last) { return last.second == layer; });
     }
 
-    void set_precomputed_layers(std::vector<PrecomputedOverhangLayer> &&layers) { precomputed_layers = std::move(layers); }
+    void set_precomputed_layers(std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> layers) { precomputed_layers = std::move(layers); }
 
     void prepare_for_new_layer(const PrintObject * obj, const Layer *layer)
     {

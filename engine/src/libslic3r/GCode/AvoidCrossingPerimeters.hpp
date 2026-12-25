@@ -26,6 +26,24 @@ public:
     bool        disabled_once() const   { return m_disabled_once; }
     void        reset_once_modifiers()  { m_use_external_mp_once = false; m_disabled_once = false; }
 
+    struct Modifiers
+    {
+        bool external;
+        bool external_once;
+        bool disabled_once;
+        bool operator==(const Modifiers &rhs) const
+        {
+            return external == rhs.external && external_once == rhs.external_once && disabled_once == rhs.disabled_once;
+        }
+    };
+    Modifiers   modifiers() const { return { m_use_external_mp, m_use_external_mp_once, m_disabled_once }; }
+    void        set_modifiers(const Modifiers &modifiers)
+    {
+        m_use_external_mp      = modifiers.external;
+        m_use_external_mp_once = modifiers.external_once;
+        m_disabled_once        = modifiers.disabled_once;
+    }
+
     void        init_layer(const Layer &layer);
 
     Polyline    travel_to(const GCode& gcodegen, const Point& point)

@@ -19,7 +19,7 @@ public:
     static bool travel_clear_of_slices(const Layer &layer, const Polyline &travel, double margin);
 
 private:
-    const Layer                        *m_layer;
+    const Layer                        *m_layer{ nullptr };
     std::vector<const ExPolygon*>       m_internal_islands;
     using AABBTree = AABBTreeIndirect::Tree<2, coord_t>;
     AABBTree                            m_aabbtree_internal_islands;

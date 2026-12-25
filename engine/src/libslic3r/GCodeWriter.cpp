@@ -1736,6 +1736,45 @@ std::string GCodeWriter::set_extruder(unsigned int filament_id)
     return this->need_toolchange(filament_id) ? this->toolchange(filament_id, (int) extruder_id) : "";
 }
 
+GCodeWriter::Motion GCodeWriter::motion() const
+{
+    const Extruder *extruder = this->filament();
+    return { m_pos, m_lifted, m_to_lift, m_to_lift_type, m_is_current_pos_clear, m_limit_next_travel_z, m_current_speed, m_last_jerk,
+             m_last_acceleration, m_last_travel_acceleration, m_curr_extruder_id, extruder != nullptr ? extruder->id() : (unsigned int)(-1),
+             extruder != nullptr ? extruder->motion() : Extruder::Motion{ 0., 0., 0. }, m_gcode_label_objects_start, m_gcode_label_objects_end };
+}
+
+void GCodeWriter::set_motion(const Motion &motion)
+{
+    assert(motion.extruder == m_curr_extruder_id && this->filament() != nullptr && this->filament()->id() == motion.filament);
+    m_pos                       = motion.pos;
+    m_lifted                    = motion.lifted;
+    m_to_lift                   = motion.to_lift;
+    m_to_lift_type              = motion.to_lift_type;
+    m_is_current_pos_clear      = motion.position_clear;
+    m_limit_next_travel_z       = motion.limit_next_travel_z;
+    m_current_speed             = motion.speed;
+    m_last_jerk                 = motion.jerk;
+    m_last_acceleration         = motion.acceleration;
+    m_last_travel_acceleration  = motion.travel_acceleration;
+    m_gcode_label_objects_start = motion.object_start;
+    m_gcode_label_objects_end   = motion.object_end;
+    this->filament()->set_motion(motion.extrusion);
+}
+
+void GCodeWriter::copy_from(const GCodeWriter &other)
+{
+    *this        = other;
+    m_own_shared = std::make_shared<Extruder::SharedMotion>();
+    for (Extruder &extruder : m_filament_extruders) {
+        extruder.move_to(&this->config, m_own_shared.get());
+        extruder.log_extrusion(nullptr);
+    }
+    for (Extruder *&extruder : m_curr_filament_extruder)
+        if (extruder != nullptr)
+            extruder = m_filament_extruders.data() + (extruder - other.m_filament_extruders.data());
+}
+
 void GCodeWriter::init_extruder(unsigned int filament_id)
 {
     if (m_curr_extruder_id == -1 && filament_id != -1) {

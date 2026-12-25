@@ -435,6 +435,7 @@ protected:
         const size_t                     single_object_instance_idx,
         const unsigned int               extruder_id);
 
+    struct LayerAhead;
     LayerResult process_layer(
         const Print                     &print,
         const std::vector<LayerToPrint> &layers,
@@ -443,7 +444,8 @@ protected:
 		const std::vector<const PrintInstance*> *ordering,
         const int                        most_used_extruder,
         const size_t                     single_object_idx = size_t(-1),
-        const bool                       prime_extruder = false);
+        const bool                       prime_extruder = false,
+        LayerAhead                      *ahead = nullptr);
     void process_layers(
         const Print                                                         &print,
         const ToolOrdering                                                  &tool_ordering,
@@ -542,6 +544,129 @@ protected:
 		const std::vector<const PrintInstance*>     	*ordering,
 		const size_t                     				 single_object_instance_idx);
 
+    struct InstanceVisit
+    {
+        size_t              instance_idx;
+        std::vector<size_t> islands;
+        bool                first_visit;
+    };
+
+    struct LayerPlan
+    {
+        std::map<unsigned int, std::vector<ObjectByExtruder>>                                       by_extruder;
+        std::map<std::pair<const SupportLayer *, ExtrusionRole>, unsigned int>                      support_filaments;
+        std::vector<std::unique_ptr<ExtrusionEntityCollection>>                                     split_perimeters;
+        std::map<unsigned int, std::pair<std::vector<InstanceToPrint>, std::vector<InstanceVisit>>> visits;
+    };
+
+    struct PathPlace
+    {
+        size_t              visit{ 0 };
+        size_t              island{ 0 };
+        size_t              phase{ 0 };
+        size_t              region{ 0 };
+        size_t              entity{ 0 };
+        std::vector<size_t> island_order;
+        std::shared_ptr<const std::vector<const ExtrusionEntity *>> wall_order;
+        bool                operator==(const PathPlace &rhs) const
+        {
+            return visit == rhs.visit && island == rhs.island && phase == rhs.phase && region == rhs.region && entity == rhs.entity &&
+                   island_order == rhs.island_order &&
+                   (wall_order == rhs.wall_order || (wall_order && rhs.wall_order && *wall_order == *rhs.wall_order));
+        }
+    };
+
+    struct PathState
+    {
+        GCodeWriter::Motion                          writer;
+        AvoidCrossingPerimeters::Modifiers           crossing;
+        Polyline                                     wipe_path;
+        Point3                                       last_pos;
+        bool                                         last_pos_defined;
+        bool                                         need_change_layer_lift_z;
+        bool                                         resonance_avoidance;
+        bool                                         object_layer_over_raft;
+        bool                                         multi_flow_pa_set;
+        double                                       multi_flow_average;
+        double                                       last_mm3_mm;
+        float                                        last_width;
+        float                                        last_height;
+        ExtrusionRole                                last_extrusion_role;
+        ExtrusionRole                                last_processor_extrusion_role;
+        ExtrusionRole                                last_notgapfill_extrusion_role;
+        std::array<bool, ExtrusionRole::erCount>     role_fan_on;
+        std::array<int, ExtrusionRole::erCount>      role_fan_layer;
+        Vec2d                                        origin;
+        std::pair<const PrintObject *, Point>        object_copy;
+        const Layer                                 *layer;
+        const PrintRegion                           *region;
+        const PrintObject                           *estimated_object;
+        const PrintObjectConfig                     *object_config;
+        const PrintRegionConfig                     *region_config;
+        int                                          layer_index;
+        size_t                                       config_layer;
+        coordf_t                                     nominal_z;
+        bool                                         operator==(const PathState &rhs) const;
+    };
+
+    struct LayerAhead
+    {
+        static constexpr size_t MaxCheckpoints = 64;
+        struct Checkpoint
+        {
+            PathPlace place;
+            PathState state;
+            size_t    gcode;
+            size_t    extruded;
+            size_t    seams;
+        };
+        LayerPlan                                                plan;
+        std::string                                              gcode;
+        std::vector<double>                                      extruded;
+        std::vector<std::pair<float, float>>                     seams;
+        std::vector<Checkpoint>                                  checkpoints;
+        std::vector<std::pair<const PrintObject *, const Layer *>> below;
+        PathState                                                end;
+    };
+
+    struct PrecomputedLayer
+    {
+        size_t                                                       index{ size_t(-1) };
+        std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers;
+        std::shared_ptr<LayerAhead>                                  ahead;
+    };
+
+    struct VisitContext
+    {
+        const Print                     &print;
+        const std::vector<LayerToPrint> &layers;
+        const LayerTools                &layer_tools;
+        const Layer                     &layer;
+        bool                             first_layer;
+        bool                             has_wipe_tower;
+        bool                             needs_timelapse;
+        bool                             has_timelapse;
+        LiftType                         auto_lift_type;
+        std::function<std::string()>     timelapse_gcode;
+        const LayerAhead                *ahead;
+        std::set<std::pair<size_t, size_t>> belt_brim_emitted;
+    };
+
+    LayerPlan                   plan_layer(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
+                                           const std::vector<const PrintInstance *> *ordering, size_t single_object_instance_idx);
+    void                        extrude_visits(std::string &gcode, VisitContext &context, LayerPlan &plan, unsigned int extruder_id);
+    bool                        can_write_ahead(const Print &print) const;
+    std::unique_ptr<GCode>      make_ahead_writer() const;
+    std::unique_ptr<LayerAhead> write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
+                                                  int layer_index, const std::vector<const PrintInstance *> *ordering,
+                                                  std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers, std::string buffer);
+    PathState                   path_state() const;
+    void                        set_path_state(const PathState &state);
+    bool                        joins_ahead(std::string &gcode, size_t region, size_t entity);
+    void                        apply_object_config(const Print &print, const PrintObject &object);
+    void                        apply_region_config(const PrintRegion &region);
+    void                        prepare_overhang_estimator(const std::vector<LayerToPrint> &layers);
+
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
     void            extrude_perimeters(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
     void            extrude_infill(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
@@ -602,15 +727,17 @@ protected:
 
     std::set<ObjectInstanceID>      m_objsWithBrim;
     SeamPlacer                          m_seam_placer;
+    const SeamPlacer                   *m_seams{ &m_seam_placer };
+    std::vector<std::pair<float, float>> *m_seam_log{ nullptr };
+    LayerAhead                         *m_recording{ nullptr };
+    const LayerAhead                   *m_joining{ nullptr };
+    size_t                              m_join_attempts{ 0 };
+    bool                                m_joined{ false };
+    PathPlace                           m_place;
+    const PrintObjectConfig            *m_applied_object{ nullptr };
+    const PrintRegionConfig            *m_applied_region{ nullptr };
     bool                                m_release_printed{ false };
     std::string                         m_gcode_buffer;
-
-    struct InstanceVisit
-    {
-        size_t              instance_idx;
-        std::vector<size_t> islands;
-        bool                first_visit;
-    };
 
     struct IslandOrderNode
     {
