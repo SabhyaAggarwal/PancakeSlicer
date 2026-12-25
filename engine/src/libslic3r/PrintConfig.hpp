@@ -134,6 +134,7 @@ enum InfillPattern : int {
     ipAdaptiveTriangles,
     ipOneStroke,
     ipOpenFlow,
+    ipStaggeredTriangles,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
@@ -168,6 +169,7 @@ inline bool is_separable_infill_pattern(InfillPattern pattern)
     case ipFastGrid:
     case ipOneStroke:
     case ipOpenFlow:
+    case ipStaggeredTriangles:
         return true;
     default:
         return false;

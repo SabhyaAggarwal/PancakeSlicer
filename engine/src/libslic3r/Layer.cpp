@@ -456,6 +456,7 @@ coordf_t Layer::get_sparse_infill_max_void_area()
             case ipAdaptiveCubic:
             case ipTriangles:
             case ipAdaptiveTriangles:
+            case ipStaggeredTriangles:
             case ipStars:
             case ipSupportCubic:
             case ipOneStroke:

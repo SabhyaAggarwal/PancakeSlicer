@@ -5720,7 +5720,8 @@
       "octagramspiral",
       "fastgrid",
       "onestroke",
-      "openflow"
+      "openflow",
+      "staggered-triangles"
     ],
     "enum_labels": [
       "Rectilinear",
@@ -5752,7 +5753,8 @@
       "Octagram Spiral",
       "Fast Grid",
       "One Stroke",
-      "Open Flow"
+      "Open Flow",
+      "Staggered Triangles"
     ],
     "min": -3.4028234663852886e+38,
     "max": 3.4028234663852886e+38,

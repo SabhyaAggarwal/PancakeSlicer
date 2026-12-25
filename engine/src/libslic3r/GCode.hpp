@@ -547,6 +547,8 @@ protected:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
+    enum class StaggeredPass { Sunk, UnderBricks, Raised };
+    std::string     extrude_staggered_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, StaggeredPass pass);
     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_z_rivet_plug(const ZRivetPlugPath &plug);

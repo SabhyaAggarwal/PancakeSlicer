@@ -327,7 +327,8 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "fastgrid", ipFastGrid },
     { "adaptivetriangles", ipAdaptiveTriangles },
     { "onestroke", ipOneStroke },
-    { "openflow", ipOpenFlow }
+    { "openflow", ipOpenFlow },
+    { "staggered-triangles", ipStaggeredTriangles }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -3741,6 +3742,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("fastgrid");
     def->enum_values.push_back("onestroke");
     def->enum_values.push_back("openflow");
+    def->enum_values.push_back("staggered-triangles");
     def->enum_labels.push_back(L("Rectilinear"));
     def->enum_labels.push_back(L("Aligned Rectilinear"));
     def->enum_labels.push_back(L("Zig Zag"));
@@ -3771,6 +3773,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Fast Grid"));
     def->enum_labels.push_back(L("One Stroke"));
     def->enum_labels.push_back(L("Open Flow"));
+    def->enum_labels.push_back(L("Staggered Triangles"));
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipCrossHatch));
 
     def = this->add("sparse_infill_smooth_factor", coPercent);

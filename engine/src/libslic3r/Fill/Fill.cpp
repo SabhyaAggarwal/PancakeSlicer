@@ -36,6 +36,7 @@
 #include "FillAdaptiveTriangles.hpp"
 #include "FillRectilinear.hpp"
 #include "FillLightning.hpp"
+#include "FillStaggered.hpp"
 #include "FillConcentricInternal.hpp"
 #include "FillTpmsD.hpp"
 #include "FillTpmsFK.hpp"
@@ -1567,6 +1568,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
         else if (surface_fill.params.pattern == ipAdaptiveTriangles)
             dynamic_cast<FillAdaptiveTriangles::Filler *>(f.get())->field = this->object()->adaptive_triangles_field(surface_fill.region_id);
+        else if (auto *staggered = dynamic_cast<FillStaggered*>(f.get()))
+            staggered->layer = this;
         bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
         double link_max_length = 0.;
         if (! surface_fill.params.bridge) {
@@ -1749,6 +1752,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipFastGrid:
         case ipAdaptiveTriangles:
         case ipOneStroke:
+        case ipStaggeredTriangles:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;

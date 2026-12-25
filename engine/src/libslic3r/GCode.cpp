@@ -7229,12 +7229,15 @@ LayerResult GCode::process_layer(
                             gcode += insert_timelapse_gcode();
                             has_insert_timelapse_gcode = true;
                         }
+                        gcode += this->extrude_staggered_infill(print, by_region_specific, StaggeredPass::Sunk);
                         gcode += this->extrude_infill(print, by_region_specific, false);
+                        gcode += this->extrude_staggered_infill(print, by_region_specific, StaggeredPass::UnderBricks);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true, true);
                     }
                     gcode += this->extrude_infill(print,by_region_specific, true);
+                    gcode += this->extrude_staggered_infill(print, by_region_specific, StaggeredPass::Raised);
                 }
                 gcode += this->emit_deferred_after_layer(instance_to_print.print_object, extruder_id);
 
@@ -7478,11 +7481,14 @@ LayerResult GCode::process_layer(
                             gcode += insert_timelapse_gcode();
                             has_insert_timelapse_gcode = true;
                         }
+                        gcode += this->extrude_staggered_infill(print, by_region_specific, StaggeredPass::Sunk);
                         gcode += this->extrude_infill(print, by_region_specific, false);
+                        gcode += this->extrude_staggered_infill(print, by_region_specific, StaggeredPass::UnderBricks);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true, true);
                         gcode += this->extrude_infill(print, by_region_specific, true);
+                        gcode += this->extrude_staggered_infill(print, by_region_specific, StaggeredPass::Raised);
                     }
                 }
 
@@ -8822,6 +8828,86 @@ std::string GCode::extrude_z_rivet_plug(const ZRivetPlugPath &plug)
     return buf + this->extrude_path(plug, "z-rivet plug", 0.) + "; Z_RIVET_PLUG_END\n";
 }
 
+struct StaggeredLine
+{
+    int    rank = 0;
+    double low = 0., high = 0., end = 0.;
+
+    double raise() const { return high > 0. ? high : low; }
+};
+
+static StaggeredLine staggered_line(const ExtrusionEntity &ee)
+{
+    const auto   *road = dynamic_cast<const ExtrusionMultiPath *>(&ee);
+    const auto   *path = road != nullptr && !road->empty() ? &road->paths.front() : dynamic_cast<const ExtrusionPath *>(&ee);
+    StaggeredLine out;
+    if (path == nullptr || path->infill_rank == 0 || path->role() != erInternalInfill || path->nonplanar_source)
+        return out;
+    coord_t low = std::numeric_limits<coord_t>::max(), high = std::numeric_limits<coord_t>::lowest();
+    auto    add = [&low, &high](const ExtrusionPath &piece) {
+        for (const Point3 &p : piece.polyline.points) {
+            low  = std::min(low, p.z());
+            high = std::max(high, p.z());
+        }
+    };
+    if (road != nullptr)
+        std::for_each(road->paths.begin(), road->paths.end(), add);
+    else
+        add(*path);
+    out.rank = path->infill_rank;
+    out.low  = unscale<double>(low);
+    out.high = unscale<double>(high);
+    out.end  = unscale<double>(ee.last_point3().z());
+    return out;
+}
+
+std::string GCode::extrude_staggered_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, StaggeredPass pass)
+{
+    struct Group
+    {
+        double                               raise = 0.;
+        std::vector<const ExtrusionEntity *> lines;
+    };
+    const double brick = 0.5 * (m_layer->upper_layer != nullptr ? std::min(m_layer->height, m_layer->upper_layer->height) : m_layer->height) - 0.001;
+    std::map<std::pair<int, size_t>, Group> groups;
+    for (size_t i = 0; i < by_region.size(); ++i) {
+        const bool bricks = !by_region[i].infills.empty() && print.get_print_region(i).config().brick_walls.value == BrickWalls::HalfLayer;
+        for (const ExtrusionEntity *ee : by_region[i].infills) {
+            const StaggeredLine line = staggered_line(*ee);
+            if (line.rank == 0 || line.raise() == 0. ||
+                pass != (line.raise() < 0. ? StaggeredPass::Sunk : bricks && line.raise() < brick ? StaggeredPass::UnderBricks : StaggeredPass::Raised))
+                continue;
+            Group &group = groups[{ line.rank, i }];
+            group.raise  = std::max(group.raise, line.raise());
+            group.lines.emplace_back(ee);
+        }
+    }
+
+    std::string gcode;
+    for (auto &[key, group] : groups) {
+        m_config.apply(print.get_print_region(key.second).config());
+        BrickTop top;
+        for (const ExtrusionEntity *ee : group.lines)
+            for (const Line &line : ee->as_polyline().lines())
+                top.lines.emplace_back(Point::new_scale(this->point_to_gcode(line.a)), Point::new_scale(this->point_to_gcode(line.b)));
+        top.box = get_extents(top.lines);
+        top.z   = m_nominal_z + group.raise;
+        m_brick_tops.emplace_back(std::move(top));
+
+        std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
+        chain_and_reorder_extrusion_entities(group.lines, m_last_pos.to_point(), reversed);
+        for (const ExtrusionEntity *ee : group.lines) {
+            const StaggeredLine line = staggered_line(*ee);
+            gcode += this->extrude_entity(*ee, "infill");
+            if (line.high - line.low > EPSILON)
+                m_wipe.reset_path();
+            if (group.raise - line.end > EPSILON && pass != StaggeredPass::Sunk)
+                gcode += m_writer.travel_to_z(m_nominal_z + group.raise, "lift over raised infill");
+        }
+    }
+    return gcode;
+}
+
 std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
 {
     std::string                                   gcode;
@@ -8837,7 +8923,7 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
             for (const ExtrusionEntity *ee : region.infills)
                 if (!ironing && is_z_rivet_pour(*ee))
                     pours.emplace_back(ee);
-                else if ((ee->role() == erIroning) == ironing &&
+                else if ((ee->role() == erIroning) == ironing && staggered_line(*ee).raise() == 0. &&
                     !(curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee)))
                     extrusions.emplace_back(ee);
             if (! extrusions.empty()) {

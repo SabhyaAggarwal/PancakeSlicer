@@ -45,6 +45,7 @@
 #include "FillCrossHatch.hpp"
 #include "FillOneStroke.hpp"
 #include "FillOpenFlow.hpp"
+#include "FillStaggered.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/ShortestPath.hpp"
 #include "libslic3r/Line.hpp"
@@ -85,6 +86,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
     case ipOctagramSpiral:      return new FillOctagramSpiral();
     case ipOneStroke:           return new FillOneStroke();
     case ipOpenFlow:            return new FillOpenFlow();
+    case ipStaggeredTriangles:  return new FillStaggered();
     case ipAdaptiveCubic:       return new FillAdaptive::Filler();
     case ipSupportCubic:        return new FillAdaptive::Filler();
     case ipAdaptiveTriangles:   return new FillAdaptiveTriangles::Filler();
