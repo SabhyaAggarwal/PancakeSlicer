@@ -44,6 +44,7 @@ type SliceSpec struct {
 	Normal                 string                     `json:"normal,omitempty"`
 	Up                     string                     `json:"up,omitempty"`
 	ForcePlanar            bool                       `json:"force_planar,omitempty"`
+	LowMemory              bool                       `json:"low_memory,omitempty"`
 	Floating               bool                       `json:"floating,omitempty"`
 	AllowMixedTemperatures bool                       `json:"allow_mixed_temperatures,omitempty"`
 	UseSurface             bool                       `json:"use_surface,omitempty"`
@@ -301,7 +302,7 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 		}
 	}
 	spec.Plate, spec.ProjectEdits = cleanNames(spec.Plate, 3), cleanNames(spec.ProjectEdits, 3)
-	req := JobRequest{Orient: spec.Operation == "orient" || spec.Operation == "orient-scores", AutoOrient: spec.Orient, Output: spec.Output, Filename: spec.Filename}
+	req := JobRequest{Orient: spec.Operation == "orient" || spec.Operation == "orient-scores", AutoOrient: spec.Orient, LowMemory: spec.LowMemory, Output: spec.Output, Filename: spec.Filename}
 	if v := r.Header.Get(sessionHeader); len(v) <= 256 {
 		req.Session = v
 	}

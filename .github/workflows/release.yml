@@ -93,6 +93,33 @@ jobs:
             gh release upload "$TAG" "$source"
           fi
 
+  cli:
+    name: Command line tool
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: server/go.sum
+      - name: Build it for every platform
+        run: .github/scripts/build/cli.sh "${TAG#v}" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pancake-cli
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attach it to the draft release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/build/attach.sh dist/*
+
   engine-mac-arm64:
     needs: prepare
     if: contains(needs.prepare.outputs.targets, ' mac-arm64 ')
@@ -347,7 +374,7 @@ jobs:
   # release is published. On any failure it stops before the first tag, so the draft stays a draft.
   gate:
     name: Gate and publish
-    needs: [prepare, reference, engine-mac-arm64, engine-mac-x64, engine-win-x64, engine-linux-x64, engine-linux-arm64, platform-mac-arm64, platform-mac-x64, platform-win-x64, platform-linux-x64, platform-linux-arm64]
+    needs: [prepare, cli, reference, engine-mac-arm64, engine-mac-x64, engine-win-x64, engine-linux-x64, engine-linux-arm64, platform-mac-arm64, platform-mac-x64, platform-win-x64, platform-linux-x64, platform-linux-arm64]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -360,7 +387,10 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           ok=true
-          [ "$(jq -r '.reference.result' <<<"$RESULTS")" = success ] || { echo "::error::reference: $(jq -r '.reference.result' <<<"$RESULTS")"; ok=false; }
+          for job in reference cli; do
+            r=$(jq -r --arg j "$job" '.[$j].result' <<<"$RESULTS")
+            [ "$r" = success ] || { echo "::error::$job: $r"; ok=false; }
+          done
           for t in $TARGETS; do
             for job in engine-$t platform-$t; do
               r=$(jq -r --arg j "$job" '.[$j].result' <<<"$RESULTS")
