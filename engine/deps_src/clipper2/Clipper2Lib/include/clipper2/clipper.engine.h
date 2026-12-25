@@ -260,6 +260,7 @@ namespace Clipper2Lib {
 		};
 		std::vector<Active*> ending_edges_;
 		size_t ending_count_ = 0;
+		size_t active_count_ = 0;
 		bool beam_sorted_ = false;
 		std::vector<SelItem> sel_buf_;
 		std::vector<SelItem> sel_tmp_;

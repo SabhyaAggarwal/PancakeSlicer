@@ -122,12 +122,7 @@ void DistanceField::update(const Point& to_node, const Point& added_leaf)
     BoundingBox grid;
     {
         Point diagonal(m_supporting_radius, m_supporting_radius);
-        Point iextent(extent.cast<coord_t>());
         grid = BoundingBox(added_leaf - diagonal, added_leaf + diagonal);
-        grid.merge(to_node - iextent);
-        grid.merge(to_node + iextent);
-        grid.merge(added_leaf - iextent);
-        grid.merge(added_leaf + iextent);
 
         grid.min.x() = std::max(grid.min.x(), m_unsupported_points_bbox.min.x());
         grid.min.y() = std::max(grid.min.y(), m_unsupported_points_bbox.min.y());

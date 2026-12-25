@@ -177,10 +177,10 @@ namespace Clipper2Lib {
 
   inline double GetDx(const Point64& pt1, const Point64& pt2)
   {
-    int64_t dy = pt2.y - pt1.y;
-    int64_t dx = pt2.x - pt1.x;
+    const int64_t dy = pt2.y - pt1.y;
+    const int64_t dx = pt2.x - pt1.x;
     if (dy != 0)
-      return dx == 0 ? 0.0 : static_cast<double>(dx) / static_cast<double>(dy);
+      return static_cast<double>(dx) / static_cast<double>(dy);
     else if (dx > 0)
       return -std::numeric_limits<double>::max();
     else
@@ -189,8 +189,9 @@ namespace Clipper2Lib {
 
   inline int64_t TopX(const Active& ae, const int64_t currentY)
   {
-    const int64_t sloped = ae.bot.x + RoundNearest(ae.dx * (currentY - ae.bot.y));
-    return ((currentY == ae.top.y) | (ae.top.x == ae.bot.x)) ? ae.top.x : sloped;
+    const int64_t sloped = ae.bot.x + RoundNearest(ae.dx * static_cast<double>(currentY - ae.bot.y));
+    const int64_t mask = -static_cast<int64_t>((currentY == ae.top.y) | (ae.top.x == ae.bot.x));
+    return (ae.top.x & mask) | (sloped & ~mask);
   }
 
 
@@ -922,6 +923,7 @@ namespace Clipper2Lib {
     scanline_locmin_iter_ = minima_list_.cbegin();
     current_locmin_iter_ = minima_list_.begin();
     actives_ = nullptr;
+    active_count_ = 0;
     sel_ = nullptr;
     succeeded_ = true;
   }
@@ -1007,7 +1009,6 @@ namespace Clipper2Lib {
     }
     if (*it != y) scanline_list_.insert(it, y);
   }
-
 
   bool ClipperBase::PopScanline(int64_t& y)
   {
@@ -1346,6 +1347,7 @@ namespace Clipper2Lib {
       e.prev_in_ael = nullptr;
       e.next_in_ael = nullptr;
       actives_ = &e;
+      ++active_count_;
     }
     else if (hint && e.curr_x > hint->curr_x)
     {
@@ -1359,6 +1361,7 @@ namespace Clipper2Lib {
       if (e2->next_in_ael) e2->next_in_ael->prev_in_ael = &e;
       e.prev_in_ael = e2;
       e2->next_in_ael = &e;
+      ++active_count_;
     }
     else if (!IsValidAelOrder(*actives_, e))
     {
@@ -1366,6 +1369,7 @@ namespace Clipper2Lib {
       e.next_in_ael = actives_;
       actives_->prev_in_ael = &e;
       actives_ = &e;
+      ++active_count_;
     }
     else
     {
@@ -1379,6 +1383,7 @@ namespace Clipper2Lib {
       if (e2->next_in_ael) e2->next_in_ael->prev_in_ael = &e;
       e.prev_in_ael = e2;
       e2->next_in_ael = &e;
+      ++active_count_;
     }
   }
 
@@ -1547,6 +1552,7 @@ namespace Clipper2Lib {
         right_bound->wind_cnt = left_bound->wind_cnt;
         right_bound->wind_cnt2 = left_bound->wind_cnt2;
         InsertRightEdge(*left_bound, *right_bound);
+        ++active_count_;
         if (contributing)
         {
           AddLocalMinPoly(*left_bound, *right_bound, left_bound->bot, true);
@@ -2022,15 +2028,18 @@ namespace Clipper2Lib {
     e->vertex_top = NextVertex(*e);
     e->top = e->vertex_top->pt;
     e->curr_x = e->bot.x;
-    SetDx(*e);
 
-    if (IsJoined(*e)) Split(*e, e->bot);
-
-    if (IsHorizontal(*e))
+    const int64_t dy = e->top.y - e->bot.y;
+    if (dy == 0)
     {
+      e->dx = (e->top.x > e->bot.x) ? -std::numeric_limits<double>::max() : std::numeric_limits<double>::max();
+      if (IsJoined(*e)) Split(*e, e->bot);
       if (!IsOpen(*e)) TrimHorz(*e, preserve_collinear_);
       return;
     }
+
+    e->dx = static_cast<double>(e->top.x - e->bot.x) / static_cast<double>(dy);
+    if (IsJoined(*e)) Split(*e, e->bot);
 
     InsertScanline(e->top.y);
     if (IsHotEdge(*e))
@@ -2380,42 +2389,35 @@ namespace Clipper2Lib {
   {
     Active* prev = e.prev_in_ael;
     Active* next = e.next_in_ael;
-    if (!prev && !next && (&e != actives_)) return;  // already deleted
+    if (!prev && !next && (&e != actives_)) return;
     if (prev)
       prev->next_in_ael = next;
     else
       actives_ = next;
     if (next) next->prev_in_ael = prev;
+    --active_count_;
     active_nodes_.Give(&e);
   }
 
 
   inline bool ClipperBase::AdjustCurrX(const int64_t top_y)
   {
+    if (ending_edges_.size() <= active_count_)
+      ending_edges_.resize(active_count_ + 64);
+    Active** end_data = ending_edges_.data();
     bool sorted = true;
     int64_t prev_x = std::numeric_limits<int64_t>::min();
     size_t count = 0;
-    size_t cap = ending_edges_.size();
-    if (cap == 0)
+    for (Active* e = actives_; e; )
     {
-      ending_edges_.resize(64);
-      cap = 64;
-    }
-    Active** end_data = ending_edges_.data();
-    for (Active* e = actives_; e; e = e->next_in_ael)
-    {
+      Active* next = e->next_in_ael;
       const int64_t x = TopX(*e, top_y);
       e->curr_x = x;
-      if (count == cap)
-      {
-        cap = 2 * cap;
-        ending_edges_.resize(cap);
-        end_data = ending_edges_.data();
-      }
       end_data[count] = e;
       count += (e->top.y == top_y);
       sorted &= (prev_x <= x);
       prev_x = x;
+      e = next;
     }
     ending_count_ = count;
     return sorted;
