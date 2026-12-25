@@ -8940,6 +8940,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("support_interface_flat_only", coBool);
+    def->label    = L("Interface filament only under flat areas");
+    def->category = L("Support");
+    def->tooltip = L("On a slope every layer needs only a sliver of interface, and each sliver costs two filament changes. "
+                     "With this on, slopes get ordinary support with a gap of one layer, "
+                     "and the interface filament is used only on layers where a flat underside rests on the support.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("support_line_width", coFloatOrPercent);
     def->label = L("Support");
     def->category = L("Quality");

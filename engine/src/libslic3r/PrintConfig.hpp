@@ -1191,6 +1191,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                 support_filament))
     ((ConfigOptionFloatOrPercent,      support_line_width))
     ((ConfigOptionBool,                support_interface_not_for_body))
+    ((ConfigOptionBool,                support_interface_flat_only))
     ((ConfigOptionBool,                support_interface_loop_pattern))
     ((ConfigOptionBool,                support_interface_cross))
     ((ConfigOptionBool,                support_skip_small_gaps))

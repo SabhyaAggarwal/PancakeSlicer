@@ -122,6 +122,8 @@ set(lisbslic3r_sources
     JointGaps.hpp
     VaseRibs.cpp
     VaseRibs.hpp
+    InterfaceSwaps.cpp
+    InterfaceSwaps.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

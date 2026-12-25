@@ -15579,6 +15579,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:8740",
     "type_id": 8
   },
+  "support_interface_flat_only": {
+    "key": "support_interface_flat_only",
+    "type": "Bool",
+    "label": "Interface filament only under flat areas",
+    "full_label": "",
+    "tooltip": "On a slope every layer needs only a sliver of interface, and each sliver costs two filament changes. With this on, slopes get ordinary support with a gap of one layer, and the interface filament is used only on layers where a flat underside rests on the support.",
+    "category": "Support",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "support_line_width": {
     "key": "support_line_width",
     "type": "FloatOrPercent",

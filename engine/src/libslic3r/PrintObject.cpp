@@ -141,6 +141,7 @@
 #include "SteadyBase.hpp"
 #include "SolidTeeth.hpp"
 #include "VaseRibs.hpp"
+#include "InterfaceSwaps.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -1362,6 +1363,10 @@ void PrintObject::generate_support_material(bool with_belt_brim, const SupportNe
 #endif
         }
 
+        const FlatInterface         flat = flat_interface(*this);
+        std::optional<PlainSupport> plain;
+        if (flat == FlatInterface::Fill)
+            plain.emplace(m_config, m_slicing_params);
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
@@ -1442,6 +1447,9 @@ void PrintObject::generate_support_material(bool with_belt_brim, const SupportNe
             }
             m_print->throw_if_canceled();
         }
+        plain.reset();
+        if (flat != FlatInterface::Off)
+            lay_flat_interface(*this, flat);
         m_auto_band_demoted = false;
         m_auto_kept_warning.clear();
         if (!m_auto_floating_planar && !m_auto_planar_exact && (m_config.nonplanar_mode.value == NonplanarMode::Auto || m_auto_planar) &&
@@ -2251,6 +2259,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_skip_small_gaps"
             || opt_key == "support_interface_filament"
             || opt_key == "support_interface_not_for_body"
+            || opt_key == "support_interface_flat_only"
             || opt_key == "support_interface_spacing"
             || opt_key == "support_bottom_interface_spacing"
             || opt_key == "support_base_pattern"

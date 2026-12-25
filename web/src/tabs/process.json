@@ -3420,6 +3420,7 @@
           "options": [
             "support_filament",
             "support_interface_filament",
+            "support_interface_flat_only",
             "support_interface_not_for_body"
           ],
           "lines": [
@@ -3439,6 +3440,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3172",
               "modes": {
                 "support_interface_filament": "Simple"
+              }
+            },
+            {
+              "options": [
+                "support_interface_flat_only"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "support_interface_flat_only": "Simple"
               }
             },
             {
@@ -5506,6 +5516,7 @@
     "raft_contact_distance": "Advanced",
     "support_filament": "Simple",
     "support_interface_filament": "Simple",
+    "support_interface_flat_only": "Simple",
     "support_interface_not_for_body": "Simple",
     "support_ironing": "Advanced",
     "support_ironing_pattern": "Advanced",
@@ -8548,6 +8559,15 @@
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:1251",
       "condition_source": "!is_global_config"
+    },
+    {
+      "options": [
+        "support_interface_flat_only"
+      ],
+      "condition": "support_interface_filament&&enable_support",
+      "effect": "visible",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "config->opt_int(\"support_interface_filament\") && config->opt_bool(\"enable_support\")"
     },
     {
       "options": [

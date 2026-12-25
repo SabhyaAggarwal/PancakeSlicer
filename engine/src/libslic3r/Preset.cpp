@@ -1216,7 +1216,7 @@ static std::vector<std::string> s_Preset_print_options{
     "bottom_surface_filament_id",
     "support_filament",
     "support_interface_filament",
-    "support_interface_not_for_body",
+    "support_interface_not_for_body", "support_interface_flat_only",
     "ooze_prevention",
     "standby_temperature_delta",
     "preheat_time",
