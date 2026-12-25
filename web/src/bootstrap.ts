@@ -7,6 +7,8 @@ import './styles/primitives.css';
 import './app.css';
 import './mobile.css';
 import './components/controls.css';
+import './components/caret.css';
+import './projects/recent.css';
 import { registerServiceWorker } from './sw';
 
 const root = document.getElementById('root')!;
