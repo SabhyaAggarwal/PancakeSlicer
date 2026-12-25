@@ -402,7 +402,7 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
   const decodedPending = new Map<number, Extract<SegWorkerOut, { kind: 'decoded' }>>();
   let nextSegToCommit = 0;
   let streamDone: { layers: LayerRec[]; meta: StreamMeta; bytes: number; totalSegments?: number } | null = null;
-  let poolHeader: { header: Header; stateBytes: Uint8Array; shellLayers: boolean } | null = null;
+  let poolHeader: { header: Header; stateTable: Uint32Array; shellLayers: boolean } | null = null;
 
   const stopPool = () => {
     for (const p of pool) p.w.terminate();
@@ -472,29 +472,30 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
     finishIfReady();
   };
 
-  const pumpPool = () => {
-    if (!active || !segQueue.length) return;
-    if (!pool.length && poolHeader) {
-      const maxWorkers = Math.min(Math.max(2, (navigator.hardwareConcurrency || 4) - 2), 6);
-      const count = Math.min(maxWorkers, Math.max(2, Math.ceil(poolHeader.header.moveCount / 1048576)));
-      for (let i = 0; i < count; ++i) {
-        const w = spawnSegWorker();
-        const slot = { w, busy: false };
-        w.onerror = (e) => { e.preventDefault(); fail(e.message || 'Oops! The 3D preview worker stopped'); };
-        w.onmessage = (ev: MessageEvent<SegWorkerOut>) => {
-          if (!active) return;
-          const res = ev.data;
-          if (res.kind === 'error') return fail(res.message);
-          slot.busy = false;
-          decodedPending.set(res.segIndex, res);
-          pumpPool();
-          commitPending();
-        };
-        const copy = poolHeader.stateBytes.slice();
-        w.postMessage({ kind: 'init', header: poolHeader.header, stateBytes: copy, shellLayers: poolHeader.shellLayers } satisfies SegWorkerIn, [copy.buffer]);
-        pool.push(slot);
-      }
+  const startPool = () => {
+    if (pool.length || !poolHeader) return;
+    const maxWorkers = Math.min(Math.max(2, (navigator.hardwareConcurrency || 4) - 2), 6);
+    const count = Math.min(maxWorkers, Math.max(2, Math.ceil(poolHeader.header.moveCount / 1048576)));
+    for (let i = 0; i < count; ++i) {
+      const w = spawnSegWorker();
+      const slot = { w, busy: false };
+      w.onerror = (e) => { e.preventDefault(); fail(e.message || 'Oops! The 3D preview worker stopped'); };
+      w.onmessage = (ev: MessageEvent<SegWorkerOut>) => {
+        if (!active) return;
+        const res = ev.data;
+        if (res.kind === 'error') return fail(res.message);
+        slot.busy = false;
+        decodedPending.set(res.segIndex, res);
+        pumpPool();
+        commitPending();
+      };
+      w.postMessage({ kind: 'init', ...poolHeader } satisfies SegWorkerIn);
+      pool.push(slot);
     }
+  };
+
+  const pumpPool = () => {
+    if (!active) return;
     for (const slot of pool) {
       if (!slot.busy && segQueue.length) {
         const job = segQueue.shift()!;
@@ -516,9 +517,12 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
         stopPool();
         nextSegToCommit = 0;
         streamDone = null;
-        poolHeader = m.stateBytes ? { header: m.header, stateBytes: m.stateBytes, shellLayers: m.shellLayers } : null;
+        poolHeader = m.stateTable ? { header: m.header, stateTable: m.stateTable, shellLayers: m.shellLayers } : null;
         d.onHeader(m.header, m.states, m.bytesTotal, m.shellLayers);
         on.header(d);
+      } else if (m.kind === 'lead') {
+        startPool();
+        for (const slot of pool) slot.w.postMessage(m satisfies SegWorkerIn);
       } else if (m.kind === 'segment') {
         d.bytes = m.bytes;
         segQueue.push({ segIndex: m.segIndex, segStart: m.segStart, segMoves: m.segMoves, segBlocks: m.segBlocks, body: m.body });
@@ -526,10 +530,10 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
       } else if (m.kind === 'chunk') {
         if (m.states) putStates(d.states!, m.states, m.statesAt);
         d.bytes = m.bytes;
-        if (m.segIndex === 0) ++nextSegToCommit;
+        if (m.segIndex != null) ++nextSegToCommit;
         d.onChunk(m.chunk, m.stats, m.lod1, m.lod1Blocks, m.lod2, m.lod2Blocks, m.blockBoxes);
         on.chunk(d, m.chunk.start, m.chunk.count);
-        if (m.segIndex == null) worker.postMessage({ kind: 'ready', buffer: m.chunk.buffer }, [m.chunk.buffer]);
+        worker.postMessage({ kind: 'ready', buffer: m.chunk.buffer }, [m.chunk.buffer]);
         commitPending();
       } else if (m.kind === 'done') {
         streamDone = { layers: m.layers, meta: m.meta, bytes: m.bytes, totalSegments: m.totalSegments };

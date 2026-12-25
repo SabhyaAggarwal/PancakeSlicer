@@ -1,13 +1,14 @@
 import { unzipSync } from 'fflate';
 import { gcodeToStream } from './gcode';
-import { PackedMoves } from './packed';
+import { PackedMovesV1 } from './packed_v1';
+import { PackedMovesV2, isFresh, isLead } from './packed_v2';
 import { allocChunk, buildChunkGeometry, summarizeChunk } from './lod';
 import { openWire, wakeWire, type Wire } from './wire';
 import { CHUNK, MAGIC, PACKED2_MAGIC, PACKED_MAGIC, TRANSFER_FORM, TRANSFER_MAGIC, readHeader, sliceStates, transferBlockSize, readStates, readStatistics, type ChunkStats, type Header, type LayerRec, type MoveChunk, type States, type StreamMeta } from './format';
 
 export type WorkerIn = { url?: string; file?: Blob; shellLayers?: boolean };
 export type WorkerOut =
-  | { kind: 'header'; header: Header; states: States; stateBytes?: Uint8Array; bytesTotal: number; shellLayers: boolean }
+  | { kind: 'header'; header: Header; states: States; stateTable?: Uint32Array; bytesTotal: number; shellLayers: boolean }
   | {
       kind: 'chunk';
       segIndex?: number;
@@ -22,6 +23,7 @@ export type WorkerOut =
       statesAt: number;
       bytes: number;
     }
+  | { kind: 'lead'; segStart: number; segMoves: number; segBlocks: number; body: Uint8Array }
   | { kind: 'segment'; segIndex: number; segStart: number; segMoves: number; segBlocks: number; body: Uint8Array; bytes: number }
   | { kind: 'done'; layers: LayerRec[]; meta: StreamMeta; ms: number; bytes: number; totalSegments?: number }
   | { kind: 'error'; message: string };
@@ -186,64 +188,48 @@ async function run(src: WorkerIn, wire: Wire) {
   let eof = false;
   let diffs = new Uint32Array(0), winMask = 0, last = new Uint32Array(0), records = new Uint32Array(0);
   let block = 0;
-  let packed: PackedMoves | null = null;
+  let packed: PackedMovesV1 | PackedMovesV2 | null = null;
   let segCount = 0;
   const shellLayers = !!src.shellLayers;
 
-  const flushPack2 = async (final: boolean) => {
-    const h = header!;
+  const room = async (most: number) => {
+    if (inFlight >= most) await new Promise<void>((resolve) => { resume = resolve; });
+    ++inFlight;
+  };
+
+  const flushSegments = async (final: boolean) => {
+    const h = header!, pm = packed as PackedMovesV2;
     while (parsed < h.moveCount) {
-      if (q.avail < 16) {
-        if (final) throw new Error('truncated move stream (segment header)');
+      const size = q.avail >= 16 ? 16 + q.view(16).getUint32(12, true) : Infinity;
+      if (q.avail < size) {
+        if (final) throw new Error('truncated move stream (moves)');
         return;
       }
-      const dv = q.view(16);
-      const segStart = dv.getUint32(0, true);
-      const segMoves = dv.getUint32(4, true);
-      const segBlocks = dv.getUint32(8, true);
-      const bodyLen = dv.getUint32(12, true);
+      const dv = q.view(16), segStart = dv.getUint32(0, true), segMoves = dv.getUint32(4, true), segBlocks = dv.getUint32(8, true);
       if (segStart !== parsed || !segMoves || parsed + segMoves > h.moveCount) throw new Error('invalid toolpath segment');
-      const totalSize = 16 + bodyLen;
-      if (q.avail < totalSize) {
-        if (final) throw new Error('truncated move stream (segment body)');
-        return;
-      }
-      const segIndex = segCount++;
-      if (segIndex === 0) {
-        const body = q.buf.subarray(q.pos + 16, q.pos + totalSize);
-        const bdv = new DataView(body.buffer, body.byteOffset, body.byteLength);
-        packed!.resetSegment(bdv, 0);
-        const c = allocChunk(segStart, segMoves, h.extended, !!h.oriented, h.stateCount);
-        let bpos = 68, off = 0;
-        for (let b = 0; b < segBlocks; ++b) {
-          const n = bdv.getUint32(bpos, true);
-          const rows = bdv.getUint32(bpos + 4, true);
-          const flen = bdv.getUint32(bpos + 8, true);
-          packed!.block(body.subarray(bpos + 12, bpos + 12 + flen), rows, c, h.extended, off, n);
-          off += n;
-          bpos += 12 + flen;
-        }
+      const body = q.buf.subarray(q.pos + 16, q.pos + size), segIndex = segCount++;
+      if (isFresh(segBlocks)) {
+        await room(10);
+        const copy = body.slice();
+        post({ kind: 'segment', segIndex, segStart, segMoves, segBlocks, body: copy, bytes: received }, [copy.buffer]);
+      } else {
+        if (isLead(segBlocks)) post({ kind: 'lead', segStart, segMoves, segBlocks, body: body.slice() });
+        const c = allocChunk(segStart, segMoves, h.extended, !!h.oriented, h.stateCount, freeBuffers.pop());
+        pm.segment(body, segBlocks, c, h.extended);
         const stats = summarizeChunk(c, states!, shellLayers);
         const { lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes } = buildChunkGeometry(c, prev);
         prev = [c.pos[(segMoves - 1) * 3], c.pos[(segMoves - 1) * 3 + 1], c.pos[(segMoves - 1) * 3 + 2]];
         postChunk(c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes, null, 0, received, segIndex);
-      } else {
-        if (inFlight >= 10) {
-          const ready = new Promise<void>((resolve) => { resume = resolve; });
-          await ready;
-        }
-        ++inFlight;
-        const bodyCopy = q.buf.slice(q.pos + 16, q.pos + totalSize);
-        post({ kind: 'segment', segIndex, segStart, segMoves, segBlocks, body: bodyCopy, bytes: received }, [bodyCopy.buffer]);
+        await room(4);
       }
-      q.pos += totalSize;
+      q.pos += size;
       parsed += segMoves;
     }
   };
 
   const flushMoves = async (final: boolean) => {
     const h = header!;
-    if (h.transfer === 3) return flushPack2(final);
+    if (h.transfer === 3) return flushSegments(final);
     const maxBatch = h.transfer === 2 ? 16 : 8;
     while (parsed < h.moveCount) {
       const frame = h.transfer === 2;
@@ -328,11 +314,7 @@ async function run(src: WorkerIn, wire: Wire) {
         packed && packed.stateCount > known ? sliceStates(packed.states, known, packed.stateCount) : null,
         known, received,
       );
-      if (inFlight >= 4) {
-        const ready = new Promise<void>((resolve) => { resume = resolve; });
-        await ready;
-      }
-      ++inFlight;
+      await room(4);
     }
   };
 
@@ -355,19 +337,21 @@ async function run(src: WorkerIn, wire: Wire) {
       stage = 'states';
     }
     if (stage === 'states' && header?.transfer === 2) {
-      packed = new PackedMoves(header);
+      packed = new PackedMovesV1(header);
       states = packed.states;
       post({ kind: 'header', header, states, bytesTotal: total, shellLayers });
       stage = 'moves';
     }
-    if (stage === 'states' && header?.transfer === 3 && q.avail >= header.stateCount * 32) {
-      packed = new PackedMoves(header);
-      const stateBytes = q.buf.slice(q.pos, q.pos + header.stateCount * 32);
-      packed.loadStates(new DataView(stateBytes.buffer, stateBytes.byteOffset, stateBytes.byteLength), 0, header.stateCount);
-      states = packed.states;
-      q.pos += header.stateCount * 32;
-      post({ kind: 'header', header, states, stateBytes, bytesTotal: total, shellLayers });
-      stage = 'moves';
+    if (stage === 'states' && header?.transfer === 3 && q.avail >= 12) {
+      const dv = q.view(12), size = 12 + dv.getUint32(8, true);
+      if (q.avail >= size) {
+        const pm = packed = new PackedMovesV2(header);
+        pm.readStates(q.buf.subarray(q.pos + 12, q.pos + size), dv.getUint32(0, true));
+        states = pm.states;
+        q.pos += size;
+        post({ kind: 'header', header, states, stateTable: pm.stateTable, bytesTotal: total, shellLayers });
+        stage = 'moves';
+      }
     }
     if (stage === 'states' && header && header.transfer < 2 && q.avail >= header.stateCount * header.stateStride) {
       states = readStates(q.view(header.stateCount * header.stateStride), 0, header);
@@ -390,7 +374,6 @@ async function run(src: WorkerIn, wire: Wire) {
     if (stage === 'layers' && packed) {
       const size = q.avail >= 12 ? 12 + q.view(12).getUint32(8, true) : Infinity;
       if (q.avail >= size) {
-        if (header!.transfer === 3) packed.resetSegment();
         const end = packed.tail(q.buf.subarray(q.pos + 12, q.pos + size), header!.layerCount, header!.metaBytes);
         fileLayers.push(...end.layers);
         meta = readMeta(end.meta);
