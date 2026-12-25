@@ -101,6 +101,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	workspace := &workspaceStore{root: filepath.Join(c.DataDir, "workspace")}
 	workspace.register(mux)
 	s.workspace = workspace
+	workspace.changed = s.projectChanged
 	go func() {
 		for wait := time.Minute; ; wait = 6 * time.Hour {
 			time.Sleep(wait)
@@ -202,6 +203,8 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	mux.HandleFunc("POST /api/user-heads", s.saveUserHead)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "unknown_api_endpoint") })
 	mux.HandleFunc("GET /api/boot", s.getBoot)
+	mux.HandleFunc("GET /api/workspace", s.getWorkspace)
+	mux.HandleFunc("PATCH /api/workspace", s.patchWorkspace)
 	mux.HandleFunc("POST /api/slot-offer", s.postSlotOffer)
 	mux.Handle("/", spaFiles(c.StaticDir, c.Resources, s.indexPage))
 	if c.Metrics {
@@ -354,15 +357,21 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, v)
 		return
 	}
+	writeJSON(w, 200, statusView(v))
+}
+
+type jobStatusView struct {
+	JobView
+	Request *struct{} `json:"request,omitempty"`
+}
+
+func statusView(v JobView) jobStatusView {
 	var record map[string]json.RawMessage
 	if json.Unmarshal(v.Slice, &record) == nil && record["submission"] != nil {
 		delete(record, "submission")
 		v.Slice, _ = json.Marshal(record)
 	}
-	writeJSON(w, 200, struct {
-		JobView
-		Request *struct{} `json:"request,omitempty"`
-	}{JobView: v})
+	return jobStatusView{JobView: v}
 }
 
 func (s *Server) surfaceGrid(w http.ResponseWriter, r *http.Request) {

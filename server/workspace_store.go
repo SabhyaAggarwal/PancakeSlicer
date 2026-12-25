@@ -36,6 +36,8 @@ type workspaceStore struct {
 	blockedAt      time.Time
 	views          map[string]any
 	leases         map[string]*projectLease
+	resume         *resumeTable
+	changed        func(id string, p workspaceProject, session string)
 	watch          sync.Mutex
 	sessionChanged chan struct{}
 	blobs          *blobStore
@@ -801,8 +803,8 @@ func (st *workspaceStore) projectWrite(w http.ResponseWriter, r *http.Request, a
 		if !st.commit(w, d, in.OperationID, digest, response) {
 			return
 		}
-		if action == "save" {
-			st.claimLease(id, r.Header.Get(sessionHeader))
+		if st.changed != nil {
+			st.changed(id, next, r.Header.Get(sessionHeader))
 		}
 		st.pruneVersionFiles(id, next.Versions)
 	})

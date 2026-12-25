@@ -3,7 +3,8 @@ import { serviceAnswered } from './api/access';
 import { librarySync } from './flow/library-sync';
 import { pageId as id, tabTopic } from './tabs';
 
-export type LiveEvent = 'revision' | 'connections' | 'session' | 'down' | 'up';
+export type LiveEvent = 'revision' | 'connections' | 'session' | 'project' | 'sliced' | 'sync' | 'down' | 'up';
+const PASSING: readonly LiveEvent[] = ['project', 'sliced', 'sync', 'down', 'up'];
 type Message = { kind: 'event'; type: LiveEvent; data: string; cursor?: string } | { kind: 'hello' }
   | { kind: 'beat' | 'claim' | 'bye'; term: number; id: string };
 
@@ -16,7 +17,7 @@ let role: 'follower' | 'claimant' | 'leader' = 'follower', term = 0, heardLeader
 const deliver = (type: LiveEvent, data: string) => {
   if (type === 'down') librarySync.send({ type: 'STREAM_LOST' });
   else if (librarySync.get().value === 'reconnecting') librarySync.send({ type: 'STREAM_BACK' });
-  if (type !== 'down' && type !== 'up') latest.set(type, data);
+  if (!PASSING.includes(type)) latest.set(type, data);
   handlers.get(type)?.forEach((h) => h(data));
 };
 const publish = (type: LiveEvent, data: string) => { deliver(type, data); post({ kind: 'event', type, data, cursor }); };
@@ -54,7 +55,7 @@ function open() {
   current = { source, watch, probe: () => { heard = Math.min(heard, Date.now() - STALE_MS + PROBE_MS); } };
   const alive = () => { heard = Date.now(); beat(); serviceAnswered(); if (librarySync.get().value === 'reconnecting') publish('up', ''); };
   source.addEventListener('ping', alive);
-  for (const type of ['revision', 'connections', 'session'] as const) source.addEventListener(type, (e) => {
+  for (const type of ['revision', 'connections', 'session', 'project', 'sliced', 'sync'] as const) source.addEventListener(type, (e) => {
     cursor = (e as MessageEvent<string>).lastEventId || cursor;
     alive(); publish(type, (e as MessageEvent<string>).data);
   });

@@ -146,7 +146,7 @@ export function startSliceTracking() {
       else if (s.job.state !== 'done') slice.send({ type: 'CANCEL' });
     }
     if (s.job !== was.job && s.job.state === 'done' && !s.job.calib && s.job.plateSignature &&
-        s.job.id !== slice.get().context.result?.job.id && (s.job.id !== was.job.id || was.job.state !== 'done')) {
+        s.job.id !== slice.get().context.result?.job.id && (s.job.id !== was.job.id || was.job.state !== 'done' || !was.job.plateSignature)) {
       const r: SliceResult = { signature: s.job.plateSignature, job: s.job, summary: summarize(s.job), at: Date.now() };
       keep(r);
       if (!s.job.stale) slice.send({ type: 'RESTORE', result: r });

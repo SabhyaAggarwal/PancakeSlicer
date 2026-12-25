@@ -10,6 +10,7 @@ import { preloadable } from '../preloadable';
 import { DEMO, NO_ENGINE, SAMPLE_JOB } from '../demo/config';
 import { hasWhatYouCanDo } from './what-you-can-do-page';
 import { ProjectTitle } from '../projects/ProjectTitle';
+import { useRecentProjects } from '../projects/recent';
 import { MenuButton, type MenuEntry } from './Menu';
 import { showProjects, useProject } from '../flow/project';
 import { openPalette } from '../commands/registry';
@@ -22,8 +23,7 @@ import { CAMERA_VIEWS, VIEW_DIRECTIONS, cameraCommand, cameraSnapshot, subscribe
 import { startOver, useDevReset } from '../dev-reset';
 import { promptDialog } from './Ask';
 import { openSetup } from '../onboarding/setup-flow';
-import { openProject as openSavedProject, renameProject, useProjects } from '../projects/api';
-import { sinceSaved } from '../projects/since';
+import { renameProject } from '../projects/api';
 import { toggleHistory } from '../projects/versions';
 import { openUpdate, startUpdateChecks, useUpdate } from '../update-check';
 import { APP_VERSION, reportProblem } from '../build-info';
@@ -84,12 +84,11 @@ export function TopBar() {
   const exportLabel = kind === 'gcode.3mf' ? 'Export sliced file (.gcode.3mf)' : 'Export G-code (.gcode)';
   const exportTip = kind === 'gcode.3mf' ? 'Export current sliced file' : 'Export current plate as G-code';
   const hasPrinters = useStore((s) => s.printerConnections.enabled);
-  const projectList = useProjects(), openId = useProject((p) => p.context.id);
-  const recent = (projectList ?? []).filter((p) => p.id !== openId).sort((a, b) => b.savedAt - a.savedAt).slice(0, 10);
+  const recent = useRecentProjects();
   const fileItems: MenuItem[] = [
           { label: 'New project', shortcut: `${MOD}+N`, action: newProject, tip: 'Start a new project' },
           { label: 'Open project…', shortcut: `${MOD}+O`, action: openProjectDialog, tip: 'Open a project file' },
-          recent.length ? { label: 'Recent projects', sub: [...recent.map((p): MenuItem => ({ label: p.name, shortcut: sinceSaved(p.savedAt), action: () => void openSavedProject(p.id) })), 'sep', { label: 'All projects', action: showProjects }] } : { label: 'Recent projects', action: showProjects },
+          { label: 'Recent projects', sub: recent },
           { label: 'Save project', shortcut: `${MOD}+S`, action: () => void saveProject(), disabled: !hasProjectObjects, tip: 'Save current project to file' },
           { label: 'Save project as…', shortcut: `${MOD}+Shift+S`, action: () => void saveProject(true), disabled: !hasProjectObjects, tip: 'Save current project as' },
           'sep',
@@ -201,7 +200,7 @@ export function TopBar() {
     </div>
     {(DEMO || mock) && <span className="mock-badge">Demo</span>}
     {DEMO && <SampleSliceLabel/>}
-    {(tab !== 'projects' || !phone) && <TabBar/>}
+    {(tab !== 'projects' || !phone) && <TabBar recent={recent}/>}
     {tab === 'projects' && phone && <div id="topbar-slot" className="topbar-slot"/>}
     {archive && <Suspense fallback={null}><ArchiveDialog files={archive} close={() => setArchive(null)} /></Suspense>}
   </header>;
@@ -212,7 +211,7 @@ function SideOptions({ options, value, onChange, actions = [], className = 'btn'
   return <span className="side-options"><MenuButton className={`${className} slant side-drop`} label="Output options" items={items} disabled={disabled}><Caret/></MenuButton></span>;
 }
 
-export function TabBar() {
+export function TabBar({ recent }: { recent: MenuEntry[] }) {
   const tab = useStore((s) => s.tab);
   const job = useStore((s) => s.job);
   const hasObjects = useStore(hasPrintableObjects);
@@ -260,6 +259,7 @@ export function TabBar() {
         <button type="button" aria-label="Projects" aria-pressed={tab === 'projects'} className="view-tab projects-button" onClick={showProjects}>
           <span>Projects</span>
         </button>
+        <MenuButton className="view-tab projects-recent" label="Recent projects" items={recent}><Caret/></MenuButton>
         <button type="button" aria-label="Prepare" aria-pressed={tab === 'prepare'} className="view-tab" onClick={() => setState({ tab: 'prepare' })}>
           <span>Prepare</span>
         </button>

@@ -161,6 +161,10 @@ function shiftTo(o: PlateObject, x: number, y: number): PlateObject {
 
 export const plateJob = (s: State, index: number) => (index === s.plateIndex ? s.job : plateJobs.get(index) ?? IDLE_JOB);
 
+export function setPlateJob(index: number, job: JobView) {
+  if (index === getState().plateIndex) setState({ job });
+  else plateJobs.set(index, job);
+}
 
 export const clearPlateJobs = () => plateJobs.clear();
 
@@ -179,6 +183,11 @@ function asPlate(s: State, index: number): State | null {
   const at = { ...s, projectPlates: currentPlates(s), objects: plate.objects, events: plate.events ?? [], plateIndex: index, job: plateJob(s, index) };
   return index === s.plateIndex ? at : { ...at, job: judgedJob(at) };
 }
+
+export const plateSignatureAt = (s: State, index: number) => {
+  const plate = listedPlates(s).some((p) => p.index === index) && (index === s.plateIndex ? s : asPlate(s, index));
+  return plate ? plateSignature(plate) : null;
+};
 
 const settled = (generation: number, index: number) => new Promise<void>((resolve) => {
   const check = () => { if (documentGeneration() !== generation || getState().plateIndex !== index || !busy(getState())) { stop(); resolve(); } };

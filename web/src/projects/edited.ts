@@ -1,5 +1,5 @@
 const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'short' });
-export function sinceSaved(t: number) {
+export function edited(t: number) {
   if(!t)return '—';
   const s = (t - Date.now()) / 1000;
   if (s > -60) return ago.format(0, 'minute');

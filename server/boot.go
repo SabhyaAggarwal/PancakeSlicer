@@ -25,6 +25,8 @@ type bootShape struct {
 	Library     *string         `json:"library,omitempty"`
 	Landing     string          `json:"landing,omitempty"`
 	Connections *statusSnapshot `json:"connections,omitempty"`
+	Resume      string          `json:"resume,omitempty"`
+	Tab         string          `json:"tab,omitempty"`
 }
 
 type bootPicker struct {
@@ -212,15 +214,30 @@ func (s *Server) bootScript(r *http.Request) []byte {
 			return nil
 		}
 	}
-	shape := s.bootShape(pageProject(r.URL.Path))
+	project, root := pageProject(r.URL.Path), rootPage(r.URL.Path)
+	var workspace *workspaceBootstrap
+	if project != "" || root {
+		workspace = s.workspaceBootstrap(r, project)
+	}
+	if root && workspace != nil {
+		project = workspace.Project
+	}
+	shape := s.bootShape(project)
 	if shape == nil {
 		return nil
+	}
+	if root {
+		shape.Resume = project
+	}
+	if workspace != nil {
+		shape.Tab = workspace.Tab
 	}
 	b, err := json.Marshal(shape)
 	if err != nil {
 		return nil
 	}
-	return append(append([]byte(`<script id="pancake-boot" type="application/json">`), b...), "</script>"...)
+	script := append(append([]byte(`<script id="pancake-boot" type="application/json">`), b...), "</script>"...)
+	return append(script, s.workspacePage(workspace)...)
 }
 
 func withBoot(page, script []byte) []byte {

@@ -160,9 +160,10 @@ export function startAutoSlice() {
   let seen = getState(), visible = !document.hidden;
   const arm = () => autoSlice.send({ type: allowed(getState()) ? 'EDIT' : 'STOP' });
   const settle = () => {
-    const { value, context } = autoSlice.get();
-    if (value === 'waiting') { if (!allowed(getState())) stopAutoSlice(); }
-    else if (value === 'idle' && allowed(getState()) && !getState().job.calib && !answered(getState(), plateSignature(getState()))) arm();
+    const { value, context } = autoSlice.get(), s = getState();
+    if (value !== 'idle' && answered(s, plateSignature(s))) { stopAutoSlice(); return; }
+    if (value === 'waiting') { if (!allowed(s)) stopAutoSlice(); }
+    else if (value === 'idle' && allowed(s) && !s.job.calib && !answered(s, plateSignature(s))) arm();
     else if (context.run && !autoSliceOn()) stopAutoSlice();
   };
   subscribeStore(() => {
@@ -171,7 +172,7 @@ export function startAutoSlice() {
     if (s.docRevision !== was.docRevision) {
       const { run } = autoSlice.get().context;
       if (!run || plateSignature(s) !== run.signature) arm();
-    } else if (s.tab !== was.tab || s.api !== was.api || s.job.state !== was.job.state || s.profileLibraryLoad !== was.profileLibraryLoad) settle();
+    } else if (s.tab !== was.tab || s.api !== was.api || s.job.state !== was.job.state || s.job.plateSignature !== was.job.plateSignature || s.job.stale !== was.job.stale || s.profileLibraryLoad !== was.profileLibraryLoad) settle();
   });
   let on = preference(AUTO_SLICE), hydrated = savedPreferencesSnapshot().hydrated;
   subscribeSavedPreferences(() => {

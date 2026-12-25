@@ -10,13 +10,13 @@ import { openWithUnsaved, prefetchProject, projectListSnapshot, refreshProjects,
 import { useMachine } from '../flow/fsm';
 import { projectsOps, runProjectsOp } from '../flow/projects-ops';
 import { createSelection, reduceSelection, selectedVisible, type SelectionEvent } from '../profiles/selection';
-import { sinceSaved as edited } from './since';
 import { deleteProject, duplicateProject, listTrash, openProject, useProjects, type ListedProject } from './api';
 import { childFolders, createFolder, deleteFolder, FOLDER_NAME_MAX, folderPath, folderTree, moveFolder, moveProjects, renameFolder, useFolders, type Folder } from './folders';
 import { fileVerbs, newProjectFrom } from './verbs';
 import { setProjectsQuery, useProjectsQuery } from './query';
 import { projectStore, type ProjectCommandStatus, type ProjectStore } from '../persist/backend';
 import { preferenceJson, preferenceText, savedPreferencesSnapshot, savePreferences, subscribeSavedPreferences, usePreference } from '../saved-preferences';
+import { edited } from './edited';
 import './projects.css';
 import { Caret } from '../components/Caret';
 import { createPortal } from 'react-dom';

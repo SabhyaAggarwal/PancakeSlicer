@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { autoPerspective, cameraPrefs, cameraProjection, perspective, subscribeCamera, VIEW_DIRECTIONS, type CameraCommand, type CameraView } from '../camera';
+import { autoPerspective, cameraMoved, cameraPrefs, wantedCamera, cameraProjection, perspective, subscribeCamera, VIEW_DIRECTIONS, type CameraCommand, type CameraView } from '../camera';
 import { getState, subscribeStore } from '../state/store';
 import { bedBounds } from './geometry';
 import { ownsKeys } from '../keys';
+import type { CameraPose } from '../persist/workspace';
 
 const registry = new Set<CameraViews>();
 export const activeCamera = () => [...registry].find((v) => v.isActive())?.camera ?? null;
@@ -39,6 +40,8 @@ export class CameraViews {
     this.unsubscribePrefs = subscribeCamera(this.applyPrefs);
     host.addEventListener('pointermove', this.onTouchpadMove);
     this.controls.addEventListener('change', this.onOrbit);
+    this.controls.addEventListener('end', this.moved);
+    window.addEventListener('camera-show', this.onShow);
     registry.add(this);
     window.addEventListener('camera-command', this.onCommand);
     window.addEventListener('keydown', this.onKey);
@@ -54,6 +57,37 @@ export class CameraViews {
       if (active) lastActive = this;
       wasActive = active;
     });
+  }
+
+  private moved = () => {
+    if (!this.active() || !this.area.length) return;
+    const { camera } = this, perspective = camera instanceof THREE.PerspectiveCamera;
+    cameraMoved({ position: camera.position.toArray(), target: this.controls.target.toArray(), zoom: camera.zoom, height: perspective ? 0 : camera.top, perspective });
+  };
+  private onShow = () => {
+    const pose = wantedCamera();
+    if (pose && this.active() && this.area.length) this.pose(pose);
+  };
+  private pose({ position, target, zoom, height, perspective }: CameraPose) {
+    if (![...position, ...target, zoom].every(Number.isFinite)) return;
+    const { min, max } = bedBounds(this.area);
+    this.projection(perspective);
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.set(...position);
+    this.controls.target.set(...target);
+    this.axisView = !perspective;
+    this.axisDirection.copy(this.camera.position).sub(this.controls.target).normalize();
+    this.focus(this.controls.target, Math.max(max.x - min.x, max.y - min.y, 1));
+    if (this.camera instanceof THREE.OrthographicCamera && height > 0) {
+      this.camera.top = height;
+      this.camera.bottom = -height;
+      this.camera.zoom = zoom;
+      this.resize(this.width, this.height);
+      this.zoomLimits();
+    }
+    this.controls.update();
+    this.clip();
+    this.changed();
   }
 
   private applyPrefs = () => {
@@ -191,7 +225,7 @@ export class CameraViews {
     const command = (event as CustomEvent<CameraCommand>).detail;
     if (command === 'auto') return;
     if (command === 'perspective' || command === 'orthogonal') this.projection(perspective);
-    else if (this.active()) this.view(command);
+    else if (this.active()) { this.view(command); this.moved(); }
   };
   private onKey = (event: KeyboardEvent) => {
     if (!this.active() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || ownsKeys(event) ||
@@ -199,6 +233,7 @@ export class CameraViews {
     if (event.key === 'i' || event.key === 'o') {
       event.preventDefault();
       this.zoom(event.key === 'i' ? 1.25 : 0.8);
+      this.moved();
       return;
     }
     if (event.key.toLowerCase() === 'z') {
@@ -210,11 +245,14 @@ export class CameraViews {
     if (!/^[0-6]$/.test(event.key) || !view || getState().gizmo === 'color' && event.key !== '0') return;
     event.preventDefault();
     this.view(view);
+    this.moved();
   };
 
   setBed(area: THREE.Vector2[]) {
     this.area = area;
-    if (this.handedOff) this.handedOff = false;
+    const pose = this.active() ? wantedCamera() : null;
+    if (pose && area.length) { this.handedOff = false; this.pose(pose); }
+    else if (this.handedOff) this.handedOff = false;
     else this.view('plate');
   }
 
@@ -241,6 +279,7 @@ export class CameraViews {
     }
     this.controls.update();
     this.changed();
+    this.moved();
   }
 
   private clearWidth() { return Math.max(this.width * 0.3, this.width - this.insets.left - this.insets.right); }
@@ -388,6 +427,7 @@ export class CameraViews {
     registry.delete(this);
     if (lastActive === this) lastActive = null;
     window.removeEventListener('camera-command', this.onCommand);
+    window.removeEventListener('camera-show', this.onShow);
     window.removeEventListener('keydown', this.onKey);
     this.unsubscribe();
     this.unsubscribePrefs();

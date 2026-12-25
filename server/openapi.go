@@ -168,6 +168,8 @@ func apiOperations() []apiOperation {
 		{"get", "/projects/{id}", "getProject", nil, object{}, ""},
 		{"put", "/projects/{id}", "saveProject", object{}, object{}, ""},
 		{"post", "/projects/{id}/{action}", "projectAction", object{}, object{}, ""},
+		{"get", "/workspace", "getWorkspace", nil, object{}, ""},
+		{"patch", "/workspace", "saveWorkspaceView", object{}, nil, ""},
 		{"get", "/project-leases/{id}", "getProjectLease", nil, object{}, ""},
 		{"post", "/project-leases/{id}", "claimProjectLease", struct {
 			Session string `json:"session"`

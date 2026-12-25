@@ -80,7 +80,7 @@ func (s *Server) resetAll(epoch string) error {
 	st := s.workspace
 	st.mu.Lock()
 	err := clearDir(st.root)
-	st.cached, st.index, st.fresh, st.views = nil, nil, nil, nil
+	st.cached, st.index, st.fresh, st.views, st.resume = nil, nil, nil, nil, nil
 	st.mu.Unlock()
 	if err != nil {
 		return err

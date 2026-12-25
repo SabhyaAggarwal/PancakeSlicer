@@ -9,13 +9,16 @@ import type { DraftCheckpoint, DraftDurability, ProjectFailure } from './project
 import { documentGeneration, leaveDocument, newDocument, onLeaveDocument, sameContents, snapshot, subscribeHistory, type Doc } from '../state/history';
 import { getState, setState, subscribeStore, toast } from '../state/store';
 import { tools } from './tools';
+import { librarySync } from './library-sync';
 import { createMachine, useMachine, type Machine, type Snapshot } from './fsm';
-import { currentRoute, writeRoute } from './routes';
+import { currentRoute, urlProject, writeRoute } from './routes';
 import type { createDraftJournal } from './project-journal';
+import type { ProjectChange } from './project-sync';
 import { importing } from './import';
 import { writesDiscarded } from '../api/access';
 import { backoffDelay, whenReachable } from '../api/reconnect';
-import { dropPrefetched, prefetch } from './project-prefetch';
+import { dropPrefetched, prefetch, readPage, readProject } from './project-prefetch';
+import { forgetLeftDraft, leaveDraft, leftDraftStored } from '../persist/workspace';
 import { versionShown, versionView, versionWanted } from './version-view';
 import { acquireLease, followProjectLease, leaseRefused, leaseSettled, leaseWritable } from './project-lease';
 
@@ -43,6 +46,7 @@ export type ProjectEvent =
   | { type: 'DRAFT'; id: string; durability: Exclude<DraftDurability, { state: 'none' }> }
   | { type: 'RECOVERED'; meta: ProjectMeta; draft: ProjectDraftMeta; failure: ProjectFailure; baseObjects: number }
   | { type: 'OPENED'; meta: ProjectMeta } | { type: 'MISSING'; id: string } | { type: 'DELETED' }
+  | { type: 'SYNCED'; id: string; meta: ProjectMeta; dirty: boolean }
   | { type: 'REBASE'; revision: number } | { type: 'REMOTE' } | { type: 'REFUSED' } | { type: 'EMPTIED' } | { type: 'RESTORED'; revision: number } | { type: 'SAVE_AS_NEW' };
 let recoveryCore: typeof import('./project-recovery');
 const projectFailure = (...args: Parameters<typeof recoveryCore.projectFailure>) => recoveryCore.projectFailure(...args);
@@ -134,6 +138,15 @@ function checkpointProject(document = snapshot(), id = project.get().context.id,
   });
   return receipt;
 }
+function draftKept(send: typeof import('../persist/leaving-draft').sendLeavingDraft): boolean {
+  const { id, revision, draft } = project.get().context, document = snapshot();
+  if (draft.state === 'durable' && captured?.id === id && (sameDoc(captured.document, document) || sameContents(captured.document, document))) return true;
+  if (project.get().value === 'failed' || draft.state === 'failed' || !navigator.onLine || librarySync.get().value === 'reconnecting') return false;
+  const replaced = restoredDraft?.projectId === id && restoredDraft.id !== `${session.owner}.${id}` ? [{ id: restoredDraft.id, sequence: restoredDraft.sequence }] : [];
+  const checkpoint = journal.leaving(id), kept = send(checkpoint, session.owner, id, revision, document, Date.now(), replaced);
+  if (kept) leaveDraft(checkpoint.id);
+  return kept;
+}
 const UNSAVED = 'unsavedProject';
 export function writeProjectRoute(replace = false) {
   const { id, savedAt } = project.get().context;
@@ -175,8 +188,13 @@ function save(id: string, m: Machine<ProjectStateName, ProjectEvent, ProjectCont
   const storage = store, receipt = checkpointProject(doc, id, revision);
   queue = queue.then(async () => {
     await (await recoveryActions()).saveProjectSnapshot(recoveryRuntime, { id, document: doc, gen, version, revision, storage, receipt });
-  }).catch((error: unknown) => {
+  }).catch(async (error: unknown) => {
     if (leaseRefused(error, id)) { if (activeWrite(id, gen, version)) m.send({ type: 'REFUSED' }); return; }
+    if ((error as { code?: string })?.code === 'revision_conflict' && activeWrite(id, gen, version)
+      && await syncing().then((s) => s.syncProject(syncRuntime, id, true)).catch(() => false)) {
+      if (activeWrite(id, gen, version) && project.get().value === 'saving') m.send({ type: 'REFUSED' });
+      return;
+    }
     const failure = projectFailure(error, id, revision);
     if (activeWrite(id, gen, version)) {
       m.send({ type: 'ERROR', error: failure.message, failure });
@@ -208,6 +226,14 @@ const leave = { ERROR: failed, DRAFT: draftUpdate, RECOVERED: recovered, BLANK: 
   EMPTIED: { action: () => ({ allowEmpty: true }) } } as const;
 const writable = (c: ProjectContext) => !blocksAutosave(c.failure) && leaseWritable();
 const notices = (unsaved: boolean) => ({ REMOTE: { target: 'conflict', action: (c: ProjectContext) => ({ failure: conflictFailure(c.id, c.revision), dirty: unsaved || c.dirty }) } }) as const;
+const syncedPatch = (c: ProjectContext, e: Extract<ProjectEvent, { type: 'SYNCED' }>): Partial<ProjectContext> => ({
+  name: e.meta.name, savedAt: e.meta.savedAt, revision: e.meta.revision ?? c.revision, dirty: false, error: null, failure: null, loadError: false, draft: { state: 'none' },
+  loaded: { revision: e.meta.revision ?? c.revision, objects: e.meta.objects ?? -1 }, allowEmpty: c.allowEmpty,
+});
+const synced = { SYNCED: [
+  { target: 'editing', guard: (c: ProjectContext, e: Extract<ProjectEvent, { type: 'SYNCED' }>) => c.id === e.id && e.dirty, action: syncedPatch },
+  { target: 'saved', guard: (c: ProjectContext, e: Extract<ProjectEvent, { type: 'SYNCED' }>) => c.id === e.id, action: syncedPatch },
+] } as const;
 const savedPatch = (c: ProjectContext, e: Extract<ProjectEvent, { type: 'SAVED' }>): Partial<ProjectContext> => ({
   name: e.name, savedAt: e.savedAt, revision: e.revision, origin: 'saved', dirty: false, error: null, failure: null,
   loaded: { revision: e.revision, objects: e.objects ?? -1 }, allowEmpty: false,
@@ -226,24 +252,24 @@ export const project = createMachine<ProjectStateName, ProjectEvent, ProjectCont
     } },
     editing: {
       after: { ms: AUTOSAVE_MS, target: 'saving', guard: writable },
-      on: { ...leave, ...notices(true), EDIT: 'editing', FLUSH: { target: 'saving', guard: writable } } },
+      on: { ...leave, ...synced, ...notices(true), EDIT: 'editing', FLUSH: { target: 'saving', guard: writable } } },
     saving: { entry: (ctx, _e, m) => { save(ctx.id, m); return { dirty: false }; },
-      on: { ...leave, ...notices(false), EDIT: { action: () => ({ dirty: true }) }, REFUSED: { target: 'editing', action: () => ({ dirty: true }) },
+      on: { ...leave, ...synced, ...notices(false), EDIT: { action: () => ({ dirty: true }) }, REFUSED: { target: 'editing', action: () => ({ dirty: true }) },
         SAVED: [
           { target: 'editing', guard: (ctx, e) => ctx.id === e.id && ctx.dirty, action: savedPatch },
           { target: 'saved', guard: (ctx, e) => ctx.id === e.id, action: savedPatch },
         ],
         ERROR: failed,
       } },
-    saved: { on: { ...leave, ...notices(false), EDIT: 'editing' } },
+    saved: { on: { ...leave, ...synced, ...notices(false), EDIT: 'editing' } },
     failed: {
-      on: { ...leave, ...notices(true), EDIT: { action: () => ({ dirty: true }) },
+      on: { ...leave, ...synced, ...notices(true), EDIT: { action: () => ({ dirty: true }) },
         RETRY: { target: 'saving', guard: (c) => c.failure?.kind !== 'deleted', action: () => ({ failure: null, error: null }) },
         RESTORED: { target: 'saving', guard: (c) => c.failure?.kind === 'deleted', action: (c, e) => ({ revision: e.revision, loaded: c.loaded && { ...c.loaded, revision: e.revision }, failure: null, error: null }) },
         SAVE_AS_NEW: { target: 'saving', guard: (c) => c.failure?.kind === 'deleted',
           action: () => ({ id: newKey(), revision: 0, savedAt: 0, origin: 'new' as const, failure: null, error: null, loaded: { revision: 0, objects: 0 }, allowEmpty: true }) } } },
     conflict: {
-      on: { ...leave, REMOTE: {}, EDIT: { action: () => ({ dirty: true }) },
+      on: { ...leave, ...synced, REMOTE: {}, EDIT: { action: () => ({ dirty: true }) },
         ERROR: { action: (c, e) => { const failure = c.failure ?? failureOf(c, e); return { error: failure.message, failure, dirty: true }; } },
         SAVED: { guard: (c, e) => c.id === e.id, action: (c, e) => {
           const failure = c.failure ?? conflictFailure(c.id, e.revision);
@@ -271,6 +297,8 @@ function refreshList() {
   void store.list().then((l) => {
     if (listAgain) return;
     list = l;listStatus={state:'ready',error:null}; listeners.forEach((f) => f());
+    const { value, context: c } = project.get(), latest = l.find((p) => p.id === c.id)?.revision ?? 0;
+    if (value !== 'opening' && value !== 'saving' && c.loaded && latest > c.revision) void catchUp(c.id);
   }).catch((e: unknown) => {if(listAgain)return;listStatus={state:'failed',error:errorText(e)};listeners.forEach(f=>f());})
     .finally(() => { listing = false; if (listAgain) { listAgain = false; refreshList(); } });
 }
@@ -283,7 +311,7 @@ function projectSaved(meta: ProjectMeta | undefined) {
 export function prefetchProject(id: string) {
   const storage = store;
   if (!storage || id === project.get().context.id) return;
-  prefetch(id, (signal) => storage.load(id, signal), async () => (await draftStorage()).listMetadata());
+  prefetch(id, (signal) => readProject(id, storage, draftStorage, signal));
 }
 function adopt(f: () => void) {
   adopting = true;
@@ -293,29 +321,41 @@ function adopt(f: () => void) {
 }
 export const openingStep = (f: () => void) => project.get().value === 'saved' ? adopt(f) : f();
 
-const sender = newKey();
-let channel: BroadcastChannel | null = null;
-function publish(type: 'saved' | 'deleted', id: string) {
+const publish = () => dropPrefetched();
+const syncing = () => import('./project-sync');
+function changedElsewhere(change: ProjectChange) {
+  const { project: id, revision, deleted, meta } = change, { value, context } = project.get();
   dropPrefetched();
-  const message = { type, id, sender, at: Date.now() };
-  channel?.postMessage(message);
+  if (deleted) {
+    if (list) { list = list.filter((p) => p.id !== id); listeners.forEach((f) => f()); }
+  } else { removed.delete(id); projectSaved(meta); }
+  if (id !== context.id || value === 'opening') return;
+  if (!deleted) { if (revision > context.revision) void catchUp(id); return; }
+  removed.add(id); epoch++; opening++;
+  if (hasUnsavedProject()) {
+    const failure = projectFailure({ name: 'ProjectDeletedError', message: recoveryCore.TRASHED }, id, context.revision);
+    project.send({ type: 'ERROR', error: failure.message, failure }); checkpointProject();
+  } else { project.send({ type: 'MISSING', id }); notFound(); writeRoute('/', true); void route(); }
 }
-function remote(message: { type?: string; id?: string; sender?: string }) {
-  if (!message || typeof message !== 'object' || message.sender === sender || !message.id) return;
-  dropPrefetched();
-  refreshList();
-  if (message.type === 'saved') removed.delete(message.id);
-  if (message.id !== project.get().context.id) return;
-  if (message.type === 'deleted') {
-    removed.add(message.id); epoch++; opening++;
-    if (hasUnsavedProject()) {
-      const failure = projectFailure({ name: 'ProjectDeletedError', message: recoveryCore.TRASHED }, message.id, project.get().context.revision);
-      project.send({ type: 'ERROR', error: failure.message, failure }); checkpointProject();
-    } else { project.send({ type: 'MISSING', id: message.id }); notFound(); writeRoute('/', true); void route(); }
-  } else if (message.type === 'saved') {
-    project.send({ type: 'REMOTE' }); checkpointProject();
-  }
+async function catchUp(id: string) {
+  try { if (await (await syncing()).syncProject(syncRuntime, id)) return; }
+  catch (error) { console.warn('Project not synced', error); }
+  if (id !== project.get().context.id || versionShown()) return;
+  if (hasUnsavedProject()) { project.send({ type: 'REMOTE' }); checkpointProject(); }
+  else void openProject(id, { reload: true });
 }
+const syncRuntime: import('./project-sync').SyncRuntime = {
+  storage: () => store, known, adopt, changed: changedElsewhere, refreshList: () => refreshList(),
+  async synced(id, meta, dirty) {
+    const { draft } = project.get().context;
+    captured = null;
+    project.send({ type: 'SYNCED', id, meta, dirty });
+    if (dirty) { checkpointProject(); return; }
+    if (draft.state === 'none') return;
+    await journal.flush(id).catch(() => {});
+    await draftStorage().then((drafts) => drafts.remove(draft.checkpoint.id, draft.checkpoint.sequence)).catch(() => {});
+  },
+};
 
 let routeVersion = 0;
 const notFound = () => toast('project_not_found', undefined, { action: { label: 'Projects', run: () => showProjects() } });
@@ -339,7 +379,8 @@ async function route() {
       await flushProject();
       if (mine !== routeVersion) return;
       epoch++; opening++;
-      adopt(() => { leaveDocument(); clearPlateJobs(); clearPlate(); newDocument(true); });
+      const s = getState();
+      if (project.get().value !== 'blank' || s.objects.length || s.project || s.projectPlates.length) adopt(() => { leaveDocument(); clearPlateJobs(); clearPlate(); newDocument(true); });
       versionView.send({ type: 'LATEST' });
       project.send({ type: 'BLANK' }); setState((s) => ({ tab: takeLanding(s.tab) }));
     } else { writeRoute('/', true); await route(); }
@@ -356,10 +397,16 @@ export function startProjects(ready: Promise<unknown> = Promise.resolve()): Prom
   return started;
 }
 async function start(ready: Promise<unknown>) {
-  const modules = Promise.all([import('./project-recovery'), import('../persist/drafts'), journalTools()]);
+  const modules = Promise.all([import('./project-recovery'), import('../persist/drafts'), journalTools(), import('../persist/leaving-draft')]);
   const listed = projectStore();
+  const page = urlProject();
+  void listed.then(async (s) => {
+    if (!s || !page) return;
+    await leftDraftStored();
+    if (urlProject() === page) prefetch(page, (signal) => readPage(page, s, draftStorage, signal));
+  });
   await ready.catch(() => {});
-  const [recovery, drafts, { createDraftJournal }] = await modules;
+  const [recovery, drafts, { createDraftJournal }, { sendLeavingDraft }] = await modules;
   recoveryCore = recovery; draftActivity = drafts;
   store = await listed ?? await projectStore(true);
   journal = createDraftJournal<Doc>(session.owner, draftStorage, codec, (id) => draftActivity!.beginProjectDraftMutation(id));
@@ -398,6 +445,7 @@ async function start(ready: Promise<unknown>) {
   tools.subscribe(observe);
   project.subscribe(routeSavedProject);
   project.subscribe(retryUnavailable);
+  project.subscribe(({ value }) => { if (value === 'saved') forgetLeftDraft(); });
   onLeaveDocument(() => {
     if (versionShown()) return;
     if (hasUnsavedProject()) checkpointProject();
@@ -432,30 +480,31 @@ async function start(ready: Promise<unknown>) {
     if (window.orcaDesktop || writesDiscarded()) return;
     const v = project.get().value;
     if (project.get().context.loadError || (v !== 'editing' && v !== 'saving' && v !== 'failed' && !(v === 'conflict' && project.get().context.dirty))) return;
+    if (draftKept(sendLeavingDraft)) return;
     flush(); e.preventDefault(); e.returnValue = '';
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   window.addEventListener('popstate', () => void route());
   window.addEventListener('hashchange', () => void route());
-  if (typeof BroadcastChannel !== 'undefined') {
-    channel = new BroadcastChannel('orca.projects'); channel.onmessage = (e) => remote(e.data);
-  }
+  void syncing().then((s) => s.followProjects(syncRuntime));
   const leased = () => {
     const { value, context } = project.get();
     if (context.revision <= 0 || !context.id) return null;
     if (value === 'editing' || value === 'saving') leaseFor = context.id;
+    else if (value === 'saved') leaseFor = null;
     return leaseFor === context.id ? context.id : null;
   };
-  followProjectLease(leased, (f) => project.subscribe(f),
-    (from, id) => from === 'viewing' && !hasUnsavedProject() ? void openProject(id, { reload: true }) : project.send({ type: 'FLUSH' }));
+  followProjectLease(leased, (f) => project.subscribe(f), () => project.send({ type: 'FLUSH' }));
   refreshList(); void refreshProjectDrafts();
+  await leftDraftStored();
   const unsaved: unknown = currentRoute().kind === 'blank' ? history.state?.[UNSAVED] : null;
   if (currentRoute().kind === 'blank' && observed && (observed.objects.length || observed.project)) {
     checkpointProject(observed);
     project.send({ type: 'EDIT' }); writeProjectRoute(true);
   } else if (!(typeof unsaved === 'string' && await resumeUnsaved(unsaved)) && !(currentRoute().kind === 'blank' && await resumeOrphaned())) await route();
   if (!store) project.send({ type: 'ERROR', error: projectStorageError() });
-  (await import('./boot')).startFlows();
+  void (await import('./boot')).startFlows();
+  (await import('./workspace')).followWorkspace();
 }
 
 export const storing = () => !!store;
