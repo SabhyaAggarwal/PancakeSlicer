@@ -101,6 +101,8 @@
 :where(.orca-parity) .np-good { color: var(--accent-text); font-weight: 600; }
 :where(.orca-parity) .np-warn img { margin-right: var(--s-3); }
 :where(.orca-parity) .ph-env { display: grid; gap: var(--s-1); }
+:where(.orca-parity) .ph-fold { margin: var(--s-2) 0; }
+:where(.orca-parity) .ph-fold[open] { padding-bottom: var(--s-2); }
 :where(.orca-parity) .ph-slider { display: grid; grid-template-columns: 76px minmax(0, 1fr) 64px; align-items: center; gap: var(--s-3); min-height: 28px; }
 :where(.orca-parity) .ph-slider input[type='range'] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent-text); }
 :where(.orca-parity) .ph-slider .ph-drop { grid-column: 2 / 4; height: var(--h-compact); min-height: 0; }

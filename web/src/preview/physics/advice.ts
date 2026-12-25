@@ -1,6 +1,6 @@
 import { MATERIALS, type SimEnv, type SimInput, type SimMods, type SimResult } from './sim';
 
-export type Channel = 'thermal' | 'warp' | 'curl' | 'sag' | 'lean' | 'crack' | 'sheen' | 'flow' | 'string';
+export type Channel = 'temp' | 'thermal' | 'warp' | 'curl' | 'sag' | 'lean' | 'crack' | 'sheen' | 'flow' | 'string';
 
 export interface Edit { type: 'process' | 'filament'; key: string; value: number | string }
 export interface Fix { id: string; label: string; env?: Partial<SimEnv>; mods?: SimMods; edits?: Edit[] }
@@ -10,7 +10,7 @@ export function metric(channel: Channel, r: SimResult): number {
   const s = r.stats;
   switch (channel) {
     case 'warp': return s.maxWarp > 0.02 ? s.maxWarp + 0.02 : Math.min(0.02, s.holdRatio * 0.01);
-    case 'thermal': return s.hotShare;
+    case 'thermal': case 'temp': return s.hotShare;
     case 'sag': return s.maxSag;
     case 'sheen': return s.glossJump;
     case 'string': return s.stringCount + s.maxString;
@@ -25,7 +25,7 @@ export function metricText(channel: Channel, r: SimResult): string {
   const s = r.stats;
   switch (channel) {
     case 'warp': return s.maxWarp > 0.02 ? `${s.maxWarp.toFixed(2)} mm` : `${Math.round(s.holdRatio * 100)}% of bed hold`;
-    case 'thermal': return `${Math.round(s.hotShare * 100)}% too hot`;
+    case 'thermal': case 'temp': return `${Math.round(s.hotShare * 100)}% too hot`;
     case 'sag': return `${s.maxSag.toFixed(2)} mm`;
     case 'sheen': return `${Math.round(s.glossJump * 100)}% step`;
     case 'string': return `${s.stringCount} travels`;

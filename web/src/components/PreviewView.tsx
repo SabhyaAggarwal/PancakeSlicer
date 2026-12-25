@@ -337,6 +337,8 @@ export function PreviewView() {
   const [topFirst, topEnd] = data && layerCount ? data.layerSpan(hi, hi) : [1, 1];
   const topMoves = Math.max(0, topEnd - topFirst);
   const pos = movePos == null ? topMoves : Math.min(movePos, topMoves);
+  const setPhysicsCursor = physics.setCursor;
+  useEffect(() => { if (ui.view === 'physics') setPhysicsCursor(topFirst + pos - 1); }, [setPhysicsCursor, ui.view, topFirst, pos]);
   const seekOrder = (vertex: number) => {
     if (!data?.layers.length) return;
     const move = Math.max(1, Math.min(data.loaded - 1, vertex));

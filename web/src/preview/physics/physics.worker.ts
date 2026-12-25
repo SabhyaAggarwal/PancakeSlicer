@@ -19,7 +19,11 @@ let latest = 0;
 const queue: PhysicsIn[] = [];
 let busy = false;
 
-const arrays = (r: SimResult) => [r.thermal, r.warp, r.sag, r.sheen, r.string, r.curl, r.weld, r.crack, r.flow, r.lean, r.disp, r.exposed].map((a) => a.buffer) as ArrayBuffer[];
+const arrays = (r: SimResult) => {
+  const tl = r.timeline;
+  const extra = tl ? [tl.frameT, tl.frameOff, tl.frameData, tl.tCum, tl.vox, tl.tExit, tl.tEq, tl.tau, tl.ckT, tl.ckW, tl.ckC, tl.colM] : [];
+  return [r.thermal, r.warp, r.sag, r.sheen, r.string, r.curl, r.weld, r.crack, r.flow, r.lean, r.disp, r.exposed, ...extra].map((a) => a.buffer) as ArrayBuffer[];
+};
 
 async function run(id: number, env: SimEnv) {
   if (!input) return;
@@ -32,6 +36,7 @@ async function run(id: number, env: SimEnv) {
     await new Promise((r) => setTimeout(r, 0));
     if (id !== latest) return;
     const r = simulate(input, { ...env, ...fix.env }, fix.mods ?? {});
+    r.timeline = null;
     const before = metrics.get(f.id)!;
     const outcome: FixOutcome = { finding: f.id, fix: fix.id, before: before.t, after: metricText(f.channel, r), better: metric(f.channel, r) < before.m * 0.9, result: r };
     postMessage({ kind: 'fix', id, outcome } satisfies PhysicsOut, { transfer: arrays(r) });
