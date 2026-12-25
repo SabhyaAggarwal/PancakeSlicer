@@ -30,6 +30,27 @@ struct SidewaysHole
 {
     Vec2d  from, to, across;
     double z, radius;
+    bool   thin = false;
+};
+
+struct RoofShape
+{
+    RoofShape(const Layer &layer, const SidewaysHole &hole)
+    {
+        const double h     = layer.height;
+        const double up    = layer.slice_z - hole.z;
+        const double reach = hole.radius + 0.5 * h;
+        width              = layer.regions().front()->flow(frExternalPerimeter).width();
+        plain              = std::abs(up) < reach ? std::sqrt(reach * reach - up * up) - 0.5 * h : 0.;
+        half               = plain;
+        const double slope = std::min(0.5 * width / h, 1.75);
+        const double steep = std::sqrt(1. + slope * slope);
+        const double sag   = std::max(0., std::sqrt(4. * h * width / PI) - h);
+        if (!hole.thin && up * steep > reach * slope && up - 0.5 * h < hole.radius + sag)
+            half = std::max(plain, reach * steep - slope * up - 0.5 * h);
+    }
+
+    double width, plain, half;
 };
 
 void find_sideways_holes(const ModelVolume &volume, const Transform3d &trafo, std::vector<SidewaysHole> &found)
@@ -118,29 +139,29 @@ void fit_sideways_holes(PrintObject &object)
         out.make_counter_clockwise();
         return out;
     };
+    tbb::parallel_for(size_t(0), holes.size(), [&](size_t k) {
+        SidewaysHole &hole = holes[k];
+        for (const Layer *layer : layers) {
+            const RoofShape roof(*layer, hole);
+            if (roof.half <= roof.plain + EPSILON)
+                continue;
+            const Polygons wall{ strip(hole, roof.half, roof.half + roof.width), strip(hole, -roof.half - roof.width, -roof.half) };
+            ExPolygons     left;
+            for (const LayerRegion *region : layer->regions())
+                append(left, intersection_ex(to_expolygons(region->slices.surfaces), wall));
+            if (area(union_ex(left)) < 0.9 * area(wall)) {
+                hole.thin = true;
+                return;
+            }
+        }
+    });
     std::vector<Polygons> cuts(layers.size());
     tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
-        const Layer &layer  = *layers[i];
-        const double h      = layer.height;
-        const double width  = layer.regions().front()->flow(frExternalPerimeter).width();
-        const double slope  = std::min(0.5 * width / h, 1.75);
-        const double sag    = std::max(0., std::sqrt(4. * h * width / PI) - h);
+        const Layer &layer = *layers[i];
+        const double h     = layer.height;
         for (const SidewaysHole &hole : holes) {
-            const double up    = layer.slice_z - hole.z;
-            const double reach = hole.radius + 0.5 * h;
-            const double steep = std::sqrt(1. + slope * slope);
-            const double plain = std::abs(up) < reach ? std::sqrt(reach * reach - up * up) - 0.5 * h : 0.;
-            double       half  = plain;
-            if (up * steep > reach * slope && up - 0.5 * h < hole.radius + sag)
-                half = reach * steep - slope * up - 0.5 * h;
-            if (half > plain + EPSILON) {
-                const Polygons wall{ strip(hole, half, half + width), strip(hole, -half - width, -half) };
-                ExPolygons     left;
-                for (const LayerRegion *region : layer.regions())
-                    append(left, intersection_ex(to_expolygons(region->slices.surfaces), wall));
-                if (area(union_ex(left)) < 0.9 * area(wall))
-                    half = plain;
-            }
+            const double up   = layer.slice_z - hole.z;
+            const double half = RoofShape(layer, hole).half;
             if (half < 0.1)
                 continue;
             const Polygon cut = strip(hole, -half, half);
