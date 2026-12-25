@@ -87,6 +87,12 @@
 #include "Geometry/ArcWelder.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 
+#ifdef _MSC_VER
+#define SLIC3R_ALWAYS_INLINE __forceinline
+#else
+#define SLIC3R_ALWAYS_INLINE inline __attribute__((always_inline))
+#endif
+
 static const float DEFAULT_TOOLPATH_WIDTH = 0.4f;
 static const float DEFAULT_TOOLPATH_HEIGHT = 0.2f;
 
@@ -3308,7 +3314,7 @@ void GCodeProcessor::reset()
 {
     m_estimator.reset();
     m_scan = nullptr;
-    m_motion_stale = true;
+    m_motion_stale = m_filament_stale = true;
     m_tool_kinematics.reset();
     m_joints        = JointPose();
     m_rotary_position_known_axes = 0;
@@ -3773,9 +3779,13 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         process_G1(line);
         return;
     }
-
-    const ScopeGuard changed([this]() { settings_changed(); });
     settings_changed();
+    process_command(cmd, line, producers_enabled);
+    settings_changed();
+}
+
+void GCodeProcessor::process_command(const std::string_view cmd, const GCodeReader::GCodeLine& line, bool producers_enabled)
+{
     if (m_flavor == gcfKlipper)
     {
         if (ascii_iequals(cmd, "SET_VELOCITY_LIMIT"))
@@ -3797,11 +3807,11 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         const std::string &comment = line.raw();
         if (comment.length() > 2 && comment.front() == ';')
         {
-            std::string comment_content = comment.substr(1);
+            const std::string_view comment_content = std::string_view(comment).substr(1);
             if (comment_content[0] == 'V' || comment_content[0] == 'v') {
                 GCodeReader reader;
                 GCodeReader::GCodeLine new_line;
-                reader.parse_line(comment_content, [&new_line](const auto& greader, const auto& gline) {
+                reader.parse_line(std::string(comment_content), [&new_line](const auto& greader, const auto& gline) {
                     new_line = gline;
                     });
                 m_command_processor.process_comand(new_line.cmd(), new_line);
@@ -4682,20 +4692,12 @@ void GCodeProcessor::process_G0(const GCodeReader::GCodeLine& line)
     process_G1(line);
 }
 
-void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::optional<unsigned int>& remaining_internal_g1_lines)
+void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line)
 {
-    if (m_tool_kinematics) {
+    if (m_tool_kinematics)
         process_rotary_G1(line);
-        return;
-    }
-    std::array<std::optional<double>, 4> g1_axes = { std::nullopt, std::nullopt, std::nullopt, std::nullopt };
-    if (line.has_x()) g1_axes[X] = (double)line.x();
-    if (line.has_y()) g1_axes[Y] = (double)line.y();
-    if (line.has_z()) g1_axes[Z] = (double)line.z();
-    if (line.has_e()) g1_axes[E] = (double)line.e();
-    std::optional<double> g1_feedrate = std::nullopt;
-    if (line.has_f()) g1_feedrate = (double)line.f();
-    process_G1(g1_axes, g1_feedrate);
+    else
+        process_G1(MoveTarget(line));
 }
 
 void GCodeProcessor::process_rotary_G1(const GCodeReader::GCodeLine& line)
@@ -4723,20 +4725,19 @@ void GCodeProcessor::process_rotary_G1(const GCodeReader::GCodeLine& line)
     const Vec3d to   = kin.forward(joints).tip;
     m_joints         = joints;
 
-    std::array<std::optional<double>, 4> g1_axes;
+    MoveTarget target;
     for (int i = 0; i < 3; ++i)
-        g1_axes[i] = (relative ? to[i] - from[i] : to[i] - m_origin[i]) / scale;
+        target.set(static_cast<Axis>(i), (relative ? to[i] - from[i] : to[i] - m_origin[i]) / scale);
     if (line.has_e())
-        g1_axes[E] = (double)line.e();
-    std::optional<double> g1_feedrate;
+        target.set(E, (double)line.e());
     if (line.has_f()) {
         if (! m_inverse_time)
-            g1_feedrate = (double)line.f();
+            target.set(F, (double)line.f());
         else if (const double length = (to - from).norm(); length > EPSILON)
-            g1_feedrate = length * line.f();
+            target.set(F, length * line.f());
     }
     const size_t previous_moves = m_result.moves.size();
-    process_G1(g1_axes, g1_feedrate);
+    process_G1(target);
     if (m_joint_delta.rot[0] != 0. || m_joint_delta.rot[1] != 0.)
         m_result.nonplanar = true;
     for (size_t i = previous_moves; i < m_result.moves.size(); ++i) {
@@ -4745,14 +4746,76 @@ void GCodeProcessor::process_rotary_G1(const GCodeReader::GCodeLine& line)
     }
 }
 
-void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes, const std::optional<double>& feedrate,
-    G1DiscretizationOrigin origin, const std::optional<unsigned int>& remaining_internal_g1_lines)
+template<bool Scanned>
+SLIC3R_ALWAYS_INLINE void GCodeProcessor::store_vertex(EMoveType type, const AxisCoords& delta, const ScannedStep* step)
 {
-    int filament_id = get_filament_id();
-    int last_filament_id = get_last_filament_id();
-    float filament_diameter = (static_cast<size_t>(filament_id) < m_result.filament_diameters.size()) ? m_result.filament_diameters[filament_id] : m_result.filament_diameters.back();
-    float filament_radius = 0.5f * filament_diameter;
-    float area_filament_cross_section = static_cast<float>(M_PI) * sqr(filament_radius);
+    m_last_line_id = (type == EMoveType::Color_change || type == EMoveType::Pause_Print || type == EMoveType::Custom_GCode) ?
+        m_line_id + 1 :
+        ((type == EMoveType::Seam) ? m_last_line_id : m_line_id);
+
+    if (type == EMoveType::Travel) {
+        m_result.print_statistics.total_travel_moves++;
+        m_result.print_statistics.total_travel_distance += m_travel_dist;
+    }
+    const float delta_extruder = static_cast<float>(delta[E]);
+    m_result.move_type_distances[size_t(type)] += (type == EMoveType::Retract || type == EMoveType::Unretract) ?
+        std::fabs(delta_extruder) : m_travel_dist;
+
+    if constexpr (Scanned)
+        add_record(type, delta, step);
+    else {
+        const int filament_id = get_filament_id();
+        GCodeProcessorResult::MoveVertex& move = m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex{
+            m_last_line_id,
+            type,
+            m_extrusion_role,
+            static_cast<unsigned char>(filament_id),
+            m_cp_color.current,
+            vertex_position(m_end_position, m_processing_start_custom_gcode && m_result.belt_tilt_angle == 0.f, static_cast<unsigned char>(filament_id)),
+            delta_extruder,
+            m_feedrate,
+            0.0f,
+            m_width,
+            m_height,
+            m_mm3_per_mm,
+            { 0.0f, 0.0f },
+            std::max<unsigned int>(1, m_layer_id) - 1,
+            intern_move_state(move_state(type, moved_axes(delta)), false)
+        });
+        move.clearance_pose_known = !m_tool_kinematics || m_rotary_position_known_axes == 7;
+        if (keep_joints()) {
+            m_result.joints.resize(m_result.moves.size() - 1);
+            m_result.joints.push_back(m_joints);
+            if (!m_tool_kinematics)
+                m_result.joints.back().xyz = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]);
+        }
+    }
+
+    if (type == EMoveType::Seam) {
+        m_seams_count++;
+    }
+
+    if (type == EMoveType::Color_change || type == EMoveType::Pause_Print) {
+        for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
+            TimeMachine& machine = m_time_processor.machines[i];
+            if (!machine.enabled)
+                continue;
+
+            machine.stop_times.push_back({ m_g1_line_id, 0.0f });
+        }
+    }
+}
+
+template<bool Scanned>
+SLIC3R_ALWAYS_INLINE void GCodeProcessor::move_to(const MoveTarget& target, G1DiscretizationOrigin origin, unsigned int remaining_internal_g1_lines)
+{
+    if (m_filament_stale) {
+        m_filament_section = filament_section(get_filament_id());
+        m_filament_stale = false;
+    }
+    const int filament_id = m_filament_section.id;
+    const float filament_radius = m_filament_section.radius;
+    const float area_filament_cross_section = m_filament_section.area;
 
     auto move_type = [this](const AxisCoords& delta_pos) {
         if (m_wiping)
@@ -4771,31 +4834,24 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         return EMoveType::Noop;
     };
 
-    auto extract_absolute_position_on_axis = [&](Axis axis, std::optional<double> value, double area_filament_cross_section)
-    {
-        if (value.has_value()) {
-            bool is_relative = (m_global_positioning_type == EPositioningType::Relative);
-            if (axis == E)
-                is_relative |= (m_e_local_positioning_type == EPositioningType::Relative);
-
-            const double lengthsScaleFactor = (m_units == EUnits::Inches) ? double(INCHES_TO_MM) : 1.0;
-            double       ret                = *value * lengthsScaleFactor;
-            return is_relative ? m_start_position[axis] + ret : m_origin[axis] + ret;
-        }
-        else
-            return m_start_position[axis];
-    };
-
     ++m_g1_line_id;
 
     m_time_processor.machine_envelope_processing_enabled = true;
 
+    const bool relative = m_global_positioning_type == EPositioningType::Relative;
+    const bool relative_e = relative || m_e_local_positioning_type == EPositioningType::Relative;
+    const double lengths_scale_factor = (m_units == EUnits::Inches) ? double(INCHES_TO_MM) : 1.0;
     for (unsigned char a = X; a <= E; ++a) {
-        m_end_position[a] = extract_absolute_position_on_axis((Axis)a, axes[a], double(area_filament_cross_section));
+        if (target.has((Axis)a)) {
+            const double ret = target.values[a] * lengths_scale_factor;
+            m_end_position[a] = ((a == E) ? relative_e : relative) ? m_start_position[a] + ret : m_origin[a] + ret;
+        }
+        else
+            m_end_position[a] = m_start_position[a];
     }
 
-    if (feedrate.has_value())
-        m_feedrate = (*feedrate) * MMMIN_TO_MMSEC;
+    if (target.has(F))
+        m_feedrate = target.values[F] * MMMIN_TO_MMSEC;
 
     float max_abs_delta = 0.0f;
     AxisCoords delta_pos;
@@ -4804,12 +4860,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         max_abs_delta = std::max<float>(max_abs_delta, std::abs(delta_pos[a]));
     }
 
-    if (max_abs_delta == 0.0f && (!m_tool_kinematics ||
+    const bool rotary_move = !Scanned && m_tool_kinematics != nullptr;
+    if (max_abs_delta == 0.0f && (!rotary_move ||
         (m_joint_delta.xyz.isZero() && m_joint_delta.rot[0] == 0. && m_joint_delta.rot[1] == 0.)))
         return;
 
     EMoveType type = move_type(delta_pos);
-    if (type == EMoveType::Noop && m_tool_kinematics)
+    if (type == EMoveType::Noop && rotary_move)
         type = EMoveType::Travel;
     const float delta_xyz = std::sqrt(sqr(delta_pos[X]) + sqr(delta_pos[Y]) + sqr(delta_pos[Z]));
     m_travel_dist = delta_xyz;
@@ -4843,19 +4900,20 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         if (origin == G1DiscretizationOrigin::G1)
             m_extruded_last_z = m_end_position[Z];
-        if (const auto removed = m_options_z_corrector.update(m_height)) {
-            for (TimeMachine &machine : m_time_processor.machines)
-                for (TimeBlock &block : machine.blocks)
-                    if (block.move_id > *removed)
-                        --block.move_id;
-        }
+        if constexpr (!Scanned)
+            if (const auto removed = m_options_z_corrector.update(m_height)) {
+                for (TimeMachine &machine : m_time_processor.machines)
+                    for (TimeBlock &block : machine.blocks)
+                        if (block.move_id > *removed)
+                            --block.move_id;
+            }
 
         if (m_forced_width > 0.0f)
             m_width = m_forced_width;
         else if (m_extrusion_role == erExternalPerimeter)
             m_width = delta_pos[E] * static_cast<float>(M_PI * sqr(1.05f * filament_radius)) / (delta_xyz * m_height);
         else if (m_extrusion_role == erBridgeInfill || m_extrusion_role == erInternalBridgeInfill || m_extrusion_role == erNone)
-            m_width = static_cast<float>(m_result.filament_diameters[filament_id]) * std::sqrt(delta_pos[E] / delta_xyz);
+            m_width = static_cast<float>(m_filament_section.diameter) * std::sqrt(delta_pos[E] / delta_xyz);
         else
             m_width = delta_pos[E] * static_cast<float>(M_PI * sqr(filament_radius)) / (delta_xyz * m_height) + static_cast<float>(1.0 - 0.25 * M_PI) * m_height;
 
@@ -4866,6 +4924,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     }
     else if (type == EMoveType::Unretract && m_flushing) {
         int extruder_id = get_extruder_id();
+        int last_filament_id = get_last_filament_id();
         float volume_flushed_filament = area_filament_cross_section * delta_pos[E];
         if (m_remaining_volume[extruder_id] > volume_flushed_filament)
         {
@@ -4879,9 +4938,16 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         }
     }
 
-    if (m_scan)
-        add_step(delta_pos, remaining_internal_g1_lines.value_or(0), origin == G1DiscretizationOrigin::G2G3);
-    else {
+    ScannedStep step{};
+    if constexpr (Scanned) {
+        const bool arc = origin == G1DiscretizationOrigin::G2G3;
+        step = { delta_pos, remaining_internal_g1_lines, false, m_estimator->open_blocks > 0, arc && !m_arc_first_block, arc };
+        if (arc)
+            m_arc_first_block = false;
+        ++m_scan->steps;
+        if (++m_estimator->open_blocks > TimeProcessor::Planner::refresh_threshold)
+            add_flush(TimeProcessor::Planner::queue_size, 0.0f, EMoveType::Noop);
+    } else {
         AxisCoords time_delta = delta_pos;
         MotionSettings::Rotary rotary;
         if (m_tool_kinematics) {
@@ -4902,7 +4968,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             block.skippable_type = m_skippable_type;
             block.g1_line_id = m_g1_line_id;
             block.move_id = static_cast<unsigned int>(m_result.moves.size());
-            block.remaining_internal_g1_lines = remaining_internal_g1_lines.value_or(0);
+            block.remaining_internal_g1_lines = remaining_internal_g1_lines;
             block.layer_id = std::max<unsigned int>(1, m_layer_id);
             block.prepare_stage = m_processing_start_custom_gcode;
             block.nonplanar = m_nonplanar_patch_shell != 0xFF;
@@ -4917,6 +4983,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             calculate_time(m_result, TimeProcessor::Planner::queue_size);
     }
 
+    bool moved = m_end_position[Z] - m_start_position[Z] != delta_pos[Z];
     const Vec3f plate_offset = {(float) m_x_offset, (float) m_y_offset, 0.0f};
 
     if (m_seams_detector.is_active()) {
@@ -4944,6 +5011,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
                 set_end_position(0.5f * (new_pos + *first_vertex) + m_z_offset * Vec3f::UnitZ());
                 store_move_vertex(EMoveType::Seam);
                 set_end_position(curr_pos);
+                step.on_previous = moved = true;
             }
 
             m_seams_detector.activate(false);
@@ -4954,14 +5022,62 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         m_seams_detector.set_first_vertex(last_move_position() - m_extruder_offsets[filament_id] - plate_offset);
     }
 
-    if (type == EMoveType::Extrude && !m_scan)
+    if (!Scanned && type == EMoveType::Extrude)
         if (const float volume = area_filament_cross_section * delta_pos[E]; has_object_mass(m_extrusion_role, volume)) {
             const MassStyle style = mass_style(filament_id, m_extrusion_role, m_height, std::max<unsigned int>(1, m_layer_id) - 1);
             add_object_mass(style, Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + style.offset,
                             Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + style.offset, volume);
         }
 
-    store_move_vertex(type);
+    if (moved)
+        for (unsigned char a = X; a <= E; ++a)
+            delta_pos[a] = m_end_position[a] - m_start_position[a];
+    store_vertex<Scanned>(type, delta_pos, &step);
+}
+
+void GCodeProcessor::process_G1(const MoveTarget& target, G1DiscretizationOrigin origin, unsigned int remaining_internal_g1_lines)
+{
+    if (m_scan)
+        move_to<true>(target, origin, remaining_internal_g1_lines);
+    else
+        move_to<false>(target, origin, remaining_internal_g1_lines);
+}
+
+size_t GCodeProcessor::scan_lines(const GCodeReader::ParsedBuffer& buffer)
+{
+    const auto needs_serial = [](const GCodeReader::GCodeLine& line) {
+        const std::string_view cmd = line.cmd();
+        const std::string_view raw = line.raw();
+        if (cmd.size() > 1)
+            return cmd.size() == 3 && (cmd[0] == 'V' || cmd[0] == 'v') && (cmd[1] == 'G' || cmd[1] == 'g');
+        if (raw.size() < 3 || raw.front() != ';')
+            return false;
+        const std::string_view comment = raw.substr(1);
+        if (comment[0] == 'V' || comment[0] == 'v')
+            return comment[1] == 'G' || comment[1] == 'g';
+        const std::string& color_change = reserved_tag(ETags::Color_Change);
+        return comment.compare(0, color_change.size(), color_change) == 0 || comment == reserved_tag(ETags::Pause_Print) ||
+               comment == reserved_tag(ETags::Custom_Code);
+    };
+    size_t scanned = 0;
+    bool   stopped = false;
+    GCodeReader::replay(buffer,
+        [&](const GCodeReader::ParsedBuffer::Line& line) {
+            if (stopped)
+                return true;
+            ++scanned;
+            ++m_line_id;
+            m_start_position = m_end_position;
+            move_to<true>(MoveTarget(line), G1DiscretizationOrigin::G1, 0);
+            return true;
+        },
+        [&](const GCodeReader::GCodeLine& line) {
+            if (stopped || (stopped = needs_serial(line)))
+                return;
+            ++scanned;
+            process_gcode_line(line, false);
+        });
+    return scanned;
 }
 
 void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
@@ -5202,16 +5318,17 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
     };
 
     auto internal_only_g1_line = [this](const AxisCoords& target, bool has_z, const std::optional<float>& feedrate,
-        const std::optional<float>& extrusion, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt) {
-          std::array<std::optional<double>, 4> g1_axes = { target[X], target[Y], std::nullopt, std::nullopt };
-          std::optional<double> g1_feedrate = std::nullopt;
+        const std::optional<float>& extrusion, unsigned int remaining_internal_g1_lines = 0) {
+          MoveTarget segment;
+          segment.set(X, target[X]);
+          segment.set(Y, target[Y]);
           if (has_z)
-              g1_axes[Z] = target[Z];
+              segment.set(Z, target[Z]);
           if (extrusion.has_value())
-              g1_axes[E] = target[E];
+              segment.set(E, target[E]);
           if (feedrate.has_value())
-              g1_feedrate = (double)*feedrate / MMMIN_TO_MMSEC;
-          process_G1(g1_axes, g1_feedrate, G1DiscretizationOrigin::G2G3, remaining_internal_g1_lines);
+              segment.set(F, (double)*feedrate / MMMIN_TO_MMSEC);
+          process_G1(segment, G1DiscretizationOrigin::G2G3, remaining_internal_g1_lines);
     };
 
     if (m_flavor == gcfMarlinFirmware) {
@@ -6373,9 +6490,9 @@ const GCodeProcessor::MotionSettings& GCodeProcessor::motion_settings()
 
 void GCodeProcessor::settings_changed()
 {
-    m_motion_stale = true;
+    m_motion_stale = m_filament_stale = true;
     if (m_scan)
-        m_estimator->context_stale = m_estimator->style_stale = true;
+        m_estimator->context_stale = m_estimator->style_stale = m_estimator->start_stale = true;
 }
 
 unsigned int GCodeProcessor::intern_move_state(const GCodeProcessorResult::MoveState& state, bool scanned)
@@ -6422,11 +6539,11 @@ GCodeProcessorResult::MoveState GCodeProcessor::move_state(EMoveType type, size_
     return state;
 }
 
-float GCodeProcessor::filament_area(int filament_id) const
+GCodeProcessor::FilamentSection GCodeProcessor::filament_section(int filament_id) const
 {
     const float filament_diameter = (static_cast<size_t>(filament_id) < m_result.filament_diameters.size()) ? m_result.filament_diameters[filament_id] : m_result.filament_diameters.back();
     const float filament_radius = 0.5f * filament_diameter;
-    return static_cast<float>(M_PI) * sqr(filament_radius);
+    return { filament_id, filament_diameter, filament_radius, static_cast<float>(M_PI) * sqr(filament_radius) };
 }
 
 Vec3f GCodeProcessor::vertex_position(const AxisCoords& end, bool fixed_z, unsigned char filament_id) const
@@ -6435,77 +6552,15 @@ Vec3f GCodeProcessor::vertex_position(const AxisCoords& end, bool fixed_z, unsig
     return Vec3f(end[X] + m_x_offset, end[Y] + m_y_offset, store_z) + m_extruder_offsets[filament_id];
 }
 
-void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, bool internal_only)
+void GCodeProcessor::store_move_vertex(EMoveType type)
 {
-    int filament_id = get_filament_id();
-    const float delta_x = std::abs(m_end_position[X] - m_start_position[X]);
-    const float delta_y = std::abs(m_end_position[Y] - m_start_position[Y]);
-    const float delta_z = std::abs(m_end_position[Z] - m_start_position[Z]);
-    const float delta_e = std::abs(m_end_position[E] - m_start_position[E]);
-    const bool has_x = delta_x > 0.0f;
-    const bool has_y = delta_y > 0.0f;
-    const bool has_z = delta_z > 0.0f;
-    const bool has_e = delta_e > 0.0f;
-    const size_t axes = (has_e && !has_x && !has_y && !has_z) ? E :
-                        (has_z && !has_x && !has_y) ? Z :
-                        has_x != has_y ? (has_x ? X : Y) : 4;
-    m_last_line_id = (type == EMoveType::Color_change || type == EMoveType::Pause_Print || type == EMoveType::Custom_GCode) ?
-        m_line_id + 1 :
-        ((type == EMoveType::Seam) ? m_last_line_id : m_line_id);
-
-    if (type == EMoveType::Travel) {
-        m_result.print_statistics.total_travel_moves++;
-        m_result.print_statistics.total_travel_distance += m_travel_dist;
-    }
-    const float delta_extruder = static_cast<float>(m_end_position[E] - m_start_position[E]);
-    if (!internal_only)
-        m_result.move_type_distances[size_t(type)] += (type == EMoveType::Retract || type == EMoveType::Unretract) ?
-            std::fabs(delta_extruder) : m_travel_dist;
-
+    AxisCoords delta;
+    for (unsigned char a = X; a <= E; ++a)
+        delta[a] = m_end_position[a] - m_start_position[a];
     if (m_scan)
-        add_record(type, axes);
-    else {
-        GCodeProcessorResult::MoveVertex& move = m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex{
-            m_last_line_id,
-            type,
-            m_extrusion_role,
-            static_cast<unsigned char>(filament_id),
-            m_cp_color.current,
-            vertex_position(m_end_position, m_processing_start_custom_gcode && m_result.belt_tilt_angle == 0.f, static_cast<unsigned char>(filament_id)),
-            delta_extruder,
-            m_feedrate,
-            0.0f,
-            m_width,
-            m_height,
-            m_mm3_per_mm,
-            { 0.0f, 0.0f },
-            std::max<unsigned int>(1, m_layer_id) - 1,
-            intern_move_state(move_state(type, axes), false),
-            internal_only
-        });
-        move.clearance_pose_known = !m_tool_kinematics || m_rotary_position_known_axes == 7;
-        if (keep_joints()) {
-            m_result.joints.resize(m_result.moves.size() - 1);
-            m_result.joints.push_back(m_joints);
-            if (!m_tool_kinematics)
-                m_result.joints.back().xyz = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]);
-        }
-    }
-
-    if (type == EMoveType::Seam) {
-        m_seams_count++;
-    }
-
-    if (type == EMoveType::Color_change || type == EMoveType::Pause_Print) {
-        for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
-            TimeMachine& machine = m_time_processor.machines[i];
-            if (!machine.enabled)
-                continue;
-
-            assert(!m_scan);
-            machine.stop_times.push_back({ m_g1_line_id, 0.0f });
-        }
-    }
+        store_vertex<true>(type, delta);
+    else
+        store_vertex<false>(type, delta);
 }
 
 void GCodeProcessorResult::ObjectMass::add(const Sum &sum, const BoundingBoxf3 &extent, size_t layer)

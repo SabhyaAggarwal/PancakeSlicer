@@ -1391,6 +1391,15 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool   m_marlin_junctions{ false };
         MotionSettings m_motion;
         bool   m_motion_stale{ true };
+        struct FilamentSection
+        {
+            int   id;
+            float diameter;
+            float radius;
+            float area;
+        };
+        FilamentSection m_filament_section;
+        bool            m_filament_stale{ true };
         std::unique_ptr<Estimator> m_estimator;
         Estimate* m_scan{ nullptr };
 
@@ -1497,7 +1506,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool detect_producer(const std::string_view comment);
 
         void process_G0(const GCodeReader::GCodeLine& line);
-        void process_G1(const GCodeReader::GCodeLine& line, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt);
+        void process_G1(const GCodeReader::GCodeLine& line);
         void process_rotary_G1(const GCodeReader::GCodeLine& line);
         void process_G93(const GCodeReader::GCodeLine&) { m_inverse_time = true; }
         void process_G94(const GCodeReader::GCodeLine&) { m_inverse_time = false; }
@@ -1505,9 +1514,43 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             G1,
             G2G3,
         };
-        void process_G1(const std::array<std::optional<double>, 4>& axes = { std::nullopt, std::nullopt, std::nullopt, std::nullopt },
-            const std::optional<double>& feedrate = std::nullopt, G1DiscretizationOrigin origin = G1DiscretizationOrigin::G1,
-            const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt);
+        struct MoveTarget
+        {
+            std::array<double, 5> values{ 0., 0., 0., 0., 0. };
+            uint32_t              mask{ 0 };
+
+            MoveTarget() = default;
+            template<typename Line> explicit MoveTarget(const Line& line)
+            {
+                for (size_t axis = X; axis <= F; ++axis)
+                    if (line.has(static_cast<Axis>(axis)))
+                        set(static_cast<Axis>(axis), double(line.value(static_cast<Axis>(axis))));
+            }
+            explicit MoveTarget(const GCodeReader::ParsedBuffer::Line& line) : mask(line.mask)
+            {
+                for (size_t axis = X; axis <= F; ++axis)
+                    values[axis] = double(line.axis[axis]);
+            }
+            bool has(Axis axis) const { return (mask >> int(axis) & 1) != 0; }
+            void set(Axis axis, double value)
+            {
+                values[axis] = value;
+                mask |= 1u << int(axis);
+            }
+        };
+        struct ScannedStep
+        {
+            AxisCoords   delta;
+            unsigned int remaining_internal_g1_lines;
+            bool         on_previous;
+            bool         follows_block;
+            bool         arc_continuation;
+            bool         stealth_arc_continuation;
+        };
+        void process_G1(const MoveTarget& target, G1DiscretizationOrigin origin = G1DiscretizationOrigin::G1, unsigned int remaining_internal_g1_lines = 0);
+        template<bool Scanned> void move_to(const MoveTarget& target, G1DiscretizationOrigin origin, unsigned int remaining_internal_g1_lines);
+        size_t scan_lines(const GCodeReader::ParsedBuffer& buffer);
+        void process_command(const std::string_view cmd, const GCodeReader::GCodeLine& line, bool producers_enabled);
 
         void process_G2_G3(const GCodeReader::GCodeLine& line, bool clockwise);
 
@@ -1623,11 +1666,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         const MotionSettings& motion_settings();
         bool estimates(size_t mode) const { return m_time_processor.machines[mode].enabled; }
         void settings_changed();
-        void add_step(const AxisCoords& delta, unsigned int remaining_internal_g1_lines, bool arc);
-        void add_record(EMoveType type, size_t axes);
+        void add_record(EMoveType type, const AxisCoords& delta, const ScannedStep* step);
         unsigned int add_style(EMoveType type, size_t axes);
         GCodeProcessorResult::MoveState move_state(EMoveType type, size_t axes);
-        float filament_area(int filament_id) const;
+        FilamentSection filament_section(int filament_id) const;
         Vec3f vertex_position(const AxisCoords& end, bool fixed_z, unsigned char filament_id) const;
         void add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type);
         void start_estimator();
@@ -1635,7 +1677,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void add_parts(Estimate& estimate);
         Vec3f last_move_position() const;
 
-        void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
+        void store_move_vertex(EMoveType type);
+        template<bool Scanned> void store_vertex(EMoveType type, const AxisCoords& delta, const ScannedStep* step = nullptr);
         unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state, bool scanned);
         void archive_finished_moves(bool is_final);
         MoveArchive& move_archive();

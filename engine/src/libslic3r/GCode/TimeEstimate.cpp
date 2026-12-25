@@ -505,24 +505,6 @@ GCodeProcessor::PlannedBlock GCodeProcessor::MotionSettings::plan(size_t mode, c
     return block;
 }
 
-void GCodeProcessor::add_step(const AxisCoords& delta, unsigned int remaining_internal_g1_lines, bool arc)
-{
-    Estimator& scan = *m_estimator;
-    scan.step.delta = delta;
-    scan.step.remaining_internal_g1_lines = remaining_internal_g1_lines;
-    scan.step.pending = true;
-    scan.step.moved = m_end_position[Z] - m_start_position[Z] != delta[Z];
-    scan.step.on_previous = false;
-    scan.step.follows_block = scan.open_blocks > 0;
-    scan.step.arc_continuation = arc && !m_arc_first_block;
-    scan.step.stealth_arc_continuation = arc;
-    if (arc)
-        m_arc_first_block = false;
-    ++m_scan->steps;
-    if (++scan.open_blocks > TimeProcessor::Planner::refresh_threshold)
-        add_flush(TimeProcessor::Planner::queue_size, 0.0f, EMoveType::Noop);
-}
-
 void GCodeProcessor::add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type)
 {
     size_t& open_blocks = m_estimator->open_blocks;
@@ -566,49 +548,6 @@ unsigned int GCodeProcessor::add_style(EMoveType type, size_t axes)
     style.fixed_z = m_processing_start_custom_gcode && m_result.belt_tilt_angle == 0.f;
     m_scan->styles.push_back(style);
     return static_cast<unsigned int>(m_scan->styles.size() - 1);
-}
-
-void GCodeProcessor::add_record(EMoveType type, size_t axes)
-{
-    Estimator& scan = *m_estimator;
-    if (scan.style_stale || m_feedrate != scan.feedrate || m_width != scan.width || m_height != scan.height) {
-        scan.styles.fill(Estimator::NoStyle);
-        scan.style_stale = false;
-        scan.feedrate = m_feedrate;
-        scan.width = m_width;
-        scan.height = m_height;
-    }
-    unsigned int& style = scan.styles[(type == EMoveType::Travel ? 0 : type == EMoveType::Retract || type == EMoveType::Unretract ? 5 : 10) + axes];
-    if (style == Estimator::NoStyle)
-        style = add_style(type, axes);
-
-    Estimate::Record record;
-    record.own_vertex = false;
-    record.end = m_end_position;
-    record.mm3_per_mm = m_mm3_per_mm;
-    record.line_id = m_last_line_id;
-    record.g1_line_id = m_g1_line_id;
-    record.style = style;
-    record.type = type;
-    record.step = scan.step.pending && type != EMoveType::Seam;
-    record.step_on_previous = record.step && scan.step.on_previous;
-    record.follows_block = scan.step.follows_block;
-    record.arc_continuation = record.step && scan.step.arc_continuation;
-    record.stealth_arc_continuation = record.step && scan.step.stealth_arc_continuation;
-    record.remaining_internal_g1_lines = record.step ? scan.step.remaining_internal_g1_lines : 0;
-    if (m_start_position != scan.last_end || (record.step && (scan.step.moved || scan.step.on_previous))) {
-        Estimate::Jump jump{ m_scan->records.end_id(), m_start_position, scan.step.delta };
-        for (size_t axis = 0; !record.step && axis < 4; ++axis)
-            jump.delta[axis] = m_end_position[axis] - m_start_position[axis];
-        m_scan->jumps.push_back(jump);
-    }
-    if (type == EMoveType::Seam)
-        scan.step.on_previous = true;
-    else
-        scan.step.pending = false;
-    m_scan->records.push_back(record);
-    scan.last_end = m_end_position;
-    scan.last_style = style;
 }
 
 Vec3f GCodeProcessor::last_move_position() const
@@ -809,42 +748,10 @@ GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer
         const ScopeGuard done([this]() { m_scan = nullptr; });
         m_scan = &e;
         settings_changed();
-        const auto needs_serial = [](const GCodeReader::GCodeLine& line) {
-            const std::string_view cmd = line.cmd();
-            const std::string_view raw = line.raw();
-            if (cmd.size() > 1)
-                return cmd.size() == 3 && (cmd[0] == 'V' || cmd[0] == 'v') && (cmd[1] == 'G' || cmd[1] == 'g');
-            if (raw.size() < 3 || raw.front() != ';')
-                return false;
-            const std::string_view comment = raw.substr(1);
-            if (comment[0] == 'V' || comment[0] == 'v')
-                return comment[1] == 'G' || comment[1] == 'g';
-            const std::string& color_change = reserved_tag(ETags::Color_Change);
-            return comment.compare(0, color_change.size(), color_change) == 0 || comment == reserved_tag(ETags::Pause_Print) ||
-                   comment == reserved_tag(ETags::Custom_Code);
-        };
-        size_t line_id = 0;
-        GCodeReader::replay(buffer,
-            [&](const GCodeReader::ParsedBuffer::Line& line) {
-                if (scan.serial)
-                    return true;
-                ++line_id;
-                ++m_line_id;
-                m_start_position = m_end_position;
-                process_G1({ line.value(X), line.value(Y), line.value(Z), line.value(E) }, line.value(F));
-                return true;
-            },
-            [&](const GCodeReader::GCodeLine& line) {
-                if (scan.serial)
-                    return;
-                if (needs_serial(line)) {
-                    scan.serial = true;
-                    e.serial_from = line_id;
-                    return;
-                }
-                ++line_id;
-                process_gcode_line(line, false);
-            });
+        if (const size_t scanned = scan_lines(buffer); scanned < buffer.lines.size()) {
+            scan.serial = true;
+            e.serial_from = scanned;
+        }
         scan.last_position = last_move_position();
     }
     if (scan.serial)
@@ -1329,7 +1236,7 @@ void GCodeProcessor::settle(EstimatePtr estimate)
                 return false;
             ++m_line_id;
             m_start_position = m_end_position;
-            process_G1({ line.value(X), line.value(Y), line.value(Z), line.value(E) }, line.value(F));
+            process_G1(MoveTarget(line));
             return true;
         },
         [&](const GCodeReader::GCodeLine& line) {
@@ -1361,7 +1268,7 @@ void GCodeProcessor::add_object_masses(const Estimate& e)
         if (record.style != last_style) {
             last_style = record.style;
             style = mass_style(move.extruder_id, move.extrusion_role, move.height, move.layer_id);
-            area = filament_area(move.extruder_id);
+            area = filament_section(move.extruder_id).area;
         }
         const float volume = area * delta[E];
         if (has_object_mass(move.extrusion_role, volume))

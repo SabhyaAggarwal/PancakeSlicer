@@ -45,6 +45,7 @@ public:
     }
     void append(size_t count) { m_items.resize(m_items.size() + count); }
     T   &push_back(const T &item) { return m_items.emplace_back(item); }
+    T   &emplace_back() { return m_items.emplace_back(); }
 
     size_t   first_id() const { return m_first_id; }
     size_t   end_id() const { return m_first_id + m_items.size() - m_first; }
@@ -272,18 +273,6 @@ struct GCodeProcessor::Estimator
     static constexpr size_t       CarriedRecords = 2 * CarriedSteps;
     static constexpr unsigned int NoStyle        = static_cast<unsigned int>(-1);
 
-    struct Step
-    {
-        AxisCoords   delta;
-        unsigned int remaining_internal_g1_lines;
-        bool         pending{ false };
-        bool         moved{ false };
-        bool         on_previous{ false };
-        bool         follows_block{ false };
-        bool         arc_continuation{ false };
-        bool         stealth_arc_continuation{ false };
-    };
-
     SpareBuffers<EstimatePtr>                     spare_estimates;
     SpareBuffers<CarriedVector<Estimate::Record>> spare_records;
     SpareBuffers<CarriedVector<PlannedBlock>>     spare_blocks;
@@ -296,9 +285,9 @@ struct GCodeProcessor::Estimator
     AxisCoords                   last_end;
     Vec3f                        last_position{ Vec3f::Zero() };
     unsigned int                 last_style{ NoStyle };
-    Step                         step;
     bool                         context_stale{ true };
     bool                         style_stale{ true };
+    bool                         start_stale{ true };
     float                        feedrate{ 0.f };
     float                        width{ 0.f };
     float                        height{ 0.f };
@@ -315,6 +304,51 @@ struct GCodeProcessor::Estimator
 
     void resume_serial(GCodeProcessor &processor, const Estimate::Carried &carried) const;
 };
+
+inline size_t moved_axes(const std::array<double, 4> &delta)
+{
+    const auto moves = [&delta](Axis axis) { return float(std::abs(delta[axis])) > 0.0f; };
+    const bool x = moves(X), y = moves(Y);
+    return x && y ? 4 : x ? X : y ? Y : moves(Z) ? Z : moves(E) ? E : 4;
+}
+
+inline void GCodeProcessor::add_record(EMoveType type, const AxisCoords &delta, const ScannedStep *step)
+{
+    Estimator &scan = *m_estimator;
+    Estimate  &e    = *m_scan;
+    if (scan.style_stale || m_feedrate != scan.feedrate || m_width != scan.width || m_height != scan.height) {
+        scan.styles.fill(Estimator::NoStyle);
+        scan.style_stale = false;
+        scan.feedrate    = m_feedrate;
+        scan.width       = m_width;
+        scan.height      = m_height;
+    }
+    const size_t  axes  = moved_axes(delta);
+    unsigned int &style = scan.styles[(type == EMoveType::Travel ? 0 : type == EMoveType::Retract || type == EMoveType::Unretract ? 5 : 10) + axes];
+    if (style == Estimator::NoStyle)
+        style = add_style(type, axes);
+    const bool own_delta = step != nullptr && (step->on_previous || step->delta[Z] != delta[Z]);
+    if (own_delta || (scan.start_stale && m_start_position != scan.last_end))
+        e.jumps.push_back({ e.records.end_id(), m_start_position, step != nullptr ? step->delta : delta });
+    scan.start_stale = false;
+
+    Estimate::Record &record           = e.records.emplace_back();
+    record.end                         = m_end_position;
+    record.mm3_per_mm                  = m_mm3_per_mm;
+    record.line_id                     = m_last_line_id;
+    record.g1_line_id                  = m_g1_line_id;
+    record.remaining_internal_g1_lines = step != nullptr ? step->remaining_internal_g1_lines : 0;
+    record.style                       = style;
+    record.type                        = type;
+    record.step                        = step != nullptr;
+    record.step_on_previous            = step != nullptr && step->on_previous;
+    record.follows_block               = step != nullptr && step->follows_block;
+    record.arc_continuation            = step != nullptr && step->arc_continuation;
+    record.stealth_arc_continuation    = step != nullptr && step->stealth_arc_continuation;
+    record.own_vertex                  = false;
+    scan.last_end                      = m_end_position;
+    scan.last_style                    = style;
+}
 
 template<class Block> void plan_block_speeds(Block *blocks, size_t count)
 {
