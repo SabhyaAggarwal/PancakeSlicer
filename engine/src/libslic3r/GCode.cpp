@@ -989,6 +989,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return changes;
     }
 
+    static bool custom_gcode_only_m_codes(const std::string &gcode)
+    {
+        bool        only_m_codes = true;
+        GCodeReader parser;
+        parser.parse_buffer(gcode, [&only_m_codes](GCodeReader &, const GCodeReader::GCodeLine &line) {
+            only_m_codes &= line.cmd().empty() || line.cmd().front() == 'M';
+        });
+        return only_m_codes;
+    }
+
     static constexpr float wipe_tower_routing_clearance = 2.f;
 
     Polyline WipeTowerIntegration::generate_path_to_wipe_tower(const Point& start_pos,const Point &end_pos , const BoundingBox& avoid_polygon , const Polygons& bed_polygons) const
@@ -6031,7 +6041,7 @@ std::string GCode::generate_timelapse_gcode(const Print &print, coordf_t print_z
         timelapse_gcode = this->placeholder_parser_process("timelapse_gcode", print.config().time_lapse_gcode.value, m_writer.filament()->id(), &config) + "\n";
     }
 
-    if (!timelapse_gcode.empty()) {
+    if (!timelapse_gcode.empty() && !(is_BBL_Printer() && custom_gcode_only_m_codes(timelapse_gcode))) {
         m_writer.set_current_position_clear(false);
 
         double temp_z_after_tool_change;
