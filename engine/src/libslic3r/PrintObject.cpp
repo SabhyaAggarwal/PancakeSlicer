@@ -134,6 +134,7 @@
 #include "libslic3r/WaveOverhangs/WaveOverhangs.hpp"
 #include "ZRivets.hpp"
 #include "BrickWalls.hpp"
+#include "HoleWashers.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -689,6 +690,9 @@ void PrintObject::prepare_infill()
     }
 
     this->bridge_over_infill();
+    m_print->throw_if_canceled();
+
+    reinforce_holes(*this);
     m_print->throw_if_canceled();
 
     this->apply_wave_overhang_floor_layer_authority();
@@ -2315,6 +2319,7 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skin_infill_density"
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth"
+                   || opt_key == "reinforce_holes"
                    || opt_key == "z_rivets"
                    || opt_key == "z_rivet_span") {
             steps.emplace_back(posPrepareInfill);

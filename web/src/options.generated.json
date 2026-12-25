@@ -12134,6 +12134,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 4
   },
+  "reinforce_holes": {
+    "key": "reinforce_holes",
+    "type": "Bool",
+    "label": "Reinforce screw holes",
+    "full_label": "",
+    "tooltip": "Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so a screw clamps plastic instead of air. Adds nothing where the walls are already that thick.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",

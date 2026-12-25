@@ -39,6 +39,7 @@
 #include "FillTpmsD.hpp"
 #include "FillTpmsFK.hpp"
 #include "FillConcentric.hpp"
+#include "../HoleWashers.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
@@ -1255,10 +1256,36 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		}
     }
 
+	auto fill_with_rings = [&surface_fills, &params](size_t i, ExPolygons &&rings) {
+		params = surface_fills[i].params;
+		params.pattern = ipConcentricInternal;
+		surface_fills.emplace_back(params);
+		surface_fills.back().region_id = surface_fills[i].region_id;
+		surface_fills.back().surface.surface_type = stInternalSolid;
+		surface_fills.back().surface.thickness = surface_fills[i].surface.thickness;
+		surface_fills.back().region_id_group       = surface_fills[i].region_id_group;
+		surface_fills.back().no_overlap_expolygons = surface_fills[i].no_overlap_expolygons;
+		surface_fills.back().expolygons = std::move(rings);
+	};
+
+	const size_t plain_fills = surface_fills.size();
+	for (size_t i = 0; i < plain_fills; i++) {
+		if (surface_fills[i].surface.surface_type != stInternalSolid ||
+			!layer.regions()[surface_fills[i].region_id]->region().config().reinforce_holes.value)
+			continue;
+		const Polygons washers = offset(washers_around_holes(layer), float(scale_(0.01)));
+		ExPolygons     rings, others;
+		for (ExPolygon &expolygon : surface_fills[i].expolygons)
+			(diff_ex(ExPolygons{ expolygon }, washers).empty() ? rings : others).emplace_back(std::move(expolygon));
+		surface_fills[i].expolygons = std::move(others);
+		if (!rings.empty())
+			fill_with_rings(i, std::move(rings));
+	}
+
 	if (layer.object()->config().detect_narrow_internal_solid_infill) {
 		size_t surface_fills_size = surface_fills.size();
 		for (size_t i = 0; i < surface_fills_size; i++) {
-			if (surface_fills[i].surface.surface_type != stInternalSolid)
+			if (surface_fills[i].surface.surface_type != stInternalSolid || surface_fills[i].params.pattern == ipConcentricInternal)
 				continue;
 
 			ExPolygons normal_infill;
@@ -1271,15 +1298,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				surface_fills[i].params.pattern = ipConcentricInternal;
 			}
 			else {
-				params = surface_fills[i].params;
-				params.pattern = ipConcentricInternal;
-				surface_fills.emplace_back(params);
-				surface_fills.back().region_id = surface_fills[i].region_id;
-				surface_fills.back().surface.surface_type = stInternalSolid;
-				surface_fills.back().surface.thickness = surface_fills[i].surface.thickness;
-                surface_fills.back().region_id_group       = surface_fills[i].region_id_group;
-                surface_fills.back().no_overlap_expolygons = surface_fills[i].no_overlap_expolygons;
-			    surface_fills.back().expolygons = std::move(narrow_infill);
+				fill_with_rings(i, std::move(narrow_infill));
                 surface_fills[i].expolygons = std::move(normal_infill);
 			}
 		}

@@ -7330,6 +7330,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->max      = 120;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(105));
+
+    def = this->add("reinforce_holes", coBool);
+    def->label    = L("Reinforce screw holes");
+    def->category = L("Strength");
+    def->tooltip  = L("Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so a screw clamps "
+                      "plastic instead of air. Adds nothing where the walls are already that thick.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

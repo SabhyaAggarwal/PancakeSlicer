@@ -84,6 +84,8 @@ set(lisbslic3r_sources
     BoundingBox.hpp
     BrickWalls.cpp
     BrickWalls.hpp
+    HoleWashers.cpp
+    HoleWashers.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp
