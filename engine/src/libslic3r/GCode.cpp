@@ -5130,7 +5130,8 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
                [&processor, estimated](Estimate estimate) -> Estimate {
                    processor.add_object_masses(*estimate);
-                   estimated();
+                   if (GCodeProcessor::is_scanned(*estimate))
+                       estimated();
                    return estimate;
                }) &
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::parallel,
@@ -5161,7 +5162,11 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    return estimate;
                }) &
            tbb::make_filter<Estimate, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&processor](Estimate estimate) { processor.settle(*estimate); });
+               [&processor, estimated](Estimate estimate) {
+                   processor.settle(*estimate);
+                   if (!GCodeProcessor::is_scanned(*estimate))
+                       estimated();
+               });
 }
 
 static auto cooling_filters(CoolingBuffer &cooling_buffer)

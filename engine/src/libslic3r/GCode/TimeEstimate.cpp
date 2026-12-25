@@ -560,7 +560,7 @@ Vec3f GCodeProcessor::last_move_position() const
     return vertex_position(m_estimator->last_end, style.fixed_z, style.move.extruder_id);
 }
 
-bool GCodeProcessor::is_scanned(const Estimate& estimate) { return estimate.scanned; }
+bool GCodeProcessor::is_scanned(const Estimate& estimate) { return estimate.serial_from == size_t(-1); }
 
 void GCodeProcessor::start_estimator()
 {
