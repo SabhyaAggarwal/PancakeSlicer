@@ -4905,6 +4905,9 @@ static void unpack_layers(const Print &print, const std::pair<coordf_t, std::vec
         const auto above  = std::lower_bound(layers.begin(), layers.end(), group.first - 2. * EPSILON, [](const Layer *layer, coordf_t z) { return layer->print_z < z; });
         if (above != layers.end())
             unpack(*above);
+        auto below = std::lower_bound(above, layers.end(), group.first + 2. * EPSILON, [](const Layer *layer, coordf_t z) { return layer->print_z < z; });
+        for (int i = 0; i < 2 && below != layers.begin(); ++i)
+            unpack(*--below);
     }
 }
 
@@ -4924,8 +4927,10 @@ public:
                 continue;
             if (layer.support_layer != nullptr && layer.support_layer->id() > 0)
                 m_held.emplace_back(const_cast<SupportLayer *>(layer.support_layer));
-            if (layer.object_layer != nullptr && layer.object_layer->lower_layer != nullptr && layer.object_layer->lower_layer->lower_layer != nullptr)
-                m_held.emplace_back(layer.object_layer->lower_layer);
+            if (layer.object_layer == nullptr || layer.object_layer->lower_layer == nullptr)
+                continue;
+            if (Layer *printed = layer.object_layer->lower_layer->lower_layer; printed != nullptr && printed->lower_layer != nullptr)
+                m_held.emplace_back(printed);
         }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_held.erase(std::remove_if(m_held.begin(), m_held.end(), [this, index](Layer *layer) {
@@ -7355,7 +7360,7 @@ LayerResult GCode::process_layer(
             + "\n";
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
     }
-    
+
     gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
 
     double calib_z = print_z;
@@ -7551,7 +7556,7 @@ LayerResult GCode::process_layer(
         }
         return next_extruder;
     };
-    
+
     this->prepare_overhang_estimator(layers);
     const bool can_join = ahead != nullptr && !ahead->segments.empty() &&
         std::all_of(ahead->below.begin(), ahead->below.end(), [this](const std::pair<const PrintObject *, const Layer *> &below) {
