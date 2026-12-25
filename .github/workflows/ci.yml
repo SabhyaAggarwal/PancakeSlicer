@@ -46,10 +46,10 @@ jobs:
               - 'desktop/**'
               - '!**/*.md'
             engine:
-              - '{engine/src/**,engine/deps_src/**,engine/deps/**,engine/tests/fff_print/**,engine/cmake/**,engine/CMakeLists.txt,engine/version.inc,.github/scripts/build/{deps*,engine*,keys.sh},.github/workflows/release-engine.yml}'
+              - '{engine/src/**,engine/deps_src/**,engine/deps/**,engine/tests/{CMakeLists.txt,fff_print/**},engine/cmake/**,engine/CMakeLists.txt,engine/version.inc,.github/scripts/build/{deps*,engine*,keys.sh},.github/workflows/release-engine.yml}'
               - '!**/*.md'
             package:
-              - '{engine/resources/**,engine/scripts/qualification/**,.github/workflows/{ci,release,release-platform}.yml,.github/scripts/build/{apt-install,attach,compare*,prebuilt}.sh,desktop/scripts/{stage-ci,bundle-native-notices,compact-profiles}.py,deploy/Dockerfile,deploy/test.sh,server/Dockerfile}'
+              - '{engine/resources/**,engine/scripts/qualification/**,.github/workflows/{ci,release,release-platform}.yml,.github/scripts/build/{apt-install.sh,attach.sh,compare*,prebuilt.sh},desktop/scripts/{stage-ci,bundle-native-notices,compact-profiles}.py,deploy/Dockerfile,deploy/test.sh,server/Dockerfile}'
               - '!**/*.md'
 
   web:
@@ -89,7 +89,7 @@ jobs:
   engines:
     name: Compile (${{ matrix.target }})
     needs: [changes, web, server, desktop]
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.engine == 'true' && needs.web.result != 'failure' && needs.web.result != 'cancelled' && needs.server.result != 'failure' && needs.server.result != 'cancelled' && needs.desktop.result != 'failure' && needs.desktop.result != 'cancelled'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.engine == 'true' && needs.web.result != 'failure' && needs.web.result != 'cancelled' && needs.server.result != 'failure' && needs.server.result != 'cancelled' && needs.desktop.result != 'failure' && needs.desktop.result != 'cancelled' }}
     strategy:
       fail-fast: false
       matrix:
@@ -104,9 +104,7 @@ jobs:
   linux:
     name: Engine, qualification and Docker (Linux)
     needs: [changes, web, server, desktop]
-    if: always() && needs.changes.result == 'success' && (needs.changes.outputs.engine == 'true' || needs.changes.outputs.package == 'true') && needs.web.result != 'failure' && needs.web.result != 'cancelled' && needs.server.result != 'failure' && needs.server.result != 'cancelled' && needs.desktop.result != 'failure' && needs.desktop.result != 'cancelled'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.engine == 'true' || needs.changes.outputs.package == 'true') && needs.web.result != 'failure' && needs.web.result != 'cancelled' && needs.server.result != 'failure' && needs.server.result != 'cancelled' && needs.desktop.result != 'failure' && needs.desktop.result != 'cancelled' }}
     uses: ./.github/workflows/release.yml
     permissions: {contents: write, packages: write}
-    with:
-      targets: linux-x64
-      skip-engine: ${{ needs.changes.outputs.engine != 'true' }}
+    with: {targets: linux-x64}

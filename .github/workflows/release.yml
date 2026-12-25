@@ -13,14 +13,13 @@ on:
   workflow_call:
     inputs:
       targets: {type: string, default: ''}
-      skip-engine: {type: boolean, default: false}
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ startsWith(github.ref, 'refs/tags/') && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: release-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.publish && inputs.tag || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag || 'v0.0.0-main' }}
@@ -53,6 +52,7 @@ jobs:
           for t in ${TARGETS:-$all}; do
             case " $all " in *" $t "*) chosen="$chosen$t " ;; *) echo "::error::unknown target $t"; exit 1 ;; esac
           done
+          [ "$chosen" != " " ] || { echo "::error::no targets selected"; exit 1; }
           platform_json=$(jq -c --arg c "$chosen" '[.[] | select(.target as $t | $c | contains(" " + $t + " "))]' <<<"$catalog")
           engine_json=$(jq -c '[.[] | select(.target != "linux-x64")]' <<<"$platform_json")
           {
@@ -68,17 +68,26 @@ jobs:
         if: env.PUBLISH == 'true'
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "PancakeSlicer ${TAG#v}" --notes ""
           source="PancakeSlicer-${TAG#v}-source.tar.gz"
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] &&
-            gh release download "$TAG" --pattern "$source" --dir previous 2>/dev/null &&
-            [ "$(gzip -dc "previous/$source" | git get-tar-commit-id)" != "$GITHUB_SHA" ]; then
-            gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do gh release delete-asset "$TAG" "$name" --yes; done
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "PancakeSlicer ${TAG#v}" --notes ""
+          gh release view "$TAG" --json isDraft,assets > release.json
+          built=''
+          if jq -e --arg n "$source" 'any(.assets[]; .name == $n and .state == "uploaded")' release.json >/dev/null; then
+            gh release download "$TAG" --pattern "$source" --dir previous
+            built=$(gzip -dc "previous/$source" | git get-tar-commit-id || true)
+            if [ "$built" = "$GITHUB_SHA" ]; then exit 0; fi
           fi
-          if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$source"; then
-            git archive --format=tar.gz --prefix="PancakeSlicer-${TAG#v}/" -o "$source" HEAD
-            gh release upload "$TAG" "$source"
+          if [ "$(jq .isDraft release.json)" = true ]; then
+            stale=$(jq -r --arg n "$source" '[.assets[].name | select(startswith("PancakeSlicer-"))] | sort_by(. == $n)[]' release.json)
+            if [ -n "$stale" ] && [ "$stale" != "$source" ] && [ "$GITHUB_EVENT_NAME" != push ]; then
+              echo "::error::the $TAG draft was built from ${built:-another commit}, start this run from the $TAG tag"; exit 1
+            fi
+            for name in $stale; do gh release delete-asset "$TAG" "$name" --yes; done
+          elif [ -n "$built" ]; then
+            echo "::error::$TAG is already published from $built"; exit 1
           fi
+          git archive --format=tar.gz --prefix="PancakeSlicer-${TAG#v}/" -o "$source" HEAD
+          gh release upload "$TAG" "$source" --clobber
 
   web:
     name: Web bundle
@@ -96,12 +105,12 @@ jobs:
           npm run build --prefix web
       - id: upload
         uses: actions/upload-artifact@v7
-        with: {name: 'web-dist-${{ github.run_attempt }}', path: web/dist, compression-level: 1, if-no-files-found: error, retention-days: 1}
+        with: {name: 'web-dist-${{ github.run_attempt }}', path: web/dist, compression-level: 1, if-no-files-found: error, retention-days: 14}
 
   engine-linux:
     name: Engine (linux-x64)
     needs: prepare
-    if: contains(needs.prepare.outputs.targets, ' linux-x64 ') && inputs.skip-engine != true
+    if: contains(needs.prepare.outputs.targets, ' linux-x64 ')
     uses: ./.github/workflows/release-engine.yml
     permissions: {contents: write}
     with: {target: linux-x64, os: linux, arch: x64, runner: ubuntu-24.04, deps_from_run: '${{ inputs.deps_from_run }}', deps_targets: '${{ inputs.deps_targets }}'}
@@ -109,7 +118,7 @@ jobs:
   engine:
     name: Engine (${{ matrix.target }})
     needs: prepare
-    if: needs.prepare.outputs.engine-matrix != '[]' && inputs.skip-engine != true
+    if: needs.prepare.outputs.engine-matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +130,7 @@ jobs:
   reference:
     name: Engine reference
     needs: [prepare, web, engine-linux]
-    if: always() && needs.prepare.result == 'success' && needs.web.result == 'success' && needs.prepare.outputs.single != 'true' && needs.engine-linux.result != 'failure' && needs.engine-linux.result != 'cancelled'
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.web.result == 'success' && needs.prepare.outputs.single != 'true' && needs.engine-linux.result != 'failure' && needs.engine-linux.result != 'cancelled' }}
     uses: ./.github/workflows/release-platform.yml
     permissions: {contents: write, packages: write}
     with: {target: linux-x64, os: linux, arch: x64, runner: ubuntu-24.04, engine-artifact: '${{ needs.engine-linux.outputs.prebuilt-artifact }}', web-artifact: '${{ needs.web.outputs.artifact-id }}', reference-only: true}
@@ -129,7 +138,7 @@ jobs:
   platform:
     name: Platform (${{ matrix.target }})
     needs: [prepare, web, engine-linux, engine, reference]
-    if: always() && needs.prepare.result == 'success' && needs.web.result == 'success' && needs.engine-linux.result != 'failure' && needs.engine-linux.result != 'cancelled' && needs.engine.result != 'failure' && needs.engine.result != 'cancelled' && (needs.reference.result == 'success' || needs.prepare.outputs.single == 'true')
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.web.result == 'success' && needs.engine-linux.result != 'failure' && needs.engine-linux.result != 'cancelled' && needs.engine.result != 'failure' && needs.engine.result != 'cancelled' && (needs.reference.result == 'success' || needs.prepare.outputs.single == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -152,7 +161,7 @@ jobs:
   gate:
     name: Gate and publish
     needs: [prepare, reference, engine-linux, engine, platform]
-    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     permissions: {contents: write, packages: write}
     steps:
