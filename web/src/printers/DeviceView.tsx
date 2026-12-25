@@ -59,7 +59,7 @@ const fanLabel = (name: string) => {
   if (name.toLowerCase() === 'fan') return 'Fan';
   const words = name.toLowerCase().split(/[_\s]+/).filter((w) => w && w !== 'fan').map((w) => w === 'auxiliary' ? 'aux' : w);
   const label = (words[0] === 'aux' ? words.filter((w) => w !== 'cooling') : words).join(' ') || name;
-  return `${label[0].toUpperCase()}${label.slice(1)} fan`;
+  return `${label[0].toUpperCase()}${label.slice(1)}${label.length > 14 ? '' : ' fan'}`;
 };
 const duration = (seconds: number) => { const n = Math.max(0, Math.round(seconds / 60)); return n >= 60 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${n} min`; };
 const preciseDuration = (seconds: number) => { const n = Math.max(0, Math.floor(seconds)); return `${n >= 3600 ? `${Math.floor(n / 3600)}h ` : ''}${Math.floor(n / 60) % 60}m ${n % 60}s`; };
@@ -214,7 +214,6 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const historySkeleton = !historyLoaded && <Card title="Recent jobs" className="device-recent"><ol className="device-history" role="status" aria-busy="true" aria-label="Fetching recent jobs…">
     {[0, 1, 2].map((i) => <li key={i}><strong><Skeleton width="40%" height={12}/></strong><time><Skeleton width={90} height={10}/></time><span><Skeleton width={56} height={10}/></span></li>)}</ol></Card>;
   return <article className="device-panel" aria-label={connection.name}>
-    {switcher}
     <RecordProblem kind="machine" id={connection.printer} className="device-problem"/>
     {error && <p role="alert" className="device-command-error">{error}</p>}
     <div className="device-layout">
@@ -222,18 +221,18 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
         {ams || amsSkeleton || <SlotsCard printer={connection.printer} live={live}/>}
       </div>
       <div className="device-status">
+        {switcher}
         <section className="device-job" aria-label="Print job">
           {status?.job?.thumbnail && !thumbnailFailed && <div className="device-job-art"><img src={appUrl(status.job.thumbnail)} alt={`Plate ${status.job.plate}`} onError={() => failThumbnail(true)} /></div>}
           <div className="device-job-content">
             <strong className="device-job-name">{waiting ? <Skeleton width={'45%'} height={16} style={{ margin: '3px 0' }}/> : filename && !idle ? jobName(filename) : phrase}</strong>
             <span className="device-job-state">{status?.job && filename && <span>Plate {status.job.plate}</span>}{(!idle && !!filename) && <span className="status-text" data-tone={tone}>{phrase}</span>}{!canStop && live && end.reason && <span>{end.reason}</span>}</span>
             {progress != null && <div className="device-job-progress"><progress max="1" value={progress} aria-label="Print progress" /><strong>{moonraker ? Math.floor(progress * 100) : Math.round(progress * 100)}<small>%</small></strong></div>}
-            {canStop && moonraker && <div className="device-job-meta">
-              {status?.elapsed_s != null && <span>Elapsed {preciseDuration(status.elapsed_s)}</span>}
-              {status?.file_estimate_s != null && <span>File estimate {preciseDuration(status.file_estimate_s)}</span>}
-              {status?.slicer_estimate_s != null && <span>Slicer estimate {preciseDuration(status.slicer_estimate_s)}</span>}
-            </div>}
-            {canStop && <div className="device-job-meta">{status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` / ${status.layers}`}</span>}{status?.remaining_s != null && <span>{jobDuration(status.remaining_s)} left</span>}{eta && <span>ETA {eta}</span>}</div>}
+            {canStop && status?.remaining_s != null && <strong className="device-job-left">{jobDuration(status.remaining_s)} left{eta && <span>Done at {eta}</span>}</strong>}
+            {canStop && <div className="device-job-meta">{status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` of ${status.layers}`}</span>}
+              {moonraker && status?.elapsed_s != null && <span>{preciseDuration(status.elapsed_s)} elapsed</span>}
+              {moonraker && status?.slicer_estimate_s != null && <span>Slicer estimate {preciseDuration(status.slicer_estimate_s)}</span>}
+              {moonraker && status?.file_estimate_s != null && <span>File estimate {preciseDuration(status.file_estimate_s)}</span>}</div>}
           </div>
           {canStop && <div className="device-job-actions">{canSkip && <button className="btn" type="button" disabled={busy} onClick={() => setSkipping(status?.file)}>Skip objects</button>}{active && !(status?.state === 'paused' && connection.limited_controls) && <button className="btn" type="button" disabled={busy} onClick={() => run(status?.state === 'paused' ? 'resume' : 'pause')}>{status?.state === 'paused' ? 'Resume' : 'Pause'}</button>}<button className="btn btn-danger" type="button" disabled={busy} onClick={() => run('stop')}>Stop</button></div>}
         </section>

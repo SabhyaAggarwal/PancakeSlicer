@@ -23,7 +23,7 @@ export function SlotsCard({ printer, live }: { printer: string; live: boolean })
   if (!setup) return null;
   const model = setup.model, feed = feedOf(model), labels = slotLabels(setup, model, setup.slots.length);
   const units = feed ? unitsOf(feed, setup).length : 0;
-  return <section className="device-card device-slot-map"><div className="device-slots-head"><h2>Slots</h2><NozzleBar printer={printer}/></div>
+  return <section className="device-card device-slot-map"><div className="device-slots-head"><h2>Filament</h2><NozzleBar printer={printer}/></div>
     <div className="device-slot-grid">
     {feed && live && <span className="device-slots-units"><span>{feed.unit}</span><span>{units ? `${units} attached` : 'None'}</span></span>}
     {feed && !live && <label className="device-slots-units"><span>{feed.unit}</span>
