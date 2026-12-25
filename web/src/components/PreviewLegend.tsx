@@ -4,7 +4,7 @@ import { Check } from './Check';
 import { MODE_LABELS } from '../nonplanar-mode';
 import { Dropdown } from './Dropdown';
 import { Caret } from './Caret';
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { effectiveConfig, getState, useStore } from '../state/store';
 import {
   CURVED_COLOR, EXTENDED_VIEWS, clearanceColor, NONPLANAR_COLORS, NONPLANAR_HUES, NONPLANAR_PLANAR_COLOR, OPTION_COLORS, RANGE_PALETTE, ROLE_COLORS, VIEW_TYPES, hexToRgb,
@@ -47,6 +47,11 @@ export function Fold({ id, title, children }: { id: string; title: string; child
 
 function Swatch({ c }: { c: RGB }) {
   return <span className="lg-swatch" style={{ background: css(c) }} />;
+}
+
+const inkFor = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 140 ? 'dark' : 'light';
+function ToggleSwatch({ c }: { c: RGB }) {
+  return <span className="lg-toggle" data-ink={inkFor(c)} style={{ '--c': css(c) } as CSSProperties}><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden><path d="M3.5 7.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg></span>;
 }
 
 function RangeRows({ range, decimals, title }: { range: ColorRange | undefined; decimals: number; title?: string }) {
@@ -169,10 +174,10 @@ export const Legend = memo(function Legend(props: {
             {ROLE_NAMES.map((name, r) => (d.roleTime[r] > 0 || d.roleFilament[r] > 0) && (
               <button key={r} type="button" className="lg-role-row" aria-pressed={!ui.vis.hiddenRoles.has(r)} onClick={() => toggleRole(r)}
                 onMouseEnter={() => focusRole(r)} onMouseLeave={() => focusRole(null)} onFocus={() => focusRole(r)} onBlur={() => focusRole(null)}>
-                <Swatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span><span className="lg-role-weight">{gramsPerMm > 0 && d.roleFilament[r] > 0 ? d.roleFilament[r] * gramsPerMm < 0.05 ? '<0.1 g' : spacedWeight(d.roleFilament[r] * gramsPerMm) : ''}</span>
+                <ToggleSwatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span><span className="lg-role-weight">{gramsPerMm > 0 && d.roleFilament[r] > 0 ? d.roleFilament[r] * gramsPerMm < 0.05 ? '<0.1 g' : spacedWeight(d.roleFilament[r] * gramsPerMm) : ''}</span>
               </button>
             ))}
-            {d.done && rest >= 1 && <div className="lg-role-row"><Swatch c={OPTION_COLORS.travel} /><span className="lg-role-name">Travel and other</span><span className="lg-role-time">{spacedTime(rest)}</span></div>}
+            {d.done && rest >= 1 && <button type="button" className="lg-role-row" aria-pressed={!!ui.vis.travel} onClick={() => toggle('travel')}><ToggleSwatch c={OPTION_COLORS.travel} /><span className="lg-role-name">Travel and other</span><span className="lg-role-time">{spacedTime(rest)}</span></button>}
           </div>
         );
       case 'height': return <RangeRows range={ranges?.height} decimals={2} />;
@@ -252,9 +257,9 @@ export const Legend = memo(function Legend(props: {
               <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}{fold}</div>
               <div className="lg-body">{body()}</div>
               {props.explain}
-              <Fold id="show" title="Travel, seams and shells">
+              <Fold id="show" title="Seams, retracts and shells">
                 <div className="lg-options">
-                  {options.map(([k, label, c]) => (
+                  {options.filter(([k]) => k !== 'travel' || ui.view !== 'feature').map(([k, label, c]) => (
                     <label key={k} className="lg-opt">
                       <Check checked={ui.vis[k] as boolean} onCheckedChange={() => toggle(k)} />
                       <Swatch c={c} />{label}
