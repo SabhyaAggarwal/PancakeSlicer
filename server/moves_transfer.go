@@ -164,15 +164,15 @@ func serveMoves(w http.ResponseWriter, r *http.Request, path, wide string, st os
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
 	form := r.URL.Query().Get("form")
-	if form == movePack2Form {
-		if ws, err := os.Stat(wide); err == nil && movePackable(wide, ws, movePack2Suffix) {
-			serveResumable(w, r, wide, ws, movePack2Suffix, `"mp2-%x-%x"`, encodeMovePack2)
+	if form == movePackForm {
+		if ws, err := os.Stat(wide); err == nil && movePackable(wide, ws, movePackSuffix) {
+			serveResumable(w, r, wide, ws, movePackSuffix, `"mp2-%x-%x"`, encodeMovePack)
 			return
 		}
 	}
-	if form == movePackForm {
-		if ws, err := os.Stat(wide); err == nil && movePackable(wide, ws, movePackSuffix) {
-			serveResumable(w, r, wide, ws, movePackSuffix, `"mp1-%x-%x"`, encodeMovePack)
+	if form == movePackV1Form {
+		if ws, err := os.Stat(wide); err == nil && movePackable(wide, ws, movePackV1Suffix) {
+			serveResumable(w, r, wide, ws, movePackV1Suffix, `"mp1-%x-%x"`, encodeMovePackV1)
 			return
 		}
 	}
