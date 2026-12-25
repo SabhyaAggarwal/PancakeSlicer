@@ -154,11 +154,11 @@ jobs:
         if: steps.fetch.outputs.engine == 'false'
         run: .github/scripts/build/prebuilt.sh publish "${{ steps.keys.outputs.engine }}" build-native/tool .
       - name: Save the compiler cache
-        if: always() && steps.build.outcome == 'success' && steps.ccache.outputs.cache-hit != 'true'
+        if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && format('-failed-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       - name: Keep the compiler cache for the next dev tag
         if: always() && steps.build.outcome != 'skipped'
         continue-on-error: true
