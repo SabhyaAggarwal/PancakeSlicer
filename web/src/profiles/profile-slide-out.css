@@ -1,4 +1,4 @@
-:where(.orca-parity) .profile-slide-out { position: absolute; inset: 0; z-index: 47; display: flex; background: var(--panel); color: var(--ink);
+:where(.orca-parity) .profile-slide-out { position: absolute; inset: 0; z-index: 47; display: flex; background: var(--page); color: var(--ink);
   box-shadow: var(--shadow-pop); outline: 0; clip-path: inset(0 0 0 0); will-change: clip-path; animation: pso-open 200ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 :where(.orca-parity) .profile-slide-out[data-state=closing] { animation: pso-close 150ms cubic-bezier(0.4, 0, 1, 1) both; }
 @keyframes pso-open { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
@@ -8,3 +8,4 @@
 :where(.orca-parity) .pso-content > * { flex: 1; min-height: 0; }
 :where(.orca-parity) .pso-missing { padding: var(--s-5); color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { :where(.orca-parity) :is(.profile-slide-out, .profile-slide-out[data-state=closing], .pso-content) { animation: none; } }
+:where(.orca-parity) .profile-slide-out .page-tab:is([data-state=active], [aria-selected=true]) { --slant-bg: var(--page); }
