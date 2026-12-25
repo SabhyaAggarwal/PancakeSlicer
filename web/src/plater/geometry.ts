@@ -455,7 +455,54 @@ export function bedBounds(area: THREE.Vector2[]): { min: THREE.Vector2; max: THR
   return { min, max, center: min.clone().add(max).multiplyScalar(0.5) };
 }
 
+function bedSpan(area: THREE.Vector2[], y0: number, y1: number, cx: number): [number, number] {
+  let lo = -Infinity, hi = Infinity;
+  area.forEach((a, i) => {
+    const b = area[(i + 1) % area.length];
+    const xs = [y0, y1].filter((y) => a.y > y !== b.y > y).map((y) => a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y));
+    if (a.y > y0 && a.y < y1) xs.push(a.x);
+    for (const x of xs) if (x < cx) lo = Math.max(lo, x); else hi = Math.min(hi, x);
+  });
+  return [lo, hi];
+}
+
+function arrangeFromCentre(objects: PlateObject[], area: THREE.Vector2[], spacing: number): PlateObject[] {
+  const { min, max, center } = bedBounds(area);
+  const items = objects.flatMap((o) => o.instances.map((i) => ({ o, i, size: instanceBox(o, i).getSize(new T3.Vector3()) })));
+  items.sort((a, b) => b.size.y - a.size.y);
+  const rows: { y: number; lo: number; hi: number; w: number; items: typeof items }[] = [];
+  let top = center.y, bottom = center.y;
+  for (const it of items) {
+    let row = rows.find((r) => r.w + spacing + it.size.x <= r.hi - r.lo);
+    if (!row) {
+      const d = it.size.y, up = !rows.length || max.y - top >= bottom - min.y;
+      const y = !rows.length ? center.y : up ? top + spacing + d / 2 : bottom - spacing - d / 2;
+      const [lo, hi] = y + d / 2 <= max.y && y - d / 2 >= min.y ? bedSpan(area, y - d / 2, y + d / 2, center.x) : [center.x, center.x];
+      rows.push(row = { y, lo, hi, w: -spacing, items: [] });
+      if (up) top = y + d / 2;
+      if (!up || rows.length === 1) bottom = y - d / 2;
+    }
+    row.items.push(it);
+    row.w += spacing + it.size.x;
+  }
+  const placed = new Map<number, { x: number; y: number }>();
+  for (const r of rows) {
+    let x = (r.lo + r.hi - r.w) / 2;
+    for (const { o, i, size } of r.items) {
+      const c = instanceBox(o, i).getCenter(new T3.Vector3());
+      placed.set(i.id, { x: x + size.x / 2 + i.x - c.x, y: r.y + i.y - c.y });
+      x += size.x + spacing;
+    }
+  }
+  return objects.map((o) => ({ ...o, instances: o.instances.map((i) => ({ ...i, ...(placed.get(i.id) ?? {}) })) }));
+}
+
 export function arrange(objects: PlateObject[], area: THREE.Vector2[], spacing = 6): PlateObject[] {
+  const rows = arrangeRows(objects, area, spacing);
+  return !area.length || coversBounds(area) || !outsideBed(rows, area, Infinity).size ? rows : arrangeFromCentre(objects, area, spacing);
+}
+
+function arrangeRows(objects: PlateObject[], area: THREE.Vector2[], spacing: number): PlateObject[] {
   const { min, max, center } = bedBounds(area);
   const width = max.x - min.x;
   const items = objects.flatMap((o) =>
@@ -496,7 +543,7 @@ export function nextFreeSpot(objects: PlateObject[], o: PlateObject, area: THREE
   for (let y = max.y - size.y / 2 - 2; y >= min.y + size.y / 2; y -= step)
     for (let x = min.x + size.x / 2 + 2; x <= max.x - size.x / 2; x += step) {
       const cand = new T3.Box3(new T3.Vector3(x - size.x / 2 - 3, y - size.y / 2 - 3, -1), new T3.Vector3(x + size.x / 2 + 3, y + size.y / 2 + 3, 1e4));
-      if (!boxes.some((b) => b.intersectsBox(cand))) return { x: x + at.x - c.x, y: y + at.y - c.y };
+      if (rectInArea(x, y, size.x, size.y, area) && !boxes.some((b) => b.intersectsBox(cand))) return { x: x + at.x - c.x, y: y + at.y - c.y };
     }
   return null;
 }
@@ -512,18 +559,22 @@ export function nearestFreeSpot(objects: PlateObject[], size: THREE.Vector2, fro
       const p = new T3.Vector2(x, y);
       if (best && p.distanceTo(from) >= best.distanceTo(from)) continue;
       const cand = new T3.Box3(new T3.Vector3(x - hx, y - hy, -1), new T3.Vector3(x + hx, y + hy, 1e4));
-      if (!boxes.some((b) => b.intersectsBox(cand))) best = p;
+      if (rectInArea(x, y, size.x, size.y, area) && !boxes.some((b) => b.intersectsBox(cand))) best = p;
     }
   return best;
+}
+
+function edgeDistance(a: THREE.Vector2, b: THREE.Vector2, x: number, y: number): number {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
 }
 
 function inPolygon(poly: THREE.Vector2[], x: number, y: number): boolean {
   let c = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i], b = poly[j];
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
-    if (Math.hypot(x - a.x - t * dx, y - a.y - t * dy) <= 1e-3) return true;
+    if (edgeDistance(a, b, x, y) <= 1e-3) return true;
     if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c;
   }
   return c;
@@ -533,13 +584,33 @@ export function boxInArea(b: THREE.Box3, area: THREE.Vector2[]): boolean {
   return [[b.min.x, b.min.y], [b.max.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y]].every(([x, y]) => inPolygon(area, x, y));
 }
 
+const rectInArea = (x: number, y: number, w: number, d: number, area: THREE.Vector2[]) => !area.length ||
+  boxInArea(new T3.Box3(new T3.Vector3(x - w / 2, y - d / 2, 0), new T3.Vector3(x + w / 2, y + d / 2, 0)), area);
+
+const coversBounds = (area: THREE.Vector2[]) => {
+  const { min, max, center } = bedBounds(area);
+  return rectInArea(center.x, center.y, max.x - min.x, max.y - min.y, area);
+};
+
+function meshInArea(geo: THREE.BufferGeometry, m: THREE.Matrix4, area: THREE.Vector2[]): boolean {
+  const hull = geo.userData.hull as Float32Array | undefined, p = hull?.length ? hull : geo.attributes.position.array, e = m.elements;
+  const c = bedBounds(area).center, r = Math.min(...area.map((a, i) => edgeDistance(a, area[(i + 1) % area.length], c.x, c.y))), safe = inPolygon(area, c.x, c.y) ? r * r : 0;
+  for (let k = 0; k < p.length; k += 3) {
+    const x = e[0] * p[k] + e[4] * p[k + 1] + e[8] * p[k + 2] + e[12], y = e[1] * p[k] + e[5] * p[k + 1] + e[9] * p[k + 2] + e[13];
+    if ((x - c.x) ** 2 + (y - c.y) ** 2 > safe && !inPolygon(area, x, y)) return false;
+  }
+  return true;
+}
+
 export function outsideBed(objects: PlateObject[], area: THREE.Vector2[], height: number): Set<number> {
-  const out = new Set<number>();
+  const out = new Set<number>(), rectangle = coversBounds(area);
   for (const o of objects)
     for (const i of o.instances) {
       if (i.printable === false) continue;
       const b = instanceBox(o, i);
-      if (b.max.z > height + 1e-3 || !boxInArea(b, area)) out.add(i.id);
+      const inside = () => boxInArea(b, area) || !rectangle && meshInArea(o.geometry, instanceMatrix(o, i), area) &&
+        (o.volumes ?? []).every((v) => v.type !== 'part' || meshInArea(v.geometry, volumeWorld(o, i, v), area));
+      if (b.max.z > height + 1e-3 || !inside()) out.add(i.id);
     }
   return out;
 }
