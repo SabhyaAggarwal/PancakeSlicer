@@ -17,8 +17,8 @@ export interface Material {
 }
 
 export const MATERIALS: Record<MaterialKey, Material> = {
-  PLA: { rho: 1240, cp: 1800, k: 0.13, alpha: 68e-6, tsol: 60, E: 3.5e9, nu: 0.36, etaRef: 1500, tRef: 215, bed: 60, hold: 3.0e6, string: 1, drip: 0.02 },
-  PETG: { rho: 1270, cp: 1500, k: 0.2, alpha: 60e-6, tsol: 80, E: 2.1e9, nu: 0.38, etaRef: 2500, tRef: 245, bed: 80, hold: 3.5e6, string: 2.2, drip: 0.035 },
+  PLA: { rho: 1240, cp: 1800, k: 0.13, alpha: 68e-6, tsol: 60, E: 3.5e9, nu: 0.36, etaRef: 1500, tRef: 215, bed: 60, hold: 6.0e6, string: 1, drip: 0.02 },
+  PETG: { rho: 1270, cp: 1500, k: 0.2, alpha: 60e-6, tsol: 80, E: 2.1e9, nu: 0.38, etaRef: 2500, tRef: 245, bed: 80, hold: 6.5e6, string: 2.2, drip: 0.035 },
   ABS: { rho: 1040, cp: 1700, k: 0.17, alpha: 90e-6, tsol: 105, E: 2.2e9, nu: 0.35, etaRef: 2500, tRef: 255, bed: 100, hold: 2.0e6, string: 0.8, drip: 0.02 },
   ASA: { rho: 1070, cp: 1650, k: 0.17, alpha: 95e-6, tsol: 100, E: 2.0e9, nu: 0.35, etaRef: 2500, tRef: 260, bed: 100, hold: 2.0e6, string: 0.8, drip: 0.02 },
   PC: { rho: 1200, cp: 1250, k: 0.2, alpha: 68e-6, tsol: 145, E: 2.3e9, nu: 0.37, etaRef: 3500, tRef: 275, bed: 110, hold: 1.6e6, string: 0.7, drip: 0.015 },
@@ -53,6 +53,7 @@ export interface SimEnv {
 
 export interface SimMods {
   outerSpeed?: number;
+  flowCap?: number;
   minLayerTime?: number;
   fanMin?: number;
   fanLayers?: [number, number];
@@ -142,8 +143,17 @@ export function prepareMoves(inp: SimInput, env: SimEnv, mods: SimMods) {
   }
   if (mods.outerSpeed) {
     for (let i = 1; i < n; ++i) {
-      if ((inp.type[i] & 0x7f) !== 10 || inp.role[i] !== 2 || feed[i] <= 0) continue;
+      if ((inp.type[i] & 0x7f) !== 10 || (inp.role[i] !== 2 && inp.role[i] !== 3) || feed[i] <= 0) continue;
       const f = mods.outerSpeed;
+      time[i] *= feed[i] / f;
+      feed[i] = f;
+    }
+  }
+  if (mods.flowCap) {
+    for (let i = 1; i < n; ++i) {
+      if ((inp.type[i] & 0x7f) !== 10 || !(inp.mm3[i] > 0) || feed[i] <= 0) continue;
+      const f = mods.flowCap / inp.mm3[i];
+      if (f >= feed[i]) continue;
       time[i] *= feed[i] / f;
       feed[i] = f;
     }
@@ -253,6 +263,8 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
   let T = new Float32Array(vcap), PHI = new Float32Array(vcap), GI = new Float32Array(vcap), TI = new Float32Array(vcap), TR = new Float32Array(vcap);
   let LOCK = new Float32Array(vcap), EPS = new Float32Array(vcap), SHADE = new Float32Array(vcap), TOPF = new Float32Array(vcap), FROZ = new Uint8Array(vcap), NB = new Int32Array(vcap * 6), LAY = new Int32Array(vcap);
   let nv = 0;
+  let LNEXT = new Int32Array(vcap);
+  const LHEAD = new Int32Array(nz).fill(-1);
   let hcap = 1 << 16, hkeys = new Float64Array(hcap).fill(-1), hvals = new Int32Array(hcap);
   const hslot = (key: number, keys: Float64Array, size: number) => {
     let h = (Math.imul((key % 2147483647) | 0, -1640531535) >>> 0) & (size - 1);
@@ -269,7 +281,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     vcap *= 2;
     const gi = (a: Int32Array, m = 1) => { const b = new Int32Array(vcap * m); b.set(a); return b; };
     const gf = (a: Float32Array) => { const b = new Float32Array(vcap); b.set(a); return b; };
-    KX = gi(KX); KY = gi(KY); KZ = gi(KZ); COL = gi(COL); NB = gi(NB, 6); LAY = gi(LAY);
+    KX = gi(KX); KY = gi(KY); KZ = gi(KZ); COL = gi(COL); NB = gi(NB, 6); LAY = gi(LAY); LNEXT = gi(LNEXT);
     T = gf(T); PHI = gf(PHI); GI = gf(GI); TI = gf(TI); TR = gf(TR); LOCK = gf(LOCK); EPS = gf(EPS); SHADE = gf(SHADE); TOPF = gf(TOPF);
     const f = new Uint8Array(vcap); f.set(FROZ); FROZ = f;
   };
@@ -284,6 +296,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     if (nv * 2 >= hcap) rehash();
     const a = nv++;
     KX[a] = ix; KY[a] = iy; KZ[a] = iz; COL[a] = iy * nx + ix;
+    LNEXT[a] = LHEAD[iz]; LHEAD[iz] = a;
     T[a] = t0v; PHI[a] = 0; GI[a] = 0; TI[a] = t0v; TR[a] = 0; LOCK[a] = 0; EPS[a] = 0; SHADE[a] = 1; TOPF[a] = 1; FROZ[a] = 0; LAY[a] = -1;
     const key = iz * nxy + iy * nx + ix;
     const h = hslot(key, hkeys, hcap);
@@ -398,15 +411,23 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     }
   };
 
-  const stepDt = Math.min(30, Math.max(2, ttot / 250));
+  const layerTimes = new Map<number, number>();
+  for (let i = 1; i < n; ++i) layerTimes.set(inp.layer[i], (layerTimes.get(inp.layer[i]) ?? 0) + time[i]);
+  const lts = [...layerTimes.values()].filter((v) => v > 0).sort((p, q) => p - q);
+  const ltMed = lts.length ? lts[lts.length >> 1] : ttot;
+  const stepDt = Math.min(30, Math.max(1.5, Math.min(ttot / 150, 0.8 * ltMed)));
   const tAirLv = new Float32Array(nz);
   for (let k = 0; k < nz; ++k) tAirLv[k] = tAirAt((k + 0.5) * dz);
   let steps = 0;
   const latA = dx * dz, topA = dx * dx;
   const hBedC = 1 / (1 / 1500e-6 + (dz / 2) / kmm);
 
-  let fastIdx = new Int32Array(0), fastOld = new Float32Array(0);
-  const relax = (a: number, dtE: number, tOld: number, fanBase: number, tNow: number, fin: boolean, depth: number) => {
+  let BAND = new Int32Array(0), bandList = new Int32Array(0), bandOld = new Float32Array(0), bandPos = new Int32Array(0);
+  let lnA = new Int32Array(64), lnDg = new Float64Array(64), lnR = new Float64Array(64), lnUp = new Float64Array(64), lnDn = new Float64Array(64), lnC = new Float64Array(64), lnD = new Float64Array(64), lnG = new Float64Array(64), lnGT = new Float64Array(64);
+  let cDiag = 0, cRhs = 0, cUp = 0, cDn = 0, cG = 0, cGT = 0;
+  const FANF = [0.6, 0.6, 0.6, 0.6, 0.3, 1];
+  const FACE = [1.4 * vx, -1.4 * vx, 1.4 * vy, -1.4 * vy, 0.3, 0.6].map((f) => Math.max(0.3, f));
+  const coef = (a: number, dtE: number, tOld: number, fanBase: number, depth: number, band: number) => {
     const zc = (KZ[a] + 0.5) * dz;
     const p = PHI[a];
     const C = rhoc * dx * dx * dz * Math.max(p, 0.05);
@@ -415,11 +436,10 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     const ci = Math.min(ncx - 1, ((ix * dx) / cf) | 0) + Math.min(ncy - 1, ((iy * dx) / cf) | 0) * ncx;
     const jet = depth < 4 ? fanMap[ci] : 0;
     const hTop = H_FAN * (jet + 0.08 * fanBase);
-    if (fin && draftOn && depth < 4 && (a + steps) % 4 === 0) SHADE[a] = shadeOf(a);
     const hd0 = hDraft * SHADE[a];
     const tk = T[a] + 273, ak = tAir + 273;
     const hrad = 0.9 * 5.67e-8 * (tk * tk + ak * ak) * (tk + ak);
-    let sg = 0, sgt = 0, ga = 0, gat = 0;
+    let sg = 0, sgt = 0, ga = 0, gat = 0, gu = 0, gd = 0, gnt = 0;
     for (let d = 0; d < 6; ++d) {
       const b = NB[a * 6 + d];
       const vert = d >= 4;
@@ -427,26 +447,31 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       if (b >= 0 && PHI[b] >= PHI_MIN) {
         const q = PHI[b];
         const g = (((kmm * 2 * p * q) / (p + q)) * area) / dist;
-        sg += g; sgt += g * T[b];
+        sg += g;
+        gnt += g * T[b];
+        if (band && vert && BAND[b] === band) { if (d === 4) gd = g; else gu = g; }
+        else sgt += g * T[b];
         continue;
       }
-      if (d === 4 && KZ[a] === 0) { const g = hBedC * topA * Math.max(p, 0.3); sg += g; sgt += g * bedT[COL[a]]; continue; }
+      if (d === 4 && KZ[a] === 0) { const g = hBedC * topA * Math.max(p, 0.3); sg += g; sgt += g * bedT[COL[a]]; gnt += g * bedT[COL[a]]; continue; }
       const kk = KZ[a] + DZ[d], cc = (iy + DY[d]) * nx + ix + DX[d];
       const open = (ext[kk * nb8 + (cc >> 3)] >> (cc & 7)) & 1;
       if (d === 5 ? colH[COL[a]] > zc + 2 * dz && !open : !open) continue;
-      const facing = d === 0 ? 1.4 * vx : d === 1 ? -1.4 * vx : d === 2 ? 1.4 * vy : d === 3 ? -1.4 * vy : d === 5 ? 0.6 : 0.3;
-      const hfan = d === 5 ? hTop : d === 4 ? hTop * 0.3 : hTop * 0.6;
-      const hd = d === 5 ? hDraft * TOPF[a] : hd0 * (facing > 0.3 ? facing : 0.3);
+      const hfan = hTop * FANF[d];
+      const hd = d === 5 ? hDraft * TOPF[a] : hd0 * FACE[d];
       const hs = H_NAT + hrad + hfan + hd;
       const g = hs * 1e-6 * area;
       ga += g;
       gat += (g * ((H_NAT + hrad + hfan) * tAir + hd * env.draftTemp)) / hs;
     }
-    const tn = ((C / dtE) * tOld + sgt + gat) / (C / dtE + sg + ga);
-    T[a] = tn;
-    if (!fin) return;
-    const gi = sg + ga;
-    GI[a] = gi; TI[a] = gi > 0 ? (sgt + gat) / gi : tAir; TR[a] = tNow;
+    cDiag = C / dtE + sg + ga;
+    cRhs = (C / dtE) * tOld + sgt + gat;
+    cUp = gu; cDn = gd;
+    cG = sg + ga; cGT = gnt + gat;
+  };
+  const finish = (a: number, tNow: number) => {
+    GI[a] = cG; TI[a] = cG > 0 ? cGT / cG : T[a]; TR[a] = tNow;
+    const p = PHI[a], tn = T[a];
     if (p < PHI_MIN) return;
     if (FROZ[a]) {
       if (tn > mat.tsol + 3) setFrozen(a, false);
@@ -473,23 +498,60 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     for (let k = 0; k < nz; ++k) if (levelDirty[k]) { floodLevel(k); levelDirty[k] = 0; }
     const fanBase = fanStep / dt;
     fanStep = 0;
-    const forward = (steps & 1) === 0;
-    let nf = 0;
-    if (fastIdx.length < nv) { fastIdx = new Int32Array(vcap); fastOld = new Float32Array(vcap); }
-    for (let a0 = 0; a0 < nv; ++a0) {
-      const a = forward ? a0 : nv - 1 - a0;
-      const depth = zNoz - (KZ[a] + 0.5) * dz;
-      if (depth < 1.3) { fastIdx[nf] = a; fastOld[nf++] = T[a]; continue; }
-      const m = depth < 6 ? 4 : depth < 20 ? 16 : 64;
-      if ((a + steps) % m !== 0) continue;
-      relax(a, dt * m, T[a], fanBase, tNow, true, depth);
+    if (BAND.length < vcap) { BAND = new Int32Array(vcap); bandList = new Int32Array(vcap); bandOld = new Float32Array(vcap); bandPos = new Int32Array(vcap); }
+    const band = steps + 1;
+    let nb = 0;
+    let kBand = Math.max(0, Math.floor((zNoz - 3.5) / dz)), inBand = 0;
+    for (let k = Math.min(nz - 1, Math.floor(zNoz / dz) + 2); k >= kBand; --k) {
+      for (let a = LHEAD[k]; a >= 0; a = LNEXT[a]) inBand++;
+      if (inBand > 12000 && zNoz - (k + 0.5) * dz > 3 * dz) { kBand = k; break; }
     }
-    for (let sweep = 0; sweep < 2; ++sweep) {
-      const fin = sweep === 1, fw = sweep === 0;
-      for (let j0 = 0; j0 < nf; ++j0) {
-        const j = fw ? j0 : nf - 1 - j0;
-        const a = fastIdx[j];
-        relax(a, dt, fastOld[j], fanBase, tNow, fin, zNoz - (KZ[a] + 0.5) * dz);
+    for (let k = 0; k < nz; ++k) {
+      if (LHEAD[k] < 0) continue;
+      const depth = zNoz - (k + 0.5) * dz;
+      if (k >= kBand) {
+        for (let a = LHEAD[k]; a >= 0; a = LNEXT[a]) {
+          BAND[a] = band; bandPos[a] = nb; bandList[nb] = a; bandOld[nb++] = T[a];
+          if (draftOn && depth < 4 && (a + steps) % 4 === 0) SHADE[a] = shadeOf(a);
+        }
+        continue;
+      }
+      const m = depth < 20 ? 16 : 64;
+      if ((k + steps) % m !== 0) continue;
+      for (let a = LHEAD[k]; a >= 0; a = LNEXT[a]) {
+        coef(a, dt * m, T[a], fanBase, depth, 0);
+        T[a] = cRhs / cDiag;
+        finish(a, tNow);
+      }
+    }
+    {
+      for (let j0 = 0; j0 < nb; ++j0) {
+        const j = (steps & 1) === 0 ? j0 : nb - 1 - j0;
+        const start = bandList[j];
+        const dn = NB[start * 6 + 4];
+        if (dn >= 0 && BAND[dn] === band) continue;
+        let m = 0;
+        for (let a = start; a >= 0 && BAND[a] === band; a = NB[a * 6 + 5]) {
+          if (m === lnA.length) {
+            const g = (x: Float64Array) => { const y = new Float64Array(m * 2); y.set(x); return y; };
+            const ga2 = new Int32Array(m * 2); ga2.set(lnA); lnA = ga2;
+            lnDg = g(lnDg); lnR = g(lnR); lnUp = g(lnUp); lnDn = g(lnDn); lnC = g(lnC); lnD = g(lnD); lnG = g(lnG); lnGT = g(lnGT);
+          }
+          coef(a, dt, bandOld[bandPos[a]], fanBase, zNoz - (KZ[a] + 0.5) * dz, band);
+          lnA[m] = a; lnDg[m] = cDiag; lnR[m] = cRhs; lnUp[m] = cUp; lnDn[m] = cDn; lnG[m] = cG; lnGT[m] = cGT;
+          m++;
+        }
+        for (let i = 0; i < m; ++i) {
+          const sub = i > 0 ? -lnDn[i] : 0;
+          const den = lnDg[i] - (i > 0 ? sub * lnC[i - 1] : 0);
+          lnC[i] = -lnUp[i] / den;
+          lnD[i] = (lnR[i] - (i > 0 ? sub * lnD[i - 1] : 0)) / den;
+        }
+        for (let i = m - 1; i >= 0; --i) {
+          const v = lnD[i] - (i < m - 1 ? lnC[i] * T[lnA[i + 1]] : 0);
+          T[lnA[i]] = v;
+        }
+        for (let i = 0; i < m; ++i) { cG = lnG[i]; cGT = lnGT[i]; finish(lnA[i], tNow); }
       }
     }
     steps++;
@@ -498,7 +560,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
 
   const ncol = nxy;
   const peeled = new Uint8Array(ncol);
-  let wPlate = new Float64Array(0), plateMap = new Int32Array(0), plateCells = new Int32Array(0);
+  let wPlate = new Float64Array(0), plateMap = new Int32Array(0), plateCells = new Int32Array(0), plateContact = new Uint8Array(0);
   let warpOnsetZ = -1, holdRatio = 0, zPrinted = 0;
 
   const warpSolve = (final = false) => {
@@ -545,7 +607,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     for (let j = 0; j < m; ++j) {
       const tb = bedT[cells[j]];
       KB[j] = ((mat.E * Math.min(1, Math.max(0.03, 1 / (1 + Math.exp((tb - mat.tsol + 12) / 4))))) / 4e-4) * h2;
-      HOLD[j] = mat.hold * Math.max(0.15, Math.exp(-(((tb - mat.bed) / 25) ** 2))) * Math.sqrt(dx);
+      HOLD[j] = mat.hold * Math.max(0.15, Math.exp(-(((tb - mat.bed) / 35) ** 2))) * Math.sqrt(dx);
     }
     let kb = 0;
     for (let j = 0; j < m; ++j) kb = Math.max(kb, KB[j]);
@@ -611,7 +673,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       const tol = 1e-8 * fn;
       let rz = 0;
       for (let j = 0; j < m; ++j) { zz[j] = rr[j] / (diag[j] + spring[j] + reg); pp[j] = zz[j]; rz += rr[j] * zz[j]; }
-      for (let it = 0, itMax = final ? 800 : 200; it < itMax; ++it) {
+      for (let it = 0, itMax = final ? 500 : 120; it < itMax; ++it) {
         apply(pp, Ap);
         let pAp = 0;
         for (let j = 0; j < m; ++j) pAp += pp[j] * Ap[j];
@@ -629,7 +691,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     };
     for (let j = 0; j < m; ++j) spring[j] = con[j] ? (peeled[cells[j]] ? 0 : KB[j]) : 0;
     let ratio = 0;
-    for (let round = 0; round < 4; ++round) {
+    for (let round = 0, rounds = final ? 4 : 3; round < rounds; ++round) {
       solve();
       let changed = false;
       ratio = 0;
@@ -648,7 +710,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     }
     holdRatio = Math.max(holdRatio, ratio);
     if (warpOnsetZ < 0) for (let j = 0; j < m; ++j) if (peeled[cells[j]] && w[j] > 2e-5) { warpOnsetZ = zPrinted; break; }
-    wPlate = w; plateMap = map; plateCells = Int32Array.from(cells);
+    wPlate = w; plateMap = map; plateCells = Int32Array.from(cells); plateContact = con;
   };
 
   const ckEvery = ttot / 3;
@@ -695,7 +757,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     mul(w, Ap);
     let rz = 0, bn = 0;
     for (let j = 0; j < m; ++j) { r[j] = rhs[j] - Ap[j]; z[j] = r[j] / dg[j]; p[j] = z[j]; rz += r[j] * z[j]; bn += (rhs[j] * rhs[j]) / (dg[j] * dg[j]); }
-    for (let it = 0; it < 200 && rz > 1e-12 * bn; ++it) {
+    for (let it = 0; it < 120 && rz > 1e-9 * bn; ++it) {
       mul(p, Ap);
       let pAp = 0;
       for (let j = 0; j < m; ++j) pAp += p[j] * Ap[j];
@@ -736,7 +798,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
 
   const samplesPerMove = new Uint16Array(n);
   let t = 0, nextStep = stepDt, samples = 0;
-  let qf = 0, vc = 0, retracted = false, lastExtrude = -1;
+  let qf = 0, vc = 0, retracted = false, lastExtrude = -1, pulled = 0;
   let peakSub = 0, hotCount = 0, extrCount = 0;
   const hotByLayer = new Map<number, [number, number]>();
   let lastKey = -1, lastA = -1;
@@ -746,17 +808,17 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     const ty = type[i] & 0x7f;
     const dtm = time[i];
     const pa = inp.pa[inp.state[i]];
-    if (ty === 1) { vc -= Math.max(0, -inp.de[i]) * FIL_AREA; retracted = true; t += dtm; continue; }
-    if (ty === 2) { vc += Math.max(0, inp.de[i]) * FIL_AREA; t += dtm; continue; }
-    if (ty === 9) { if (inp.de[i] < 0) { vc += inp.de[i] * FIL_AREA; retracted = true; } t += dtm; continue; }
+    if (ty === 1) { const r = Math.max(0, -inp.de[i]) * FIL_AREA; vc -= r; pulled += r; retracted = true; t += dtm; continue; }
+    if (ty === 2) { const r = Math.max(0, inp.de[i]) * FIL_AREA; vc += r; pulled = Math.max(0, pulled - r); t += dtm; continue; }
+    if (ty === 9) { if (inp.de[i] < 0) { vc += inp.de[i] * FIL_AREA; pulled -= inp.de[i] * FIL_AREA; retracted = true; } t += dtm; continue; }
     if (ty === 8) {
-      if (lastExtrude >= 0 && !retracted && dtm > 0) { vc -= (env.retract + (mods.retractAdd ?? 0)) * FIL_AREA; retracted = true; }
-      else if (mods.retractAdd && lastExtrude === i - 1) vc -= mods.retractAdd * FIL_AREA;
+      if (lastExtrude >= 0 && !retracted && dtm > 0) { const r = (env.retract + (mods.retractAdd ?? 0)) * FIL_AREA; vc -= r; pulled += r; retracted = true; }
+      else if (mods.retractAdd && retracted && (type[i - 1] & 0x7f) !== 8) { vc -= mods.retractAdd * FIL_AREA; pulled += mods.retractAdd * FIL_AREA; }
       const Tn = temp[i];
       const tau = 0.035 * Math.sqrt(viscosity(Tn, mat) / viscosity(mat.tRef, mat));
       const push = Math.max(0, vc) * (1 - Math.exp(-dtm / tau));
       vc -= push;
-      const ooze = push + mat.drip * dtm * Math.exp(0.04 * (Tn - mat.tRef));
+      const ooze = push + mat.drip * dtm * Math.exp(0.05 * (Tn - mat.tRef)) * Math.exp(-pulled / 1.2);
       const px = pos[i * 3 - 3], py = pos[i * 3 - 2], pz = pos[i * 3 - 1];
       const qx = pos[i * 3], qy = pos[i * 3 + 1];
       const len = Math.hypot(qx - px, qy - py);
@@ -781,6 +843,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     }
     lastExtrude = i;
     retracted = false;
+    pulled = 0;
     const v = inp.actual && inp.actual[i] > 0 ? inp.actual[i] : feed[i];
     const Q = inp.mm3[i] * v;
     const Tset = temp[i];
@@ -847,9 +910,10 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       tSum += tSub;
       if (tSub > peakSub) peakSub = tSub;
       extrCount++;
-      if (tSub > mat.tsol - 3) { hotCount++; hotHere++; }
+      if (tSub > mat.tsol + 35) { hotCount++; hotHere++; }
 
-      if (a < 0) a = add(ix, iy, iz, tSub);
+      let fresh = false;
+      if (a < 0) { a = add(ix, iy, iz, tSub); fresh = true; }
       lastKey = key; lastA = a;
       const Cv = rhoc * cellV * PHI[a];
       const tNow = PHI[a] > 0 ? voxelT(a, ts) : tSub;
@@ -860,6 +924,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       if (pOld < PHI_MIN && PHI[a] >= PHI_MIN) { occ[iz * nb8 + (COL[a] >> 3)] |= 1 << (COL[a] & 7); levelDirty[iz] = 1; }
       TR[a] = ts;
       LAY[a] = ly;
+      if (fresh || GI[a] <= 0) { coef(a, stepDt, T[a], fan[i] / 100, 0, 0); GI[a] = cG; TI[a] = cG > 0 ? cGT / cG : T[a]; }
       if (FROZ[a]) {
         if (T[a] > mat.tsol + 3) { PHI[a] = pOld; setFrozen(a, false); PHI[a] = Math.min(1, pOld + dV / cellV); }
       }
@@ -922,11 +987,11 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
   let maxWarp = 0, warpX = 0, warpY = 0;
   for (let j = 0; j < plateCells.length; ++j) {
     const c = plateCells[j], wv = wPlate[j] * 1000;
-    if (wv > maxWarp) { maxWarp = wv; warpX = x0 + ((c % nx) + 0.5) * dx; warpY = y0 + (Math.floor(c / nx) + 0.5) * dx; }
+    if (plateContact[j] && wv > maxWarp) { maxWarp = wv; warpX = x0 + ((c % nx) + 0.5) * dx; warpY = y0 + (Math.floor(c / nx) + 0.5) * dx; }
   }
   for (let i = 1; i < n; ++i) {
     if ((type[i] & 0x7f) !== 10) continue;
-    const ix = Math.floor((pos[i * 3] - x0) / dx), iy = Math.floor((pos[i * 3 + 1] - y0) / dx);
+    const ix = Math.floor(((pos[i * 3] + pos[i * 3 - 3]) / 2 - x0) / dx), iy = Math.floor(((pos[i * 3 + 1] + pos[i * 3 - 2]) / 2 - y0) / dx);
     if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) continue;
     const o = plateMap[iy * nx + ix];
     if (o >= 0) warp[i] = Math.max(0, wPlate[o] * 1000);

@@ -122,7 +122,7 @@ export function roundToBin(value: number): number {
 export type ViewType =
   | 'feature' | 'filament' | 'speed' | 'height' | 'width' | 'flow' | 'layer_time' | 'layer_time_log'
   | 'fan' | 'temperature' | 'acceleration' | 'jerk' | 'pressure_advance' | 'nonplanar'
-  | 'actual_speed' | 'actual_flow' | 'clearance';
+  | 'actual_speed' | 'actual_flow' | 'clearance' | 'physics';
 
 export const EXTENDED_VIEWS = new Set<ViewType>(['actual_speed', 'actual_flow', 'clearance']);
 
@@ -144,6 +144,7 @@ export const VIEW_TYPES: { key: ViewType; label: string }[] = [
   { key: 'fan', label: 'Fan speed' },
   { key: 'temperature', label: 'Temperature' },
   { key: 'pressure_advance', label: 'Pressure advance' },
+  { key: 'physics', label: 'Physics sim' },
 ];
 
 export type NonplanarColor = 'shell' | 'band' | 'patch' | 'bead_height' | 'slope' | 'curved';
@@ -257,7 +258,35 @@ export function computeRanges(d: PreviewData, vis: Visibility): Ranges {
   return r;
 }
 
+export interface PhysicsColors {
+  key: string;
+  values: Float32Array;
+  lo: number;
+  hi: number;
+  map: 'turbo' | 'inferno';
+  travel: boolean;
+}
+
+const TURBO: RGB[] = [[48, 18, 59], [70, 107, 227], [41, 187, 236], [49, 241, 152], [164, 252, 60], [237, 208, 58], [251, 128, 34], [213, 49, 6], [122, 4, 3]];
+const INFERNO: RGB[] = [[0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99], [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164]];
+const lut = (stops: RGB[]) => {
+  const out = new Uint32Array(256);
+  for (let i = 0; i < 256; ++i) {
+    const t = (i / 255) * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(t)), u = t - k;
+    const c = [0, 1, 2].map((j) => Math.round(stops[k][j] * (1 - u) + stops[k + 1][j] * u));
+    out[i] = c[0] | (c[1] << 8) | (c[2] << 16) | 0xff000000;
+  }
+  return out;
+};
+export const PHYSICS_LUT = { turbo: lut(TURBO), inferno: lut(INFERNO) };
+export const physicsColor = (map: 'turbo' | 'inferno', t: number): RGB => {
+  const p = PHYSICS_LUT[map][Math.max(0, Math.min(255, Math.round(t * 255)))];
+  return [p & 255, (p >> 8) & 255, (p >> 16) & 255];
+};
+export const PHYSICS_IDLE: RGB = [150, 150, 150];
+
 export interface ColorContext {
+  physics?: PhysicsColors;
   view: ViewType;
   nonplanar: NonplanarColor;
   ranges: Ranges;
@@ -273,7 +302,7 @@ export function colorKey(c: ColorContext): string | null {
     ? (c.nonplanar === 'bead_height' ? r.beadHeight : r.shell)
     : ({ height: r.height, width: r.width, speed: r.speed, actual_speed: r.actualSpeed, actual_flow: r.actualFlow, acceleration: r.acceleration,
       jerk: r.jerk, fan: r.fan, temperature: r.temperature, pressure_advance: r.pa, flow: r.flow } as Partial<Record<ViewType, ColorRange>>)[c.view];
-  return JSON.stringify([c.view, c.nonplanar, range?.min, range?.max, c.clearance]);
+  return JSON.stringify([c.view, c.nonplanar, range?.min, range?.max, c.clearance, c.view === 'physics' ? c.physics?.key ?? null : null]);
 }
 
 export function clearanceColor(clearance: number, margin: number, floor: number): RGB {
@@ -343,6 +372,14 @@ export function colorVertices(d: PreviewData, c: ColorContext, out: Uint8Array, 
     if (view === 'clearance' && (extr || travel || t === MoveType.Wipe)) {
       const sc = c.clearance ?? { margin: 0.3, floor: 1 };
       put(i, clearanceColor(d.clearance.length ? d.clearance[i] : NaN, sc.margin, sc.floor));
+      continue;
+    }
+    if (view === 'physics') {
+      const ph = c.physics;
+      if (!ph || !(extr || (travel && ph.travel)) || (extr && ph.travel)) { put(i, travel || t === MoveType.Wipe ? optionColor(t) : PHYSICS_IDLE); continue; }
+      if (travel && !(ph.values[i] > 0.02)) { words[i] = packRGB(OPTION_COLORS.travel); continue; }
+      const u = ph.hi > ph.lo ? (ph.values[i] - ph.lo) / (ph.hi - ph.lo) : 0;
+      words[i] = PHYSICS_LUT[ph.map][u <= 0 ? 0 : u >= 1 ? 255 : (u * 255) | 0];
       continue;
     }
     if (view === 'nonplanar' && extr) { words[i] = s.shell[st] === 0xff ? packRGB(NONPLANAR_PLANAR_COLOR) : npColor(i, st); continue; }
