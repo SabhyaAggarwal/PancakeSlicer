@@ -13,7 +13,7 @@ import type { ProjectItem } from './threemf';
 import { attachFiles, postJob, type SliceInput } from '../api/blobs';
 
 interface Piece { side: 'upper' | 'lower' | `dowel-${number}`; triangles: number; open_edges: number; volume_mm3: number; frame?: number[] }
-interface Leaf { geometry: THREE.BufferGeometry; world: THREE.Matrix4; name: string; type: VolumeType; paint?: PlateObject['paint']; from?: Volume }
+export interface Leaf { geometry: THREE.BufferGeometry; world: THREE.Matrix4; name: string; type: VolumeType; paint?: PlateObject['paint']; from?: Volume }
 interface Cutting { side: Piece['side']; name: string; frame: THREE.Matrix4; leaves: Leaf[]; file?: File }
 
 const PART = 'cut-part-';
@@ -45,7 +45,7 @@ async function projectLeaves(file: File, o: PlateObject): Promise<Leaf[][]> {
   return [...pieces].sort(([a], [b]) => a - b).map(([, leaves]) => leaves);
 }
 
-async function pieceObject(s: State, o: PlateObject, name: string, leaves: Leaf[], file?: File): Promise<PlateObject> {
+export async function pieceObject(s: State, o: PlateObject, name: string, leaves: Leaf[], file?: File): Promise<PlateObject> {
   const [main, ...rest] = leaves, own = main.from, back = main.world.clone().invert();
   const process = effectiveConfig(s, 'process');
   const outer = Object.fromEntries(Object.keys(own?.settings ?? {}).map((k) => [k, o.settings[k] ?? process[k]]).filter(([, v]) => v !== undefined));
@@ -61,7 +61,7 @@ async function pieceObject(s: State, o: PlateObject, name: string, leaves: Leaf[
   return piece;
 }
 
-function pieceInstance(o: PlateObject, i: Instance, piece: PlateObject, world: THREE.Matrix4): Instance {
+export function pieceInstance(o: PlateObject, i: Instance, piece: PlateObject, world: THREE.Matrix4): Instance {
   const moved: Instance = { ...i, id: newId(), native: undefined, x: 0, y: 0, z: 0 };
   const from = new THREE.Vector3().applyMatrix4(instanceMatrix(piece, moved));
   const to = new THREE.Vector3().applyMatrix4(instanceMatrix(o, i).multiply(objectMatrix(o).invert()).multiply(world));

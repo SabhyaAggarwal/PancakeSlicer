@@ -92,6 +92,8 @@ export default function ContextMenu() {
       tip: 'Merge the selected objects into a single multi-part object' },
       { label: 'Paste Process Settings', action: () => void ops().then((m) => m.pasteSettings(ids.map((id) => ({ object: id })))), disabled: s.settingsClipboard?.kind !== 'object' || !!s.project, tip: 'Paste Process Settings' }] : [
       { label: 'Auto orient', action: () => void toolbarOperation('orient'), disabled: !editable, tip: 'Automatically orient the object for better print quality' },
+      ...(menu.spot && !o.project && !o.native ? [{ label: 'Print a test piece of this spot', action: () => void import('../plater/testPiece').then((m) => m.addTestPiece(o, menu.spot!.instance, menu.spot!)),
+        disabled: !canAddPlate(s), tip: 'Put a small block around the spot you clicked on a new plate, to check the fit before printing the whole part' }] : []),
       { label: 'Scale to build volume', action: () => void ops().then((m) => m.scaleToBuildVolume(o.id)), disabled: !editable || !!o.project, tip: 'Scale the selected object to fit the build volume' },
       ...(o.units ? [{ label: `Restore to ${o.units}`, action: () => void ops().then((m) => m.convertUnits(o.id, null)), disabled: !editable || !!o.project }]
         : [{ label: 'Convert from inch', action: () => void ops().then((m) => m.convertUnits(o.id, 'inch')), disabled: !editable || !!o.project },

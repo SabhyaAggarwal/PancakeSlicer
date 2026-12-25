@@ -1564,7 +1564,8 @@ void main() {
       if (!hit) return setState({ contextMenu: { x: ev.clientX, y: ev.clientY } });
       const { object, instance } = hit.object.userData as { object: number; instance: number };
       const inSelection = isSelected(s.selected, object, instance);
-      setState({ ...(inSelection ? {} : { selected: { object, instance } }), contextMenu: { x: ev.clientX, y: ev.clientY, object } });
+      setState({ ...(inSelection ? {} : { selected: { object, instance } }), contextMenu: { x: ev.clientX, y: ev.clientY, object,
+        spot: hit.tri === undefined || !hit.local ? undefined : { geometry: (hit.object as THREE.Mesh).geometry, matrix: hit.object.matrixWorld.clone(), tri: hit.tri, local: hit.local, instance } } });
     };
     const onRightMove = (ev: PointerEvent) => {
       if (rightAt && !rightAt.moved && Math.hypot(ev.clientX - rightAt.x, ev.clientY - rightAt.y) > 4) rightAt.moved = true;

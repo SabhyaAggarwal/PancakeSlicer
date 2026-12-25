@@ -14,6 +14,7 @@ import { OPTIONS, type OptionMode } from '../options';
 import { undo, undoable } from './history';
 import { selectChanges } from './changes';
 import type { PaintKind, Painting } from '../plater/paint';
+import type { Spot } from '../plater/testPiece';
 import type { EngineWarning } from '../engine-warnings';
 import { NOTICES, noticeText, type NoticeCode, type NoticeKind, type NoticeParams } from '../notice-codes';
 import { type ProjectProfileReferences, type ProfileRecovery } from '../profiles/ownership';
@@ -229,7 +230,7 @@ export interface State {
   gizmo: Gizmo;
   uniformScale: boolean;
   keepHoles: boolean;
-  contextMenu: { x: number; y: number; object?: number; instance?: number; volume?: number } | null;
+  contextMenu: { x: number; y: number; object?: number; instance?: number; volume?: number; spot?: Spot & { instance: number } } | null;
   renaming: number | null;
   meshErrors: Record<number, number>;
   clipboard: PlateObject[];
