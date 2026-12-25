@@ -93,7 +93,7 @@
 :where(.orca-parity) .form-row > .text.num { flex: 0 0 96px; width: 96px; max-width: 96px; text-align: right; }
 :where(.orca-parity) .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
 
-:root.orca-parity[data-input=pointer] :focus-visible { outline: none !important; }
+:root.orca-parity [data-quiet-focus]:focus-visible { outline: none !important; }
 
 
 :where(.orca-parity) * { scrollbar-width: none; }

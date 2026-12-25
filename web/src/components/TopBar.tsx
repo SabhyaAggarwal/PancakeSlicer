@@ -4,7 +4,7 @@ import { usePreference } from '../saved-preferences';
 import { hasPrintableObjects } from '../slice-input';
 import { openUrlImport } from '../url-import';
 import { openLibrary } from '../navigation';
-import { preloadable } from '../preloadable';
+import { preloadable, preloadOn } from '../preloadable';
 import { DEMO, NO_ENGINE, SAMPLE_JOB } from '../demo/config';
 import { hasWhatYouCanDo } from './what-you-can-do-page';
 import { ProjectTitle } from '../projects/ProjectTitle';
@@ -188,7 +188,7 @@ export const TopBar = memo(function TopBar() {
         ]}];
   return <header className="topbar compact-topbar">
     <div className="topbar-project-context"><MenuButton className="app-menu-button" label="Application menu" items={appItems}><img src={appUrl('/logo.svg')} width={20} height={20} alt="" draggable={false} decoding="sync"/><Caret className="app-menu-caret"/></MenuButton>
-    <button type="button" className="menu-title projects-button" onClick={showProjects}>Projects</button>
+    <button type="button" className="menu-title projects-button" {...preloadOn('projects')} onClick={showProjects}>Projects</button>
     <Menu title="File" items={fileItems}/>
     {update && <button type="button" className="update-pill" aria-label={`Update available: v${update.version}`} onClick={() => openUpdate(update)}><span>Update</span></button>}
     </div>
@@ -247,13 +247,13 @@ export function TabBar() {
         <button type="button" aria-label="Prepare" aria-pressed={tab === 'prepare'} className="view-tab" onClick={() => setState({ tab: 'prepare' })}>
           <span>Prepare</span>
         </button>
-        <button type="button" aria-label="Preview" aria-pressed={tab === 'preview'} className="view-tab" onClick={() => setState({ tab: 'preview' })}>
+        <button type="button" aria-label="Preview" aria-pressed={tab === 'preview'} className="view-tab" {...preloadOn('preview')} onClick={() => setState({ tab: 'preview' })}>
           <span>Preview</span>
         </button>
-        <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" onClick={() => setState({ tab: 'device' })}>
+        <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" {...preloadOn('device')} onClick={() => setState({ tab: 'device' })}>
           <span>Device</span>
         </button>
-        <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
+        <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" {...preloadOn('library')} onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>
         </button>
       </div>

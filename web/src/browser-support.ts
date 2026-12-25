@@ -12,6 +12,7 @@ export function graphicsCapability(): GraphicsCapability {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2', { alpha: true, depth: true, stencil: false, antialias: true, premultipliedAlpha: true,
     preserveDrawingBuffer: true, powerPreference: 'default', failIfMajorPerformanceCaveat: false });
+  gl?.flush();
   if (gl) probed = canvas;
   return graphics = gl ? { webgl2: true }
     : { webgl2: false, reason: 'Oops! The 3D viewport needs WebGL2 to run. Please enable hardware acceleration in your browser or update your graphics driver.' };

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { Config, ConfigValue, PresetType } from '../api/types';
 import { getState, setState, subscribeStore, useStore, type State } from '../state/store';
-import { lineRead, listRead, loadedLine, loadedList, tuningFor } from '../catalog/read';
+import { catalogLoads, lineRead, listRead, loadedLine, loadedList, tuningFor } from '../catalog/read';
 import type { CatalogEntry, CatalogPrinter, CatalogVariant } from '../catalog/types';
 import type { LayerValues, ProfileAsk, ResolvedLayer, ResolvedNozzleSpeeds, ResolveRequest, ResolveStatus } from '../flow/resolved';
 import { OPTIONS } from '../options';
@@ -39,12 +39,26 @@ function onceFor(view: object, key: string, inputs: unknown[], make: () => Profi
   const value = make(); m.set(key, { inputs, value });
   return value;
 }
+const shown = new Map<string, ProfileValues>();
+const sameEntries = (a: object, b: object) => {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => (a as Config)[k] === (b as Config)[k]);
+};
+function stable(key: string, next: ProfileValues): ProfileValues {
+  const prior = shown.get(key);
+  if (prior && prior.state === next.state && prior.error === next.error && prior.nozzles === next.nozzles && prior.status === next.status
+    && sameEntries(prior.layers, next.layers) && sameEntries(prior.values, next.values)) return prior;
+  if (shown.size > 512) shown.clear();
+  shown.set(key, next);
+  return next;
+}
 const askKey = (a: ProfileAsk) => JSON.stringify([a.type, a.id, a.printer ?? null, a.extruder ?? null]);
 const sameAsk = (a: ProfileAsk, b: ProfileAsk) => a.type === b.type && a.id === b.id && a.printer === b.printer && a.extruder === b.extruder;
 
 export function selectionValues(s: State, type: PresetType, slot = 0): ProfileValues {
   const inputs = [s.printer, s.process, s.dirty, s.filamentEdits, s.projectPresets, s.processVariant, slotFilaments(s)[slot]];
-  return onceFor(s.resolved, `${type}:${slot}`, inputs, () => selection(s, type, slot));
+  return onceFor(s.resolved, `${type}:${slot}`, inputs, () => stable(`${type}:${slot}`, selection(s, type, slot)));
 }
 function selection(s: State, type: PresetType, slot: number): ProfileValues {
   const { state, answer, answeredFor: was, error } = s.resolved, p = !answer ? undefined : type === 'machine' ? answer.printer : type === 'process' ? answer.print : answer.filaments[slot];
@@ -67,7 +81,8 @@ function pendingEdits(s: State, type: PresetType, slot: number, was: ResolveRequ
   return Object.keys(out).length ? out : null;
 }
 export function askedValues(s: State, ask: ProfileAsk): ProfileValues {
-  return once(s.resolved, JSON.stringify([askKey(ask), s.printer]), () => asked(s, ask));
+  const key = JSON.stringify([askKey(ask), s.printer]);
+  return once(s.resolved, key, () => stable(key, asked(s, ask)));
 }
 function asked(s: State, ask: ProfileAsk): ProfileValues {
   const { state, answer, answeredFor, error } = s.resolved;
@@ -102,7 +117,7 @@ export interface ProfileInfo {
 const infos = new WeakMap<LibraryRecords, Map<string, ProfileInfo>>();
 export function profileInfo(s: State, type: PresetType, id: string): ProfileInfo {
   let m = infos.get(s.records); if (!m) infos.set(s.records, (m = new Map()));
-  const key = `${s.catalogReads}:${type}:${id}`;
+  const key = `${catalogLoads()}:${type}:${id}`;
   let v = m.get(key); if (!v) m.set(key, (v = info(s, type, id)));
   return v;
 }
@@ -127,13 +142,12 @@ export function watchCatalogLines(): void {
   if (watching) return;
   watching = true;
   const seen = new Set<object>();
-  const bump = () => setState((st) => ({ catalogReads: st.catalogReads + 1 }));
   let bumping = false;
-  const bumpLater = () => { if (bumping) return; bumping = true; setTimeout(() => { bumping = false; bump(); }, 50); };
-  const track = (m: { subscribe(l: (snap: { value: string }) => void): () => void }, ready = bump) => {
+  const bump = () => { if (bumping) return; bumping = true; setTimeout(() => { bumping = false; setState((st) => ({ catalogReads: st.catalogReads + 1 })); }, 16); };
+  const track = (m: { subscribe(l: (snap: { value: string }) => void): () => void }) => {
     if (seen.has(m)) return;
     seen.add(m);
-    m.subscribe((snap) => { if (snap.value === 'ready') ready(); });
+    m.subscribe((snap) => { if (snap.value === 'ready') bump(); });
   };
   track(listRead('filaments')); track(listRead('prints'));
   let last: LibraryRecords | null = null, lastPrinter = '';
@@ -146,8 +160,8 @@ export function watchCatalogLines(): void {
     for (const f of doc.filaments) if (loaded.has(f.id) && !f.archived && f.product) track(lineRead('filaments', f.product));
     whenIdle(() => {
       if (last !== doc) return;
-      for (const p of doc.printers) if (!p.archived && p.model) track(lineRead('printers', p.model), bumpLater);
-      for (const f of doc.filaments) if (!f.archived && f.product) track(lineRead('filaments', f.product), bumpLater);
+      for (const p of doc.printers) if (!p.archived && p.model) track(lineRead('printers', p.model));
+      for (const f of doc.filaments) if (!f.archived && f.product) track(lineRead('filaments', f.product));
     });
   };
   subscribeStore(check); check();
@@ -171,7 +185,7 @@ export function resolvedProfile(s: State, type: PresetType, key: string): Resolv
   const selected = type === 'machine' ? key === s.printer : type === 'process' ? key === s.process : slot >= 0;
   const values = selected ? selectionValues(s, type, Math.max(slot, 0)) : askedValues(s, { type, id: key });
   let m = resolvedMemo.get(values); if (!m) resolvedMemo.set(values, (m = new Map()));
-  const id = `${s.catalogReads}:${type}:${key}`;
+  const id = `${catalogLoads()}:${type}:${key}`;
   let v = m.get(id);
   if (!v || v.record !== recordOf(s, type, key)) m.set(id, (v = resolveNow(s, type, key, values)));
   return v;
@@ -209,7 +223,7 @@ export function objectValues(s: State, objectId: number | string): ProfileValues
       const own = s.objects.find((x) => String(x.id) === String(objectId))?.settings;
       return own && Object.keys(own).length ? { state: state === 'failed' ? 'failed' : 'resolving', values: EMPTY, layers: NONE, error: error ?? undefined } : selectionValues(s, 'process');
     }
-    return { state: state === 'failed' ? 'failed' : state === 'ready' ? 'ready' : 'resolving', values: o.values, layers: o.layers, status: o.status, error: error ?? undefined };
+    return stable(`object:${objectId}`, { state: state === 'failed' ? 'failed' : state === 'ready' ? 'ready' : 'resolving', values: o.values, layers: o.layers, status: o.status, error: error ?? undefined });
   });
 }
 

@@ -64,10 +64,10 @@ import { warmPreviewCanvas } from './preview/warm-canvas';
 const PresetDialog = preloadable(() => import('./components/Dialogs').then((m) => ({ default: m.PresetDialog })));
 const PresetUx = preloadable(() => import('./components/PresetUx'));
 const FlushDialog = preloadable(() => import('./components/FlushDialog').then((m) => ({ default: m.FlushDialog })));
-const LibraryPage = preloadable(() => import('./profiles/LibraryPage').then((m) => ({ default: m.LibraryPage })));
-const DeviceView = preloadable(() => import('./printers/DeviceView').then((m) => ({ default: m.DeviceView })));
-const PreviewView = preloadable(() => loadPreviewView().then((viewer) => ({ default: viewer })));
-const ProjectsView = preloadable(() => import('./projects/ProjectsView'));
+const LibraryPage = preloadable(() => import('./profiles/LibraryPage').then((m) => ({ default: m.LibraryPage })), { page: 'library' });
+const DeviceView = preloadable(() => import('./printers/DeviceView').then((m) => ({ default: m.DeviceView })), { page: 'device' });
+const PreviewView = preloadable(() => loadPreviewView().then((viewer) => ({ default: viewer })), { page: 'preview' });
+const ProjectsView = preloadable(() => import('./projects/ProjectsView'), { page: 'projects' });
 export const preloadProjects = ProjectsView.preload;
 const Palette = preloadable(() => import('./commands/Palette'));
 
