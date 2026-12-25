@@ -129,7 +129,7 @@ ExtrusionLoop *outer_loop(LayerRegion &region)
     return found;
 }
 
-void widen(ExtrusionLoop &loop, const WallNeed &need, const Flow &flow, double widest)
+void widen(ExtrusionLoop &loop, const WallNeed &need, const Flow &flow, double widest, double least)
 {
     const double width = flow.width();
     const size_t n     = need.points.size();
@@ -137,7 +137,7 @@ void widen(ExtrusionLoop &loop, const WallNeed &need, const Flow &flow, double w
         return;
     std::vector<double> thick(n);
     for (size_t i = 0; i < n; ++i)
-        thick[i] = need.thick[i] > MaxRing ? width : std::min(need.thick[i], widest);
+        thick[i] = std::max({ width, least, need.thick[i] > MaxRing ? width : std::min(need.thick[i], widest) });
     if (*std::max_element(thick.begin(), thick.end()) < width + 0.02)
         return;
     std::vector<double> smooth(n);
@@ -282,21 +282,28 @@ void plan_vase_slopes(PrintObject &object)
 
 void close_vase_slopes(PrintObject &object)
 {
-    if (!closes_slopes(object))
+    if (!object.print()->config().spiral_mode.value || Nonplanar::WaveVase::requested(object))
         return;
+    const bool slopes = closes_slopes(object);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, object.layers().size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t k = range.begin(); k < range.end(); ++k) {
             Layer       &layer  = *object.layers()[k];
             LayerRegion &region = *layer.regions().front();
             if (meets_curved_top(layer))
                 continue;
-            fill_overhangs(region.perimeters, region);
+            if (slopes)
+                fill_overhangs(region.perimeters, region);
             const size_t floor = size_t(region.region().config().bottom_shell_layers.value);
             if (k < floor || region.slices.surfaces.empty())
                 continue;
+            const bool   foot   = floor > 0 && region.region().config().seal_floor_edges.value;
+            const double widest = widest_bead(layer);
+            const double least  = foot ? widest - 0.1 * double(k - floor) : 0.;
+            if (!slopes && least < bead_width(layer))
+                continue;
             if (region.slices.surfaces.front().extra_perimeters == 0) {
                 if (ExtrusionLoop *loop = outer_loop(region); loop && region.perimeters.items_count() == 1)
-                    widen(*loop, wall_need(object, k, loop->polygon()), region.flow(frExternalPerimeter), widest_bead(layer));
+                    widen(*loop, wall_need(object, k, loop->polygon()), region.flow(frExternalPerimeter), slopes ? widest : 0., least);
                 continue;
             }
             const Polygons keep_out = offset(open_inside(object, k), -float(0.5 * region.flow(frPerimeter).scaled_spacing()));

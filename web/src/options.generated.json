@@ -12509,6 +12509,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "seal_floor_edges": {
+    "key": "seal_floor_edges",
+    "type": "Bool",
+    "label": "Seal floor edges",
+    "full_label": "",
+    "tooltip": "Pots and boxes often leak where the floor meets the wall, because that joint sits in the same place on every floor layer. This moves it by one wall line on every second floor layer, so the floor and the wall lock into each other. In spiral vases the first loops above the floor are also wider, to cover the joint.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",

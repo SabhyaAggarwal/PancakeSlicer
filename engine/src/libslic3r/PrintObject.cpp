@@ -143,6 +143,7 @@
 #include "VaseRibs.hpp"
 #include "InterfaceSwaps.hpp"
 #include "VaseSlopes.hpp"
+#include "FloorEdges.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -583,6 +584,7 @@ void PrintObject::make_perimeters()
             for (Surface &surface : region->slices.surfaces)
                 surface.extra_perimeters = 0;
     plan_vase_slopes(*this);
+    seal_floor_edges(*this);
 
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
@@ -2131,6 +2133,7 @@ bool PrintObject::invalidate_state_by_config_options(
                opt_key == "wall_loops"
             || opt_key == "alternate_extra_wall"
             || opt_key == "one_piece_colors"
+            || opt_key == "seal_floor_edges"
             || opt_key == "vase_close_slopes"
             || opt_key == "brick_walls"
             || opt_key == "brick_wall_flow"
@@ -3796,9 +3799,9 @@ void PrintObject::discover_vertical_shells()
                             if (!cache.top_surfaces.empty())
                                 cache.top_surfaces    = diff(cache.top_surfaces,    layer.wave_overhang_shadow_polygons);
                         }
-                        unsigned int perimeters = 0;
+                        int perimeters = 0;
                         for (Surface &s : layerm.slices.surfaces)
-                            perimeters = std::max<unsigned int>(perimeters, s.extra_perimeters);
+                            perimeters = std::max<int>(perimeters, short(s.extra_perimeters));
                         perimeters += layerm.region().config().wall_loops.value;
                         if (perimeters > 0) {
                             Flow extflow = layerm.flow(frExternalPerimeter);

@@ -7779,7 +7779,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness" || key == "one_piece_colors" ||
             key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers" ||
             key == "layer_time_by_height" || key == "steady_tall_parts" || key == "short_strings" || key == "lines_follow_bands" ||
-            key == "vase_close_slopes")
+            key == "vase_close_slopes" || key == "seal_floor_edges")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

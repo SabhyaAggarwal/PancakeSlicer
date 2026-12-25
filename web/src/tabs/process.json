@@ -1882,6 +1882,7 @@
             "reinforce_teeth",
             "grip_ribs",
             "lines_follow_bands",
+            "seal_floor_edges",
             "detect_thin_wall"
           ],
           "lines": [
@@ -1973,6 +1974,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "lines_follow_bands": "Simple"
+              }
+            },
+            {
+              "options": [
+                "seal_floor_edges"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "seal_floor_edges": "Simple"
               }
             },
             {
@@ -5441,6 +5451,7 @@
     "reinforce_teeth": "Simple",
     "grip_ribs": "Simple",
     "lines_follow_bands": "Simple",
+    "seal_floor_edges": "Simple",
     "detect_thin_wall": "Advanced",
     "top_shell_layers": "Simple",
     "top_shell_thickness": "Simple",

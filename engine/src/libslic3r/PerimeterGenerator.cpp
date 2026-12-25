@@ -1698,7 +1698,7 @@ void PerimeterGenerator::process_classic()
     for (size_t order_idx = 0; order_idx < surface_order.size(); order_idx++) {
         const Surface &surface = all_surfaces[surface_order[order_idx]];
         m_island_loops_begin = this->loops->entities.size();
-        int loop_number = this->config->wall_loops + surface.extra_perimeters - 1;
+        int loop_number = this->config->wall_loops + short(surface.extra_perimeters) - 1;
         int sparse_infill_density = this->config->sparse_infill_density.value;
         if (this->config->alternate_extra_wall && this->layer_id % 2 == 1 && !m_spiral_vase && sparse_infill_density > 0)
             loop_number++;
@@ -2570,7 +2570,7 @@ void PerimeterGenerator::process_arachne()
     for (const Surface& surface : all_surfaces) {
         coord_t bead_width_0 = ext_perimeter_spacing;
         m_island_loops_begin = this->loops->entities.size();
-        int loop_number = this->config->wall_loops + surface.extra_perimeters - 1;
+        int loop_number = this->config->wall_loops + short(surface.extra_perimeters) - 1;
         int sparse_infill_density = this->config->sparse_infill_density.value;
         if (this->config->alternate_extra_wall && this->layer_id % 2 == 1 && !m_spiral_vase && sparse_infill_density > 0)
             loop_number++;

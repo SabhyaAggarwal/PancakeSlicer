@@ -7439,6 +7439,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("seal_floor_edges", coBool);
+    def->label    = L("Seal floor edges");
+    def->category = L("Strength");
+    def->tooltip  = L("Pots and boxes often leak where the floor meets the wall, because that joint sits in the same place on every "
+                      "floor layer. This moves it by one wall line on every second floor layer, so the floor and the wall lock into "
+                      "each other. In spiral vases the first loops above the floor are also wider, to cover the joint.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("reinforce_holes", coBool);
     def->label    = L("Reinforce screw holes");
     def->category = L("Strength");

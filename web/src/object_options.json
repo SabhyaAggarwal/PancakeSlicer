@@ -275,6 +275,7 @@
 "reinforce_teeth",
 "grip_ribs",
 "lines_follow_bands",
+"seal_floor_edges",
 "minimum_sparse_infill_area",
 "internal_solid_filament_id",
 "top_surface_filament_id",
