@@ -16,8 +16,11 @@ import (
 
 func apiTestServer(t *testing.T, change func(*Config)) (*Server, http.Handler) {
 	t.Helper()
-	options, err := cacheJSON(map[string]any{"layer_height": map[string]any{"key": "layer_height", "label": "Layer height", "default": "0.2"}, "wall_loops": map[string]any{"key": "wall_loops", "label": "Wall loops", "default": "2"}})
+	options, err := cacheJSON(map[string]any{"layer_height": map[string]any{"key": "layer_height", "label": "Layer height", "profile": "process", "default": "0.2"}, "wall_loops": map[string]any{"key": "wall_loops", "label": "Wall loops", "profile": "process", "default": "2"}})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := configureResolve(options.plain); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -34,7 +37,9 @@ func apiTestServer(t *testing.T, change func(*Config)) (*Server, http.Handler) {
 		t.Fatal(err)
 	}
 	c.NativeHealth = newEngineHealth(c)
-	empty := func() *strings.Reader { return strings.NewReader(`{"schema":"pancake.catalog.v1","version":"test"}` + "\n") }
+	empty := func() *strings.Reader {
+		return strings.NewReader(`{"schema":"pancake.catalog.v1","version":"test"}` + "\n")
+	}
 	catalog, err := resolve.LoadCatalog(empty(), empty(), empty())
 	if err != nil {
 		t.Fatal(err)

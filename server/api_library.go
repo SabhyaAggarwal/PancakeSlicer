@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
@@ -52,6 +53,14 @@ func recordID(raw json.RawMessage) (id, name string) {
 	}
 	_ = json.Unmarshal(raw, &probe)
 	return probe.ID, probe.Name
+}
+
+func itemRevision(raw json.RawMessage) uint64 {
+	var probe struct {
+		Revision uint64 `json:"revision"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	return probe.Revision
 }
 
 func findRecord(list []json.RawMessage, key string) int {
@@ -123,10 +132,14 @@ func (s *Server) changeLibraryItem(w http.ResponseWriter, r *http.Request) {
 	id, status := r.PathValue("id"), 200
 	if r.Method == "POST" {
 		status = 201
+		prefix := map[bool]string{true: "calibration:", false: "profile:"}[kind == "calibrations"]
 		if id, _ = recordID(body); id == "" {
-			id = newSendID()
-			body = mergePatch(body, json.RawMessage(fmt.Sprintf(`{"id":%q}`, id)))
+			id = prefix + newSendID()
+		} else if !strings.HasPrefix(id, prefix) {
+			fail(w, 400, "library_item_invalid", "Start the ID with "+prefix+", or leave it out to get one.")
+			return
 		}
+		body = mergePatch(body, json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":0}`, id)))
 		if slices.ContainsFunc(list, func(raw json.RawMessage) bool { had, _ := recordID(raw); return had == id }) {
 			fail(w, 409, "library_item_invalid", "The library already has something with that ID.")
 			return
@@ -147,7 +160,7 @@ func (s *Server) changeLibraryItem(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "library_item_invalid", "An item's ID can't change.")
 				return
 			}
-			list[at] = next
+			list[at] = mergePatch(next, json.RawMessage(fmt.Sprintf(`{"revision":%d}`, itemRevision(list[at])+1)))
 		}
 	}
 	document[kind], _ = json.Marshal(list)

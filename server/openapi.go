@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"reflect"
 	"sort"
@@ -25,8 +26,8 @@ type object map[string]any
 
 func apiOperations() []apiOperation {
 	return []apiOperation{
-		{"get", "/healthz", "health", nil, nil, ""},
-		{"get", "/about", "about", nil, nil, ""},
+		{"get", "/healthz", "health", nil, object{}, ""},
+		{"get", "/about", "about", nil, About{}, ""},
 		{"get", "/settings", "getSettings", nil, settingsView{}, ""},
 		{"patch", "/settings", "changeSettings", object{}, settingsView{}, ""},
 		{"get", "/storage", "getStorage", nil, storageView{}, ""},
@@ -68,7 +69,7 @@ func apiOperations() []apiOperation {
 		{"get", "/slices/{id}/inspect", "inspectSlice", nil, SliceInspect{}, ""},
 		{"get", "/slices/{id}/compare", "compareSlices", nil, SliceCompare{}, ""},
 		{"get", "/slices/{id}/render", "renderSlice", nil, nil, "image/png"},
-		{"get", "/slices/{id}/gcode-lines", "getGcodeLines", nil, nil, "application/octet-stream"},
+		{"get", "/slices/{id}/gcode-lines", "getGcodeLines", nil, gcodeBlock{}, ""},
 		{"get", "/slices/{id}/surface-grid", "getSurfaceGrid", nil, object{}, ""},
 		{"get", "/slices/{id}/bambu-mapping", "getBambuMapping", nil, BambuJobMapping{}, ""},
 		{"get", "/slices/{id}/exploded/{name}", "getExplodedPart", nil, nil, "application/octet-stream"},
@@ -103,8 +104,8 @@ func apiOperations() []apiOperation {
 		{"get", "/printer-connections/{printer}/credentials", "getPrinterCredentials", nil, printerCredentials{}, ""},
 		{"post", "/printer-connections/{printer}/gcode", "sendRawGcode", gcodeRequest{}, gcodeReply{}, ""},
 		{"post", "/printer-connections/discover", "discoverPrinters", nil, discoveryView{}, ""},
-		{"post", "/printer-connections/test", "testConnection", connectionEdit{}, PrinterTest{}, ""},
-		{"put", "/printer-connections/{printer}", "saveConnection", connectionEdit{}, ConnectionView{}, ""},
+		{"post", "/printer-connections/test", "testConnection", connectionSave{}, PrinterTest{}, ""},
+		{"put", "/printer-connections/{printer}", "saveConnection", connectionSave{}, ConnectionView{}, ""},
 		{"delete", "/printer-connections/{printer}", "deleteConnection", nil, nil, ""},
 		{"post", "/printer-connections/{printer}/adopt", "adoptConnection", struct {
 			ID   string `json:"id"`
@@ -200,7 +201,7 @@ func apiOperations() []apiOperation {
 		{"get", "/preferences", "getPreferences", nil, workspaceValue{}, ""},
 		{"put", "/preferences", "savePreferences", valueSave{}, writeReceipt{}, ""},
 		{"get", "/boot", "getBoot", nil, object{}, ""},
-		{"get", "/workspace", "getWorkspace", nil, workspaceBootstrap{}, ""},
+		{"get", "/workspace", "getWorkspace", nil, workspaceView{}, ""},
 		{"patch", "/workspace", "saveWorkspaceView", workspaceViewSave{}, nil, ""},
 		{"get", "/project-leases/{id}", "getProjectLease", nil, leaseView{}, ""},
 		{"post", "/project-leases/{id}", "claimProjectLease", struct {
@@ -328,6 +329,21 @@ func (g *schemaGen) schema(t reflect.Type) map[string]any {
 	return map[string]any{}
 }
 
+var mayBeNull = map[reflect.Type]bool{reflect.TypeOf(JobRequest{}): true, reflect.TypeOf(submittedConfig{}): true, reflect.TypeOf(submittedConfig{}.Profiles): true}
+
+func orNull(s map[string]any) map[string]any {
+	kind, simple := s["type"].(string)
+	if !simple {
+		if len(s) == 0 {
+			return s
+		}
+		return map[string]any{"anyOf": []any{s, map[string]any{"type": "null"}}}
+	}
+	out := maps.Clone(s)
+	out["type"] = []string{kind, "null"}
+	return out
+}
+
 func (g *schemaGen) object(t reflect.Type) map[string]any {
 	props, required := map[string]any{}, []string{}
 	var walk func(reflect.Type)
@@ -359,6 +375,10 @@ func (g *schemaGen) object(t reflect.Type) map[string]any {
 				name = f.Name
 			}
 			s := g.schema(f.Type)
+			optional := strings.Contains(opts, "omitempty") || strings.Contains(opts, "omitzero")
+			if !optional && (f.Type.Kind() == reflect.Pointer || f.Type.Kind() == reflect.Slice && f.Type != rawMessageType && mayBeNull[t]) {
+				s = orNull(s)
+			}
 			if d := f.Tag.Get("doc"); d != "" {
 				if _, ref := s["$ref"]; ref {
 					s = map[string]any{"allOf": []any{s}, "description": d}
@@ -371,7 +391,7 @@ func (g *schemaGen) object(t reflect.Type) map[string]any {
 				}
 			}
 			props[name] = s
-			if !strings.Contains(opts, "omitempty") && !strings.Contains(opts, "omitzero") && f.Type.Kind() != reflect.Pointer {
+			if !optional && f.Type.Kind() != reflect.Pointer {
 				required = append(required, name)
 			}
 		}

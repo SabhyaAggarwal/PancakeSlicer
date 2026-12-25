@@ -154,6 +154,7 @@ func startFakeBambu(t *testing.T, report string, apply func(string, map[string]a
 	mux.HandleFunc("POST /api/printer-connections/{printer}/load", s.loadFilament)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/tag", s.readTrayTag)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/dry", s.dryFilament)
+	mux.HandleFunc("POST /api/printer-connections/{printer}/gcode", s.printerGcode)
 	t.Cleanup(sends.hub.subscribe())
 	wait := func(ready func(PrinterStatus) bool) PrinterStatus {
 		t.Helper()

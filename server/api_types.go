@@ -6,6 +6,20 @@ import (
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
+type gcodeBlock struct {
+	Lines []string `json:"lines"`
+	Total int      `json:"total" doc:"Lines in the whole file"`
+}
+
+type workspaceView struct {
+	Project string                  `json:"project" doc:"Empty when no project is open"`
+	Record  *projectFile            `json:"record,omitempty"`
+	Drafts  []resumedDraft          `json:"drafts,omitempty"`
+	Tab     string                  `json:"tab,omitempty"`
+	Camera  json.RawMessage         `json:"camera,omitempty"`
+	Slices  map[string]resumedSlice `json:"slices,omitempty"`
+}
+
 type updateView struct {
 	Release *release `json:"release"`
 }
@@ -27,6 +41,23 @@ type connectionList struct {
 type discoveryView struct {
 	Printers []DiscoveredPrinter `json:"printers"`
 	Notes    []string            `json:"notes"`
+}
+
+type connectionSave struct {
+	Kind       string  `json:"kind" doc:"bambu-lan, moonraker, octoprint, prusalink, duet, repetier, flashforge, creality, elegoolink or bambu-connect"`
+	Name       string  `json:"name"`
+	Host       string  `json:"host,omitempty" doc:"Address for bambu-lan, flashforge and creality"`
+	URL        string  `json:"url,omitempty" doc:"Address for every other kind, such as http://192.168.1.20:7125"`
+	Serial     string  `json:"serial,omitempty" doc:"bambu-lan and flashforge"`
+	AccessCode string  `json:"access_code,omitempty" doc:"bambu-lan and flashforge"`
+	Key        string  `json:"key,omitempty" doc:"API key or password for the other kinds"`
+	ClearKey   bool    `json:"clear_key,omitempty" doc:"Forget the saved key"`
+	Auth       string  `json:"auth,omitempty" doc:"digest for a PrusaLink username and password"`
+	Username   string  `json:"username,omitempty"`
+	Slug       string  `json:"slug,omitempty" doc:"Printer slug on Repetier Server"`
+	Model      string  `json:"model,omitempty"`
+	WebUI      *string `json:"web_ui,omitempty" doc:"Address of the printer's own web page"`
+	Printer    string  `json:"printer,omitempty" doc:"Only for the test: use this printer's saved secret when none is given"`
 }
 
 type legacyConnection struct {

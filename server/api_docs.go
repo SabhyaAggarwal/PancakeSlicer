@@ -126,7 +126,7 @@ var apiGroups = []apiGroup{
 		{"saveLibrary", "Replace the whole profile library"},
 		{"listLibraryItems", "Library printers, filaments, processes or calibrations"},
 		{"getLibraryItem", "One library item by ID or name"},
-		{"addLibraryItem", "Add a library item"},
+		{"addLibraryItem", "Add a library item. The ID and revision are filled in"},
 		{"changeLibraryItem", "Change fields of a library item with a JSON merge patch. null removes a field"},
 		{"deleteLibraryItem", "Delete a library item that nothing uses"},
 		{"previewLibraryImport", "Read profile files or a 3MF and show what would be imported"},
@@ -303,17 +303,17 @@ func (op apiOperation) describe(g *schemaGen) map[string]any {
 			parameters = append(parameters, map[string]any{"name": strings.Trim(part, "{}"), "in": "path", "required": true, "schema": shape})
 		}
 	}
-	header := func(name, doc string) {
-		parameters = append(parameters, map[string]any{"name": name, "in": "header", "description": doc, "schema": map[string]string{"type": "string"}})
+	header := func(name, doc string, required bool) {
+		parameters = append(parameters, map[string]any{"name": name, "in": "header", "required": required, "description": doc, "schema": map[string]string{"type": "string"}})
 	}
 	if op.id == "createSlice" || op.id == "getSlice" {
-		header("Prefer", "wait=N, up to 60 seconds")
+		header("Prefer", "wait=N, up to 60 seconds", false)
 	}
 	if slices.Contains([]string{"createSlice", "retrySlice", "patchPreview", "planTopSurfaces"}, op.id) {
-		header("Idempotency-Key", "Repeat it to retry without slicing twice")
+		header("Idempotency-Key", "Repeat it to retry without slicing twice", false)
 	}
-	if strings.HasPrefix(op.path, "/projects/{id}") && op.method != "get" || op.id == "getProjectLease" || op.id == "getWorkspace" {
-		header(sessionHeader, "Your project lease session")
+	if edits := strings.HasPrefix(op.path, "/projects/{id}") && op.method != "get" && op.id != "duplicateProject"; edits || op.id == "getProjectLease" || op.id == "getWorkspace" {
+		header(sessionHeader, "Any 8 to 100 letters, digits, dots, dashes or underscores that name your session. Use the one you claimed the lease with", edits)
 	}
 	for _, param := range apiParams[op.id] {
 		parameters = append(parameters, map[string]any{"name": param.name, "in": "query", "required": slices.Contains(requiredParams[op.id], param.name), "description": param.doc, "schema": map[string]string{"type": param.kind}})
@@ -360,6 +360,8 @@ func (op apiOperation) describe(g *schemaGen) map[string]any {
 			"content": content("application/json", map[string]any{"anyOf": []any{schema(preflightReport{}), schema(Transfer{})}})}
 	case "getLogs":
 		responses["200"] = map[string]any{"description": "Success", "content": map[string]any{"text/plain": map[string]any{"schema": binary}, "application/json": map[string]any{"schema": schema(logLines{})}}}
+	case "exportLibrary":
+		responses["200"] = map[string]any{"description": "One profile as JSON, or several as a zip", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{}}, "application/zip": map[string]any{"schema": binary}}}
 	case "deleteSlice":
 		responses["202"] = map[string]any{"description": "Cancelling", "content": content("application/json", map[string]any{"type": "object",
 			"properties": map[string]any{"id": map[string]string{"type": "string"}, "state": map[string]string{"type": "string"}}})}
