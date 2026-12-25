@@ -1,15 +1,15 @@
 .device-view[hidden] { display: none; }
-.device-view { --h-control: 28px; --h-field: 28px; display: grid; grid-template-columns: 264px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; background: var(--panel); color: var(--ink); font: var(--t-body); }
+.device-view { --h-control: 28px; --h-field: 28px; display: grid; grid-template-columns: 264px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; background: var(--page); color: var(--ink); font: var(--t-body); }
 .device-view :is(h1,h2,h3,p) { margin: 0; }
 .device-view h1 { font: var(--t-title); }
 .device-view h2 { font: var(--t-label); color: var(--ink); }
-.device-list { display: flex; flex-direction: column; gap: var(--s-5); padding: var(--s-5) var(--s-3); min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.device-list { display: flex; flex-direction: column; gap: var(--s-5); padding: var(--s-4) var(--s-3); min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
 .device-list > h2 { padding: 0 var(--s-3); color: var(--ink); }
-.device-printer-rows { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--s-2); }
-.device-printer { display: flex; align-items: center; gap: var(--s-3); min-height: 72px; width: 100%; padding: var(--s-3); flex: none; border: 0; border-radius: var(--r-3); background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.device-printer-rows { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--s-1); }
+.device-printer { display: flex; align-items: center; gap: var(--s-3); min-height: 64px; width: 100%; padding: var(--s-3); flex: none; border: 0; border-radius: var(--r-3); background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
 .device-printer:hover { background: var(--hover); }
 .device-printer[aria-pressed=true] { background: var(--selection-fill); }
-.device-printer > img { box-sizing: border-box; width: 56px; height: 56px; padding: var(--s-1); flex: none; border-radius: var(--control-radius); background: var(--cover-bg); filter: var(--cover-lift); object-fit: contain; }
+.device-printer > img { box-sizing: border-box; width: 48px; height: 48px; padding: 0; flex: none; border-radius: var(--control-radius); background: var(--cover-bg); filter: var(--cover-lift); object-fit: contain; }
 .device-printer > svg { flex: none; }
 .device-printer > span { display: grid; gap: var(--s-1); min-width: 0; }
 .device-printer .status-text, .device-printer-own { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -19,11 +19,11 @@
 .device-printer .status-text { font: var(--t-small); }
 .device-list-actions { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3); padding: 0 var(--s-3); }
 .device-action { min-height: var(--h-compact); font: var(--t-small); }
-.device-panel { min-width: 0; min-height: 0; overflow: auto; padding: var(--s-5) var(--s-6) var(--s-6); background: var(--panel); }
+.device-panel { min-width: 0; min-height: 0; overflow: auto; padding: var(--s-5) var(--s-6) var(--s-6); background: var(--page); }
 .device-head-row { display: flex; align-items: center; gap: var(--s-3); min-width: 0; min-height: var(--h-control); }
 .device-view .device-head-row > h1 { flex: 1; min-width: 0; overflow: hidden; font: var(--t-page); text-overflow: ellipsis; white-space: nowrap; }
-.device-link { flex: none; margin-right: calc(-1 * var(--s-3)); padding: 0 var(--s-3); }
-.device-link:not(:last-child) { margin-right: 0; }
+.device-head-row > .text-action + .text-action { margin-left: var(--s-3); }
+.device-job-idle { color: var(--ink-2); font: var(--t-body); }
 .device-panel[data-mode=web] > .device-head-row { margin-bottom: var(--s-4); }
 .device-job-left { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); font: var(--t-title); font-variant-numeric: tabular-nums; }
 .device-job-left > span { color: var(--ink-3); font: var(--t-body); }
@@ -176,8 +176,8 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
 .device-bar-colour { display: inline-flex; flex: none; justify-content: center; min-width: 28px; }
 .device-bar-colour .color-trigger.color-trigger { width: 28px; height: 28px; font-size: 0; }
 .device-bar .btn { flex: none; }
-.device-bar .btn-ghost { flex: none; margin-right: calc(-1 * var(--s-3)); padding: 0 var(--s-3); }
-.device-bar .btn-ghost:not(:last-child) { margin-right: 0; }
+.device-tile-cell { position: relative; display: grid; min-width: 0; }
+.device-tile-cell > .tile-band { padding-inline: 8px 6px; }
 .device-bar .btn.primary { font-weight: 600; }
 @media (pointer: fine) and (hover: hover) and (min-width: 600px) {
   .device-nozzles { --field-h: 28px; }

@@ -43,7 +43,7 @@ function Strip({ sizes, children }: { sizes: number[]; children: ReactNode }) {
 
 function Tile({ printer, tray, where, slot, colour, name, chosen, selected, select }: { printer: string; tray: Tray; where: string; slot?: number; colour?: string; name?: string; chosen: string; selected: boolean; select(): void }) {
   const type = useFilamentType(printer, chosen, tray.extruder ?? 0), bad = !!name && mismatch(tray.type, type ?? ''), remaining = remainingOf(tray);
-  return <button type="button" className="device-tile" aria-pressed={selected} onClick={select}
+  return <span className="device-tile-cell"><button type="button" className="device-tile" aria-pressed={selected} onClick={select}
     aria-label={`${where}, ${tray.type || 'empty'}${name ? `, ${name}` : tray.type ? ', not picked' : ''}${tray.active ? ', in use' : ''}${bad ? ', mismatch' : ''}${remaining != null ? `, ${remaining}% left` : ''}`}>
     <span className="device-tile-row"><span className="device-tile-swatch" data-ink={colour ? inkOn(colour) : undefined} style={{ backgroundColor: colour }}>{slot != null ? slot + 1 : ''}</span>
       <span className="device-tile-type">{tray.type}</span>{tray.active && <span className="device-tile-use">In use</span>}</span>
@@ -51,11 +51,11 @@ function Tile({ printer, tray, where, slot, colour, name, chosen, selected, sele
     <span className="device-tile-row device-tile-foot">{bad ? <span data-tone="warn">Mismatch</span> : !tray.type && name ? <span data-tone="off">Empty</span> : null}
       {remaining != null && <span className="device-tile-left" data-tone={remaining <= 10 ? 'low' : undefined}>{remaining}%</span>}</span>
     {remaining != null && <span className="device-tile-gauge"><span style={{ width: `${remaining}%` }}/></span>}
-  </button>;
+  </button>{selected && slot != null && <FilamentColourMenu printer={printer} slot={slot} band/>}</span>;
 }
 
-function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, idle, choose, saveTray, unload }: {
-  printer: string; tray: Tray; where: string; slot?: number; report?: SlotReport; chosen: string; choices: Choice[]; busy: boolean; idle: boolean;
+function SlotBar({ printer, tray, where, report, chosen, choices, busy, idle, choose, saveTray, unload }: {
+  printer: string; tray: Tray; where: string; report?: SlotReport; chosen: string; choices: Choice[]; busy: boolean; idle: boolean;
   choose(filament: string): void; saveTray(type: string, colour: string): Promise<boolean>; unload(): void;
 }) {
   const mine = choices.find((c) => c.key === chosen), type = useFilamentType(printer, chosen, tray.extruder ?? 0);
@@ -102,12 +102,11 @@ function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, id
       </div>
     </div>}
     <div className="device-bar-row">
-      <span className="device-bar-colour">{slot != null && <FilamentColourMenu printer={printer} slot={slot}/>}</span>
       <Dropdown className="combo device-bar-pick" value={chosen} placeholder="Pick a filament…" disabled={busy} aria-label={`Your filament in ${where}`}
         options={[{ value: '', label: 'None' }, ...choices.map((c) => ({ value: c.key, label: c.name, search: `${c.name} ${c.type}` }))]}
         onValueChange={(next) => next !== chosen && choose(next)} />
       {match && <button type="button" className="btn" disabled={busy} onClick={() => choose(match)}>Use loaded</button>}
-      <button type="button" className="btn-ghost" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit spool'}</button>
+      <button type="button" className="text-action" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit spool'}</button>
       {tray.active && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
     </div>
   </div>;
@@ -134,7 +133,7 @@ export function AmsCard({ printer, model, trays, busy, idle, act }: { printer: s
       {groups.length > 1 && <span className="device-strip-label">{g.label}</span>}
       {g.trays.map((tray) => <Tile key={tray.id} printer={printer} tray={tray} where={g.where(tray)} slot={slotAt(tray)} colour={colourOf(tray)} chosen={chosenOf(tray)} name={choices.find((c) => c.key === chosenOf(tray))?.name}
         selected={tray.id === current?.tray.id} select={() => pick(tray.id)} />)}</div>)}</Strip>
-    {current && <SlotBar key={current.tray.id} printer={printer} tray={current.tray} where={current.where} slot={slotAt(current.tray)} report={reportOf(current.tray)} chosen={chosenOf(current.tray)} choices={choices} busy={busy || choosing} idle={idle} choose={choose(current.tray)} saveTray={saveTray(current.tray)} unload={unload} />}
+    {current && <SlotBar key={current.tray.id} printer={printer} tray={current.tray} where={current.where} report={reportOf(current.tray)} chosen={chosenOf(current.tray)} choices={choices} busy={busy || choosing} idle={idle} choose={choose(current.tray)} saveTray={saveTray(current.tray)} unload={unload} />}
   </section>;
 }
 

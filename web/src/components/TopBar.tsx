@@ -35,7 +35,7 @@ import { toggleSidebar, useSidebarHidden } from '../sidebar';
 import { printerReady, showSettings, usePhoneSheet } from '../workspace-sheet';
 import { useTier } from '../breakpoints';
 import { Glyph } from './Glyph';
-import { PrintingLink } from '../printers/PrintingLink';
+import { PrintingLabel } from '../printers/PrintingLabel';
 import { sliceAndCompare } from '../compare';
 import { sliceAllMethods, useMethods } from '../methods';
 import { settingsChangedSinceSlice } from '../compare-settings';
@@ -85,7 +85,6 @@ export function TopBar() {
   const fileItems: MenuItem[] = [
           { label: 'New project', shortcut: `${MOD}+N`, action: newProject, tip: 'Start a new project' },
           { label: 'Open project…', shortcut: `${MOD}+O`, action: openProjectDialog, tip: 'Open a project file' },
-          { label: 'Recent projects', action: showProjects },
           { label: 'Save project', shortcut: `${MOD}+S`, action: () => void saveProject(), disabled: !hasProjectObjects, tip: 'Save current project to file' },
           { label: 'Save project as…', shortcut: `${MOD}+Shift+S`, action: () => void saveProject(true), disabled: !hasProjectObjects, tip: 'Save current project as' },
           'sep',
@@ -190,7 +189,6 @@ export function TopBar() {
         ]}];
   return <header className="topbar compact-topbar">
     <div className="topbar-project-context"><MenuButton className="app-menu-button" label="Application menu" items={appItems}><img src={appUrl('/logo.svg')} width={20} height={20} alt="" draggable={false}/><Caret className="app-menu-caret"/></MenuButton>
-    <button type="button" className="menu-title projects-button" aria-current={tab === 'projects' ? 'page' : undefined} onClick={showProjects}>Projects</button>
     <Menu title="File" items={fileItems}/>
     {update && <button type="button" className="update-pill" aria-label={`Update available: v${update.version}`} onClick={() => openUpdate(update)}><span>Update</span></button>}
     </div>
@@ -250,6 +248,9 @@ export function TabBar() {
   return (
     <div className="tabbar">
       <div className="seg slant-seg view-switch" role="group" aria-label="View">
+        <button type="button" aria-label="Projects" aria-pressed={tab === 'projects'} className="view-tab projects-button" onClick={showProjects}>
+          <span>Projects</span>
+        </button>
         <button type="button" aria-label="Prepare" aria-pressed={tab === 'prepare'} className="view-tab" onClick={() => setState({ tab: 'prepare' })}>
           <span>Prepare</span>
         </button>
@@ -257,21 +258,21 @@ export function TabBar() {
           <span>Preview</span>
         </button>
         <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" onClick={() => setState({ tab: 'device' })}>
-          <span>Device</span>
+          <span>Device</span><PrintingLabel/>
         </button>
         <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>
         </button>
       </div>
-      <div className="title-zone">{tab !== 'projects' && <ProjectTitle/>}{tab !== 'device' && <PrintingLink/>}</div>
-      {working && <div className="tabbar-actions" data-sliced={ready || undefined}>
+      <div className="title-zone">{tab !== 'projects' && <ProjectTitle/>}</div>
+      {working && <div className="tabbar-actions">
         {undecided && !DEMO && <span className="demo-result-notice" role="note" data-offer-undecided>{OFFER_UNDECIDED}</span>}
         {DEMO ? <><span className="demo-result-notice" role="note">{NO_ENGINE}</span>
           <button className={sliceClass} disabled>{tier === 'phone' ? 'Slice' : 'Slice plate'}</button></> : <>
         {next ? <button className="btn-primary slant" onClick={() => online ? send() : void download()}>{online ? 'Send' : tier === 'phone' ? 'Export' : exportLabel}</button> : allSlice ? (
           <button className={sliceClass} style={progress} disabled={!printer || busy} onClick={() => void sliceAll()}>Slice all</button>
         ) : (
-          <button className={sliceClass} style={progress} disabled={!hasObjects || !printer || busy || !!outside} onClick={() => void slice()}>
+          <button className={sliceClass} style={progress} disabled={!hasObjects || !printer || busy || !!outside || ready} onClick={() => void slice()}>
             {tier === 'phone' ? 'Slice' : 'Slice plate'}
           </button>
         )}
