@@ -4588,6 +4588,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (m_nonplanar_ceiling > 0. && this->rotary_at_home())
         file.write(m_writer.travel_to_z(std::max(m_writer.get_position().z(), this->nonplanar_travel_z()), "lift above the part", true,
                                         this->conformal_max_speed_z()));
+    const double end_z = m_writer.get_position().z();
+    if (m_nonplanar_ceiling <= 0. && m_writer.tool_kinematics().rotary_count() == 0 && !m_config.belt_printer.value &&
+        end_z < m_config.printable_height.value)
+        file.write(m_writer.travel_to_z(std::min(end_z + 1., m_config.printable_height.value), "lift off the finished print", true));
 
     {
         std::string gcode;
@@ -4610,7 +4614,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     {
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
-        config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position()(2) - m_config.z_offset.value));
+        config.set_key_value("layer_z",   new ConfigOptionFloat(end_z - m_config.z_offset.value));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_nonplanar_ceiling > 0. ?
             std::max(double(m_max_layer_z), m_nonplanar_ceiling - m_config.z_offset.value) : m_max_layer_z));
         config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
