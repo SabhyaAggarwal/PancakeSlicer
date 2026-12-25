@@ -13,6 +13,7 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   curved_tops_all_struck_planar: () => 'Printed with flat layers because the print head would bump into every curved top',
   curved_tops_restored_planar: () => 'Printed with flat layers because no curved top was left',
   curved_tops_zaa_flat: () => 'Tops printed flat instead of contoured so the print head stays clear',
+  curved_top_unreachable: () => 'Some curved areas were kept flat so the print head stays clear',
   curved_top_flat_share: (p) => `${n(p.percent)}% of the curved top prints with flat layers`,
   curved_shells_only: () => 'Only the top shells are curved; the whole part could not be',
   conformal_flat_fallback: (p) => `Printed with flat layers so the print head doesn't bump the part (${n(p.moves)} potential collisions avoided)`,

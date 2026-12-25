@@ -259,7 +259,7 @@ export function SliceNotification() {
   const perObject = plateObjects.flatMap((o) => {
     const bare = bareName(o.name), key = `${done ?? job.id}:o${o.id}`;
     const r = results.find((x) => x.objectId === o.id), f = failures.find((x) => x.objectId === o.id);
-    const ws = plain.filter((w) => w.object === bare && (w.text !== null || w.detail));
+    const ws = plain.filter((w) => w.object === bare && (w.text !== null || w.detail) && !(r?.printedFlat && w.code === 'curved_top_unreachable'));
     return r || f || ws.length ? [{ o, bare, key, r, f, ws }] : [];
   });
   const known = new Set(plateObjects.map((o) => bareName(o.name)));
