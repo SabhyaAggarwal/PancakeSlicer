@@ -74,7 +74,7 @@ export default function SendDialog({ close: dismiss }: { close: () => void }) {
         ? <Dropdown className="combo" value={printer} aria-label="Printer" onValueChange={setTarget} options={choices.map((k) => ({ value: k, label: setupName(k) }))} />
         : <span className="send-target-name">{name}</span>}
       <span className="send-target-state status-text" data-tone={presence?.tone ?? 'offline'}>{presence?.label ?? 'Not connected'}</span>
-      {connection && <button type="button" className="btn send-action" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection settings'}</button>}
+      {connection && <button type="button" className="text-action send-action" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
     </div>
     {(!connection || editing) && <ConnectionEditor key={printer} printer={printer} name={name} onSaved={() => setEditing(false)} />}
   </div>;
@@ -248,14 +248,14 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
         <section className="send-section send-mapping" aria-label="Filaments"><div className="send-map-head"><h3>Filament</h3><h3>Printer slot</h3></div>
           {plan ? <ul className="send-filaments">{listed.map(({ f, i }) => {
             const row = plan[i], t = trayOf(row);
-            return <li key={i}><span className="send-map-cell"><SlotChip n={i + 1} colour={f.color} bare={listed.length < 2} /><span className="send-filament-name" title={f.name}>{f.name || f.type}</span></span>
-              {row?.used && row.tray && <span className="send-slot"><span className="send-map-cell">{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}<span>{where(row)}</span></span><button type="button" className="btn" aria-label={`Printer slot ${where(row)}, change`} onClick={() => { close(); openDevice(printer); }}>Change</button></span>}</li>;
+            return <li key={i}><span className="send-map-cell"><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name" title={f.name}>{f.name || f.type}</span></span>
+              {row?.used && row.tray && <span className="send-slot"><span className="send-map-cell">{t && <SlotChip n={t.slot + 1} colour={t.color} />}<span>{where(row)}</span></span><button type="button" className="btn" aria-label={`Printer slot ${where(row)}, change`} onClick={() => { close(); openDevice(printer); }}>Change</button></span>}</li>;
           })}</ul> : planError || amsError ? <p className="warning-text">{`Oops! Couldn't read your printer's slots: ${planError || amsError}`}</p>
             : <ul className="send-filaments" role="status" aria-busy="true" aria-label="Checking your printer's slots…">{listed.map(({ f, i }) => <li key={i}><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name">{f.name || f.type}</span><Skeleton width={96} height={12}/></li>)}</ul>}
           {unmapped.map((line) => <p key={line} className="warning-text">{line} <button type="button" className="link" onClick={() => { close(); openDevice(); }}>Change slots</button></p>)}
         </section>
       )}
-      {bambu && fits && <div className="send-options" role="group" aria-label="Print options"><h3>Before printing</h3>
+      {bambu && fits && <div className="send-options" role="group" aria-label="Print options"><h3>Print options</h3>
         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
         <label className="modal-check"><Check checked={flowCali} disabled={busy} onCheckedChange={setFlowCali} />Flow calibration</label>
         <label className="modal-check"><Check checked={vibration} disabled={busy} onCheckedChange={setVibration} />Vibration calibration</label>
