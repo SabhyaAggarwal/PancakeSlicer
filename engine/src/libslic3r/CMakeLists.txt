@@ -112,6 +112,8 @@ set(lisbslic3r_sources
     SteadyBase.hpp
     RoundHoles.cpp
     RoundHoles.hpp
+    JoinWalls.cpp
+    JoinWalls.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

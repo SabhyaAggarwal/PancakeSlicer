@@ -1858,6 +1858,7 @@
             "brick_wall_flow",
             "reinforce_holes",
             "reinforce_feet",
+            "join_hole_walls",
             "detect_thin_wall"
           ],
           "lines": [
@@ -1913,6 +1914,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "reinforce_feet": "Simple"
+              }
+            },
+            {
+              "options": [
+                "join_hole_walls"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "join_hole_walls": "Simple"
               }
             },
             {
@@ -5285,6 +5295,7 @@
     "brick_wall_flow": "Advanced",
     "reinforce_holes": "Simple",
     "reinforce_feet": "Simple",
+    "join_hole_walls": "Simple",
     "detect_thin_wall": "Advanced",
     "top_shell_layers": "Simple",
     "top_shell_thickness": "Simple",

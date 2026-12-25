@@ -7405,6 +7405,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                       "nothing on parts that already stand firmly.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("join_hole_walls", coBool);
+    def->label    = L("Join hole walls");
+    def->category = L("Strength");
+    def->tooltip  = L("In honeycombs, grilles and strainers, print the walls of neighbouring holes as one line instead of stopping and hopping for "
+                      "every hole. Saves time and strings, but the thin bars between holes get a little weaker. Changes nothing unless the walls "
+                      "of three or more holes touch.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

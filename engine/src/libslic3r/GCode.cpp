@@ -32,6 +32,7 @@
 #include "Nonplanar/PatchTools.hpp"
 #include "Nonplanar/Validate.hpp"
 #include "Nonplanar/ShellSeams.hpp"
+#include "JoinWalls.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/ToolOrdering.hpp"
 #include "GCode/SpiralVase.hpp"
@@ -7746,11 +7747,10 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key.compare(0, 7, "z_rivet") == 0 && !z_rivets) return true;
         if (key.compare(0, 10, "brick_wall") == 0 && !brick_walls) return true;
         if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom" ||
-            key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "support_interface_cross" ||
-            key == "support_skip_small_gaps" || key == "fine_detail_walls" ||
-            key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" || key == "hot_layer_after_pause" ||
-            key == "brace_tall_parts" || key == "fewer_filament_changes" || key == "skip_hidden_colors" || key == "round_coarse_curves" ||
-            key == "extend_hovering_feet" || key == "weigh_down_base")
+            key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "support_interface_cross" || key == "support_skip_small_gaps" ||
+            key == "fine_detail_walls" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" ||
+            key == "hot_layer_after_pause" || key == "brace_tall_parts" || key == "fewer_filament_changes" || key == "skip_hidden_colors" ||
+            key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -8753,7 +8753,44 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                     if (!waits_for_infill(ee))
                         wipe_support->append(*ee);
 
-            for (const ExtrusionEntity* ee : perimeters) {
+            const double              slow_length = SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold));
+            std::vector<JoinedWalls> joined;
+            if (m_config.join_hole_walls && !unsupported_loops_only && m_layer != nullptr && m_deferral_plan == nullptr && !m_config.spiral_mode &&
+                (m_config.fuzzy_skin == FuzzySkinType::None || m_config.fuzzy_skin == FuzzySkinType::Disabled_fuzzy) && !Nonplanar::wave_enabled(*m_layer->object()))
+                joined = join_touching_hole_walls(perimeters, m_layer->id(), slow_length, this->last_pos());
+            std::vector<const JoinedWalls *> joined_at(perimeters.size(), nullptr);
+            std::vector<bool>                in_joined(perimeters.size(), false);
+            for (const JoinedWalls &walls : joined) {
+                joined_at[walls.first] = &walls;
+                for (size_t i : walls.members)
+                    in_joined[i] = true;
+            }
+
+            for (size_t at = 0; at < perimeters.size(); ++at) {
+                const ExtrusionEntity *ee = perimeters[at];
+                if (const JoinedWalls *walls = joined_at[at]) {
+                    ExtrusionPaths paths = walls->paths;
+                    paths.back().polyline.clip_end(scale_(m_config.seam_gap.get_abs_value(EXTRUDER_CONFIG(nozzle_diameter))));
+                    m_multi_flow_segment_path_pa_set = false;
+                    double volume = 0., length = 0.;
+                    for (ExtrusionPath &path : paths) {
+                        volume += path.mm3_per_mm * path.length();
+                        length += path.length();
+                        if (m_config.enable_arc_fitting)
+                            path.simplify_by_fitting_arc(scaled<double>(m_config.resolution.value));
+                    }
+                    m_multi_flow_segment_path_average_mm3_per_mm = volume / length;
+                    const double slow = NOZZLE_CONFIG(small_perimeter_speed).value == 0 ? NOZZLE_CONFIG(outer_wall_speed) * 0.5 :
+                                                                                          NOZZLE_CONFIG(small_perimeter_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
+                    for (size_t i = 0; i < paths.size(); ++i) {
+                        gcode += this->_extrude(paths[i], "perimeter", walls->slow[i] ? slow : -1.);
+                        m_multi_flow_segment_path_pa_set = true;
+                    }
+                    if (m_wipe.enable && FILAMENT_CONFIG(wipe))
+                        m_wipe.update_path(paths, true);
+                }
+                if (in_joined[at])
+                    continue;
                 if (curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee)) continue;
                 if (waits_for_infill(ee) != unsupported_loops_only)
                     continue;

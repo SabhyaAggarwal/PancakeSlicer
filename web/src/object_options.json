@@ -265,6 +265,7 @@
 "brick_wall_flow",
 "reinforce_holes",
 "reinforce_feet",
+"join_hole_walls",
 "minimum_sparse_infill_area",
 "internal_solid_filament_id",
 "top_surface_filament_id",

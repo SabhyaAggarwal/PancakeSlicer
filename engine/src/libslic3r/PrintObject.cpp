@@ -2461,7 +2461,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "min_bead_width") {
             steps.emplace_back(posSlice);
         } else if (gcode_only_options().count(opt_key) != 0
-            || opt_key == "seam_position" || opt_key == "bridge_speed") {
+            || opt_key == "seam_position" || opt_key == "bridge_speed" || opt_key == "join_hole_walls") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (
                opt_key == "flush_into_infill"
