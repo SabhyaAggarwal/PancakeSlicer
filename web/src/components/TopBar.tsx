@@ -257,13 +257,14 @@ export function TabBar() {
           <span>Preview</span>
         </button>
         <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" onClick={() => setState({ tab: 'device' })}>
-          {tab === 'device' ? <span className="view-tab-wide"><span>Device</span><span aria-hidden>Device<PrintingLabel/></span></span> : <><span>Device</span><PrintingLabel/></>}
+          <span>Device</span>
         </button>
         <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>
         </button>
       </div>
       <div className="title-zone">{tab !== 'projects' && <ProjectTitle/>}</div>
+      {tab !== 'device' && <PrintingLabel/>}
       {working && <div className="tabbar-actions">
         {undecided && !DEMO && <span className="demo-result-notice" role="note" data-offer-undecided>{OFFER_UNDECIDED}</span>}
         {DEMO ? <><span className="demo-result-notice" role="note">{NO_ENGINE}</span>
@@ -275,7 +276,7 @@ export function TabBar() {
             {tier === 'phone' ? 'Slice' : 'Slice plate'}
           </button>
         )}
-        {!folded && <SideOptions className={sliceKind} options={wide && plates ? ['Slice all', 'Slice plate'] : []} value={sliceMode}
+        {!folded && <SideOptions className={ready ? `${sliceKind} is-quiet` : sliceKind} options={wide && plates ? ['Slice all', 'Slice plate'] : []} value={sliceMode}
           onChange={(v) => { setSliceMode(v); if (v === 'Slice all') void sliceAll(); else void slice(); }}
           actions={[sliceMethods]} disabled={!printer || busy || (!plates && !hasObjects)} />}
         {!allSlice && !folded && changed && <button className="btn slant" disabled={!printer || busy || !!outside} onClick={compareSlice}>Slice and compare</button>}
