@@ -270,6 +270,7 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "retraction_speed",
         "use_firmware_retraction",
         "slow_down_layer_time",
+        "cool_by_thickness",
         "standby_temperature_delta",
         "preheat_time",
         "preheat_steps",

@@ -14192,6 +14192,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:8106",
     "type_id": 16385
   },
+  "cool_by_thickness": {
+    "key": "cool_by_thickness",
+    "type": "Bool",
+    "label": "Shorter cooling time for thin walls",
+    "full_label": "",
+    "tooltip": "Small layers are printed slower so they can cool. Thin walls cool faster than solid blocks, so with this on they only wait as long as they need, down to about half the filament's layer time. Overhangs, bridges and very small parts keep the full time.",
+    "category": "Speed",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Advanced",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "minimum_sparse_infill_area": {
     "key": "minimum_sparse_infill_area",
     "type": "Float",

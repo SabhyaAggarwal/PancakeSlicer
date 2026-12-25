@@ -2698,6 +2698,7 @@
             "inner_wall_speed",
             "small_perimeter_speed",
             "small_perimeter_threshold",
+            "cool_by_thickness",
             "sparse_infill_speed",
             "internal_solid_infill_speed",
             "top_surface_speed",
@@ -2743,6 +2744,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3086",
               "modes": {
                 "small_perimeter_threshold": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "cool_by_thickness"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "cool_by_thickness": "Advanced"
               }
             },
             {
@@ -5402,6 +5412,7 @@
     "inner_wall_speed": "Advanced",
     "small_perimeter_speed": "Advanced",
     "small_perimeter_threshold": "Advanced",
+    "cool_by_thickness": "Advanced",
     "sparse_infill_speed": "Advanced",
     "internal_solid_infill_speed": "Advanced",
     "top_surface_speed": "Advanced",

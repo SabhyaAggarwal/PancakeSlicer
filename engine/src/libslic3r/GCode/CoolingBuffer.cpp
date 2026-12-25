@@ -299,6 +299,16 @@ finished:
 	return new_feedrate;
 }
 
+float CoolingBuffer::take_cooling_share()
+{
+    const size_t begin = m_gcode.find(CoolingShareTag);
+    if (begin == std::string::npos)
+        return 1.f;
+    const float share = float(atof_decimal_point(m_gcode.c_str() + begin + std::strlen(CoolingShareTag)));
+    m_gcode.erase(begin, m_gcode.find('\n', begin) + 1 - begin);
+    return share;
+}
+
 std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush)
 {
     if (m_gcode.empty())
@@ -308,9 +318,16 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
 
     std::string out;
     if (flush) {
+        const float share = this->take_cooling_share();
         std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos, m_inverse_time);
+        float full_wait = 0.f;
+        for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
+            full_wait = std::max(full_wait, adj.slow_down_layer_time);
+            adj.slow_down_layer_time *= share;
+        }
         float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
         layer_time_stretched += this->apply_nonplanar_pass_time(per_extruder_adjustments);
+        layer_time_stretched = std::max(layer_time_stretched, std::min(1.001f * full_wait, layer_time_stretched / share));
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
         out = this->apply_zaa_feed_limits(out);
         m_gcode.clear();

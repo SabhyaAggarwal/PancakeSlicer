@@ -8242,6 +8242,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloats { 5.0f });
 
+    def = this->add("cool_by_thickness", coBool);
+    def->label    = L("Shorter cooling time for thin walls");
+    def->category = L("Speed");
+    def->tooltip  = L("Small layers are printed slower so they can cool. Thin walls cool faster than solid blocks, so with this on "
+                      "they only wait as long as they need, down to about half the filament's layer time. Overhangs, bridges and "
+                      "very small parts keep the full time.");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("minimum_sparse_infill_area", coFloat);
     def->label = L("Minimum sparse infill threshold");
     def->category = L("Strength");

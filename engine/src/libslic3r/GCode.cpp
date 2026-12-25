@@ -39,6 +39,7 @@
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
 #include "GCode/CoolingBuffer.hpp"
+#include "GCode/CoolingShare.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 #include "CustomGCode.hpp"
 #include "GCode/TimelapsePosPicker.hpp"
@@ -6274,6 +6275,13 @@ LayerResult GCode::process_layer(
     float height = first_layer ? static_cast<float>(print_z) : static_cast<float>(print_z) - m_last_layer_z;
     sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), height);
     gcode += buf;
+    if (print.config().cool_by_thickness.value) {
+        std::vector<const Layer *> parts;
+        for (const LayerToPrint &l : layers)
+            if (l.object_layer != nullptr)
+                parts.push_back(l.object_layer);
+        gcode += CoolingBuffer::CoolingShareTag + std::to_string(cooling_share(parts)) + "\n";
+    }
     m_last_layer_z = static_cast<float>(print_z);
     m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);
     m_last_height = height;
@@ -7751,7 +7759,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "fine_detail_walls" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" ||
             key == "hot_layer_after_pause" || key == "brace_tall_parts" || key == "fewer_filament_changes" || key == "skip_hidden_colors" ||
             key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls" ||
-            key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs")
+            key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
