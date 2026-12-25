@@ -7,6 +7,7 @@
 #include "CoolingBuffer.hpp"
 #include "ConformalCooling.hpp"
 #include "WallContinuity.hpp"
+#include "PlainDecimal.hpp"
 #include "libslic3r/Nonplanar/LoopPile.hpp"
 #include <algorithm>
 #include <array>
@@ -804,8 +805,62 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(Job &job, S
     const bool rotary_printer  = m_config.nonplanar_kinematics.value != RotaryLayout::None;
     bool       nonplanar_block = false;
 
+    const bool relative_e = m_config.use_relative_e_distances.value;
     for (; line_start != gcode_end; line_start = line_end)
     {
+        if (!rotary_printer && line_start[0] == 'G' && line_start[1] == '1' && line_start[2] == ' ') {
+            std::array<float, 5> to{ current_pos[0], current_pos[1], current_pos[2], relative_e ? 0.f : current_pos[3], current_pos[4] };
+            const float          from_e = to[3];
+            const char          *c      = line_start + 3;
+            for (bool more = true; more;) {
+                const size_t axis = *c >= 'X' && *c <= 'Z' ? size_t(*c - 'X') : *c == 'E' ? 3 : size_t(-1);
+                double       value;
+                const char  *next = axis == size_t(-1) ? nullptr : read_plain_decimal(c + 1, value);
+                if (next == nullptr || (*next != ' ' && *next != '\n')) {
+                    c = nullptr;
+                    break;
+                }
+                to[axis] = float(value);
+                more     = *next == ' ';
+                c        = next + 1;
+            }
+            if (c != nullptr) {
+                CoolingLine line(CoolingLine::TYPE_G1, line_start - gcode.c_str(), c - gcode.c_str());
+                line_end            = c;
+                const float dx      = to[0] - current_pos[0], dy = to[1] - current_pos[1], dz = to[2] - current_pos[2], de = to[3] - from_e;
+                const float dxy2    = dx * dx + dy * dy;
+                const float dxyz2   = dxy2 + dz * dz;
+                if (dxyz2 > 0.f)
+                    line.length = sqrt(dxyz2);
+                else if (std::abs(de) > 0.f)
+                    line.length = std::abs(de);
+                line.feedrate = to[4];
+                if (line.length > 0)
+                    line.time = line.length / line.feedrate;
+                line.time_max = line.time;
+                if (active_speed_modifier < adjustment->lines.size() && adjustment->lines[active_speed_modifier].wall >= 0 && line.length > 0.f)
+                    adjustment->walls.add_line(Vec2f(current_pos[0], current_pos[1]), Vec2f(to[0], to[1]), line.length);
+                std::copy_n(to.begin(), 4, current_pos.begin());
+                if (active_speed_modifier != size_t(-1))
+                    line.time_max = (adjustment->slow_down_min_speed == 0.f) ? FLT_MAX : std::max(line.time, line.length / adjustment->slow_down_min_speed);
+                if (active_speed_modifier < adjustment->lines.size()) {
+                    CoolingLine &sm = adjustment->lines[active_speed_modifier];
+                    sm.length += line.length;
+                    sm.time += line.time;
+                    if (sm.time_max != FLT_MAX) {
+                        if (line.time_max == FLT_MAX)
+                            sm.time_max = FLT_MAX;
+                        else
+                            sm.time_max += line.time_max;
+                    }
+                } else {
+                    if (!layer_had_extrusion)
+                        line.time = line.time_max = 0;
+                    adjustment->lines.emplace_back(std::move(line));
+                }
+                continue;
+            }
+        }
         const char *const line_break = static_cast<const char *>(std::memchr(line_start, '\n', gcode_end - line_start));
         const char *const text_end   = line_break != nullptr ? line_break : gcode_end;
         line_end = line_break != nullptr ? line_break + 1 : gcode_end;

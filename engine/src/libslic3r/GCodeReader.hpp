@@ -202,6 +202,7 @@ private:
     template<typename ParseLineCallback, typename LineEndCallback>
     bool        parse_file_internal(const std::string &filename, ParseLineCallback parse_line_callback, LineEndCallback line_end_callback);
 
+    static const char* parse_plain_move(const char *ptr, ParsedBuffer::Line &line);
     static const char* parse_words(const char *ptr, const char *end, float *axes, uint32_t &mask, std::pair<const char*, const char*> &command);
     const char* parse_line_internal(const char *ptr, const char *end, GCodeLine &gline, std::pair<const char*, const char*> &command);
     void        update_coordinates(GCodeLine &gline, std::pair<const char*, const char*> &command);
