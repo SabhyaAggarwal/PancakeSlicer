@@ -2396,6 +2396,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:2288",
     "type_id": 16387
   },
+  "pause_for_inserts": {
+    "key": "pause_for_inserts",
+    "type": "Bool",
+    "label": "Pause for nuts and magnets",
+    "full_label": "",
+    "tooltip": "Find the closed pockets in the part and pause the print right before each one is covered, so a nut, magnet or bearing can be dropped in. Pockets that stay open to a side or to the bottom do not cause a pause, and supports are kept out of the pockets. Needs printing by layer.",
+    "category": "Others",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "print_sequence": {
     "key": "print_sequence",
     "type": "Enum",

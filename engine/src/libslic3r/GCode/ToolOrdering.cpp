@@ -7,6 +7,7 @@
 #include "Print.hpp"
 #include "libslic3r/GCode.hpp"
 #include "ToolOrdering.hpp"
+#include "../InsertPauses.hpp"
 #include "libslic3r/Nonplanar/ConformalBottom.hpp"
 #include "libslic3r/Nonplanar/ConformalShells.hpp"
 #include "Layer.hpp"
@@ -2880,6 +2881,10 @@ static CustomGCode::Info custom_gcode_per_print_z;
 void ToolOrdering::assign_custom_gcodes(const Print &print)
 {
 	assert(print.config().print_sequence == PrintSequence::ByLayer);
+
+    for (const PrintObject *object : print.objects())
+        if (object->config().pause_for_inserts.value)
+            pause_for_inserts(*this, *object);
 
     custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
 	if (custom_gcode_per_print_z.gcodes.empty())

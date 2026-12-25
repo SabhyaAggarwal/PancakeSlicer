@@ -8341,6 +8341,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(0));
 
+    def = this->add("pause_for_inserts", coBool);
+    def->label = L("Pause for nuts and magnets");
+    def->category = L("Others");
+    def->tooltip = L("Find the closed pockets in the part and pause the print right before each one is covered, so a nut, magnet or bearing can be dropped in. "
+                     "Pockets that stay open to a side or to the bottom do not cause a pause, and supports are kept out of the pockets. "
+                     "Needs printing by layer.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("timelapse_type", coEnum);
     def->label = L("Timelapse");
     def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes. If smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melt filament may leak from the nozzle during the process of taking a snapshot, a prime tower is required for smooth mode to wipe the nozzle.");

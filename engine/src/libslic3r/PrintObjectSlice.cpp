@@ -25,6 +25,7 @@
 #include "Exception.hpp"
 #include "Flow.hpp"
 #include "I18N.hpp"
+#include "InsertPauses.hpp"
 #include "Layer.hpp"
 #include "Model.hpp"
 #include "GCode/ClearanceRepair.hpp"
@@ -1999,6 +2000,12 @@ std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType m
                         *to_merge[i] = union_(*to_merge[i]);
             });
         }
+    }
+    if (model_volume_type == ModelVolumeType::SUPPORT_BLOCKER && m_config.pause_for_inserts.value) {
+        slices.resize(this->layer_count());
+        for (const InsertPocket &pocket : insert_pockets(*this))
+            for (size_t k = pocket.bottom; k <= pocket.roof; ++k)
+                append(slices[k], offset(pocket.outline, float(scale_(1.))));
     }
     return slices;
 }

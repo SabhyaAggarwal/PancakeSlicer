@@ -2188,6 +2188,7 @@ bool PrintObject::invalidate_state_by_config_options(
         	   opt_key == "support_type"
             || opt_key == "support_angle"
             || opt_key == "support_on_build_plate_only"
+            || opt_key == "pause_for_inserts"
             || opt_key == "support_critical_regions_only"
             || opt_key == "support_remove_small_overhang"
             || opt_key == "enforce_support_layers"

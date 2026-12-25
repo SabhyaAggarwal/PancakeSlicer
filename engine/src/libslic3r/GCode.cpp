@@ -59,6 +59,7 @@
 #include "I18N.hpp"
 #include "IMEXHelpers.hpp"
 #include "GCode.hpp"
+#include "InsertPauses.hpp"
 #include "Feature/FuzzySkin/FuzzySkin.hpp"
 #include "Nonplanar/OneShotState.hpp"
 #include <cstdio>
@@ -3508,6 +3509,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     const bool  use_seq_dynamic_cache   = print.is_dynamic_group_reorder() && !seq_dynamic_orderings.empty();
     if (print.config().print_sequence == PrintSequence::ByObject) {
         print_object_instances_ordering = sort_object_instances_by_model_order(print);
+        for (const PrintObject *object : print.objects())
+            if (object->config().pause_for_inserts.value && !insert_pockets(*object).empty())
+                print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    WarningCode{ "insert_pauses_skipped", warning_object(object->model_object()->name) },
+                    Slic3r::format(_u8L("%1%: no pauses for nuts and magnets, they only work when printing by layer."), object->model_object()->name));
         print_object_instance_sequential_active = print_object_instances_ordering.begin();
         first_has_extrude_print_object          = print_object_instance_sequential_active;
         bool find_fist_non_support_filament = false;
@@ -7604,7 +7610,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom" ||
             key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "seam_avoid_gaps" || key == "support_interface_cross" ||
             key == "support_skip_small_gaps" || key == "grid_infill_turns" || key == "fine_detail_walls" || key == "seam_in_threads" ||
-            key == "strong_seams" || key == "reinforce_feet" || key == "prime_on_landing")
+            key == "strong_seams" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

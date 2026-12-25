@@ -90,6 +90,8 @@ set(lisbslic3r_sources
     SidewaysHoles.hpp
     SolidFeet.cpp
     SolidFeet.hpp
+    InsertPauses.cpp
+    InsertPauses.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

@@ -3,6 +3,7 @@
 "object": [
 "brim_object_gap",
 "brim_perforated",
+"pause_for_inserts",
 "brim_flow_ratio",
 "brim_use_efc_outline",
 "brim_type",
