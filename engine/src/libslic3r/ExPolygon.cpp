@@ -1,4 +1,5 @@
 #include "BoundingBox.hpp"
+#include "SVG.hpp"
 #include "ExPolygon.hpp"
 #include "Geometry/MedialAxis.hpp"
 #include "Point.hpp"

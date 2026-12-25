@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "../ClipperUtils.hpp"
+#include "libslic3r/SVG.hpp"
 #include "../Geometry.hpp"
 #include "../Layer.hpp"
 #include "../Print.hpp"

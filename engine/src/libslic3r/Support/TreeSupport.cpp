@@ -14,6 +14,7 @@
 #include <math.h>
 
 #include "libslic3r/WaveOverhangs/WaveOverhangs.hpp"
+#include "libslic3r/SVG.hpp"
 #include "libslic3r/Nonplanar/Multiplanar.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"

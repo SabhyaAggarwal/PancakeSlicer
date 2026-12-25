@@ -13,7 +13,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/catch_message.hpp>
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 #include <cstddef>
 #include "libslic3r/Surface.hpp"

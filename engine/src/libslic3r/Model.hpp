@@ -9,24 +9,19 @@
 #include "Geometry.hpp"
 #include "ObjectID.hpp"
 #include "Point.hpp"
-#include "AppConfig.hpp"
-#include "PrintConfig.hpp"
+#include "DynamicPrintConfig.hpp"
 #include "Slicing.hpp"
 #include "SLA/SupportPoint.hpp"
 #include "SLA/Hollowing.hpp"
 #include "BrimEarsPoint.hpp"
 #include "TriangleMesh.hpp"
 #include "CustomGCode.hpp"
-#include "calib.hpp"
 #include "TextConfiguration.hpp"
 #include "EmbossShape.hpp"
 #include "TriangleSelector.hpp"
 #include "TextureDisplacement.hpp"
 
-#include "Format/bbs_3mf.hpp"
-#include "Format/STEP.hpp"
 #include "Format/STL.hpp"
-#include "Format/OBJ.hpp"
 
 #include <array>
 #include <cereal/access.hpp>
@@ -60,6 +55,7 @@ struct TexturedMesh;
 enum class ConversionType;
 
 class BuildVolume;
+class CalibPressureAdvancePattern;
 class Model;
 class ModelInstance;
 class ModelMaterial;
@@ -71,6 +67,47 @@ class SLAPrint;
 class TriangleSelector;
 class Preset;
 class BBLProject;
+class Step;
+struct PlateData;
+
+enum class LoadStrategy
+{
+    Default = 0,
+    AddDefaultInstances = 1,
+    CheckVersion = 2,
+    LoadModel = 4,
+    LoadConfig = 8,
+    LoadAuxiliary = 16,
+    Silence = 32,
+    ImperialUnits = 64,
+
+    Restore = 0x10000 | LoadModel | LoadConfig | LoadAuxiliary | Silence,
+};
+
+inline LoadStrategy operator | (LoadStrategy lhs, LoadStrategy rhs)
+{
+    using T = std::underlying_type_t <LoadStrategy>;
+    return static_cast<LoadStrategy>(static_cast<T>(lhs) | static_cast<T>(rhs));
+}
+
+inline bool operator & (LoadStrategy & lhs, LoadStrategy rhs)
+{
+    using T = std::underlying_type_t <LoadStrategy>;
+    return (static_cast<T>(lhs) & static_cast<T>(rhs)) == static_cast<T>(rhs);
+}
+
+typedef std::function<void(int import_stage, int current, int total, bool& cancel)> Import3mfProgressFn;
+typedef std::function<void(int load_stage, int current, int total, bool& cancel)> ImportStepProgressFn;
+typedef std::function<void(bool isUtf8)> StepIsUtf8Fn;
+typedef std::vector<PlateData*> PlateDataPtrs;
+
+extern void save_object_mesh(ModelObject& object);
+
+class SaveObjectGaurd {
+public:
+    SaveObjectGaurd(ModelObject& object);
+    ~SaveObjectGaurd();
+};
 
 class KeyStore;
 
@@ -1567,7 +1604,7 @@ public:
     bool          is_mm_painted() const;
     bool          is_fuzzy_skin_painted() const;
 
-    std::unique_ptr<CalibPressureAdvancePattern> calib_pa_pattern;
+    std::shared_ptr<CalibPressureAdvancePattern> calib_pa_pattern;
 
 private:
     explicit Model(int) : ObjectBase(-1)

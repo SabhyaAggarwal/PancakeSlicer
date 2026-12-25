@@ -1,4 +1,5 @@
 #include "../ClipperUtils.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "../ExPolygon.hpp"
 #include "../Surface.hpp"
 #include "../VariableWidth.hpp"
@@ -21,7 +22,7 @@
 #include <utility>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Flow.hpp"
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 
 namespace Slic3r { class Surface; }
 

@@ -2,7 +2,7 @@
 #include "libslic3r/Nonplanar/Research.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include <cstddef>
 #include <vector>
 #include "ShellSeams.hpp"

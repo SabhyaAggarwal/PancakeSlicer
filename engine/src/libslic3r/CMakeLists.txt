@@ -1,8 +1,6 @@
 cmake_minimum_required(VERSION 3.13)
 project(libslic3r)
 
-include(PrecompiledHeader)
-
 if(NOT DEFINED ORCA_CHECK_GCODE_PLACEHOLDERS)
     set(ORCA_CHECK_GCODE_PLACEHOLDERS "0")
 endif()
@@ -16,7 +14,7 @@ endif ()
 option(BUILD_SHARED_LIBS "Build shared libs" OFF)
 option(USE_SLIC3R_CONSOLE_LOG "Enable console logging in RelWithDebInfo builds" OFF)
 
-set(lisbslic3r_sources
+set(core_sources
     AABBMesh.cpp
     AABBMesh.hpp
     AABBTreeIndirect.hpp
@@ -29,9 +27,9 @@ set(lisbslic3r_sources
     AppConfig.cpp
     AppConfig.hpp
     Arachne/BeadingStrategy/BeadingStrategy.cpp
+    Arachne/BeadingStrategy/BeadingStrategy.hpp
     Arachne/BeadingStrategy/BeadingStrategyFactory.cpp
     Arachne/BeadingStrategy/BeadingStrategyFactory.hpp
-    Arachne/BeadingStrategy/BeadingStrategy.hpp
     Arachne/BeadingStrategy/DistributedBeadingStrategy.cpp
     Arachne/BeadingStrategy/DistributedBeadingStrategy.hpp
     Arachne/BeadingStrategy/LimitedBeadingStrategy.cpp
@@ -43,16 +41,16 @@ set(lisbslic3r_sources
     Arachne/BeadingStrategy/WideningBeadingStrategy.cpp
     Arachne/BeadingStrategy/WideningBeadingStrategy.hpp
     Arachne/SkeletalTrapezoidation.cpp
+    Arachne/SkeletalTrapezoidation.hpp
     Arachne/SkeletalTrapezoidationEdge.hpp
     Arachne/SkeletalTrapezoidationGraph.cpp
     Arachne/SkeletalTrapezoidationGraph.hpp
-    Arachne/SkeletalTrapezoidation.hpp
     Arachne/SkeletalTrapezoidationJoint.hpp
     Arachne/utils/ExtrusionJunction.hpp
     Arachne/utils/ExtrusionLine.cpp
     Arachne/utils/ExtrusionLine.hpp
-    Arachne/utils/HalfEdgeGraph.hpp
     Arachne/utils/HalfEdge.hpp
+    Arachne/utils/HalfEdgeGraph.hpp
     Arachne/utils/HalfEdgeNode.hpp
     Arachne/utils/PolygonsPointIndex.hpp
     Arachne/utils/PolygonsSegmentIndex.hpp
@@ -67,60 +65,37 @@ set(lisbslic3r_sources
     Arachne/WallToolPaths.hpp
     ArcFitter.cpp
     ArcFitter.hpp
-    Arrange.cpp
-    Arrange.hpp
-    BoundingBox.cpp
-    BoundingBox.hpp
-    BridgeDetector.cpp
-    BridgeDetector.hpp
-    BeltBrim.cpp
-    BeltBrim.hpp
-    BeltGCode.cpp
-    BeltGCode.hpp
-    BeltPurge.cpp
     BeltSliceStrategy.cpp
     BeltSliceStrategy.hpp
     BeltTransform.cpp
     BeltTransform.hpp
-    Brim.cpp
+    BoundingBox.cpp
+    BoundingBox.hpp
+    BridgeDetector.cpp
+    BridgeDetector.hpp
     BrimEarsPoint.hpp
-    Brim.hpp
     BuildLabel.cpp
     BuildLabel.hpp
     BuildVolume.cpp
     BuildVolume.hpp
-    calib.cpp
-    calib.hpp
+    ChunkedVector.hpp
     Circle.cpp
     Circle.hpp
-    ChunkedVector.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
     ClipperZUtils.cpp
     ClipperZUtils.hpp
     Color.hpp
+    ColorDecomposeRecipe.cpp
+    ColorDecomposeRecipe.hpp
     CommonDefs.hpp
     Config.cpp
     Config.hpp
     ConnectedBodies.cpp
     ConnectedBodies.hpp
-    ContourZ.cpp
-    GCode/ToolKinematics.cpp
-    GCode/ToolKinematics.hpp
-    GCode/ClearanceRepair.cpp
-    GCode/ClearanceRepair.hpp
-    GCode/ClearanceVerifier.cpp
-    GCode/ClearanceVerifier.hpp
-    GCode/ConformalCooling.cpp
-    GCode/ConformalCooling.hpp
-    GCode/ConformalEmit.cpp
-    GCode/ConformalEmit.hpp
-    GCode/ConformalTravel.cpp
-    GCode/ConformalTravel.hpp
     CustomGCode.cpp
     CustomGCode.hpp
-    CutUtils.cpp
-    CutUtils.hpp
+    DynamicPrintConfig.hpp
     EdgeGrid.cpp
     EdgeGrid.hpp
     ElephantFootCompensation.cpp
@@ -139,181 +114,82 @@ set(lisbslic3r_sources
     ExPolygonsIndex.hpp
     Extruder.cpp
     Extruder.hpp
-    ExtrusionEntityCollection.cpp
-    ExtrusionEntityCollection.hpp
     ExtrusionEntity.cpp
     ExtrusionEntity.hpp
-    WaveOverhangs/WaveOverhangs.cpp
-    WaveOverhangs/WaveOverhangs.hpp
+    ExtrusionEntityCollection.cpp
+    ExtrusionEntityCollection.hpp
     FaceDetector.cpp
     FaceDetector.hpp
     Feature/FuzzySkin/FuzzySkin.cpp
     Feature/FuzzySkin/FuzzySkin.hpp
-    Feature/Interlocking/InterlockingGenerator.cpp
-    Feature/Interlocking/InterlockingGenerator.hpp
-    Feature/Interlocking/VoxelUtils.cpp
-    Feature/Interlocking/VoxelUtils.hpp
-    Fill/Fill3DHoneycomb.cpp
-    Fill/Fill3DHoneycomb.hpp
-    Fill/FillAdaptive.cpp
-    Fill/FillAdaptive.hpp
-    Fill/FillBase.cpp
-    Fill/FillBase.hpp
-    Fill/FillConcentric.cpp
-    Fill/FillConcentric.hpp
-    Fill/FillSpiralInset.cpp
-    Fill/FillSpiralInset.hpp
-    Fill/FillConcentricInternal.cpp
-    Fill/FillConcentricInternal.hpp
-    Fill/FillCornerSmoothing.cpp
-    Fill/FillCornerSmoothing.hpp
-    Fill/Fill.cpp
-    Fill/FillCrossHatch.cpp
-    Fill/FillCrossHatch.hpp
-    Fill/FillGyroid.cpp
-    Fill/FillGyroid.hpp
-    Fill/FillHoneycomb.cpp
-    Fill/FillHoneycomb.hpp
-    Fill/Fill.hpp
-    Fill/FillLightning.cpp
-    Fill/FillLightning.hpp
-    Fill/FillLine.cpp
-    Fill/FillLine.hpp
-    Fill/FillPlanePath.cpp
-    Fill/FillPlanePath.hpp
-    Fill/FillRectilinear.cpp
-    Fill/FillRectilinear.hpp
-    Fill/FillTpmsAdaptive.cpp
-    Fill/FillTpmsAdaptive.hpp
-    Fill/FillTpmsD.cpp
-    Fill/FillTpmsD.hpp
-    Fill/FillTpmsFK.cpp
-    Fill/FillTpmsFK.hpp
-    Fill/Lightning/DistanceField.cpp
-    Fill/Lightning/DistanceField.hpp
-    Fill/Lightning/Generator.cpp
-    Fill/Lightning/Generator.hpp
-    Fill/Lightning/Layer.cpp
-    Fill/Lightning/Layer.hpp
-    Fill/Lightning/TreeNode.cpp
-    Fill/Lightning/TreeNode.hpp
+    FilamentGroup.cpp
+    FilamentGroup.hpp
+    FilamentGroupUtils.cpp
+    FilamentGroupUtils.hpp
     FilamentMixer.cpp
     FilamentMixer.hpp
     FilamentMixerModel.hpp
-    ColorDecomposeRecipe.cpp
-    ColorDecomposeRecipe.hpp
-    TexturePainting.hpp
+    Fill/FillData.hpp
     Flow.cpp
     Flow.hpp
     FlushVolCalc.cpp
     FlushVolCalc.hpp
-    Format/3mf.cpp
-    Format/3mf.hpp
-    Format/AMF.cpp
-    Format/AMF.hpp
-    Format/DRC.cpp
-    Format/DRC.hpp
-    Format/bbs_3mf.cpp
-    Format/bbs_3mf.hpp
+    FlushVolPredictor.cpp
+    FlushVolPredictor.hpp
     format.hpp
-    Format/OBJ.cpp
-    Format/OBJ.hpp
-    Format/AssimpImport.hpp
     Format/AssimpImport.cpp
-    Format/ResourcePathUtils.hpp
+    Format/AssimpImport.hpp
     Format/objparser.cpp
     Format/objparser.hpp
-    Format/STEP.cpp
-    Format/STEP.hpp
-    Format/STL.cpp
-    Format/STL.hpp
-    Format/svg.cpp
-    Format/svg.hpp
     GCode/AdaptivePAInterpolator.cpp
     GCode/AdaptivePAInterpolator.hpp
-    GCode/AdaptivePAProcessor.cpp
-    GCode/AdaptivePAProcessor.hpp
-    GCode/AvoidCrossingPerimeters.cpp
-    GCode/AvoidCrossingPerimeters.hpp
     GCode/BeltBackTransform.cpp
     GCode/BeltBackTransform.hpp
     GCode/MachineFrameTransform.cpp
     GCode/MachineFrameTransform.hpp
-    GCode/BeltKinematics.cpp
-    GCode/BeltKinematics.hpp
     GCode/MachineKinematics.cpp
     GCode/MachineKinematics.hpp
-    GCode/ConflictChecker.cpp
-    GCode/ConflictChecker.hpp
-    GCode/CoolingBuffer.cpp
-    GCode/CoolingBuffer.hpp
-    GCode/TimelapsePosPicker.cpp
-    GCode/TimelapsePosPicker.hpp
-    GCode.cpp
-    GCode/ExtrusionProcessor.hpp
-    GCode/FanMover.cpp
-    GCode/FanMover.hpp
-    GCode/GCodeProcessor.cpp
-    GCode/GCodeProcessor.hpp
-    GCode/ElegooGCodeProcessorHelper.cpp
-    GCode.hpp
+    GCode/OrderingStrategies.cpp
+    GCode/OrderingStrategies.hpp
     GCode/PchipInterpolatorHelper.cpp
     GCode/PchipInterpolatorHelper.hpp
-    GCode/PressureEqualizer.cpp
-    GCode/PressureEqualizer.hpp
-    GCode/PrintExtents.cpp
-    GCode/PrintExtents.hpp
-    GCodeReader.cpp
-    GCodeReader.hpp
-    GCode/RetractWhenCrossingPerimeters.cpp
-    GCode/RetractWhenCrossingPerimeters.hpp
-    GCode/SeamPlacer.cpp
-    GCode/SeamPlacer.hpp
-    GCode/SeamOcclusion.hpp
     GCode/PreciseSeam.cpp
     GCode/PreciseSeam.hpp
-    GCode/PreciseSeamInternal.hpp
+    GCode/RetractWhenCrossingPerimeters.cpp
+    GCode/RetractWhenCrossingPerimeters.hpp
     GCode/SmallAreaInfillFlowCompensator.cpp
     GCode/SmallAreaInfillFlowCompensator.hpp
-    GCode/SpiralVase.cpp
-    GCode/SpiralVase.hpp
-    GCode/WipePathHelpers.cpp
-    GCode/WipePathHelpers.hpp
     GCode/ThumbnailData.cpp
     GCode/ThumbnailData.hpp
     GCode/Thumbnails.cpp
     GCode/Thumbnails.hpp
-    GCode/ToolOrdering.cpp
-    GCode/ToolOrdering.hpp
-    GCode/OrderingStrategies.cpp
-    GCode/OrderingStrategies.hpp
-    GCode/WipeTower2.cpp
-    GCode/WipeTower2.hpp
-    GCode/WipeTower.cpp
-    GCode/WipeTower.hpp
-    GCode/WipeTowerEstimate.cpp
-    GCode/WipeTowerEstimate.hpp
-    GCodeWriter.cpp
-    GCodeWriter.hpp
+    GCode/ToolKinematics.cpp
+    GCode/ToolKinematics.hpp
+    GCode/ToolOrderUtils.cpp
+    GCode/ToolOrderUtils.hpp
+    GCode/WipePathHelpers.cpp
+    GCode/WipePathHelpers.hpp
+    GCodeReader.cpp
+    GCodeReader.hpp
+    Geometry.cpp
+    Geometry.hpp
     Geometry/ArcWelder.hpp
     Geometry/Bicubic.hpp
     Geometry/Circle.cpp
     Geometry/Circle.hpp
     Geometry/ConvexHull.cpp
     Geometry/ConvexHull.hpp
-    Geometry.cpp
     Geometry/Curves.hpp
-    Geometry.hpp
     Geometry/MedialAxis.cpp
     Geometry/MedialAxis.hpp
     Geometry/Voronoi.cpp
     Geometry/Voronoi.hpp
     Geometry/VoronoiOffset.cpp
     Geometry/VoronoiOffset.hpp
-    Geometry/VoronoiUtilsCgal.cpp
-    Geometry/VoronoiUtilsCgal.hpp
     Geometry/VoronoiUtils.cpp
     Geometry/VoronoiUtils.hpp
+    Geometry/VoronoiUtilsCgal.cpp
+    Geometry/VoronoiUtilsCgal.hpp
     Geometry/VoronoiVisualUtils.hpp
     IMEXHelpers.cpp
     IMEXHelpers.hpp
@@ -323,11 +199,6 @@ set(lisbslic3r_sources
     InstanceLock.hpp
     Int128.hpp
     KDTreeIndirect.hpp
-    Layer.cpp
-    Layer.hpp
-    LayerRegion.cpp
-    ZRivets.cpp
-    ZRivets.hpp
     libslic3r.cpp
     libslic3r.h
     Line.cpp
@@ -335,6 +206,8 @@ set(lisbslic3r_sources
     LocalesUtils.cpp
     LocalesUtils.hpp
     MarchingSquares.hpp
+    MaterialType.cpp
+    MaterialType.hpp
     MeshSplitImpl.hpp
     MinAreaBoundingBox.cpp
     MinAreaBoundingBox.hpp
@@ -342,13 +215,9 @@ set(lisbslic3r_sources
     MinimumSpanningTree.hpp
     miniz_extension.cpp
     miniz_extension.hpp
-    ModelArrange.cpp
-    ModelArrange.hpp
-    Model.cpp
-    Model.hpp
     MTUtils.hpp
-    MultiMaterialSegmentation.cpp
-    MultiMaterialSegmentation.hpp
+    MultiNozzleUtils.cpp
+    MultiNozzleUtils.hpp
     MultiPoint.cpp
     MultiPoint.hpp
     MutablePolygon.cpp
@@ -360,8 +229,6 @@ set(lisbslic3r_sources
     NSVGUtils.hpp
     ObjectID.cpp
     ObjectID.hpp
-    Orient.cpp
-    Orient.hpp
     ParallelResolve.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
@@ -380,30 +247,19 @@ set(lisbslic3r_sources
     Polygon.hpp
     Polyline.cpp
     Polyline.hpp
+    Preset.cpp
+    Preset.hpp
     PresetBundle.cpp
     PresetBundle.hpp
     PresetCacheFormat.cpp
     PresetCacheFormat.hpp
-    Preset.cpp
-    Preset.hpp
     PrincipalComponents2D.cpp
     PrincipalComponents2D.hpp
-    PublishSettings.cpp
-    PublishSettings.hpp
-    PrintApply.cpp
-    PrintBase.cpp
-    PrintBase.hpp
-    WarningCode.hpp
-    MaterialType.cpp
-    MaterialType.hpp
     PrintConfig.cpp
     PrintConfig.hpp
-    Print.cpp
-    Print.hpp
-    PrintObject.cpp
-    PrintObjectSlice.cpp
-    PrintRegion.cpp
     ProjectTask.hpp
+    PublishSettings.cpp
+    PublishSettings.hpp
     QuadricEdgeCollapse.cpp
     QuadricEdgeCollapse.hpp
     ShortEdgeCollapse.cpp
@@ -411,42 +267,22 @@ set(lisbslic3r_sources
     ShortestPath.cpp
     ShortestPath.hpp
     SLA/Concurrency.hpp
-    SLA/Hollowing.hpp
     SLA/IndexedMesh.cpp
     SLA/IndexedMesh.hpp
     SLA/SupportPoint.hpp
-    SlicingAdaptive.cpp
-    SlicingAdaptive.hpp
-    Slicing.cpp
-    Slicing.hpp
     Support/BeltFloorContext.cpp
     Support/BeltFloorContext.hpp
-    Support/SupportCommon.cpp
-    Support/SupportCommon.hpp
-    Support/SupportLayer.hpp
-    Support/SupportMaterial.cpp
-    Support/SupportMaterial.hpp
-    Support/SupportParameters.hpp
-    Support/SupportSpotsGenerator.cpp
-    Support/SupportSpotsGenerator.hpp
-    Support/TreeModelVolumes.cpp
-    Support/TreeModelVolumes.hpp
-    Support/TreeSupport3D.cpp
-    Support/TreeSupport3D.hpp
-    Support/TreeSupportCommon.hpp
-    Support/TreeSupport.cpp
-    Support/TreeSupport.hpp
-    SurfaceCollection.cpp
-    SurfaceCollection.hpp
     Surface.cpp
     Surface.hpp
+    SurfaceCollection.cpp
+    SurfaceCollection.hpp
     SVG.cpp
     SVG.hpp
     Technologies.hpp
     Tesselate.cpp
     Tesselate.hpp
     TextConfiguration.hpp
-    TextureDisplacement.hpp
+    TexturePainting.hpp
     Thread.cpp
     Thread.hpp
     Time.cpp
@@ -463,39 +299,208 @@ set(lisbslic3r_sources
     Utils.hpp
     VariableWidth.cpp
     VariableWidth.hpp
-    FilamentGroup.hpp
-    FilamentGroup.cpp
-    FilamentGroupUtils.hpp
-    FilamentGroupUtils.cpp
-    MultiNozzleUtils.hpp
-    MultiNozzleUtils.cpp
-    GCode/ToolOrderUtils.hpp
-    GCode/ToolOrderUtils.cpp
-    FlushVolPredictor.hpp
-    FlushVolPredictor.cpp
+    WarningCode.hpp
+    WaveOverhangs/WaveOverhangs.cpp
+    WaveOverhangs/WaveOverhangs.hpp
+)
+
+set(fill_sources
+    Fill/Fill3DHoneycomb.cpp
+    Fill/Fill3DHoneycomb.hpp
+    Fill/FillAdaptive.cpp
+    Fill/FillAdaptive.hpp
+    Fill/FillBase.cpp
+    Fill/FillBase.hpp
+    Fill/FillConcentric.cpp
+    Fill/FillConcentric.hpp
+    Fill/FillConcentricInternal.cpp
+    Fill/FillConcentricInternal.hpp
+    Fill/FillCornerSmoothing.cpp
+    Fill/FillCornerSmoothing.hpp
+    Fill/FillCrossHatch.cpp
+    Fill/FillCrossHatch.hpp
+    Fill/FillGyroid.cpp
+    Fill/FillGyroid.hpp
+    Fill/FillHoneycomb.cpp
+    Fill/FillHoneycomb.hpp
+    Fill/FillLightning.cpp
+    Fill/FillLightning.hpp
+    Fill/FillLine.cpp
+    Fill/FillLine.hpp
+    Fill/FillPlanePath.cpp
+    Fill/FillPlanePath.hpp
+    Fill/FillRectilinear.cpp
+    Fill/FillRectilinear.hpp
+    Fill/FillSpiralInset.cpp
+    Fill/FillSpiralInset.hpp
+    Fill/FillTpmsAdaptive.cpp
+    Fill/FillTpmsAdaptive.hpp
+    Fill/FillTpmsD.cpp
+    Fill/FillTpmsD.hpp
+    Fill/FillTpmsFK.cpp
+    Fill/FillTpmsFK.hpp
+    Fill/Lightning/DistanceField.cpp
+    Fill/Lightning/DistanceField.hpp
+    Fill/Lightning/Generator.cpp
+    Fill/Lightning/Generator.hpp
+    Fill/Lightning/Layer.cpp
+    Fill/Lightning/Layer.hpp
+    Fill/Lightning/TreeNode.cpp
+    Fill/Lightning/TreeNode.hpp
+)
+
+set(libslic3r_sources
+    Arrange.cpp
+    Arrange.hpp
+    BeltBrim.cpp
+    BeltBrim.hpp
+    BeltGCode.cpp
+    BeltGCode.hpp
+    BeltPurge.cpp
+    Brim.cpp
+    Brim.hpp
+    calib.cpp
+    calib.hpp
+    ContourZ.cpp
+    CutUtils.cpp
+    CutUtils.hpp
+    Feature/Interlocking/InterlockingGenerator.cpp
+    Feature/Interlocking/InterlockingGenerator.hpp
+    Feature/Interlocking/VoxelUtils.cpp
+    Feature/Interlocking/VoxelUtils.hpp
+    Fill/Fill.cpp
+    Fill/Fill.hpp
+    Format/3mf.cpp
+    Format/3mf.hpp
+    Format/AMF.cpp
+    Format/AMF.hpp
+    Format/bbs_3mf.cpp
+    Format/bbs_3mf.hpp
+    Format/DRC.cpp
+    Format/DRC.hpp
+    Format/OBJ.cpp
+    Format/OBJ.hpp
+    Format/ResourcePathUtils.hpp
+    Format/STEP.cpp
+    Format/STEP.hpp
+    Format/STL.cpp
+    Format/STL.hpp
+    Format/svg.cpp
+    Format/svg.hpp
+    GCode.cpp
+    GCode.hpp
+    GCode/AdaptivePAProcessor.cpp
+    GCode/AdaptivePAProcessor.hpp
+    GCode/AvoidCrossingPerimeters.cpp
+    GCode/AvoidCrossingPerimeters.hpp
+    GCode/BeltKinematics.cpp
+    GCode/BeltKinematics.hpp
+    GCode/ClearanceRepair.cpp
+    GCode/ClearanceRepair.hpp
+    GCode/ClearanceVerifier.cpp
+    GCode/ClearanceVerifier.hpp
+    GCode/ConflictChecker.cpp
+    GCode/ConflictChecker.hpp
+    GCode/ConflictResult.hpp
+    GCode/ConformalCooling.cpp
+    GCode/ConformalCooling.hpp
+    GCode/ConformalEmit.cpp
+    GCode/ConformalEmit.hpp
+    GCode/ConformalTravel.cpp
+    GCode/ConformalTravel.hpp
+    GCode/CoolingBuffer.cpp
+    GCode/CoolingBuffer.hpp
+    GCode/ElegooGCodeProcessorHelper.cpp
+    GCode/ExtrusionProcessor.hpp
+    GCode/FanMover.cpp
+    GCode/FanMover.hpp
+    GCode/GCodeProcessor.cpp
+    GCode/GCodeProcessor.hpp
+    GCode/PreciseSeamInternal.hpp
+    GCode/PressureEqualizer.cpp
+    GCode/PressureEqualizer.hpp
+    GCode/PrintExtents.cpp
+    GCode/PrintExtents.hpp
+    GCode/SeamOcclusion.hpp
+    GCode/SeamPlacer.cpp
+    GCode/SeamPlacer.hpp
+    GCode/SpiralVase.cpp
+    GCode/SpiralVase.hpp
+    GCode/TimelapsePosPicker.cpp
+    GCode/TimelapsePosPicker.hpp
+    GCode/ToolOrdering.cpp
+    GCode/ToolOrdering.hpp
+    GCode/WipeTower.cpp
+    GCode/WipeTower.hpp
+    GCode/WipeTower2.cpp
+    GCode/WipeTower2.hpp
+    GCode/WipeTowerEstimate.cpp
+    GCode/WipeTowerEstimate.hpp
+    GCodeWriter.cpp
+    GCodeWriter.hpp
+    Layer.cpp
+    Layer.hpp
+    LayerRegion.cpp
+    Model.cpp
+    Model.hpp
+    ModelArrange.cpp
+    ModelArrange.hpp
+    MultiMaterialSegmentation.cpp
+    MultiMaterialSegmentation.hpp
+    Orient.cpp
+    Orient.hpp
+    Print.cpp
+    Print.hpp
+    PrintApply.cpp
+    PrintBase.cpp
+    PrintBase.hpp
+    PrintObject.cpp
+    PrintObjectSlice.cpp
+    PrintRegion.cpp
+    SLA/Hollowing.hpp
+    Slicing.cpp
+    Slicing.hpp
+    SlicingAdaptive.cpp
+    SlicingAdaptive.hpp
+    Support/SupportCommon.cpp
+    Support/SupportCommon.hpp
+    Support/SupportLayer.hpp
+    Support/SupportMaterial.cpp
+    Support/SupportMaterial.hpp
+    Support/SupportParameters.hpp
+    Support/SupportSpotsGenerator.cpp
+    Support/SupportSpotsGenerator.hpp
+    Support/TreeModelVolumes.cpp
+    Support/TreeModelVolumes.hpp
+    Support/TreeSupport.cpp
+    Support/TreeSupport.hpp
+    Support/TreeSupport3D.cpp
+    Support/TreeSupport3D.hpp
+    Support/TreeSupportCommon.hpp
+    TextureDisplacement.hpp
+    ZRivets.cpp
+    ZRivets.hpp
 )
 
 include(Nonplanar/sources.cmake)
-list(APPEND lisbslic3r_sources ${nonplanar_sources})
+list(APPEND libslic3r_sources ${nonplanar_sources})
 
 if (APPLE)
-    list(APPEND lisbslic3r_sources
-            MacUtils.mm
+    list(APPEND libslic3r_sources
             Format/ModelIO.hpp
             Format/ModelIO.mm
         )
+    list(APPEND core_sources MacUtils.mm)
 endif ()
 
-add_library(libslic3r STATIC ${lisbslic3r_sources}
-    "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h")
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
-
-# These utilities have self-contained headers and compile without the engine PCH.
-find_package(Threads REQUIRED)
-add_library(libslic3r_nonplanar OBJECT ${nonplanar_utility_sources})
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${nonplanar_utility_sources})
-target_include_directories(libslic3r_nonplanar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(libslic3r_nonplanar PRIVATE miniz Threads::Threads)
+add_library(libslic3r_deps INTERFACE)
+add_library(libslic3r_core STATIC ${core_sources} "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h")
+add_library(libslic3r_fill STATIC ${fill_sources})
+add_library(libslic3r_nonplanar STATIC ${nonplanar_core_sources})
+add_library(libslic3r STATIC ${libslic3r_sources})
+set(libslic3r_modules libslic3r_core libslic3r_fill libslic3r_nonplanar libslic3r)
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${core_sources} ${fill_sources} ${nonplanar_core_sources}
+    ${libslic3r_sources})
 
 if (SLIC3R_STATIC)
     set(CGAL_Boost_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
@@ -510,7 +515,7 @@ find_package(assimp REQUIRED)
 unset(CMAKE_POLICY_DEFAULT_CMP0167)
 cmake_policy(POP)
 
-add_library(libslic3r_cgal STATIC
+add_library(libslic3r_cgal OBJECT
     CutSurface.hpp CutSurface.cpp
     IntersectionPoints.hpp IntersectionPoints.cpp
     MeshBoolean.hpp MeshBoolean.cpp
@@ -543,18 +548,16 @@ if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4")
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)
 endif ()
 
-encoding_check(libslic3r)
-encoding_check(libslic3r_nonplanar)
-
 if (PANCAKE_ENABLE_RESEARCH_OPTIMIZERS)
-    target_compile_definitions(libslic3r PUBLIC PANCAKE_ENABLE_RESEARCH_OPTIMIZERS)
+    target_compile_definitions(libslic3r_core PUBLIC PANCAKE_ENABLE_RESEARCH_OPTIMIZERS)
 endif ()
-target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
+target_compile_definitions(libslic3r_core PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
 if (USE_SLIC3R_CONSOLE_LOG)
-    target_compile_definitions(libslic3r PRIVATE $<$<CONFIG:RelWithDebInfo>:SLIC3R_CONSOLE_LOG>)
+    target_compile_definitions(libslic3r_deps INTERFACE $<$<CONFIG:RelWithDebInfo>:SLIC3R_CONSOLE_LOG>)
 endif()
-target_include_directories(libslic3r PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
-target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
+target_include_directories(libslic3r_deps INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(libslic3r_core PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(libslic3r_core SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
 
 set(_git_commit_hash_header "${CMAKE_CURRENT_BINARY_DIR}/git_commit_hash.h")
 add_custom_target(git_commit_hash_header
@@ -564,11 +567,11 @@ add_custom_target(git_commit_hash_header
         "-DOUT_FILE=${_git_commit_hash_header}"
         -P "${CMAKE_CURRENT_LIST_DIR}/GitCommitHash.cmake"
     COMMENT "Resolving the git commit hash")
-add_dependencies(libslic3r git_commit_hash_header)
+add_dependencies(libslic3r_core git_commit_hash_header)
 
 set(OpenCASCADE_DIR "${CMAKE_PREFIX_PATH}/lib/cmake/occt")
 find_package(OpenCASCADE REQUIRED)
-target_include_directories(libslic3r SYSTEM PUBLIC ${OpenCASCADE_INCLUDE_DIR})
+target_include_directories(libslic3r_core SYSTEM PUBLIC ${OpenCASCADE_INCLUDE_DIR})
 
 find_package(JPEG REQUIRED)
 find_package(Draco REQUIRED)
@@ -613,7 +616,7 @@ if (WIN32)
     endforeach ()
 endif ()
 
-target_link_libraries(libslic3r
+target_link_libraries(libslic3r_core
     PUBLIC
         Eigen3::Eigen
         admesh
@@ -622,6 +625,13 @@ target_link_libraries(libslic3r
         miniz
         assimp::assimp
     PRIVATE
+        libslic3r_cgal
+    )
+target_link_libraries(libslic3r_fill PUBLIC libslic3r_core)
+target_link_libraries(libslic3r_nonplanar PUBLIC libslic3r_core)
+target_link_libraries(libslic3r PUBLIC libslic3r_core PRIVATE libslic3r_fill libslic3r_nonplanar)
+target_link_libraries(libslic3r_deps
+    INTERFACE
         ${CMAKE_DL_LIBS}
         ${EXPAT_LIBRARIES}
         ${OCCT_LIBS}
@@ -631,8 +641,6 @@ target_link_libraries(libslic3r
         draco::draco
         glu-libtess
         JPEG::JPEG
-        libslic3r_cgal
-        libslic3r_nonplanar
         mcut
         noise::noise
         PNG::PNG
@@ -649,30 +657,42 @@ if(NOT WIN32)
         add_library(freetype INTERFACE IMPORTED GLOBAL)
         target_link_libraries(freetype INTERFACE ${FREETYPE_LIBRARIES})
     endif ()
-    target_link_libraries(libslic3r PRIVATE ${FREETYPE_LIBRARIES} ${ZLIB_LIBRARIES})
+    target_link_libraries(libslic3r_deps INTERFACE ${FREETYPE_LIBRARIES} ${ZLIB_LIBRARIES})
     if (NOT APPLE)
-        target_link_libraries(libslic3r PRIVATE fontconfig)
+        target_link_libraries(libslic3r_deps INTERFACE fontconfig)
     endif()
 endif()
 
 if (APPLE)
     find_library(FOUNDATION Foundation REQUIRED)
     find_library(MODELIO ModelIO REQUIRED)
-    target_link_libraries(libslic3r PRIVATE ${FOUNDATION} ${MODELIO})
+    target_link_libraries(libslic3r_deps INTERFACE ${FOUNDATION} ${MODELIO})
 endif ()
 
 if(WIN32)
-    target_link_libraries(libslic3r PRIVATE Psapi.lib bcrypt.lib)
+    target_link_libraries(libslic3r_deps INTERFACE Psapi.lib bcrypt.lib)
 endif()
 
 if(SLIC3R_PROFILE)
-    target_link_libraries(libslic3r PRIVATE Shiny)
+    target_link_libraries(libslic3r_deps INTERFACE Shiny)
 endif()
 
 if (WIN32)
-    target_compile_definitions(libslic3r PUBLIC "WIN32_LEAN_AND_MEAN=" "NOMINMAX")
+    target_compile_definitions(libslic3r_core PUBLIC "WIN32_LEAN_AND_MEAN=" "NOMINMAX")
 endif ()
 
-if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
-    add_precompiled_header(libslic3r pchheader.hpp FORCEINCLUDE)
+foreach (_module IN LISTS libslic3r_modules)
+    target_link_libraries(${_module} PRIVATE libslic3r_deps)
+    encoding_check(${_module})
+    if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
+        if (_module STREQUAL "libslic3r_core")
+            target_precompile_headers(${_module} PRIVATE pchheader.hpp)
+        else ()
+            target_precompile_headers(${_module} REUSE_FROM libslic3r_core)
+        endif ()
+        target_compile_options(${_module} PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:SHELL:-Xclang -fno-pch-timestamp>")
+    endif ()
+endforeach ()
+if (APPLE)
+    set_source_files_properties(MacUtils.mm Format/ModelIO.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif ()
