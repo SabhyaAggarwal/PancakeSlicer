@@ -7,7 +7,7 @@ import { subscribeTheme } from '../theme';
 import { pixelRatio, watchPixelRatio } from '../plater/pixelRatio';
 import { instanceBox, instanceMatrix, parsePoints } from '../plater/geometry';
 import type { PlateObject } from '../state/store';
-import { colorKey, type ColorContext } from './colors';
+import { colorKey, EXTENDED_VIEWS, type ColorContext } from './colors';
 import type { PreviewData } from './data';
 import { SegmentRenderer, type DrawState, type FrameStats } from './renderer';
 import { binOf, type SurfaceGrid } from './surface-grid';
@@ -17,8 +17,8 @@ import { VOXEL_MM, voxelCentre } from './results';
 const SURFACE_LIFT_MM = 0.15;
 
 const FRAME_BUDGET_MS = 14;
-const RECOLOR_SLICE_MS = 12;
-const RECOLOR_STEP = 65536;
+const RECOLOR_SLICE_MS = 14;
+const RECOLOR_STEP = 524288;
 const STILL_MS = 250;
 const REDRAW_MS = 250;
 
@@ -87,10 +87,12 @@ export class PreviewScene {
     window.addEventListener('camera-fit', this.onFit);
     this.controls.addEventListener('start', () => {
       clearTimeout(this.still);
+    clearTimeout(this.later);
       this.moving = true;
     });
     this.controls.addEventListener('end', () => {
       clearTimeout(this.still);
+    clearTimeout(this.later);
       this.still = window.setTimeout(() => {
         this.moving = false;
         this.request();
@@ -178,7 +180,7 @@ export class PreviewScene {
     if (!b || b.data.loaded <= b.uploaded) return;
     const start = b.uploaded, end = b.data.loaded;
     b.segments.addChunk(start, end - start);
-    b.segments.paint(b.data, ctx, start, end);
+    if (ctx) b.segments.recolorRange(ctx, start, end);
     b.colorCtx = ctx;
     b.uploaded = end;
   }
@@ -186,7 +188,7 @@ export class PreviewScene {
   recolorBack(ctx: ColorContext, from: number, to: number) {
     const b = this.back;
     if (!b) return;
-    b.segments.paint(b.data, ctx, from, to);
+    b.segments.recolorRange(ctx, from, to);
     b.colorCtx = ctx;
   }
 
@@ -291,9 +293,15 @@ export class PreviewScene {
     if (!d || d.loaded <= this.uploaded) return;
     const start = this.uploaded;
     this.segments.addChunk(start, d.loaded - start);
-    this.segments.paint(d, this.colorCtx, start, d.loaded);
+    if (this.colorCtx) this.segments.recolorRange(this.colorCtx, start, d.loaded);
     this.uploaded = d.loaded;
     this.requestLoading();
+  }
+
+  updatePositions() {
+    if (!this.data) return;
+    this.segments.updatePositions();
+    this.request();
   }
 
   setColors(ctx: ColorContext) {
@@ -301,8 +309,12 @@ export class PreviewScene {
     const same = key !== null && key === this.colorKeyed;
     this.colorCtx = ctx;
     this.colorKeyed = key;
+    this.draw = { ...this.draw, needsActual: EXTENDED_VIEWS.has(ctx.view) };
     const d = this.data;
-    if (!d || same) return;
+    if (!d || same) {
+      this.request();
+      return;
+    }
     if (this.recoloring) cancelAnimationFrame(this.recoloring.frame);
     const segments = this.segments, job = (this.recoloring = { next: 0, frame: 0 });
     let shown = performance.now();
@@ -312,7 +324,7 @@ export class PreviewScene {
       let i = job.next;
       while (i < end && performance.now() - t0 < RECOLOR_SLICE_MS) {
         const to = Math.min(end, i + RECOLOR_STEP);
-        segments.paint(d, ctx, i, to);
+        segments.recolorRange(ctx, i, to);
         i = to;
       }
       job.next = i;
@@ -327,7 +339,7 @@ export class PreviewScene {
   }
 
   setDrawState(s: DrawState, toolAt: number | null) {
-    this.draw = { ...s, focusMask: this.draw.focusMask, diffColor: this.draw.diffColor };
+    this.draw = { ...s, focusMask: this.draw.focusMask, diffColor: this.draw.diffColor, needsActual: this.draw.needsActual };
     const d = this.data;
     if (d && toolAt != null && toolAt < d.loaded) {
       this.setToolPose(toolAt);
@@ -338,7 +350,7 @@ export class PreviewScene {
   setToolPose(i: number, dir?: [number, number, number]) {
     const d = this.data;
     if (!d || i < 0 || i >= d.loaded) { this.tool.visible = false; return; }
-    this.tool.position.fromArray(d.pos, i * 4);
+    this.tool.position.fromArray(d.pos, i * 3);
     const axis = new THREE.Vector3(...(dir ?? toolAxis(d, i)));
     if (axis.lengthSq() < 1e-12) axis.set(0, 0, 1);
     this.tool.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize());
@@ -379,6 +391,13 @@ export class PreviewScene {
     else this.fit(box.min, box.max);
     this.request();
   };
+
+  contain() {
+    const box = new THREE.Box3();
+    for (const o of getState().objects) for (const i of o.instances) box.union(instanceBox(o, i));
+    this.views.contain(box);
+    this.request();
+  }
 
   fit(min: THREE.Vector3, max: THREE.Vector3) {
     this.views.fit(new THREE.Box3(min, max));
@@ -454,6 +473,10 @@ export class PreviewScene {
   }
 
   request() {
+    if (this.later) {
+      clearTimeout(this.later);
+      this.later = 0;
+    }
     if (this.disposed || this.frame || !this.hostW) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -483,7 +506,7 @@ export class PreviewScene {
     this.overlay.visible = false;
     showBedFor(this.bed, this.camera);
     this.renderer.render(this.scene, this.camera);
-    if (this.data) this.segments.render(this.camera, this.draw, Math.round(this.renderer.domElement.height * scale), scale < 1);
+    if (this.data) this.segments.render(this.camera, this.draw, Math.round(this.renderer.domElement.height * scale));
     const removed = !!this.removed && this.diffVisible;
     if (this.shells.children.length || removed) {
       this.shells.visible = true;

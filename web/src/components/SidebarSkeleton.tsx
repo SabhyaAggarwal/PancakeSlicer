@@ -20,13 +20,13 @@ const printerPicker = (lines: { name: string; sub: string } | null) => lines
 const printerRow = (live: boolean, lines: { name: string; sub: string } | null) => <div className="rail-row rail-printer"><div className="rail-lead"><Skeleton block className="rail-cover"/>{live && <span className="printer-live"><span className="printer-live-text status-text"><Skeleton width={40} style={{ display: 'inline-block' }}/></span></span>}</div><div className="rail-printer-controls">{printerPicker(lines)}</div></div>;
 const line = (width: string) => <span className="skel-line" style={{ display: 'inline-block', width }}>{'\u00a0'}</span>;
 const tilesFor = (groups: TileGroup[], live: boolean, note: BootNote | undefined) => <>
-  <div className="rail-tiles" data-live={live ? '' : undefined}>{groups.map((g, k) => <div key={k} className="rail-tile-group">
-    {groups.some((x) => x.label) && <HeldText className="rail-tile-lane" text={g.label || '\u00a0'}/>}
+  <div className="rail-tiles" data-live={live ? '' : undefined} data-few={groups.flatMap((g) => g.slots).length <= 4 ? '' : undefined}>{groups.map((g, k) => <div key={k} className="rail-tile-group">
+    {groups.some((x) => x.label) && <HeldText className="rail-tile-lane" text={groups.length === 1 ? 'Filament' : g.label || '\u00a0'}/>}
     <div className="rail-tile-row">{g.slots.map((i) => <span key={i} className="rail-tile skel-block" aria-hidden="true"/>)}</div>
   </div>)}</div>
   <div className="rail-slot-edit">
-    <div className="rail-edit-row"><Skeleton width={36}/><Skeleton block width={20} height={20}/><Skeleton block height={32}/><span className="rail-tail"><span className="icon-btn rail-act" aria-hidden="true"/></span></div>
-    {live && <div className="rail-edit-row rail-slot-printer"><Skeleton width={36}/><span/><span className="rail-slot-report">{line('60%')}{note && <HeldText className="rail-slot-mismatch" text={materialNote(note.tray, note.name, note.type) ?? ''}/>}</span></div>}
+    <div className="rail-edit-row"><Skeleton block width={28} height={28}/><Skeleton block height={32}/><span className="rail-tail"><span className="icon-btn rail-act" aria-hidden="true"/></span></div>
+    {live && note && <div className="rail-edit-row rail-slot-printer"><span/><span className="rail-slot-report">{line('60%')}{note && <HeldText className="rail-slot-mismatch" text={materialNote(note.tray, note.name, note.type) ?? ''}/>}</span></div>}
   </div>
 </>;
 

@@ -13,7 +13,6 @@ export function PageScope({ page, children }: { page: Page; children: ReactNode 
   return <PageOf.Provider value={page}><Layer.Provider value={host}>{children}</Layer.Provider></PageOf.Provider>;
 }
 
-export const useOverlayHost = () => useContext(Layer);
 export function PagePortal({ children }: { children: ReactNode }) {
   return createPortal(children, useContext(Layer) ?? document.body);
 }

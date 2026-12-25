@@ -115,10 +115,3 @@ export function restorePrinterSend() {
 
 export const usePrinterSend = () => useMachine(printerSend.machine);
 
-export type SendSnapshot = { value: 'idle' } | { value: Exclude<TransferState, 'idle'>; jobId: string; target: string; transfer: Transfer | null; error: string };
-export function sendSnapshot(machine = printerSend.machine): SendSnapshot {
-  const { value, context: c } = machine.get();
-  if (value === 'idle') return { value };
-  if (!c.jobId || !c.target) throw new Error('Oops! Printer target details got out of sync.');
-  return { value, jobId: c.jobId, target: c.target, transfer: c.transfer, error: c.error };
-}

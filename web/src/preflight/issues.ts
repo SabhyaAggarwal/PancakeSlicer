@@ -9,11 +9,10 @@ import { largestPlane, layOnFace, layOnFacePlanes, linearOf } from '../plater/tr
 import { undoable } from '../state/history';
 import { getState, setState, subscribeStore, type PlateObject, type State } from '../state/store';
 import { selectionValues } from '../profiles/view';
-import type { Doc } from '../state/history';
 import type { PreflightIn, PreflightOut } from './preflight.worker';
 import { threeReady } from '../three-runtime';
 
-export type IssueKind = 'bed' | 'reach' | 'overhang' | 'contact' | 'footprint';
+export type IssueKind = 'bed' | 'floating' | 'reach' | 'overhang' | 'contact' | 'footprint';
 export interface Issue {
   key: string;
   objectId: number;
@@ -21,13 +20,15 @@ export interface Issue {
   kind: IssueKind;
   title?: string;
   tris: Uint32Array;
-  fix?: { label: string; run(): void;  edit?: (s: State) => Partial<Doc> };
+  fix?: { label: string; run(): void };
 }
 
 const REACH_MM = 6, REGION_MM2 = 10, POINT_CONTACT_MM2 = 5, SMALL_FOOT_MM2 = 50, TALL_MM = 10;
 
 const on = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true';
 const num = (v: unknown, d: number) => { const n = parseFloat(String(Array.isArray(v) ? v[0] : v)); return Number.isFinite(n) ? n : d; };
+
+const firstLayer = (cfg: Config) => num(cfg.initial_layer_print_height, 0.2);
 
 let worker: Worker | null = null;
 let seq = 0;
@@ -62,7 +63,7 @@ function analysis(o: PlateObject, firstLayer: number, threshold: number, nozzle:
 type Fix = NonNullable<Issue['fix']>;
 const withSettings = (s: State, id: number, patch: Config) => ({ objects: s.objects.map((o) => (o.id === id ? { ...o, settings: { ...o.settings, ...patch } } : o)) });
 const settingsFix = (label: string, id: number, patch: Config): Fix => ({
-  label, edit: (s) => withSettings(s, id, patch), run: () => undoable(label, () => setState((s) => withSettings(s, id, patch))),
+  label, run: () => undoable(label, () => setState((s) => withSettings(s, id, patch))),
 });
 function layFlat(o: PlateObject): Fix | null {
   const hull = (o.geometry.userData.hull as Float32Array | undefined) ?? (o.geometry.attributes.position.count <= 50_000 ? o.geometry.attributes.position.array : null);
@@ -71,7 +72,7 @@ function layFlat(o: PlateObject): Fix | null {
   const planes = layOnFacePlanes(hull, linearOf(o, inst)), best = largestPlane(planes);
   if (best < 0) return null;
   const next = (s: State) => ({ objects: s.objects.map((x) => (x.id === o.id ? layOnFace(x, inst.id, planes[best].normal) : x)) });
-  return { label: 'Lay flat', edit: next, run: () => undoable('Lay flat', () => setState(next)) };
+  return { label: 'Lay flat', run: () => undoable('Lay flat', () => setState(next)) };
 }
 
 let issues: Issue[] = [];
@@ -110,7 +111,12 @@ async function check(s: State) {
           fix: moves.size === missed.length ? { label: 'Move into reach', run: () => undoable('Move into reach', () => setState(move)) } : undefined });
       }
     }
-    const a = await analysis(o, num(cfg.initial_layer_print_height, 0.2), num(cfg.support_threshold_angle, 30) || 30, nozzle).catch(() => null);
+    const lifted = o.instances.map((i) => instanceBox(o, i).min.z);
+    if (!on(cfg.enable_support) && lifted.some((z) => z > firstLayer(cfg))) {
+      const drop = (st: State) => ({ objects: st.objects.map((x) => (x.id === o.id ? { ...x, instances: x.instances.map((i) => { const z = instanceBox(x, i).min.z; return z > 0 ? { ...i, z: (i.z ?? 0) - z } : i; }) } : x)) });
+      push('floating', new Uint32Array(), { label: 'Drop to bed', run: () => undoable('Drop to bed', () => setState(drop)) });
+    }
+    const a = await analysis(o, firstLayer(cfg), num(cfg.support_threshold_angle, 30) || 30, nozzle).catch(() => null);
     if (mine !== run) return;
     if (!a) continue;
     const point = a.height > 2 && a.contact < POINT_CONTACT_MM2;

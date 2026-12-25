@@ -63,7 +63,6 @@ declare global {
 }
 const storageListeners = new Set<() => void>();
 let pendingReferenceWrites = 0;
-export const projectReferenceWritePending = () => pendingReferenceWrites > 0;
 export const subscribeProjectStorageChanges = (listener: () => void) => { storageListeners.add(listener); return () => { storageListeners.delete(listener); }; };
 function observableStore(backend: ProjectStore): ProjectStore {
   const result = { ...backend };

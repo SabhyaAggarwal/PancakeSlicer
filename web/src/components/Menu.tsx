@@ -1,14 +1,12 @@
 import { disabledCommandReason } from './control-reason';
-import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { edgeOf, type Edge } from './anchor';
 import { DropdownMenu as Menu } from 'radix-ui';
 import { createPortal } from 'react-dom';
 import './menu.css';
+import { Caret } from './Caret';
 import { InLayer } from './PageLayer';
 
-export const MenuSurface = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function MenuSurface({ className = '', ...props }, ref) {
-  return <div {...props} ref={ref} data-menu-family="orca" className={`orca-menu ${className}`} />;
-});
 export function MenuGroup({ children }: { children: ReactNode; level?: 1 | 2 }) { return <Menu.Label className="orca-menu-group">{children}</Menu.Label>; }
 export function MenuSeparator() { return <Menu.Separator className="menu-sep" />; }
 export type MenuEntry = 'sep' | { label: string; shortcut?: string; action?(): void; disabled?: boolean; reason?: string; checked?: boolean; role?: 'menuitem' | 'menuitemcheckbox' | 'menuitemradio'; tip?: string; sub?: MenuEntry[]; header?: boolean; level?: 1 | 2; keepOpen?: boolean; icon?: ReactNode;
@@ -21,7 +19,7 @@ function MenuRows({ items }: { items: MenuEntry[] }) {
     if (it.header) return <MenuGroup key={i}>{it.label}</MenuGroup>;
     const reason = it.disabled ? it.reason : undefined;
     const label = <span className="orca-menu-label">{it.icon}{it.label}</span>;
-    const content = <>{checks && <span className="menu-check" aria-hidden>{it.checked ? '✓' : ''}</span>}{reason ? <span className="orca-menu-text">{label}<span className="orca-menu-reason">{reason}</span></span> : label}<span className="orca-menu-key">{it.sub ? '›' : keyLabel(it.shortcut)}</span></>;
+    const content = <>{checks && <span className="menu-check" aria-hidden>{it.checked ? '✓' : ''}</span>}{reason ? <span className="orca-menu-text">{label}<span className="orca-menu-reason">{reason}</span></span> : label}<span className="orca-menu-key">{it.sub ? <Caret dir="right"/> : keyLabel(it.shortcut)}</span></>;
     if (it.sub) return <Menu.Sub key={i}><Menu.SubTrigger className="menu-item" disabled={it.disabled} aria-description={it.disabled || !it.action && !it.sub ? it.reason ?? it.tip ?? disabledCommandReason(it.label) : it.tip}>{content}</Menu.SubTrigger><InLayer portal={Menu.Portal}><Menu.SubContent className="orca-menu" data-menu-family="orca" collisionPadding={8} sideOffset={2}><MenuRows items={it.sub} /></Menu.SubContent></InLayer></Menu.Sub>;
     return <Menu.Item key={i} className="menu-item" {...(it.output ? { 'data-output': '' } : {})} {...(it.checked !== undefined ? { role: it.role ?? 'menuitemcheckbox', 'aria-checked': it.checked } : {})} disabled={it.disabled || !it.action} aria-description={it.disabled || !it.action && !it.sub ? it.reason ?? it.tip ?? disabledCommandReason(it.label) : it.tip} onSelect={(e) => { if (it.keepOpen) e.preventDefault(); it.action?.(); }}>{content}</Menu.Item>;
   });

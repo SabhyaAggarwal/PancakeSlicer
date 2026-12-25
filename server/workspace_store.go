@@ -158,13 +158,6 @@ func (d *workspaceData) check() error {
 	}
 	return nil
 }
-func durableJSON(path string, value any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return durableWrite(path, raw)
-}
 
 var durableWrites [64]sync.Mutex
 
@@ -1147,52 +1140,4 @@ func (st *workspaceStore) sweepAssets(grace time.Duration) {
 	if removed > 0 {
 		log.Printf("asset sweep: removed %d unreferenced assets", removed)
 	}
-}
-
-func workspaceHasReference(d *workspaceData, id string) bool {
-	if d == nil {
-		return false
-	}
-	var contains func(any) bool
-	contains = func(v any) bool {
-		switch x := v.(type) {
-		case string:
-			return x == id
-		case []any:
-			for _, item := range x {
-				if contains(item) {
-					return true
-				}
-			}
-		case map[string]any:
-			for key, item := range x {
-				if key == id || contains(item) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	check := func(raw json.RawMessage) bool { var v any; return json.Unmarshal(raw, &v) == nil && contains(v) }
-	for _, p := range d.Projects {
-		if check(p.Record) {
-			return true
-		}
-	}
-	for _, draft := range d.Drafts {
-		if check(draft.Document) || check(draft.Metadata) {
-			return true
-		}
-	}
-	for _, v := range d.Values {
-		if check(v.Document) {
-			return true
-		}
-	}
-	for _, raw := range d.Adoptions {
-		if check(raw) {
-			return true
-		}
-	}
-	return false
 }

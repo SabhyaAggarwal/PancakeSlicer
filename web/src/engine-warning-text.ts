@@ -84,7 +84,15 @@ export interface PlainWarning {
 export function plainWarnings(warnings: EngineWarning[], objectNames: string[]): PlainWarning[] {
   const names = new Set(objectNames.map(bareName).filter(Boolean));
   return warnings.map((w) => {
+    const named = !w.object && w.code === 'object_warning' ? /^(.+?): (.+)$/s.exec(w.detail ?? '') : null;
+    if (named && names.has(bareName(named[1]))) return { object: bareName(named[1]), code: w.code, text: named[2] };
     const object = w.object && names.has(bareName(w.object)) ? bareName(w.object) : w.object;
     return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
   });
 }
+
+export const RISKS = new Set(['object_warning', 'clearance_hits', 'clearance_residual_hits']);
+export const riskTexts = (warnings: EngineWarning[] | undefined, objectNames: string[]) =>
+  [...new Set(plainWarnings(warnings ?? [], objectNames).flatMap((w) => w.text && RISKS.has(w.code) ? [w.text] : []))];
+export const detailTexts = (warnings: EngineWarning[] | undefined, objectNames: string[]) =>
+  [...new Set(plainWarnings(warnings ?? [], objectNames).flatMap((w) => [...w.text && !RISKS.has(w.code) ? [w.text] : [], ...w.detail ? [w.detail] : []]))];

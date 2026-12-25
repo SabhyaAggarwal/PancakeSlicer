@@ -4,29 +4,31 @@ import { NoticeLog } from './NoticeLog';
 import { More } from './kit';
 import { preloadable } from '../preloadable';
 import { MenuButton, type MenuEntry } from './Menu';
-import { Glyph } from './Glyph';
+import { Glyph, type GlyphName } from './Glyph';
 import { Check } from './Check';
 import { Range } from './Range';
 import { slicingText } from '../api/progress';
 import { ACCESS_FAILURES, accessNotice, accessSnapshot, forgetAccessToken, saveAccessToken, subscribeAccess } from '../api/access';
 import { useMachine } from '../flow/fsm';
 import { libraryWrites } from '../profiles/library-writes';
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { addInstance, arrangeAll, cancelSlice, fileUse, openFileDialog, removeInstance, toolbarOperation, outsideVolumeWarning, canBoolean, toggleBoolean, toggleSvg, toggleText } from '../actions';
 import { setCompareWanted } from '../compare';
 import { toggleNonplanarView, useNonplanarView, usePatchPreview } from '../patch-preview';
-import { applyRecommended, curveFailures, pendingRecommendations, plateResults, sliceFlatInstead, tryIgnoreDuct, trySmoothest, type CurveFailure } from '../recommend';
+import { applyRecommended, curveFailures, pendingRecommendations, plateResults, sliceFlatInstead, tryIgnoreDuct, trySmoothest, type CurveFailure, type PlateResult } from '../recommend';
 import { useSmoothestShare } from '../smoothest-alternative';
 import { canScaleTogether, effectiveConfig, getState, mapPaint, printerPreset, setState, useStore, type Gizmo } from '../state/store';
 import { IconButton } from './Icon';
 import { Caret } from './Caret';
+import { ViewMenu } from './CanvasTools';
 import { canPerformCut, cutBlocked, initialCut, setCut, toggleCut } from '../plater/cut';
 import { closeSlantPlane, commitSlant, resetSlantAuto, setSlant } from '../plater/slant';
 import { InTopLayer } from './Modal';
+import { issuesVersion, plateIssues, subscribeIssues } from '../preflight/issues';
 import { useTier } from '../breakpoints';
 import { SliceFailed } from './Notices';
 import { bareName } from '../engine-warnings';
-import { plainWarnings, type PlainWarning } from '../engine-warning-text';
+import { plainWarnings, RISKS, type PlainWarning } from '../engine-warning-text';
 
 const OrientConfirm = preloadable(() => import('./OrientConfirm').then((m) => ({ default: m.OrientConfirm })));
 const RemapFilaments = preloadable(() => import('./RemapFilaments'));
@@ -88,6 +90,7 @@ export function CanvasToolbar() {
   usePageLeave(() => setArranging(false));
   const arrangeAt = useRef<HTMLSpanElement>(null);
   const rare: MenuEntry[] = [
+    {label: 'Plate settings…', icon: menuGlyph('plate_settings'), action: () => setState({appDialog: 'plate'}), disabled: !meshPlates},
     {label: 'Auto orient', shortcut: 'Q', icon: menuGlyph('toolbar_orient'), action: () => toolbarOperation('orient'), disabled: !hasObjects || project},
     {label: 'Add plate', icon: menuGlyph('toolbar_add_plate'), action: addPlate, disabled: !meshPlates},
     {label: 'Add instance', shortcut: '+', icon: menuGlyph('instance_add'), action: addInstance, disabled: !edit || project, tip: locked || undefined},
@@ -110,22 +113,23 @@ export function CanvasToolbar() {
   ];
   const needSelection = !hasObjects ? 'add an object' : sel?.all ? 'select one object' : 'select an object';
   return <div className="canvas-toolbar">
-    <ToolButton icon="toolbar_move" name="Move" keys="M" active={gizmo === 'move'} unavailable={!edit && needSelection} onClick={() => toggle('move')}/>
-    <ToolButton icon="toolbar_rotate" name="Rotate" keys="R" active={gizmo === 'rotate'} unavailable={!edit && needSelection} onClick={() => toggle('rotate')}/>
-    <ToolButton icon="toolbar_scale" name="Scale" keys="S" active={gizmo === 'scale'} unavailable={!edit && !scalable && needSelection} onClick={() => toggle('scale')}/>
+    <MenuButton label="Add model" className="icon-btn tb-tool-btn" items={[{ label: 'Add model…', shortcut: `${MOD}+I`, action: openFileDialog }, { label: 'Add from URL…', action: () => openUrlImport() }]}><Glyph name="addModel" size={18} /></MenuButton>
     <span className="tb-sep"/>
-    <span ref={arrangeAt} style={{display: 'inline-flex'}}><ToolButton icon="toolbar_arrange" name="Arrange" keys="A" active={arranging} unavailable={!hasObjects && !arranging && 'add an object'} onClick={() => setArranging(!arranging)}/></span>
+    <ToolButton icon="move" name="Move" keys="M" active={gizmo === 'move'} unavailable={!edit && needSelection} onClick={() => toggle('move')}/>
+    <ToolButton icon="rotate" name="Rotate" keys="R" active={gizmo === 'rotate'} unavailable={!edit && needSelection} onClick={() => toggle('rotate')}/>
+    <ToolButton icon="scale" name="Scale" keys="S" active={gizmo === 'scale'} unavailable={!edit && !scalable && needSelection} onClick={() => toggle('scale')}/>
+    <span className="tb-sep"/>
+    <span ref={arrangeAt} style={{display: 'inline-flex'}}><button type="button" className={`btn-ghost canvas-more${arranging ? ' active' : ''}`} aria-pressed={arranging} disabled={!hasObjects && !arranging} onClick={() => setArranging(!arranging)}>Arrange</button></span>
     {arranging && <ArrangeOptions at={arrangeAt.current}/>}
-    <ToolButton icon="toolbar_orient" name="Auto orient" keys="Q" unavailable={!hasObjects ? 'add an object' : project && 'not in an opened 3MF project'} onClick={e => toolbarOperation('orient', e.shiftKey)}/>
-    <MenuButton label="Add model" className="icon-btn tb-tool-btn" items={[{ label: 'Add model…', shortcut: `${MOD}+I`, action: openFileDialog }, { label: 'Import from URL…', action: () => openUrlImport() }]}><ToolGlyph name="toolbar_open" size={22} /></MenuButton>
     <MenuButton className="btn-ghost canvas-more" label="Model tools" items={rare}>Tools<Caret/></MenuButton>
+    <ViewMenu/>
   </div>;
 }
 
-function ToolButton({ icon, name, keys, active = false, unavailable, onClick }: { icon: string; name: string; keys: string; active?: boolean; unavailable?: string | false; onClick(e: React.MouseEvent<HTMLButtonElement>): void }) {
+function ToolButton({ icon, name, keys, active = false, unavailable, onClick }: { icon: GlyphName; name: string; keys: string; active?: boolean; unavailable?: string | false; onClick(e: React.MouseEvent<HTMLButtonElement>): void }) {
   return <button type="button" className={`icon-btn tb-tool-btn${active ? ' active' : ''}`} aria-label={`${name} (${keys})${unavailable ? `, ${unavailable}` : ''}`}
     aria-pressed={active} aria-disabled={unavailable ? true : undefined} onClick={(e) => { if (!unavailable) onClick(e); }}>
-    <ToolGlyph name={icon} size={22} />
+    <Glyph name={icon} size={18} />
   </button>;
 }
 
@@ -204,12 +208,30 @@ function WarningLines({ warnings, open, onToggle }: { warnings: PlainWarning[]; 
 }
 
 const TRANSIENT_MS = 8000;
+const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+function ObjectNotice({ name, only, result, warnings, inPreview, open, onToggle, close, compare }: { name: string; only: boolean; result?: PlateResult; warnings: PlainWarning[]; inPreview: boolean; open: boolean; onToggle(): void; close: ReactNode; compare: ReactNode }) {
+  const said = warnings.flatMap((w) => w.text ? [{ text: w.text, risk: RISKS.has(w.code) }] : []), risk = said.find((x) => x.risk)?.text;
+  const notes = [...new Set([...(result?.partial ? [sentence(result.partial)] : []), ...said.map((x) => x.text)])].filter((x) => x !== risk), first = risk ? undefined : notes.shift();
+  const more = [...notes, ...warnings.flatMap((w) => w.detail ? [w.detail] : [])];
+  const details = more.length > 0 && <button type="button" className="notif-link" aria-expanded={open} onClick={onToggle}>{open ? 'Hide details' : 'Details'}</button>;
+  return <div className={`notification ${risk || warnings.length && !result ? 'warning' : 'done'}`}>
+    {close}
+    <div className="notif-title notif-sentence"><span>{risk ? only ? risk : `${name}: ${risk}` : result ? `${name}: ${result.style}` : name}</span>{risk && details}</div>
+    {result && !inPreview && <div className="notif-body">{result.fact}{result.curved && <><Sep/>{compare}</>}</div>}
+    {first && <div className="notif-body">{first}</div>}
+    {!risk && details && <div className="notif-body notif-actions">{details}</div>}
+    {open && more.map((line) => <div key={line} className="notif-body">{line}</div>)}
+  </div>;
+}
 
 export function SliceNotification() {
   const notice = useSyncExternalStore(subscribeAccess, accessSnapshot);
   const plateIndex = useStore((s) => s.plateIndex);
   const job = useStore((s) => s.job);
   const outside = useStore(outsideVolumeWarning);
+  useSyncExternalStore(subscribeIssues, issuesVersion);
+  const bedFix = plateIssues().find((i) => i.kind === 'bed')?.fix;
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [expired, setExpired] = useState<Set<string>>(new Set());
   const brief = job.state === 'canceled' ? `canceled` : null;
@@ -307,13 +329,7 @@ export function SliceNotification() {
       </div>
     ),
     ...perObject.filter((n) => !n.f && !closed.has(n.key) && !expired.has(n.key) && !(inPreview && !n.ws.length && !n.r?.partial)).map(({ bare, key, r, ws }) => (
-      <div key={key} className={`notification ${ws.length && !r ? 'warning' : 'done'}`}>
-        {close(key)}
-        <div className="notif-title notif-sentence">{r ? `${bare}: ${r.style}` : bare}</div>
-        {r && !inPreview && <div className="notif-body">{r.fact}{r.curved && <><Sep/>{compareLink}</>}</div>}
-        {r?.partial && <div className="notif-body">{r.partial[0].toUpperCase() + r.partial.slice(1)}</div>}
-        <WarningLines warnings={ws} open={details.has(key)} onToggle={() => toggleDetails(key)} />
-      </div>
+      <ObjectNotice key={key} name={bare} only={plateObjects.length === 1} result={r} warnings={ws} inPreview={inPreview} open={details.has(key)} onToggle={() => toggleDetails(key)} close={close(key)} compare={compareLink} />
     )),
   ].filter((el): el is ReactElement => !!el);
   useEffect(() => { if (tips.length < 2) setTipsOpen(false); }, [tips.length]);
@@ -331,6 +347,7 @@ export function SliceNotification() {
         <div className="notification warning" role="alert">
           <div className="notif-title">Model extends outside the build volume</div>
           <div className="notif-body">{outside}</div>
+          {bedFix && <div className="notif-body notif-actions"><button type="button" className="notif-link" onClick={() => bedFix.run()}>{bedFix.label}</button></div>}
         </div>
       )}
       {suggest.length > 0 && !closed.has(`pip${suggestIds}`) && (
@@ -363,7 +380,7 @@ export function SliceNotification() {
       {busy && (
         <div className="notification running">
           <div className="notif-text">
-            {slicingText(job, plateIndex)}
+            <span>{slicingText(job, plateIndex)}</span>
             <button className="notif-cancel icon-btn" aria-label="Cancel slicing" onClick={cancelSlice}>
               <Glyph name="close" size={14} />
             </button>

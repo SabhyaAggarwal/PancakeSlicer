@@ -20,8 +20,8 @@ const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
 const SHORTCUTS: [string, [string, string][]][] = [
   ['Global', [
     [`${mod}+N`, 'New project'], [`${mod}+O`, 'Open project'], [`${mod}+S`, 'Save'], [`${mod}+Shift+S`, 'Save as'],
-    [`${mod}+I`, 'Import models'], [`${mod}+G`, 'Export'],
-    [`${mod}+Z`, 'Undo'], [`${mod}+Y / ${mod}+Shift+Z`, 'Redo'], [`${mod}+F`, 'Search print settings'], [`${mod}+P`, 'Settings'],
+    [`${mod}+I`, 'Import models'], [`${mod}+Enter`, 'Slice plate'], [`${mod}+G`, 'Export'],
+    [`${mod}+Z`, 'Undo'], [`${mod}+Y / ${mod}+Shift+Z`, 'Redo'], [`${mod}+F / /`, 'Search print settings'], [`${mod}+P`, 'Settings'],
     [`${mod}+\\`, 'Hide / show sidebar'], ['Tab', 'Prepare / Preview (in a 3D view)'], ['Shift+Tab / Esc', 'Leave the 3D view'], ['?', 'Shortcuts'],
     ['0 … 6', 'Views: default, top, bottom, front, rear, left, right'], ['I / O', 'Zoom in / out'],
   ]],
@@ -39,8 +39,9 @@ const SHORTCUTS: [string, [string, string][]][] = [
     ['C / S', 'Circle / sphere'], ['F / G', 'Fill / gap fill'], ['T / H', 'Triangle / height range'], ['1 … 9', 'Filament'],
   ]],
   ['Preview', [
-    ['Up / Down', 'Layer up / down'], ['Left / Right', 'Move back / forward'], ['Home / End', 'First / last move'],
-    ['L', 'One layer'], ['Shift+G', 'Go to layer'], ['C', 'G-code window'],
+    ['Up / Down', 'Layer up / down (Shift: 5)'], ['PgUp / PgDn', 'Up / down 10 layers'], ['Left / Right', 'Move back / forward'], ['Home / End', 'First / last move'],
+    ['P / Shift+P', 'Next / previous pause'], ['T / Shift+T', 'Next / previous filament change'],
+    ['L', 'One layer'], ['Shift+G', 'Go to layer'], ['Space', 'Play / pause'], ['Double-click', 'Go to that move'], ['C', 'G-code window'],
   ]],
 ];
 

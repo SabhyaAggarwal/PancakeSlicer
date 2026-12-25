@@ -3,21 +3,30 @@ import { useSyncExternalStore } from 'react';
 import { lastRailWidth } from './components/rail-layout';
 import { bootShape } from './boot-shape';
 
-const KEY = 'orca.web.sidebar';
+import { narrowQuery } from './breakpoints';
+import { getState, subscribeStore } from './state/store';
+
+const KEY = 'orca.web.sidebar', PREVIEW_KEY = 'orca.web.sidebar.preview';
 const listeners = new Set<() => void>();
-let hidden = false;
+let hidden = false, shownInPreview = false;
+const previewing = () => getState().tab === 'preview' && !narrowQuery.matches;
 
 
-export const sidebarHidden = () => hidden;
+export const sidebarHidden = () => previewing() ? !shownInPreview : hidden;
 
-export function toggleSidebar(next = !hidden) {
-  hidden = next;
-  savePreferences({[KEY]: hidden ? 'hidden' : null});
+export function toggleSidebar(next = !sidebarHidden()) {
+  if (previewing()) { shownInPreview = !next; savePreferences({[PREVIEW_KEY]: next ? null : 'shown'}); }
+  else { hidden = next; savePreferences({[KEY]: hidden ? 'hidden' : null}); }
   listeners.forEach((l) => l());
 }
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => void listeners.delete(l); };
-export const useSidebarHidden = () => useSyncExternalStore(subscribe, sidebarHidden);
+const subscribeHidden = (l: () => void) => {
+  const offs = [subscribe(l), subscribeStore(l)];
+  narrowQuery.addEventListener('change', l);
+  return () => { offs.forEach((off) => off()); narrowQuery.removeEventListener('change', l); };
+};
+export const useSidebarHidden = () => useSyncExternalStore(subscribeHidden, sidebarHidden);
 
 export const RAIL_MIN = 320, railMax = () => Math.round(window.innerWidth * 0.45);
 const WIDTH_KEY = 'orca.web.railWidth';
@@ -32,10 +41,6 @@ export function setRailWidth(next: number | null, persist = true) {
 export const useRailWidth = () => useSyncExternalStore(subscribe, () => width);
 export const railWidthNow = () => width;
 
-export type RailProfile = 'machine' | 'filament' | 'process';
-let profile: RailProfile = 'process';
-export const setRailProfile = (next: RailProfile) => { profile = next; listeners.forEach((l) => l()); };
-export const useRailProfile = () => useSyncExternalStore(subscribe, () => profile);
 
 export const OBJECTS_ROW = 24, OBJECTS_MIN = OBJECTS_ROW * 2, OBJECTS_MAX = OBJECTS_ROW * 12, OBJECTS_DEFAULT = OBJECTS_ROW * 4;
 const OBJECTS_KEY = 'orca.web.railObjects';
@@ -46,9 +51,9 @@ export function setObjectsHeight(next: number, persist = true) {
   if (persist) savePreferences({[OBJECTS_KEY]: objectsHeight});
   listeners.forEach((l) => l());
 }
-export const useObjectsHeight = () => useSyncExternalStore(subscribe, () => objectsHeight);
 
 observePreference(KEY, () => { hidden = preferenceText(KEY) === 'hidden'; listeners.forEach(l => l()); });
+observePreference(PREVIEW_KEY, () => { shownInPreview = preferenceText(PREVIEW_KEY) === 'shown'; listeners.forEach(l => l()); });
 const followWidth = () => {
   if (!savedPreferencesSnapshot().hydrated) return;
   const saved = Number(preferenceText(WIDTH_KEY)) || null;

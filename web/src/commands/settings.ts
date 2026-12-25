@@ -124,11 +124,9 @@ function valueOf(e: Entry): string {
   return text.length > 24 ? '' : unit && !/^[a-z]/i.test(text) && !/%$/.test(text) && !text.endsWith(unit) && !/ or /.test(unit) ? `${text} ${unit}` : text;
 }
 
-let index: Entry[] | null = null;
 let loading: Promise<Entry[]> | null = null;
-export const settingsLoaded = () => !!index;
 export function loadSettings(): Promise<Entry[]> {
-  return loading ??= Promise.all(TYPES.map(([, tab]) => loadTab(tab))).then(tooltipsReady).then(() => (index = buildIndex()));
+  return loading ??= Promise.all(TYPES.map(([, tab]) => loadTab(tab))).then(tooltipsReady).then(() => buildIndex());
 }
 
 export async function settingCommands(query: string): Promise<Command[]> {

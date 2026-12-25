@@ -23,6 +23,7 @@ import { shortTime } from './preview/format';
 import { exportKind } from './export-format';
 import { calibProject, firstLayer, hasPrintableObjects, jobFields, outputKind, plateSignature } from './slice-input';
 import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
+import { plainName } from './plater/object-names';
 import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
@@ -447,13 +448,13 @@ export function outsideVolumeWarning(s = getState()): string | null {
   const objects = s.objects.filter((o) => !o.project?.placeholder);
   if (!objects.length) return null;
   const area = parsePoints(machine.config.printable_area), height = Number(machine.config.printable_height ?? 1e6);
-  const outside = outsideBed(objects, area, height), bed = bedBounds(area), xy = (v: { x: number; y: number }) => `[${v.x.toFixed(3)}, ${v.y.toFixed(3)}]`;
+  const outside = outsideBed(objects, area, height);
   const lines = objects.flatMap((o) => o.instances.filter((i) => outside.has(i.id)).slice(0, 1).map((i) => {
     const b = instanceBox(o, i);
-    return b.max.z > height + 1e-3 ? `${o.name} is ${b.max.z.toFixed(1)} mm tall; the printer prints up to ${height} mm.`
-      : `${o.name} sticks out past the edge of the plate (Model XY ${xy(b.min)}–${xy(b.max)}, printable area ${xy(bed.min)}–${xy(bed.max)}).`;
+    return b.max.z > height + 1e-3 ? `${plainName(o.name)} is ${b.max.z.toFixed(1)} mm tall; the printer prints up to ${height} mm.`
+      : `${plainName(o.name)} sticks out past the edge of the plate.`;
   }));
-  return lines.length ? `${lines.join('\n')}\nMove ${lines.length > 1 ? 'them' : 'it'} fully onto the print bed, then slice again.` : null;
+  return lines.length ? lines.join('\n') : null;
 }
 
 export interface JobSink {
@@ -626,6 +627,12 @@ export async function slice(calib?: { kind: string; params: string; head?: strin
     ...(calib ? {} : { spent: sliceCost(s) }),
   }, calib?.kind);
   return true;
+}
+
+export async function sliceAndSend() {
+  const open = () => { const s = getState(); if (canExport(s) && ['prepare', 'preview'].includes(s.tab) && !s.appDialog) setState({ appDialog: 'send' }); };
+  if (canExport()) return open();
+  if (await slice()) (await import('./flow/slice')).whenFresh(open);
 }
 
 export function cancelSlice() {

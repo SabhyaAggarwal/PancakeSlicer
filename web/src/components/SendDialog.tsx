@@ -1,3 +1,5 @@
+import { printerCover } from '../profiles/metadata';
+import { detailTexts, riskTexts } from '../engine-warning-text';
 import { SEP } from '../separator';
 import { preprintMaterialChecks } from '../multinozzle/material-checks';
 import { useSlicedMapping } from '../multinozzle/sliced-mapping';
@@ -28,6 +30,13 @@ import { FilamentMap, PrinterTargets, TargetSkeleton } from '../printers/PrintTa
 import { ANY_PRINTER, blocked as blockedMatch, canQueue, materialText, noticeQueued, queuePrint, ready, useMatches, type PrintMatch, type TrayPicks } from '../printers/print-queue';
 import '../printers/printers.css';
 import { slotFilaments } from '../profiles/slots';
+import { summarize } from '../flow/slice';
+import { plainName } from '../plater/object-names';
+import { spacedTime } from '../preview/format';
+import { preferenceJson, savePreferences } from '../saved-preferences';
+
+const OPTIONS_KEY = 'orca.web.sendOptions';
+const savedOptions = () => preferenceJson<Record<string, Record<string, boolean>>>(OPTIONS_KEY, {});
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const errorText = (e: unknown) => sentence(e instanceof Error ? e.message : String(e));
@@ -63,6 +72,7 @@ export default function SendDialog({ close: dismiss }: { close: () => void }) {
   const setup = !any && (!connection || editing);
   const live = useStore((s) => s.printerConnections.live);
   const presence = connection && presenceStatus(live, connection, status);
+  const cover = useStore((s) => { const r = s.records.printers.find((p) => p.id === printer); return r ? printerCover(r.vendor, {}, r.model) : undefined; });
   const apart = connections.some((c) => c.printer === plate && c.kind !== 'bambu-connect') ? undefined
     : { printer: plate, name: plateName, state: connections.some((c) => c.printer === plate) ? 'Bambu Connect' : 'Not connected' };
   const count = connections.filter((c) => c.kind !== 'bambu-connect').length + (apart ? 1 : 0);
@@ -71,11 +81,11 @@ export default function SendDialog({ close: dismiss }: { close: () => void }) {
   const head = <>
     {listed ? <section className="send-section" aria-label="Printer"><div className="send-section-head"><h3>Printer</h3><button type="button" className="btn send-action" disabled={any || !connection} onClick={() => setEditing(true)}>Connection</button></div>
       {matches ? <PrinterTargets matches={matches} value={printer} onChange={select} apart={apart} any /> : <TargetSkeleton rows={count + 1} />}</section>
-      : <div className="send-target">
+      : <div className="send-group"><h3>Printer</h3><div className="send-target">{cover && <img src={cover} alt="" width={40} height={40} />}
         <span className="send-target-name">{name}</span>
         <span className="send-target-state status-text" data-tone={presence?.tone ?? 'offline'}>{presence?.label ?? 'Not connected'}</span>
         {connection && <button type="button" className="btn send-action" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
-      </div>}
+      </div></div>}
     {setup && <ConnectionEditor key={printer} printer={printer} name={name} onSaved={() => setEditing(false)} />}
   </>;
   return (
@@ -118,7 +128,8 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
   const status = useStore((s) => s.printerConnections.status[printer]);
   const jobId = useStore((s) => s.job.id);
   const jobReady = useStore((s) => s.job.state === 'done' && !s.job.stale);
-  const plateIndex = useStore((s) => s.plateIndex);
+  const plateIndex = useStore((s) => s.plateIndex), sent = useStore((s) => s.job), stats = useMemo(() => summarize(sent), [sent]);
+  const jobTitle = useStore((s) => plainName(s.projectName ?? s.project?.name ?? s.objects[0]?.name ?? 'Untitled'));
   const output = useStore(outputKind);
   const kind = connection.kind, bambu = kind === 'bambu-lan';
   const fits = connectionOutput(kind) === output;
@@ -129,11 +140,12 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
   const elegoo = kind === 'elegoolink';
   const flashforge = kind === 'flashforge' && !!connection.serial && connection.has_secret;
   const ad5x = flashforge && /ad5x|adventurer\s*5x/i.test(`${model} ${connection.model ?? ''}`);
-  const [useIFS, setUseIFS] = useState(true);
-  const [leveling, setLeveling] = useState(kind !== 'elegoolink' && kind !== 'flashforge');
-  const [flowCali, setFlowCali] = useState(false);
-  const [vibration, setVibration] = useState(true);
-  const [timelapse, setTimelapse] = useState(false);
+  const [saved] = useState(() => savedOptions()[printer] ?? {});
+  const [useIFS, setUseIFS] = useState(saved.useIFS ?? true);
+  const [leveling, setLeveling] = useState(saved.leveling ?? (kind !== 'elegoolink' && kind !== 'flashforge'));
+  const [flowCali, setFlowCali] = useState(saved.flowCali ?? false);
+  const [vibration, setVibration] = useState(saved.vibration ?? true);
+  const [timelapse, setTimelapse] = useState(saved.timelapse ?? false);
   const products = useStore((s) => slotFilaments(s).map((id) => profileInfo(s, 'filament', id).product ?? '').join('\n')).split('\n');
   const lines = useFilamentLines(products), variant = useStore((s) => variantOf(s, printer).id);
   const filamentKey = useStore((s) => JSON.stringify(slotFilaments(s).map((key, i) => {
@@ -180,6 +192,8 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
   const warnings = [...problems.filter((p) => !p.block).map((p) => p.text),
     ...(bambu && record ? [...preprintWarnings(record, machineConfig, status, filaments), ...materials.filter((row) => !row.blocked).map((row) => row.message)] : [])];
   const materialBlocks = [...problems.filter((p) => p.block).map((p) => p.text), ...materials.filter((row) => row.blocked).map((row) => row.message)];
+  const details = useStore((s) => s.job.state === 'done' && !s.job.stale ? detailTexts(s.job.warnings, s.objects.map((o) => o.name)).join('\n') : '').split('\n').filter(Boolean), [showDetails, setShowDetails] = useState(false);
+  const risks = useStore((s) => s.job.state === 'done' && !s.job.stale ? riskTexts(s.job.warnings, s.objects.map((o) => o.name)).join('\n') : '').split('\n').filter(Boolean);
   const ifsSlots = match && match.slots.length && match.slots.every((slot) => slot.matched && slot.tray) ? Object.fromEntries(match.slots.map((slot) => [slot.filament - 1, Number(slot.tray!.key)])) : {};
   const printOptions = flashforge ? { bed_leveling: leveling, ...(ad5x ? { flashforge_ifs: useIFS } : {}) } : elegoo ? { bed_leveling: leveling, timelapse }
     : bambu ? { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse } : {};
@@ -189,6 +203,7 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
     const options = { ...printOptions, ...(ad5x && start ? { ifs_slots: useIFS ? ifsSlots : {} } : {}),
       ...(bambu && start && match ? { trays: Object.fromEntries(match.slots.flatMap((slot) => slot.tray ? [[slot.filament, slot.tray.key]] : [])), override: mismatched.flatMap((slot) => slot.slot ?? []) } : {}) };
+    savePreferences({ [OPTIONS_KEY]: { ...savedOptions(), [printer]: { leveling, flowCali, vibration, timelapse, useIFS } } });
     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });
   };
   const handOff = async () => {
@@ -211,7 +226,8 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
     : unmappedNozzle?.length ? { error: true, text: `Filament ${unmappedNozzle.join(', ')} ${unmappedNozzle.length > 1 ? "aren't" : "isn't"} assigned to a nozzle in this slice. Slice again.` } : null;
   const needsNozzleMap = !!nozzleNote;
   const needsMap = needsNozzleMap || bambu && !mapped;
-  const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>Plate {plateIndex}</span></p>;
+  const facts = [`Plate ${plateIndex}`, ...(jobReady && stats.timeS ? [spacedTime(stats.timeS)] : []), ...(jobReady && stats.grams ? [`${stats.grams.toFixed(1)} g`] : [])].join(SEP);
+  const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>{facts}</span></p>;
 
   if (outcome && (busy || sendState.value === 'sent' || mine?.state === 'failed' || mine?.state === 'cancelled')) {
     const t = shownTransfer, settled = !busy, failedSend = outcome.tone === 'error';
@@ -247,11 +263,13 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
   }
   return <>
     <ModalBody className="send-body">
+      <div className="send-group"><div className="send-job" title={exportFilename()}><strong>{jobTitle}</strong><span><span>Plate {plateIndex}</span>{stats.timeS != null && <span>{spacedTime(stats.timeS)}</span>}{stats.grams != null && <span>{stats.grams.toFixed(1)} g</span>}</span></div>
+      {risks.length > 0 && <div className="send-risk">{risks.map((risk) => <div key={risk}>{risk}</div>)}{details.length > 0 && <button type="button" className="text-action" aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Details'}</button>}
+        {showDetails && details.map((line) => <p key={line}>{line}</p>)}</div>}</div>
       {head}
-      {file}
       {nozzleNote && <div className={nozzleNote.error ? 'warning-text' : 'send-meta'} role={nozzleNote.error ? 'alert' : 'status'}>{nozzleNote.text}</div>}
       {blocked && <div className="warning-text">{blocked}</div>}
-      {bambu && fits && <div className="send-options" role="group" aria-label="Print options">
+      {bambu && fits && <div className="send-options" role="group" aria-label="Print options"><h3>Print options</h3>
         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
         <label className="modal-check"><Check checked={flowCali} disabled={busy} onCheckedChange={setFlowCali} />Flow calibration</label>
         <label className="modal-check"><Check checked={vibration} disabled={busy} onCheckedChange={setVibration} />Vibration calibration</label>

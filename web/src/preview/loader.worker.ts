@@ -1,116 +1,32 @@
 import { unzipSync } from 'fflate';
 import { gcodeToStream } from './gcode';
-import { MoveShapes, MoveTimes, Rows, type Resume } from './packed';
-import { Finisher, type FinishedChunk } from './finish';
+import { PackedMoves } from './packed';
+import { allocChunk, buildChunkGeometry, summarizeChunk } from './lod';
 import { openWire, wakeWire, type Wire } from './wire';
-import { CHUNK, MAGIC, PACKED_MAGIC, TRANSFER_FORM, TRANSFER_MAGIC, allocStates, chunkBuffer, chunkOn, putStates, readHeader, sliceStates, transferBlockSize, readStates, readStatistics, type Header, type LayerRec, type MoveChunk, type States, type StreamMeta } from './format';
-
-const IN_FLIGHT = 4;
-const SPLIT_MOVES = 1 << 19;
+import { CHUNK, MAGIC, PACKED2_MAGIC, PACKED_MAGIC, TRANSFER_FORM, TRANSFER_MAGIC, readHeader, sliceStates, transferBlockSize, readStates, readStatistics, type ChunkStats, type Header, type LayerRec, type MoveChunk, type States, type StreamMeta } from './format';
 
 export type WorkerIn = { url?: string; file?: Blob; shellLayers?: boolean };
 export type WorkerOut =
-  | { kind: 'header'; header: Header; states: States; bytesTotal: number; port: MessagePort }
-  | { kind: 'chunk'; chunk: MoveChunk; states: States | null; statesAt: number; bytes: number } & FinishedChunk
-  | { kind: 'done'; layers: LayerRec[]; meta: StreamMeta; ms: number; bytes: number; layerTableMatches: boolean }
+  | { kind: 'header'; header: Header; states: States; stateBytes?: Uint8Array; bytesTotal: number; shellLayers: boolean }
+  | {
+      kind: 'chunk';
+      segIndex?: number;
+      chunk: MoveChunk;
+      stats: ChunkStats;
+      lod1: Uint32Array;
+      lod1Blocks: Uint32Array;
+      lod2: Uint32Array;
+      lod2Blocks: Uint32Array;
+      blockBoxes: Float32Array;
+      states: States | null;
+      statesAt: number;
+      bytes: number;
+    }
+  | { kind: 'segment'; segIndex: number; segStart: number; segMoves: number; segBlocks: number; body: Uint8Array; bytes: number }
+  | { kind: 'done'; layers: LayerRec[]; meta: StreamMeta; ms: number; bytes: number; totalSegments?: number }
   | { kind: 'error'; message: string };
 
-type HelperIn =
-  | { kind: 'help'; header: Header; shellLayers: boolean; port: MessagePort }
-  | { kind: 'rows'; rows: ArrayBuffer; body: Uint8Array; at: Resume; n: number; start: number; count: number; states: States | null; statesAt: number; bytes: number }
-  | { kind: 'end'; layers: LayerRec[]; meta: StreamMeta; ms: number; bytes: number };
-
-const post = (m: unknown, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
-
-class Pool<T> {
-  private waiting: ((v: T) => void) | null = null;
-  constructor(private free: T[]) {}
-  take(): T | Promise<T> {
-    return this.free.pop() ?? new Promise((resolve) => { this.waiting = resolve; });
-  }
-  give(v: T) {
-    const next = this.waiting;
-    this.waiting = null;
-    if (next) next(v);
-    else this.free.push(v);
-  }
-}
-
-class Output {
-  private buffers: Pool<ArrayBuffer>;
-  private finisher: Finisher;
-  constructor(private header: Header, states: States, shellLayers: boolean, private port: MessagePort) {
-    this.buffers = new Pool(Array.from({ length: IN_FLIGHT }, () => chunkBuffer(header)));
-    this.finisher = new Finisher(states, shellLayers);
-    port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.buffers.give(e.data);
-  }
-  async chunk(start: number, count: number) {
-    return chunkOn(await this.buffers.take(), this.header, start, count);
-  }
-  send(chunk: MoveChunk, states: States | null, statesAt: number, bytes: number) {
-    const built = this.finisher.chunk(chunk);
-    this.port.postMessage({ kind: 'chunk', chunk, ...built, states, statesAt, bytes } satisfies WorkerOut, [chunk.buffer, ...[built.lod, built.coarse].flatMap((m) => [m.pairs.buffer as ArrayBuffer, m.blocks.buffer as ArrayBuffer])]);
-  }
-  end(layers: LayerRec[], meta: StreamMeta, ms: number, bytes: number) {
-    this.port.postMessage({ kind: 'done', ...this.finisher.end(layers, meta), meta, ms, bytes } satisfies WorkerOut);
-  }
-  fail(message: string) {
-    this.port.postMessage({ kind: 'error', message } satisfies WorkerOut);
-  }
-}
-
-class Helper {
-  private worker = new Worker(self.location.href, { type: 'module' });
-  private rows = new Pool(Array.from({ length: 3 }, () => new Rows()));
-  private broken: Promise<never>;
-  private finished: Promise<void>;
-  constructor(header: Header, shellLayers: boolean, port: MessagePort, onBroken: () => void) {
-    let finish = () => {};
-    this.finished = new Promise((resolve) => { finish = resolve; });
-    this.broken = new Promise((_, reject) => {
-      this.worker.onerror = (e) => { e.preventDefault(); onBroken(); reject(new Error(e.message || 'the preview helper stopped')); };
-    });
-    this.broken.catch(() => {});
-    this.worker.onmessage = (e: MessageEvent<ArrayBuffer | null>) => (e.data ? this.rows.give(new Rows(e.data)) : finish());
-    this.send({ kind: 'help', header, shellLayers, port }, [port]);
-  }
-  private send(m: HelperIn, transfer: Transferable[] = []) {
-    this.worker.postMessage(m, transfer);
-  }
-  take() {
-    return Promise.race([this.rows.take(), this.broken]);
-  }
-  give(rows: Rows, body: Uint8Array, m: Omit<Extract<HelperIn, { kind: 'rows' }>, 'kind' | 'rows' | 'body'>) {
-    const own = body.slice();
-    this.send({ kind: 'rows', rows: rows.buffer, body: own, ...m }, [rows.buffer, own.buffer]);
-  }
-  end(layers: LayerRec[], meta: StreamMeta, ms: number, bytes: number) {
-    this.send({ kind: 'end', layers, meta, ms, bytes });
-    return Promise.race([this.finished, this.broken]);
-  }
-  stop() {
-    this.worker.terminate();
-  }
-}
-
-let help: ((m: HelperIn) => Promise<void>) | null = null;
-function startHelping({ header, shellLayers, port }: Extract<HelperIn, { kind: 'help' }>) {
-  const states = allocStates(header.stateCount), times = new MoveTimes(header, states), out = new Output(header, states, shellLayers, port);
-  let turn = Promise.resolve();
-  const step = async (m: HelperIn) => {
-    if (m.kind === 'rows') {
-      if (m.states) putStates(states, m.states, m.statesAt);
-      const c = await out.chunk(m.start, m.count);
-      times.block(m.body, m.at, m.n, new Rows(m.rows), c);
-      post(m.rows, [m.rows]);
-      out.send(c, m.states, m.statesAt, m.bytes);
-    } else if (m.kind === 'end') {
-      out.end(m.layers, m.meta, m.ms, m.bytes);
-      post(null);
-    }
-  };
-  help = (m) => (turn = turn.then(() => step(m)).catch((err) => { help = async () => {}; out.fail(String(err?.message ?? err)); }));
-}
+const post = (m: WorkerOut, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
 async function open(src: WorkerIn, wire: Wire): Promise<{ stream: ReadableStream<Uint8Array>; total: number; wide: boolean }> {
   let body: ReadableStream<Uint8Array>;
@@ -118,7 +34,7 @@ async function open(src: WorkerIn, wire: Wire): Promise<{ stream: ReadableStream
   if (src.file) {
     const peek = new Uint8Array(await src.file.slice(0, 8).arrayBuffer());
     const magic = String.fromCharCode(...peek);
-    if (magic.startsWith('PK') || (magic !== MAGIC && magic !== TRANSFER_MAGIC && magic !== PACKED_MAGIC && !(peek[0] === 0x1f && peek[1] === 0x8b))) {
+    if (magic.startsWith('PK') || (magic !== MAGIC && magic !== TRANSFER_MAGIC && magic !== PACKED_MAGIC && magic !== PACKED2_MAGIC && !(peek[0] === 0x1f && peek[1] === 0x8b))) {
       let text: string;
       if (magic.startsWith('PK')) {
         const zip = unzipSync(new Uint8Array(await src.file.arrayBuffer()), { filter: (f) => /^Metadata\/plate_\d+\.gcode$/.test(f.name) });
@@ -138,7 +54,7 @@ async function open(src: WorkerIn, wire: Wire): Promise<{ stream: ReadableStream
       url.searchParams.set('extended', '1');
       if (typeof DecompressionStream !== 'undefined') url.searchParams.set('raw', '1');
     }
-    url.searchParams.set('form', TRANSFER_FORM);
+    if (!url.searchParams.has('form')) url.searchParams.set('form', TRANSFER_FORM);
     ({ body, total } = await openWire(url, wire));
   }
   const reader = body.getReader();
@@ -201,28 +117,35 @@ class Bytes {
   }
 }
 
-function untransfer(q: Bytes, first: number, n: number, m: number, t: number, words: number, diffs: Uint32Array, prev: Uint32Array, out: Uint32Array): DataView {
+function untransfer(q: Bytes, first: number, n: number, m: number, t: number, words: number, diffs: Uint32Array, winMask: number, prev: Uint32Array, out: Uint32Array): DataView {
   const b = q.buf, at = q.pos + 8;
   const tokens = new DataView(b.buffer, b.byteOffset + at, 12 * t);
   const lit = at + 12 * t;
   let o = first, li = 0;
   const literal = (count: number) => {
     if (li + count > m) throw new Error('invalid transfer block (literals)');
-    for (const end = li + count; li < end; ++li, ++o)
-      for (let w = 0, p = lit + li; w < words; ++w, p += 4 * m) diffs[o * words + w] = (b[p] | b[p + m] << 8 | b[p + 2 * m] << 16 | b[p + 3 * m] << 24) >>> 0;
+    for (const end = li + count; li < end; ++li, ++o) {
+      const base = (o & winMask) * words;
+      for (let w = 0, p = lit + li; w < words; ++w, p += 4 * m)
+        diffs[base + w] = (b[p] | b[p + m] << 8 | b[p + 2 * m] << 16 | b[p + 3 * m] << 24) >>> 0;
+    }
   };
   for (let k = 0; k < t; ++k) {
     literal(tokens.getUint32(k * 4, true));
     const dist = tokens.getUint32((t + k) * 4, true), len = tokens.getUint32((2 * t + k) * 4, true);
     if (!dist || dist > o || o + len > first + n) throw new Error('invalid transfer block (copy)');
-    if (dist >= len) diffs.copyWithin(o * words, (o - dist) * words, (o - dist + len) * words);
-    else for (let r = 0; r < len; ++r) diffs.copyWithin((o + r) * words, (o + r - dist) * words, (o + r - dist + 1) * words);
+    for (let r = 0; r < len; ++r) {
+      const dst = ((o + r) & winMask) * words, src = ((o + r - dist) & winMask) * words;
+      for (let w = 0; w < words; ++w) diffs[dst + w] = diffs[src + w];
+    }
     o += len;
   }
   literal(m - li);
   if (o !== first + n) throw new Error('invalid transfer block (moves)');
-  for (let i = 0, d = first * words; i < n; ++i)
-    for (let w = 0; w < words; ++w, ++d) out[i * words + w] = prev[w] = (prev[w] + diffs[d]) >>> 0;
+  for (let i = 0; i < n; ++i) {
+    const base = ((first + i) & winMask) * words, ob = i * words;
+    for (let w = 0; w < words; ++w) out[ob + w] = prev[w] = (prev[w] + diffs[base + w]) >>> 0;
+  }
   return new DataView(out.buffer, 0, n * words * 4);
 }
 
@@ -236,113 +159,180 @@ function readMeta(bytes: Uint8Array): StreamMeta {
   }
 }
 
-let alone = typeof navigator !== 'undefined' && navigator.hardwareConcurrency < 3;
-
-async function run(src: WorkerIn, wire: Wire) {
-  let helper: Helper | null = null;
-  try {
-    await read(src, wire, (header, port) => {
-      if (alone || header.moveCount < SPLIT_MOVES || typeof Worker === 'undefined') return null;
-      return (helper = new Helper(header, !!src.shellLayers, port, () => { alone = wire.changed = true; }));
-    });
-  } catch (err) {
-    (helper as Helper | null)?.stop();
-    throw err;
-  }
+function postChunk(c: MoveChunk, stats: ChunkStats, lod1: Uint32Array, lod1Blocks: Uint32Array, lod2: Uint32Array, lod2Blocks: Uint32Array, blockBoxes: Float32Array, states: States | null, statesAt: number, bytes: number, segIndex?: number) {
+  c.de = new Float32Array(0);
+  c.layer = new Uint32Array(0);
+  const transfers: Transferable[] = [
+    c.buffer,
+    lod1.buffer, lod1Blocks.buffer, lod2.buffer, lod2Blocks.buffer, blockBoxes.buffer,
+    stats.optionIds.buffer, stats.retractIds.buffer, stats.retractDe.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
+  ];
+  post({ kind: 'chunk', segIndex, chunk: c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes, states, statesAt, bytes }, transfers);
 }
 
-async function read(src: WorkerIn, wire: Wire, split: (header: Header, port: MessagePort) => Helper | null) {
+async function run(src: WorkerIn, wire: Wire) {
   const t0 = performance.now();
   const { stream, total, wide } = await open(src, wire);
   const reader = stream.getReader();
   const q = new Bytes();
   let received = 0;
   let header: Header | null = null;
+  let states: States | null = null;
   let parsed = 0;
   let stage: 'header' | 'states' | 'moves' | 'layers' | 'meta' | 'end' = 'header';
   const fileLayers: LayerRec[] = [];
   let meta: StreamMeta = {};
+  let prev: [number, number, number] = [0, 0, 0];
   let eof = false;
-  let diffs = new Uint32Array(0), last = new Uint32Array(0), records = new Uint32Array(0);
+  let diffs = new Uint32Array(0), winMask = 0, last = new Uint32Array(0), records = new Uint32Array(0);
   let block = 0;
-  let shapes: MoveShapes | null = null, times: MoveTimes | null = null, rows: Rows | null = null;
-  let out: Output | null = null, helper: Helper | null = null;
+  let packed: PackedMoves | null = null;
+  let segCount = 0;
+  const shellLayers = !!src.shellLayers;
 
-  const start = (h: Header, states: States) => {
-    const { port1, port2 } = new MessageChannel();
-    post({ kind: 'header', header: h, states, bytesTotal: total, port: port1 } satisfies WorkerOut, [port1]);
-    helper = shapes && split(h, port2);
-    if (helper) return;
-    out = new Output(h, states, !!src.shellLayers, port2);
-    if (shapes) {
-      times = new MoveTimes(h, states);
-      rows = new Rows();
-    }
-  };
-
-  const packedBlock = async (body: Uint8Array, n: number, count: number) => {
-    const known = shapes!.stateCount, into = helper ? await helper.take() : rows!;
-    shapes!.block(body, n, into);
-    const states = shapes!.stateCount > known ? sliceStates(shapes!.states, known, shapes!.stateCount) : null;
-    if (helper) return helper.give(into, body, { at: shapes!.at, n, start: parsed, count, states, statesAt: known, bytes: received });
-    const c = await out!.chunk(parsed, count);
-    times!.block(body, shapes!.at, n, into, c);
-    out!.send(c, states, known, received);
-  };
-
-  const plainBlock = async (h: Header, size: number, n: number, literals: number, copies: number) => {
-    const words = h.moveStride / 4, c = await out!.chunk(parsed, n);
-    const dv = h.transfer === 1 ? untransfer(q, parsed, n, literals, copies, words, diffs, last, records) : q.view(size);
-    for (let i = 0, o = 0; i < n; ++i, o += h.moveStride) {
-      c.gcode[i] = dv.getUint32(o, true);
-      c.type[i] = dv.getUint8(o + 4);
-      c.role[i] = dv.getUint8(o + 5);
-      c.extruder[i] = dv.getUint8(o + 6);
-      c.cp[i] = dv.getUint8(o + 7);
-      c.pos[i * 4] = dv.getFloat32(o + 8, true);
-      c.pos[i * 4 + 1] = dv.getFloat32(o + 12, true);
-      c.pos[i * 4 + 2] = dv.getFloat32(o + 16, true);
-      c.de[i] = dv.getFloat32(o + 20, true);
-      c.feed[i] = dv.getFloat32(o + 24, true);
-      c.width[i] = dv.getFloat32(o + 28, true);
-      c.height[i] = dv.getFloat32(o + 32, true);
-      c.mm3[i] = dv.getFloat32(o + 36, true);
-      c.time[i] = dv.getFloat32(o + 40, true);
-      c.layer[i] = dv.getUint32(o + 44, true);
-      const state = dv.getUint32(o + 48, true);
-      c.state[i] = state < h.stateCount ? state : 0;
-      if (h.extended) {
-        c.actual[i] = dv.getFloat32(o + 52, true);
-        c.clearance[i] = dv.getFloat32(o + 56, true);
+  const flushPack2 = async (final: boolean) => {
+    const h = header!;
+    while (parsed < h.moveCount) {
+      if (q.avail < 16) {
+        if (final) throw new Error('truncated move stream (segment header)');
+        return;
       }
-      if (h.oriented) for (let k = 0; k < 3; ++k) c.orientation[i * 3 + k] = dv.getFloat32(o + h.moveStride - 16 + k * 4, true);
+      const dv = q.view(16);
+      const segStart = dv.getUint32(0, true);
+      const segMoves = dv.getUint32(4, true);
+      const segBlocks = dv.getUint32(8, true);
+      const bodyLen = dv.getUint32(12, true);
+      if (segStart !== parsed || !segMoves || parsed + segMoves > h.moveCount) throw new Error('invalid toolpath segment');
+      const totalSize = 16 + bodyLen;
+      if (q.avail < totalSize) {
+        if (final) throw new Error('truncated move stream (segment body)');
+        return;
+      }
+      const segIndex = segCount++;
+      if (segIndex === 0) {
+        const body = q.buf.subarray(q.pos + 16, q.pos + totalSize);
+        const bdv = new DataView(body.buffer, body.byteOffset, body.byteLength);
+        packed!.resetSegment(bdv, 0);
+        const c = allocChunk(segStart, segMoves, h.extended, !!h.oriented, h.stateCount);
+        let bpos = 68, off = 0;
+        for (let b = 0; b < segBlocks; ++b) {
+          const n = bdv.getUint32(bpos, true);
+          const rows = bdv.getUint32(bpos + 4, true);
+          const flen = bdv.getUint32(bpos + 8, true);
+          packed!.block(body.subarray(bpos + 12, bpos + 12 + flen), rows, c, h.extended, off, n);
+          off += n;
+          bpos += 12 + flen;
+        }
+        const stats = summarizeChunk(c, states!, shellLayers);
+        const { lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes } = buildChunkGeometry(c, prev);
+        prev = [c.pos[(segMoves - 1) * 3], c.pos[(segMoves - 1) * 3 + 1], c.pos[(segMoves - 1) * 3 + 2]];
+        postChunk(c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes, null, 0, received, segIndex);
+      } else {
+        if (inFlight >= 10) {
+          const ready = new Promise<void>((resolve) => { resume = resolve; });
+          await ready;
+        }
+        ++inFlight;
+        const bodyCopy = q.buf.slice(q.pos + 16, q.pos + totalSize);
+        post({ kind: 'segment', segIndex, segStart, segMoves, segBlocks, body: bodyCopy, bytes: received }, [bodyCopy.buffer]);
+      }
+      q.pos += totalSize;
+      parsed += segMoves;
     }
-    out!.send(c, null, 0, received);
   };
 
   const flushMoves = async (final: boolean) => {
     const h = header!;
+    if (h.transfer === 3) return flushPack2(final);
+    const maxBatch = h.transfer === 2 ? 16 : 8;
     while (parsed < h.moveCount) {
       const frame = h.transfer === 2;
-      if (frame && q.avail < 12) {
-        if (final) throw new Error('truncated move stream (moves)');
-        return;
-      }
       const copied = h.transfer === 1;
-      const n = frame ? q.view(4).getUint32(0, true) : Math.min(copied ? transferBlockSize(block) : CHUNK, h.moveCount - parsed);
-      if (!n || n > CHUNK || n > h.moveCount - parsed) throw new Error('invalid toolpath block');
-      const counts = copied && q.avail >= 8 ? q.view(8) : null;
-      const literals = counts?.getUint32(0, true) ?? 0, copies = counts?.getUint32(4, true) ?? 0;
-      const size = frame ? 12 + q.view(12).getUint32(8, true) : !copied ? n * h.moveStride : counts ? 8 + 12 * copies + literals * h.moveStride : Infinity;
-      if (q.avail < size) {
-        if (final) throw new Error('truncated move stream (moves)');
-        return;
+      const targetBlocks = block < 5 ? 1 : maxBatch;
+      let batchMoves = 0;
+      const frameMeta: { n: number; rows: number; pos: number; size: number; literals: number; copies: number }[] = [];
+      let scanPos = q.pos;
+      for (let b = 0; b < targetBlocks && parsed + batchMoves < h.moveCount; ++b) {
+        const avail = q.len - scanPos;
+        if (frame && avail < 12) {
+          if (final && b === 0) throw new Error('truncated move stream (moves)');
+          break;
+        }
+        const dvScan = avail >= 12 ? new DataView(q.buf.buffer, q.buf.byteOffset + scanPos, Math.min(avail, 12)) : avail >= 8 ? new DataView(q.buf.buffer, q.buf.byteOffset + scanPos, 8) : null;
+        const n = frame ? dvScan!.getUint32(0, true) : Math.min(copied ? transferBlockSize(block + b) : CHUNK, h.moveCount - parsed - batchMoves);
+        if (!n || n > CHUNK || n > h.moveCount - parsed - batchMoves) throw new Error('invalid toolpath block');
+        const literals = copied && dvScan ? dvScan.getUint32(0, true) : 0;
+        const copies = copied && dvScan ? dvScan.getUint32(4, true) : 0;
+        const rows = frame ? dvScan!.getUint32(4, true) : 0;
+        const size = frame ? 12 + dvScan!.getUint32(8, true) : !copied ? n * h.moveStride : dvScan ? 8 + 12 * copies + literals * h.moveStride : Infinity;
+        if (avail < size) {
+          if (final && b === 0) throw new Error('truncated move stream (moves)');
+          break;
+        }
+        frameMeta.push({ n, rows, pos: scanPos, size, literals, copies });
+        batchMoves += n;
+        scanPos += size;
       }
-      if (frame) await packedBlock(q.buf.subarray(q.pos + 12, q.pos + size), q.view(8).getUint32(4, true), n);
-      else await plainBlock(h, size, n, literals, copies);
-      q.pos += size;
-      ++block;
-      parsed += n;
+      if (!frameMeta.length) return;
+      const c = allocChunk(parsed, batchMoves, h.extended, !!h.oriented, h.stateCount, freeBuffers.pop());
+      const known = packed?.stateCount ?? 0;
+      let off = 0;
+      for (const fm of frameMeta) {
+        if (packed) {
+          packed.block(q.buf.subarray(fm.pos + 12, fm.pos + fm.size), fm.rows, c, h.extended, off, fm.n);
+        } else {
+          const words = h.moveStride / 4;
+          q.pos = fm.pos;
+          const dv = copied ? untransfer(q, parsed + off, fm.n, fm.literals, fm.copies, words, diffs, winMask, last, records) : q.view(fm.size);
+          for (let i = 0, o = 0; i < fm.n; ++i, o += h.moveStride) {
+            const idx = off + i;
+            c.gcode[idx] = dv.getUint32(o, true);
+            c.type[idx] = dv.getUint8(o + 4);
+            c.role[idx] = dv.getUint8(o + 5);
+            c.extruder[idx] = dv.getUint8(o + 6);
+            c.cp[idx] = dv.getUint8(o + 7);
+            const o3 = idx * 3;
+            c.pos[o3] = dv.getFloat32(o + 8, true);
+            c.pos[o3 + 1] = dv.getFloat32(o + 12, true);
+            c.pos[o3 + 2] = dv.getFloat32(o + 16, true);
+            c.de[idx] = dv.getFloat32(o + 20, true);
+            c.feed[idx] = dv.getFloat32(o + 24, true);
+            c.width[idx] = dv.getFloat32(o + 28, true);
+            c.height[idx] = dv.getFloat32(o + 32, true);
+            c.mm3[idx] = dv.getFloat32(o + 36, true);
+            c.time[idx] = dv.getFloat32(o + 40, true);
+            if (h.extended) {
+              c.actual[idx] = dv.getFloat32(o + 52, true);
+              c.clearance[idx] = dv.getFloat32(o + 56, true);
+            }
+            if (h.oriented) {
+              const at = o + h.moveStride - 16;
+              for (let k = 0; k < 3; ++k) c.orientation[idx * 3 + k] = dv.getFloat32(at + k * 4, true);
+            }
+            c.layer[idx] = dv.getUint32(o + 44, true);
+            let st = dv.getUint32(o + 48, true);
+            if (st >= h.stateCount) st = 0;
+            c.state[idx] = st;
+          }
+        }
+        off += fm.n;
+        ++block;
+      }
+      q.pos = scanPos;
+      const stats = summarizeChunk(c, states!, shellLayers);
+      const { lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes } = buildChunkGeometry(c, prev);
+      prev = [c.pos[(batchMoves - 1) * 3], c.pos[(batchMoves - 1) * 3 + 1], c.pos[(batchMoves - 1) * 3 + 2]];
+      parsed += batchMoves;
+      postChunk(
+        c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes,
+        packed && packed.stateCount > known ? sliceStates(packed.states, known, packed.stateCount) : null,
+        known, received,
+      );
+      if (inFlight >= 4) {
+        const ready = new Promise<void>((resolve) => { resume = resolve; });
+        await ready;
+      }
+      ++inFlight;
     }
   };
 
@@ -365,30 +355,43 @@ async function read(src: WorkerIn, wire: Wire, split: (header: Header, port: Mes
       stage = 'states';
     }
     if (stage === 'states' && header?.transfer === 2) {
-      shapes = new MoveShapes(header);
-      start(header, shapes.states);
+      packed = new PackedMoves(header);
+      states = packed.states;
+      post({ kind: 'header', header, states, bytesTotal: total, shellLayers });
       stage = 'moves';
     }
-    if (stage === 'states' && header && q.avail >= header.stateCount * header.stateStride) {
-      const states = readStates(q.view(header.stateCount * header.stateStride), 0, header);
+    if (stage === 'states' && header?.transfer === 3 && q.avail >= header.stateCount * 32) {
+      packed = new PackedMoves(header);
+      const stateBytes = q.buf.slice(q.pos, q.pos + header.stateCount * 32);
+      packed.loadStates(new DataView(stateBytes.buffer, stateBytes.byteOffset, stateBytes.byteLength), 0, header.stateCount);
+      states = packed.states;
+      q.pos += header.stateCount * 32;
+      post({ kind: 'header', header, states, stateBytes, bytesTotal: total, shellLayers });
+      stage = 'moves';
+    }
+    if (stage === 'states' && header && header.transfer < 2 && q.avail >= header.stateCount * header.stateStride) {
+      states = readStates(q.view(header.stateCount * header.stateStride), 0, header);
       q.pos += header.stateCount * header.stateStride;
       if (header.transfer === 1) {
         const words = header.moveStride / 4;
-        diffs = new Uint32Array(header.moveCount * words);
+        const winSize = header.moveCount <= (1 << 18) ? 1 << Math.ceil(Math.log2(Math.max(header.moveCount, 2))) : 1 << 18;
+        winMask = winSize - 1;
+        diffs = new Uint32Array(winSize * words);
         last = new Uint32Array(words);
         records = new Uint32Array(CHUNK * words);
       }
-      start(header, states);
+      post({ kind: 'header', header, states, bytesTotal: total, shellLayers });
       stage = 'moves';
     }
     if (stage === 'moves') {
       await flushMoves(eof);
       if (parsed === header!.moveCount) stage = 'layers';
     }
-    if (stage === 'layers' && shapes) {
+    if (stage === 'layers' && packed) {
       const size = q.avail >= 12 ? 12 + q.view(12).getUint32(8, true) : Infinity;
       if (q.avail >= size) {
-        const end = shapes.tail(q.buf.subarray(q.pos + 12, q.pos + size), header!.layerCount, header!.metaBytes);
+        if (header!.transfer === 3) packed.resetSegment();
+        const end = packed.tail(q.buf.subarray(q.pos + 12, q.pos + size), header!.layerCount, header!.metaBytes);
         fileLayers.push(...end.layers);
         meta = readMeta(end.meta);
         stage = 'end';
@@ -409,9 +412,7 @@ async function read(src: WorkerIn, wire: Wire, split: (header: Header, port: Mes
     if (stage === 'end') break;
     if (eof) throw new Error(`truncated move stream (${stage})`);
   }
-  const ms = performance.now() - t0;
-  if (helper) await (helper as Helper).end(fileLayers, meta, ms, received);
-  else out!.end(fileLayers, meta, ms, received);
+  post({ kind: 'done', layers: fileLayers, meta, ms: performance.now() - t0, bytes: received, totalSegments: header!.transfer === 3 ? segCount : undefined });
 }
 
 async function load(src: WorkerIn) {
@@ -421,10 +422,22 @@ async function load(src: WorkerIn) {
   }
 }
 
-self.onmessage = (e: MessageEvent<WorkerIn | HelperIn | { kind: 'wake' }>) => {
-  const m = e.data;
-  if (!('kind' in m)) return void load(m).catch((err) => post({ kind: 'error', message: String(err?.message ?? err) } satisfies WorkerOut));
-  if (m.kind === 'wake') wakeWire();
-  else if (m.kind === 'help') startHelping(m);
-  else void help?.(m);
+let inFlight = 0;
+let resume: (() => void) | null = null;
+const freeBuffers: ArrayBuffer[] = [];
+self.onmessage = (e: MessageEvent<WorkerIn | { kind: 'ready'; buffer?: ArrayBuffer } | { kind: 'wake' }>) => {
+  if ('kind' in e.data) {
+    if (e.data.kind === 'wake') return wakeWire();
+    if (e.data.buffer && freeBuffers.length < 4) freeBuffers.push(e.data.buffer);
+    if (inFlight > 0) --inFlight;
+    if (inFlight < 10 && resume) {
+      const next = resume;
+      resume = null;
+      next();
+    }
+    return;
+  }
+  inFlight = 0;
+  freeBuffers.length = 0;
+  load(e.data).catch((err) => post({ kind: 'error', message: String(err?.message ?? err) }));
 };
