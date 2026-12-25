@@ -247,6 +247,7 @@ struct SupportParameters {
     InfillPattern 			contact_fill_pattern;
     bool                    with_sheath;
     bool                    cross_part_lines;
+    bool                    strips = false;
     double                  tree_branch_diameter_double_wall_area_scaled = 0.25 * sqr(scaled<double>(5.0)) * M_PI;;
 
     float 					raft_angle_1st_layer;

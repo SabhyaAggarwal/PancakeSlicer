@@ -1163,6 +1163,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                widen_round_bottom))
     ((ConfigOptionBool,                extend_hovering_feet))
     ((ConfigOptionFloat,               max_bridge_length))
+    ((ConfigOptionBool,                support_strips))
     ((ConfigOptionFloatOrPercent,      line_width))
     ((ConfigOptionBool,                interface_shells))
     ((ConfigOptionFloat,               layer_height))

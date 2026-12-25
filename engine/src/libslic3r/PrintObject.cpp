@@ -2060,6 +2060,11 @@ bool PrintObject::invalidate_state_by_config_options(
         m_auto_planar = false;
         steps.emplace_back(posSlice);
     }
+    if (m_config.support_strips.value && std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) {
+            return key == "enable_support" || key == "support_type" || key == "support_style" || key == "support_on_build_plate_only" ||
+                   key == "support_critical_regions_only";
+        }))
+        steps.emplace_back(posSlice);
     static const std::set<std::string> low_plane_keys = { "nonplanar_top_shells", "nonplanar_fallback", "nonplanar_shell_layer_height",
                                                           "wall_loops", "inner_wall_line_width", "top_surface_line_width" };
     static const std::set<std::string> deform_keys = {
@@ -2193,6 +2198,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_type"
             || opt_key == "bridge_no_support"
             || opt_key == "max_bridge_length"
+            || opt_key == "support_strips"
             || opt_key == "support_interface_top_layers"
             || opt_key == "support_critical_regions_only"
             || opt_key == "nonplanar_auto_support"
@@ -2267,6 +2273,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "raft_first_layer_expansion"
             || opt_key == "bridge_no_support"
             || opt_key == "max_bridge_length"
+            || opt_key == "support_strips"
             || opt_key == "initial_layer_line_width"
             || opt_key == "tree_support_auto_brim"
             || opt_key == "tree_support_brim_width"

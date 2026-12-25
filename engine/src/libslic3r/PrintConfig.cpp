@@ -2505,6 +2505,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10));
 
+    def = this->add("support_strips", coBool);
+    def->label = L("Support strips");
+    def->category = L("Support");
+    def->tooltip = L("Hold flat overhangs only in narrow strips across the printed lines, as far apart as Max bridge length, "
+                     "and under every line end and rim. The lines span the gaps. Under wide flat overhangs this uses less plastic and touches the part in fewer places. "
+                     "Flat overhangs then print as bridges, not as wave overhangs. The underside may sag a little between strips.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("machine_end_gcode", coString);
     def->label = L("End G-code");
     def->tooltip = L("Add end G-Code when finishing the entire print.");

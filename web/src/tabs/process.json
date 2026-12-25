@@ -3231,6 +3231,7 @@
             "raft_first_layer_density",
             "raft_first_layer_expansion",
             "support_on_build_plate_only",
+            "support_strips",
             "support_critical_regions_only",
             "support_remove_small_overhang",
             "support_skip_small_gaps",
@@ -3334,6 +3335,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3161",
               "modes": {
                 "support_on_build_plate_only": "Simple"
+              }
+            },
+            {
+              "options": [
+                "support_strips"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "support_strips": "Simple"
               }
             },
             {
@@ -5487,6 +5497,7 @@
     "raft_first_layer_density": "Advanced",
     "raft_first_layer_expansion": "Advanced",
     "support_on_build_plate_only": "Simple",
+    "support_strips": "Simple",
     "support_critical_regions_only": "Advanced",
     "support_remove_small_overhang": "Advanced",
     "support_skip_small_gaps": "Simple",
@@ -7251,6 +7262,15 @@
     },
     {
       "options": [
+        "support_strips"
+      ],
+      "condition": "enable_support && !support_on_build_plate_only && !support_critical_regions_only && support_top_z_distance > 0 && (support_type == \"tree(auto)\" || support_type == \"normal(auto)\") && support_style != \"native\"",
+      "effect": "enabled",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "support_span(config) > 0"
+    },
+    {
+      "options": [
         "support_critical_regions_only"
       ],
       "condition": "(enable_support || (raft_layers > 0 && !(belt_printer == true)))",
@@ -7469,7 +7489,7 @@
       "options": [
         "max_bridge_length"
       ],
-      "condition": "(enable_support && (support_type == \"tree(auto)\" || support_type == \"tree(manual)\"))",
+      "condition": "(enable_support && (support_type == \"tree(auto)\" || support_type == \"tree(manual)\" || support_strips))",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:1078",
       "condition_source": "support_is_tree"

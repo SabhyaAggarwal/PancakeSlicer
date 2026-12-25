@@ -2909,6 +2909,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:2522",
     "type_id": 1
   },
+  "support_strips": {
+    "key": "support_strips",
+    "type": "Bool",
+    "label": "Support strips",
+    "full_label": "",
+    "tooltip": "Hold flat overhangs only in narrow strips across the printed lines, as far apart as Max bridge length, and under every line end and rim. The lines span the gaps. Under wide flat overhangs this uses less plastic and touches the part in fewer places. Flat overhangs then print as bridges, not as wave overhangs. The underside may sag a little between strips.",
+    "category": "Support",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "machine_end_gcode": {
     "key": "machine_end_gcode",
     "type": "String",

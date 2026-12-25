@@ -1203,7 +1203,7 @@ static std::vector<std::string> s_Preset_print_options{
     "dont_filter_internal_bridges",
     "enable_extra_bridge_layer",
     "max_bridge_length",
-    "print_sequence", "pause_for_inserts", "hot_layer_after_pause", "brace_tall_parts",
+    "print_sequence", "pause_for_inserts", "hot_layer_after_pause", "brace_tall_parts", "support_strips",
     "print_order",
     "support_remove_small_overhang",
     "filename_format",

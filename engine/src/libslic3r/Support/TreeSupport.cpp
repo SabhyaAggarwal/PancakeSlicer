@@ -38,6 +38,7 @@
 #include "Print.hpp"
 #include "ShortestPath.hpp"
 #include "SupportCommon.hpp"
+#include "SupportStrips.hpp"
 #include "TreeSupportCommon.hpp"
 #include "TreeSupport.hpp"
 #include "TreeSupport3D.hpp"
@@ -1138,6 +1139,12 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 layer->cantilevers  = diff_ex(layer->cantilevers,  layer->wave_overhang_covered_polygons);
             }
         }
+
+        if (const double span = support_span(config); span > 0.)
+            if (const Polygons gaps = gaps_between_strips(*layer, span); !gaps.empty()) {
+                layer->loverhangs = diff_ex(layer->loverhangs, gaps);
+                has_strips = true;
+            }
 
 		int nDetected = layer->loverhangs.size();
         if (layer_nr < enforcers.size() && lower_layer) {

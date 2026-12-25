@@ -23,6 +23,7 @@
 "widen_round_bottom",
 "extend_hovering_feet",
 "max_bridge_length",
+"support_strips",
 "line_width",
 "interface_shells",
 "layer_height",
