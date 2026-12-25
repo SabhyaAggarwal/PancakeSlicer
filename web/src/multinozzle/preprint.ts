@@ -2,9 +2,9 @@ import type { Config } from '../api/types';
 import type { PrinterStatus, Tray } from '../printers/connections';
 import type { PrinterRecord } from '../profiles/records';
 import { extruderLabel, installedVariant, valueAt } from './config';
-import type { SendFilament } from './ams';
+import { trayCode, type SendFilament } from './ams';
 
-export function preprintWarnings(printer: PrinterRecord, machine: Config, status: PrinterStatus | undefined, filaments: SendFilament[], mapping: number[], trays: Tray[]): string[] {
+export function preprintWarnings(printer: PrinterRecord, machine: Config, status: PrinterStatus | undefined, filaments: SendFilament[], mapping: number[], trays: Tray[], grams: number[] = []): string[] {
   const warnings: string[] = [], count = printer.nozzles.length;
   if (status?.online && status.nozzles?.length) for (let extruder = 0; extruder < count; extruder++) {
     if (filaments.length && filaments.every((f) => f.extruder !== undefined && f.extruder !== extruder)) continue;
@@ -27,6 +27,10 @@ export function preprintWarnings(printer: PrinterRecord, machine: Config, status
   filaments.forEach((f, i) => {
     const tray = trays.find((t) => t.id === mapping[i]);
     if (tray?.type && tray.type.toUpperCase() !== f.type.toUpperCase()) warnings.push(`Filament ${i + 1}: sliced for ${f.type}, mapped to ${tray.type}.`);
+    if (!tray || !(grams[i] > 0)) return;
+    const spools = tray.kind === 'external' ? [tray] : trays.filter((t) => t.kind !== 'external' && t.filament_id === tray.filament_id && t.color === tray.color && t.extruder === tray.extruder);
+    const left = spools.reduce((sum, t) => sum + (t.grams_left ?? NaN), 0);
+    if (grams[i] > left) warnings.push(`Filament ${i + 1}: this print needs ${Math.ceil(grams[i])} g, about ${left} g left (${spools.map((t) => trayCode(t, trays)).join(', ')}).`);
   });
   return warnings;
 }

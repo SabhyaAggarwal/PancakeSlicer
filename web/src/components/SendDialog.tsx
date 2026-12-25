@@ -27,6 +27,7 @@ import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
 import '../printers/printers.css';
 import { slotFilaments } from '../profiles/slots';
+import { readStatistics } from '../preview/format';
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const errorText = (e: unknown) => sentence(e instanceof Error ? e.message : String(e));
@@ -86,6 +87,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const status = useStore((s) => s.printerConnections.status[printer]);
   const jobId = useStore((s) => s.job.id);
   const jobReady = useStore((s) => s.job.state === 'done' && !s.job.stale);
+  const jobRecord = useStore((s) => s.job.status?.record);
   const plateIndex = useStore((s) => s.plateIndex);
   const output = useStore(outputKind);
   const kind = connection.kind, bambu = kind === 'bambu-lan';
@@ -160,9 +162,11 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     return () => { live = false; };
   }, [bambu, printer, !!liveTrays]);
 
+  const grams: number[] = [];
+  for (const f of readStatistics(jobRecord?.statistics)?.per_extruder ?? []) grams[f.extruder_id] = f.used_filament_g;
   const materials = bambu && record ? preprintMaterialChecks(record, status, filaments, shown, trays ?? []) : [];
   const materialNotes = listed.flatMap(({ f, i }) => { const tray = trays?.find((t) => t.id === shown[i]), note = tray && materialNote(tray.type, f.name || 'This filament', resolvedTypes[i]); return note ? [`Filament ${i + 1}: ${note}`] : []; });
-  const warnings = bambu && record ? [...preprintWarnings(record, machineConfig, status, filaments, shown, trays ?? []), ...materials.filter((row) => !row.blocked).map((row) => row.message), ...materialNotes] : [];
+  const warnings = bambu && record ? [...preprintWarnings(record, machineConfig, status, filaments, shown, trays ?? [], grams), ...materials.filter((row) => !row.blocked).map((row) => row.message), ...materialNotes] : [];
   const materialBlocks = materials.filter((row) => row.blocked);
   const send = async (start: boolean) => {
     if (!jobId) return;

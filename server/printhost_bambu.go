@@ -809,16 +809,18 @@ type AMSTray struct {
 	FilamentID string `json:"filament_id,omitempty"`
 	Spool      string `json:"spool,omitempty"`
 	Remaining  *int   `json:"remaining,omitempty"`
+	GramsLeft  *int   `json:"grams_left,omitempty"`
 	Active     bool   `json:"active,omitempty"`
 }
 
 type bambuExternalTray struct {
-	ID        string `json:"id"`
-	Type      string `json:"tray_type"`
-	Color     string `json:"tray_color"`
-	Idx       string `json:"tray_info_idx"`
-	UUID      string `json:"tray_uuid"`
-	Remaining *int   `json:"remain"`
+	ID        string          `json:"id"`
+	Type      string          `json:"tray_type"`
+	Color     string          `json:"tray_color"`
+	Idx       string          `json:"tray_info_idx"`
+	UUID      string          `json:"tray_uuid"`
+	Weight    json.RawMessage `json:"tray_weight"`
+	Remaining *int            `json:"remain"`
 }
 
 func spoolID(uuid string) string {
@@ -826,6 +828,14 @@ func spoolID(uuid string) string {
 		return ""
 	}
 	return uuid
+}
+
+func gramsLeft(uuid string, weight json.RawMessage, remaining *int) *int {
+	full := bambuNumber(weight)
+	if full == nil || *full <= 0 || remaining == nil || *remaining < 0 || spoolID(uuid) == "" {
+		return nil
+	}
+	return ptr(int(*full) * *remaining / 100)
 }
 
 type bambuReport struct {
@@ -871,13 +881,14 @@ type bambuReport struct {
 			ID   string `json:"id"`
 			Info string `json:"info"`
 			Tray []struct {
-				Remaining *int   `json:"remain"`
-				ID        string `json:"id"`
-				Type      string `json:"tray_type"`
-				Color     string `json:"tray_color"`
-				Name      string `json:"tray_sub_brands"`
-				Idx       string `json:"tray_info_idx"`
-				UUID      string `json:"tray_uuid"`
+				Remaining *int            `json:"remain"`
+				Weight    json.RawMessage `json:"tray_weight"`
+				ID        string          `json:"id"`
+				Type      string          `json:"tray_type"`
+				Color     string          `json:"tray_color"`
+				Name      string          `json:"tray_sub_brands"`
+				Idx       string          `json:"tray_info_idx"`
+				UUID      string          `json:"tray_uuid"`
 			} `json:"tray"`
 		} `json:"ams"`
 	} `json:"ams"`
@@ -928,7 +939,7 @@ func (b *bambuReport) trays() []AMSTray {
 				if kind == "ams-lite-mixed" {
 					id = 24 + slot
 				}
-				trays = append(trays, AMSTray{ID: id, AMS: a, Slot: slot, Kind: kind, Extruder: extruder, Remaining: t.Remaining, Active: b.activeTray(a, slot, false), Type: t.Type, Color: color(t.Color), Name: t.Name, FilamentID: t.Idx, Spool: spoolID(t.UUID)})
+				trays = append(trays, AMSTray{ID: id, AMS: a, Slot: slot, Kind: kind, Extruder: extruder, Remaining: t.Remaining, GramsLeft: gramsLeft(t.UUID, t.Weight, t.Remaining), Active: b.activeTray(a, slot, false), Type: t.Type, Color: color(t.Color), Name: t.Name, FilamentID: t.Idx, Spool: spoolID(t.UUID)})
 			}
 		}
 	}
@@ -945,7 +956,7 @@ func (b *bambuReport) trays() []AMSTray {
 		if len(externals) > 1 {
 			extruder = ptr(1 - (255 - id))
 		}
-		trays = append(trays, AMSTray{ID: id, AMS: id, Slot: 0, Kind: "external", Active: b.activeTray(id, 0, true), Extruder: extruder, Remaining: e.Remaining, Type: e.Type, Color: color(e.Color), FilamentID: e.Idx, Spool: spoolID(e.UUID)})
+		trays = append(trays, AMSTray{ID: id, AMS: id, Slot: 0, Kind: "external", Active: b.activeTray(id, 0, true), Extruder: extruder, Remaining: e.Remaining, GramsLeft: gramsLeft(e.UUID, e.Weight, e.Remaining), Type: e.Type, Color: color(e.Color), FilamentID: e.Idx, Spool: spoolID(e.UUID)})
 	}
 	return trays
 }
