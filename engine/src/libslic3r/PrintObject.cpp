@@ -2395,6 +2395,7 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "reinforce_feet"
                    || opt_key == "weigh_down_base"
                    || opt_key == "reinforce_teeth"
+                   || opt_key == "lines_follow_bands"
                    || opt_key == "z_rivets"
                    || opt_key == "z_rivet_span") {
             steps.emplace_back(posPrepareInfill);

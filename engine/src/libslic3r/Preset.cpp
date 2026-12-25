@@ -1066,7 +1066,7 @@ static std::vector<std::string> s_Preset_print_options{
     "initial_layer_print_height",
     "wall_loops",
     "alternate_extra_wall",
-    "brick_walls", "brick_wall_flow", "reinforce_holes", "reinforce_feet", "weigh_down_base", "join_hole_walls", "reinforce_teeth", "grip_ribs",
+    "brick_walls", "brick_wall_flow", "reinforce_holes", "reinforce_feet", "weigh_down_base", "join_hole_walls", "reinforce_teeth", "grip_ribs", "lines_follow_bands",
     "slice_closing_radius",
     "spiral_mode",
     "spiral_mode_smooth",

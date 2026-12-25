@@ -88,6 +88,8 @@ set(lisbslic3r_sources
     RoundCurves.hpp
     BridgeEnds.cpp
     BridgeEnds.hpp
+    BandLines.cpp
+    BandLines.hpp
     BrickWalls.cpp
     BrickWalls.hpp
     ColourBands.cpp

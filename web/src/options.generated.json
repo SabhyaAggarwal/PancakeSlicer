@@ -12490,6 +12490,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "lines_follow_bands": {
+    "key": "lines_follow_bands",
+    "type": "Bool",
+    "label": "Lines along straps and rings",
+    "full_label": "",
+    "tooltip": "Print the solid layers of straps, belts, gaskets, rings and other long narrow parts up to 30 mm wide with lines that follow their shape instead of crossing it at 45 degrees. A strap is then pulled along its lines, and a gasket gets unbroken rings between inside and outside. Wider parts print as usual.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",

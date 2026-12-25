@@ -1881,6 +1881,7 @@
             "join_hole_walls",
             "reinforce_teeth",
             "grip_ribs",
+            "lines_follow_bands",
             "detect_thin_wall"
           ],
           "lines": [
@@ -1963,6 +1964,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "grip_ribs": "Simple"
+              }
+            },
+            {
+              "options": [
+                "lines_follow_bands"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "lines_follow_bands": "Simple"
               }
             },
             {
@@ -5420,6 +5430,7 @@
     "join_hole_walls": "Simple",
     "reinforce_teeth": "Simple",
     "grip_ribs": "Simple",
+    "lines_follow_bands": "Simple",
     "detect_thin_wall": "Advanced",
     "top_shell_layers": "Simple",
     "top_shell_thickness": "Simple",

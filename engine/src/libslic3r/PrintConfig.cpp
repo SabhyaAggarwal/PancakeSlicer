@@ -7492,6 +7492,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                       "already printed inside are left alone.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("lines_follow_bands", coBool);
+    def->label    = L("Lines along straps and rings");
+    def->category = L("Strength");
+    def->tooltip  = L("Print the solid layers of straps, belts, gaskets, rings and other long narrow parts up to 30 mm wide with lines "
+                      "that follow their shape instead of crossing it at 45 degrees. A strap is then pulled along its lines, and a gasket "
+                      "gets unbroken rings between inside and outside. Wider parts print as usual.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

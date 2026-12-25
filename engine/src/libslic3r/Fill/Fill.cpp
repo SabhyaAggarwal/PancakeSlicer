@@ -44,6 +44,7 @@
 #include "../BridgeEnds.hpp"
 #include "../HoleWashers.hpp"
 #include "../SolidTeeth.hpp"
+#include "../BandLines.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
@@ -1331,6 +1332,32 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		surface_fills.back().expolygons = std::move(rings);
 	};
 
+	const auto follows_bands = [&layer](const SurfaceFill &fill) {
+		return fill.region_id < layer.regions().size() && layer.regions()[fill.region_id]->region().config().lines_follow_bands.value;
+	};
+	if (std::any_of(surface_fills.begin(), surface_fills.end(), follows_bands)) {
+		const ExPolygons bands = bands_of(layer);
+		for (size_t i = 0, plain = surface_fills.size(); !bands.empty() && i < plain; ++i) {
+			const Surface &surface = surface_fills[i].surface;
+			if (!follows_bands(surface_fills[i]) || !surface.is_solid() || surface.is_bridge() || surface.is_nonplanar())
+				continue;
+			ExPolygons along, others;
+			for (ExPolygon &expolygon : surface_fills[i].expolygons)
+				(intersection_ex(ExPolygons{ expolygon }, bands).empty() ? others : along).emplace_back(std::move(expolygon));
+			surface_fills[i].expolygons = std::move(others);
+			if (along.empty())
+				continue;
+			params         = surface_fills[i].params;
+			params.pattern = surface.surface_type == stInternalSolid ? ipConcentricInternal : ipConcentric;
+			surface_fills.emplace_back(params);
+			surface_fills.back().region_id             = surface_fills[i].region_id;
+			surface_fills.back().surface               = surface_fills[i].surface;
+			surface_fills.back().region_id_group       = surface_fills[i].region_id_group;
+			surface_fills.back().no_overlap_expolygons = surface_fills[i].no_overlap_expolygons;
+			surface_fills.back().expolygons            = std::move(along);
+		}
+	}
+
 	const size_t plain_fills = surface_fills.size();
 	std::optional<Polygons> around_holes, around_teeth;
 	for (size_t i = 0; i < plain_fills; i++) {
@@ -1559,11 +1586,13 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             assert(fill_concentric != nullptr);
             fill_concentric->print_config        = &this->object()->print()->config();
             fill_concentric->print_object_config = &this->object()->config();
+            fill_concentric->spread_starts       = m_regions[surface_fill.region_id]->region().config().lines_follow_bands.value && !bands_of(*this).empty();
         } else if (surface_fill.params.pattern == ipConcentric) {
             FillConcentric *fill_concentric = dynamic_cast<FillConcentric *>(f.get());
             assert(fill_concentric != nullptr);
             fill_concentric->print_config = &this->object()->print()->config();
             fill_concentric->print_object_config = &this->object()->config();
+            fill_concentric->spread_starts = m_regions[surface_fill.region_id]->region().config().lines_follow_bands.value && !bands_of(*this).empty();
         } else if (surface_fill.params.pattern == ipLightning)
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
         else if (surface_fill.params.pattern == ipAdaptiveTriangles)
