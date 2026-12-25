@@ -2,6 +2,7 @@ import { IDLE_JOB, getState, newId, setState, subscribeStore, toast, type JobVie
 import { documentGeneration, undoable } from '../state/history';
 import { bedArea, canExport, exportFilename, slice } from '../actions';
 import { arrange, nextFreeSpot } from './geometry';
+import { objectValues, selectionValues } from '../profiles/view';
 import { promptDialog } from '../components/Ask';
 import { hasPrintableObjects, plateSignature } from '../slice-input';
 
@@ -132,6 +133,11 @@ export async function editPlateName() {
   if (name !== null) renamePlate(plate.index, name);
 }
 
+export const packing = (s: State, objects = s.objects) => ({
+  whole: [selectionValues(s, 'process'), ...s.objects.map((o) => objectValues(s, o.id)), ...objects.map((o) => ({ state: 'ready', values: { nonplanar_mode: o.settings.nonplanar_mode } }))]
+    .some(({ state, values }) => state !== 'ready' || String(values.nonplanar_mode ?? 'off') !== 'off'),
+});
+
 export function moveToPlate(ids: number[], index: number, shift?: [number, number]) {
   const s = getState();
   if (index === s.plateIndex || !ids.length || plateLocked(s, index)) return;
@@ -144,7 +150,7 @@ export function moveToPlate(ids: number[], index: number, shift?: [number, numbe
     for (const o of moving) {
       if (shift) { placed = [...placed, shiftTo(o, o.instances[0].x - shift[0], o.instances[0].y - shift[1])]; continue; }
       const spot = placed.length ? nextFreeSpot(placed, o, area) : null;
-      placed = spot ? [...placed, shiftTo(o, spot.x, spot.y)] : arrange([...placed, o], area);
+      placed = spot ? [...placed, shiftTo(o, spot.x, spot.y)] : arrange([...placed, o], area, packing(st, [...placed, o]));
     }
     return {
       objects: st.objects.filter((o) => !ids.includes(o.id)),

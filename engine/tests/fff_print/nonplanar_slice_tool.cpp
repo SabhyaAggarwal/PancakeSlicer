@@ -2064,14 +2064,44 @@ void mesh_only(const Args &args)
             result["last_collapse_error"] = max_error;
         }
     } else {
-        auto solid_error = [](const TriangleMesh &candidate) -> std::string {
-            if (its_num_open_edges(candidate.its) != 0) return "mesh has open or nonmanifold edges";
+        auto check_edges = [](const indexed_triangle_set &its) -> std::pair<bool, bool> {
+            std::vector<uint64_t> edges;
+            edges.reserve(its.indices.size() * 3);
+            for (const Vec3i32 &face : its.indices)
+                for (int i = 0; i < 3; ++i) {
+                    const uint32_t a = uint32_t(face[i]), b = uint32_t(face[(i + 1) % 3]);
+                    edges.push_back(a < b ? ((uint64_t(a) << 32) | b) : ((uint64_t(b) << 32) | a));
+                }
+            std::sort(edges.begin(), edges.end());
+            bool closed = !edges.empty();
+            bool manifold = true;
+            for (size_t i = 0; i < edges.size(); ) {
+                size_t j = i + 1;
+                while (j < edges.size() && edges[j] == edges[i]) ++j;
+                const size_t cnt = j - i;
+                if (cnt != 2) closed = false;
+                if (cnt > 2) manifold = false;
+                i = j;
+            }
+            return {closed, manifold};
+        };
+        auto build_cgal = [&](const TriangleMesh &candidate, std::string &err) -> MeshBoolean::cgal::CGALMeshPtr {
+            auto [closed, manifold] = check_edges(candidate.its);
+            if (!closed || !manifold) {
+                err = "mesh has open or nonmanifold edges";
+                return nullptr;
+            }
             try {
                 auto solid = MeshBoolean::cgal::triangle_mesh_to_cgal(candidate);
-                if (MeshBoolean::cgal::does_self_intersect(*solid)) return "mesh self-intersects";
-                if (!MeshBoolean::cgal::does_bound_a_volume(*solid)) return "mesh does not bound a volume";
-            } catch (const std::exception &e) { return e.what(); }
-            return {};
+                if (!MeshBoolean::cgal::does_bound_a_volume(*solid)) {
+                    err = "mesh does not bound a volume";
+                    return nullptr;
+                }
+                return solid;
+            } catch (const std::exception &e) {
+                err = e.what();
+                return nullptr;
+            }
         };
         result["inputs"] = nlohmann::json::array({args.mesh_input});
         result["method"] = "cgal";
@@ -2079,25 +2109,39 @@ void mesh_only(const Args &args)
         result["preflight_reasons"] = nlohmann::json::array();
         const std::string mcut_operation = args.mesh_operation == "union" ? "UNION" :
             args.mesh_operation == "difference" ? "A_NOT_B" : "INTERSECTION";
+        MeshBoolean::cgal::CGALMeshPtr cgal_acc;
         for (const std::string &path : args.mesh_operands) {
             TriangleMesh operand = read_operation_mesh(path);
-            const std::string source_error = solid_error(mesh), operand_error = solid_error(operand);
+            std::string source_error, operand_error;
+            if (!cgal_acc)
+                cgal_acc = build_cgal(mesh, source_error);
+            MeshBoolean::cgal::CGALMeshPtr cgal_op = build_cgal(operand, operand_error);
             TriangleMesh output;
-            bool fallback = !source_error.empty() || !operand_error.empty();
+            bool fallback = !cgal_acc || !cgal_op;
             if (!source_error.empty()) result["preflight_reasons"].push_back({{"input", "accumulated result"}, {"reason", source_error}});
             if (!operand_error.empty()) result["preflight_reasons"].push_back({{"input", path}, {"reason", operand_error}});
             if (!fallback) {
                 try {
-                    output = mesh;
-                    if (args.mesh_operation == "union") MeshBoolean::cgal::plus(output, operand);
-                    else if (args.mesh_operation == "difference") MeshBoolean::cgal::minus(output, operand);
-                    else MeshBoolean::cgal::intersect(output, operand);
+                    if (args.mesh_operation == "union") MeshBoolean::cgal::plus(*cgal_acc, *cgal_op);
+                    else if (args.mesh_operation == "difference") MeshBoolean::cgal::minus(*cgal_acc, *cgal_op);
+                    else MeshBoolean::cgal::intersect(*cgal_acc, *cgal_op);
+                    indexed_triangle_set res_its = MeshBoolean::cgal::cgal_to_indexed_triangle_set(*cgal_acc);
+                    auto [res_closed, res_manifold] = check_edges(res_its);
+                    if (!res_its.indices.empty() && (!res_closed || !res_manifold)) {
+                        result["preflight_reasons"].push_back({{"input", path}, {"reason", "cgal result not closed manifold"}});
+                        cgal_acc.reset();
+                        fallback = true;
+                    } else {
+                        output = TriangleMesh(std::move(res_its));
+                    }
                 } catch (const std::exception &e) {
                     result["preflight_reasons"].push_back({{"input", path}, {"reason", e.what()}});
+                    cgal_acc.reset();
                     fallback = true;
                 }
             }
             if (fallback) {
+                cgal_acc.reset();
                 std::vector<TriangleMesh> meshes;
                 MeshBoolean::mcut::make_boolean(mesh, operand, meshes, mcut_operation);
                 output = TriangleMesh();
@@ -2109,15 +2153,10 @@ void mesh_only(const Args &args)
             mesh = std::move(output);
             result["inputs"].push_back(path);
         }
-        std::map<std::pair<int, int>, size_t> edges;
-        for (const Vec3i32 &face : mesh.its.indices)
-            for (int i = 0; i < 3; ++i) {
-                const int a = face[i], b = face[(i + 1) % 3];
-                ++edges[{std::min(a, b), std::max(a, b)}];
-            }
+        auto [final_closed, final_manifold] = check_edges(mesh.its);
         result["volume_mm3"] = its_mass_properties(mesh.its).volume;
-        result["closed"] = std::all_of(edges.begin(), edges.end(), [](const auto &edge) { return edge.second == 2; });
-        result["manifold"] = std::all_of(edges.begin(), edges.end(), [](const auto &edge) { return edge.second <= 2; });
+        result["closed"] = final_closed;
+        result["manifold"] = final_manifold;
     }
     if (mesh.empty()) throw std::runtime_error("mesh operation produced an empty mesh");
     result["triangles_after"] = mesh.its.indices.size();
@@ -2948,7 +2987,7 @@ void wipe_tower_only(const Args &args, const Model &model, const DynamicPrintCon
 void arrange_only(const Args &args, Model &model, const DynamicPrintConfig &config)
 {
     arrangement::ArrangePolygons items;
-    std::vector<ModelInstance *> instances;
+    ModelInstancePtrs instances;
     for (ModelObject *object : model.objects)
         for (ModelInstance *instance : object->instances) {
             arrangement::ArrangePolygon item = get_instance_arrange_poly(instance, config);
@@ -2956,6 +2995,8 @@ void arrange_only(const Args &args, Model &model, const DynamicPrintConfig &conf
             items.push_back(std::move(item));
             instances.push_back(instance);
         }
+    if (config.opt_enum<PrintSequence>("print_sequence") != PrintSequence::ByObject)
+        add_outlines(items, instances);
     arrangement::ArrangeParams params;
     params.allow_rotations         = args.arrange_rotation;
     params.allow_multi_materials_on_same_plate = args.arrange_multi_materials;
@@ -3101,7 +3142,10 @@ void arrange_only(const Args &args, Model &model, const DynamicPrintConfig &conf
             place["plate"] = item.bed_idx + 1;
             place["x"]     = box.center().x();
             place["y"]     = box.center().y();
-            place["rot"]   = Geometry::rad2deg(item.rotation);
+            const Matrix3d turned = instance->get_matrix().linear();
+            const bool upright = turned.col(2).normalized().z() > 1. - 1e-9 && turned.determinant() > 0.;
+            const double turn = upright ? std::atan2(turned(1, 0), turned(0, 0)) : item.rotation;
+            place["rot"]   = Geometry::rad2deg(turn < -1e-9 ? turn + 2. * PI : turn);
             plates         = std::max(plates, item.bed_idx + 1);
         }
         if (clearance) {

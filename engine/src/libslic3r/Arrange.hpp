@@ -43,6 +43,7 @@ static const constexpr int UNARRANGED = -1;
 
 struct ArrangePolygon {
     ExPolygon poly;
+    ExPolygons concave_polys;
     Vec2crd   translation{0, 0};
     double    rotation{0.0};
     coord_t   inflation = 0;

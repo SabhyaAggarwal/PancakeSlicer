@@ -5,6 +5,7 @@
 #include "MultiPoint.hpp"
 #include "Polygon.hpp"
 #include "Tesselate.hpp"
+#include "Triangulation.hpp"
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
@@ -21,6 +22,7 @@
 #include <limits>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <mutex>
 #include <tuple>
 #include <utility>
@@ -2027,10 +2029,163 @@ Polygons project_mesh(
     return union_(top.front(), bottom.back());
 }
 
+using SectionEdges = std::vector<std::pair<int, int>>;
+
+static bool cap_section(indexed_triangle_set &its, SectionEdges &section, bool facing_up)
+{
+    auto unordered = [](const std::pair<int, int> &e) { return std::make_pair(std::min(e.first, e.second), std::max(e.first, e.second)); };
+    std::sort(section.begin(), section.end(), [&](const auto &a, const auto &b) { return unordered(a) < unordered(b); });
+    std::vector<int> ids;
+    Triangulation::HalfEdges edges;
+    for (size_t i = 0, j; i < section.size(); i = j) {
+        const auto ends = unordered(section[i]);
+        int turn = 0;
+        for (j = i; j < section.size() && unordered(section[j]) == ends; ++j)
+            turn += section[j] == ends ? 1 : -1;
+        if (turn == 0)
+            continue;
+        if (std::abs(turn) != 1)
+            return false;
+        const bool along = (turn > 0) != facing_up;
+        edges.emplace_back(along ? ends.first : ends.second, along ? ends.second : ends.first);
+        ids.push_back(ends.first);
+        ids.push_back(ends.second);
+    }
+    if (edges.empty())
+        return true;
+    sort_remove_duplicates(ids);
+    Points points;
+    points.reserve(ids.size());
+    for (int id : ids)
+        points.emplace_back(scaled<coord_t>(its.vertices[id].x()), scaled<coord_t>(its.vertices[id].y()));
+    for (auto &[from, to] : edges) {
+        from = uint32_t(std::lower_bound(ids.begin(), ids.end(), int(from)) - ids.begin());
+        to   = uint32_t(std::lower_bound(ids.begin(), ids.end(), int(to)) - ids.begin());
+    }
+    std::sort(edges.begin(), edges.end());
+    std::vector<int> balance(ids.size());
+    for (const auto &[from, to] : edges) {
+        ++balance[from];
+        --balance[to];
+    }
+    if (std::any_of(balance.begin(), balance.end(), [](int n) { return n != 0; }))
+        return false;
+    const Triangulation::Indices cap = Triangulation::triangulate(points, edges);
+    SectionEdges seams;
+    seams.reserve(edges.size() + 3 * cap.size());
+    for (const auto &[from, to] : edges)
+        seams.emplace_back(int(to), int(from));
+    for (const Vec3i32 &t : cap)
+        for (int k = 0; k < 3; ++k) {
+            if (t[k] < 0 || size_t(t[k]) >= ids.size())
+                return false;
+            seams.emplace_back(t[k], t[(k + 1) % 3]);
+        }
+    std::sort(seams.begin(), seams.end());
+    for (const auto &[from, to] : seams) {
+        const auto here = std::equal_range(seams.begin(), seams.end(), std::make_pair(from, to)), back = std::equal_range(seams.begin(), seams.end(), std::make_pair(to, from));
+        if (here.second - here.first != back.second - back.first)
+            return false;
+    }
+    for (const Vec3i32 &t : cap)
+        its.indices.emplace_back(ids[t[0]], ids[t[facing_up ? 1 : 2]], ids[t[facing_up ? 2 : 1]]);
+    return true;
+}
+
+static bool cut_closed_mesh(const indexed_triangle_set &mesh, float z, indexed_triangle_set *upper, indexed_triangle_set *lower, bool triangulate_caps)
+{
+    std::vector<stl_vertex> vertices = mesh.vertices;
+    std::vector<int8_t> side(vertices.size());
+    std::vector<int> same(vertices.size());
+    std::unordered_map<Point, int, PointHash> placed;
+    auto on_plane = [&](int id) { return placed.try_emplace(Point(scaled<coord_t>(vertices[id].x()), scaled<coord_t>(vertices[id].y())), id).first->second; };
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        const float d = vertices[i].z() - z;
+        side[i] = d > EPSILON ? 1 : d < -EPSILON ? -1 : 0;
+        same[i] = int(i);
+        if (side[i] == 0) {
+            vertices[i].z() = z;
+            same[i] = on_plane(int(i));
+        }
+    }
+    std::unordered_map<uint64_t, int> splits;
+    auto split = [&](int a, int b) {
+        if (a > b)
+            std::swap(a, b);
+        auto [it, fresh] = splits.try_emplace(uint64_t(a) << 32 | uint32_t(b), int(vertices.size()));
+        if (fresh) {
+            const Vec3d p = vertices[a].cast<double>(), q = vertices[b].cast<double>();
+            const Vec3d at = p + (q - p) * ((double(z) - p.z()) / (q.z() - p.z()));
+            vertices.emplace_back(float(at.x()), float(at.y()), z);
+            it->second = on_plane(it->second);
+            if (it->second + 1 != int(vertices.size()))
+                vertices.pop_back();
+        }
+        return it->second;
+    };
+    indexed_triangle_set up, down;
+    SectionEdges up_section, down_section;
+    up.indices.reserve(upper ? mesh.indices.size() : 0);
+    down.indices.reserve(lower ? mesh.indices.size() : 0);
+    auto add = [&](int where, int a, int b, int c) {
+        if (a == b || b == c || c == a || !(where > 0 ? upper : lower))
+            return;
+        (where > 0 ? up : down).indices.emplace_back(a, b, c);
+        const bool on[3] = { size_t(a) >= side.size() || side[a] == 0, size_t(b) >= side.size() || side[b] == 0, size_t(c) >= side.size() || side[c] == 0 };
+        SectionEdges &section = where > 0 ? up_section : down_section;
+        if (on[0] && on[1]) section.emplace_back(a, b);
+        if (on[1] && on[2]) section.emplace_back(b, c);
+        if (on[2] && on[0]) section.emplace_back(c, a);
+    };
+    for (const stl_triangle_vertex_indices &f : mesh.indices) {
+        int v[3] = { same[f(0)], same[f(1)], same[f(2)] };
+        const int s[3] = { side[f(0)], side[f(1)], side[f(2)] };
+        const int high = std::max({ s[0], s[1], s[2] }), low = std::min({ s[0], s[1], s[2] });
+        if (high == 0 && low == 0)
+            continue;
+        if (high <= 0 || low >= 0) {
+            add(high > 0 ? 1 : -1, v[0], v[1], v[2]);
+            continue;
+        }
+        const int sum = s[0] + s[1] + s[2];
+        int k = 0;
+        while (sum == 0 ? s[k] != 0 : s[k] != -sum)
+            ++k;
+        const int a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
+        if (sum == 0) {
+            const int m = split(b, c);
+            add(s[(k + 1) % 3], a, b, m);
+            add(s[(k + 2) % 3], a, m, c);
+        } else {
+            const int m = split(a, b), n = split(c, a);
+            add(-sum, a, m, n);
+            add(sum, m, b, c);
+            add(sum, m, c, n);
+        }
+    }
+    if (upper)
+        up.vertices = vertices;
+    down.vertices = std::move(vertices);
+    if (triangulate_caps && ((upper && !cap_section(up, up_section, false)) || (lower && !cap_section(down, down_section, true))))
+        return false;
+    if (upper) {
+        its_compactify_vertices(up);
+        *upper = std::move(up);
+    }
+    if (lower) {
+        its_compactify_vertices(down);
+        *lower = std::move(down);
+    }
+    return true;
+}
+
 void cut_mesh(const indexed_triangle_set& mesh, float z, indexed_triangle_set* upper, indexed_triangle_set* lower, bool triangulate_caps)
 {
     assert(upper || lower);
     if (upper == nullptr && lower == nullptr)
+        return;
+
+    if (cut_closed_mesh(mesh, z, upper, lower, triangulate_caps))
         return;
 
     BOOST_LOG_TRIVIAL(trace) << "cut_mesh - slicing object";

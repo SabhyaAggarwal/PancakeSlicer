@@ -213,31 +213,48 @@ export function centre(p: Float32Array): { centre: [number, number, number]; min
   return { centre: c, min: [min[0] - c[0], min[1] - c[1], 0], max: [max[0] - c[0], max[1] - c[1], max[2] - c[2]] };
 }
 
+function spread(count: number): Float64Array {
+  const dirs = new Float64Array(3 * count);
+  for (let k = 0; k < count; k++) {
+    const z = 1 - 2 * (k + 0.5) / count, r = Math.sqrt(1 - z * z), turn = k * Math.PI * (3 - Math.sqrt(5));
+    dirs[3 * k] = Math.cos(turn) * r; dirs[3 * k + 1] = Math.sin(turn) * r; dirs[3 * k + 2] = z;
+  }
+  return dirs;
+}
+
+const corners = new Float64Array([-1, 0, 1].flatMap((x) => [-1, 0, 1].flatMap((y) => [-1, 0, 1].flatMap((z) => (x || y || z ? [x, y, z] : [])))));
+
+function extremes(p: Float32Array, among: Uint32Array, dirs: Float64Array): number[] {
+  const n = dirs.length / 3, best = new Float64Array(n).fill(-Infinity), arg = new Uint32Array(n);
+  for (let k = 0; k < among.length; k++) {
+    const i = among[k], x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
+    for (let d = 0, o = 0; d < n; d++, o += 3) {
+      const s = dirs[o] * x + dirs[o + 1] * y + dirs[o + 2] * z;
+      if (s > best[d]) { best[d] = s; arg[d] = i; }
+    }
+  }
+  return [...new Set(arg)];
+}
+
+function outside(p: Float32Array, among: Uint32Array, inner: number[]): Uint32Array {
+  const { faces } = new ConvexHull().setFromPoints(inner.map((i) => new Vector3(p[3 * i], p[3 * i + 1], p[3 * i + 2])));
+  if (faces.length < 4) return among;
+  const planes = Float64Array.from(faces.flatMap((f) => [f.normal.x, f.normal.y, f.normal.z, f.constant]));
+  return among.filter((i) => {
+    const x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
+    for (let f = 0; f < planes.length; f += 4) if (planes[f] * x + planes[f + 1] * y + planes[f + 2] * z - planes[f + 3] > -1e-6) return true;
+    return false;
+  });
+}
+
 export function hullPoints(p: Float32Array): Float32Array {
   const n = p.length / 3;
   if (n <= 2048) return p.slice();
-  const dirs: number[][] = [];
-  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) dirs.push([x, y, z]);
-  const best = dirs.map(() => -Infinity), arg = dirs.map(() => 0);
-  for (let i = 0; i < n; i++) {
-    const x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
-    for (let d = 0; d < dirs.length; d++) {
-      const s = dirs[d][0] * x + dirs[d][1] * y + dirs[d][2] * z;
-      if (s > best[d]) best[d] = s, arg[d] = i;
-    }
-  }
-  const vec = (i: number) => new Vector3(p[3 * i], p[3 * i + 1], p[3 * i + 2]);
-  const inner = new ConvexHull().setFromPoints([...new Set(arg)].map(vec));
-  const planes = inner.faces.map((f) => [f.normal.x, f.normal.y, f.normal.z, f.constant]);
-  const keep: Vector3[] = [];
-  const eps = 1e-6;
-  for (let i = 0; i < n; i++) {
-    const x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
-    let outside = planes.length < 4;
-    for (let f = 0; f < planes.length && !outside; f++) outside = planes[f][0] * x + planes[f][1] * y + planes[f][2] * z - planes[f][3] > -eps;
-    if (outside) keep.push(new Vector3(x, y, z));
-  }
-  const hull = new ConvexHull().setFromPoints(keep);
+  let keep: Uint32Array = Uint32Array.from({ length: n }, (_, i) => i);
+  keep = outside(p, keep, extremes(p, keep, corners));
+  if (keep.length > 2048 && keep.length < 200_000) keep = outside(p, keep, extremes(p, keep, spread(100)));
+  if (keep.length > 20_000) keep = Uint32Array.from(extremes(p, keep, spread(Math.round(Math.min(6000, Math.max(1000, 4e8 / keep.length))))));
+  const hull = new ConvexHull().setFromPoints(Array.from(keep, (i) => new Vector3(p[3 * i], p[3 * i + 1], p[3 * i + 2])));
   const verts = new Set<Vector3>();
   for (const f of hull.faces) {
     let e = f.edge;
@@ -249,7 +266,7 @@ export function hullPoints(p: Float32Array): Float32Array {
   if (verts.size < 4) return p.slice();
   const out = new Float32Array(verts.size * 3);
   let o = 0;
-  for (const v of verts) out[o++] = v.x, out[o++] = v.y, out[o++] = v.z;
+  for (const v of verts) { out[o++] = v.x; out[o++] = v.y; out[o++] = v.z; }
   return out;
 }
 

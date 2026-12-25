@@ -5,6 +5,7 @@ import type { ConfigValue, PlateJson } from '../api/types';
 import { toolValue } from '../options';
 import type { Instance, PlateObject, Volume } from '../state/store';
 import { fitProfile } from './layerProfile';
+import { Nest, nestCell, nestShape, type NestItem, type NestResult, type NestShape } from './nest';
 import { supportBvh, type Bvh } from './bvh';
 import type { MeshData, MeshIn, MeshOut } from './mesh.worker';
 import type { DisplayMesh } from './display-lod';
@@ -451,7 +452,54 @@ export function bedBounds(area: THREE.Vector2[]): { min: THREE.Vector2; max: THR
   return { min, max, center: min.clone().add(max).multiplyScalar(0.5) };
 }
 
-export function arrange(objects: PlateObject[], area: THREE.Vector2[], spacing = 6): PlateObject[] {
+const shapes = new WeakMap<THREE.BufferGeometry, Map<string, NestShape>>();
+
+function shapeOf(o: PlateObject, rotZ: number, spacing: number, whole: boolean, { cell, W, H }: Nest): NestShape {
+  const parts = (o.volumes ?? []).filter((v) => v.type === 'part');
+  const key = parts.length ? '' : `${o.rotX},${o.rotY},${o.scale},${rotZ},${spacing},${cell},${Math.max(W, H)},${whole}`;
+  let known = shapes.get(o.geometry);
+  if (!known) shapes.set(o.geometry, known = new Map());
+  const found = key && known.get(key);
+  if (found) return found;
+  const m = objectMatrix(o);
+  const mesh = (g: THREE.BufferGeometry, matrix: THREE.Matrix4) => ({ position: g.attributes.position.array, index: g.index?.array ?? null, matrix: matrix.elements });
+  const shape = nestShape([mesh(o.geometry, m), ...parts.map((v) => mesh(v.geometry, m.clone().multiply(new T3.Matrix4().fromArray(v.matrix))))], rotZ * DEG, spacing, cell, Math.max(W, H), whole);
+  if (key) {
+    if (known.size > 8) known.clear();
+    known.set(key, shape);
+  }
+  return shape;
+}
+
+function nestOn(area: THREE.Vector2[], spacing: number, whole: boolean, turns: number[]) {
+  const { min, max } = bedBounds(area), width = max.x - min.x, height = max.y - min.y, cell = nestCell(width, height);
+  const square = area.length === 4 && area.every((p) => (p.x === min.x || p.x === max.x) && (p.y === min.y || p.y === max.y));
+  const nest = new Nest({ width, height, outline: square ? null : area.map((p) => [p.x - min.x, p.y - min.y]) }, cell);
+  const known = new Map<string, NestItem>();
+  const item = (o: PlateObject, i: Instance): NestItem => {
+    const key = `${o.id}:${i.rotZ}`;
+    let found = known.get(key);
+    if (!found) known.set(key, found = { id: known.size, poses: turns.map((turn) => shapeOf(o, i.rotZ + turn, spacing, whole, nest)) });
+    return found;
+  };
+  const settle = (items: { i: Instance; item: NestItem }[], { spots, missed, box }: NestResult) => {
+    const loose = !square || missed === items.length;
+    const dx = loose ? 0 : (width - (box[0] + box[2]) * cell) / 2, dy = loose ? 0 : (height - (box[1] + box[3]) * cell) / 2;
+    let x = max.x + spacing + 10, y = max.y, wide = 0;
+    return new Map(items.map(({ i, item: { poses } }, k) => {
+      const spot = spots[k], p = poses[spot?.pose ?? 0];
+      if (!spot && y - p.height < min.y && y < max.y) { x += wide + spacing; y = max.y; wide = 0; }
+      const left = spot ? Math.min(max.x - p.width, min.x + spot.x * cell + dx) : x, low = spot ? Math.min(max.y - p.height, min.y + spot.y * cell + dy) : y - p.height;
+      if (!spot) { y = low - spacing; wide = Math.max(wide, p.width); }
+      return [i.id, { x: left - p.x + p.cx, y: low - p.y + p.cy, rotZ: i.rotZ + turns[spot?.pose ?? 0] }];
+    }));
+  };
+  return { nest, item, settle };
+}
+
+const placeAt = (o: PlateObject, at: Map<number, { x: number; y: number; rotZ: number }>): PlateObject => ({ ...o, instances: o.instances.map((i) => ({ ...i, ...at.get(i.id) })) });
+
+function rowsOn(objects: PlateObject[], area: THREE.Vector2[], spacing: number): PlateObject[] {
   const { min, max, center } = bedBounds(area);
   const width = max.x - min.x;
   const items = objects.flatMap((o) =>
@@ -484,31 +532,76 @@ export function arrange(objects: PlateObject[], area: THREE.Vector2[], spacing =
   return objects.map((o) => ({ ...o, instances: o.instances.map((i) => ({ ...i, ...(placed.get(i.id) ?? {}) })) }));
 }
 
-export function nextFreeSpot(objects: PlateObject[], o: PlateObject, area: THREE.Vector2[]): { x: number; y: number } | null {
+const outsideCount = (objects: PlateObject[], area: THREE.Vector2[]) => outsideBed(objects, area, Infinity).size;
+
+export function arrange(objects: PlateObject[], area: THREE.Vector2[], { spacing = 6, rotate = false, whole = false } = {}): PlateObject[] {
+  const rows = rowsOn(objects, area, spacing);
+  if (area.length < 3 || !outsideCount(rows, area)) return rows;
+  const { nest, item, settle } = nestOn(area, spacing, whole, rotate ? [0, 90, 180, 270] : [0]);
+  const items = objects.flatMap((o) => o.instances.map((i) => ({ i, item: item(o, i) })));
+  const at = settle(items, nest.best(items.map((x) => x.item))), nested = objects.map((o) => placeAt(o, at));
+  return outsideCount(nested, area) < outsideCount(rows, area) ? nested : rows;
+}
+
+export function fillWith(objects: PlateObject[], o: PlateObject, area: THREE.Vector2[], copy: () => Instance, { spacing = 6, whole = false, limit = 1000 } = {}): { objects: PlateObject[]; added: number } | null {
+  if (area.length < 3) return null;
+  const { nest, item, settle } = nestOn(area, spacing, whole, [0]);
+  const size = ({ poses: [p] }: NestItem) => p.area;
+  const kept = objects.flatMap((ob) => ob.instances.map((i) => ({ i, item: item(ob, i), own: ob.id === o.id }))).sort((a, b) => Number(a.own) - Number(b.own) || size(b.item) - size(a.item));
+  const room = Math.min(limit, Math.ceil(nest.W * nest.H * nest.cell ** 2 / size(kept[kept.length - 1].item)));
+  const extra = Array.from({ length: room }, copy), like = item(o, extra[0]);
+  const inRows = (n: number) => rowsOn(objects.map((ob) => (ob.id === o.id ? { ...ob, instances: [...ob.instances, ...extra.slice(0, n)] } : ob)), area, spacing);
+  let lo = -1, hi = room + 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (!outsideCount(inRows(mid), area)) lo = mid; else hi = mid;
+  }
+  const items = [...kept, ...extra.map((i) => ({ i, item: like, own: true }))], order = items.map((_, k) => k);
+  let best: NestResult | null = null, count = -1;
+  for (const mode of [0, 1]) {
+    const found = nest.pack(items.map((x) => x.item), order, mode, false), placed = found.spots.filter(Boolean).length;
+    if (placed > count) { best = { ...found, missed: 0 }; count = placed; }
+  }
+  const added = count - kept.length;
+  if (lo >= 0 && lo >= added) return { added: lo, objects: inRows(lo) };
+  if (!best || added < 0) return null;
+  const at = settle(items.slice(0, count), best);
+  return { added, objects: objects.map((ob) => placeAt(ob.id === o.id ? { ...ob, instances: [...ob.instances, ...extra.slice(0, added)] } : ob, at)) };
+}
+
+export function freeSpots(objects: PlateObject[], o: PlateObject, area: THREE.Vector2[], count: number): { x: number; y: number }[] {
   const { min, max } = bedBounds(area);
   const [at] = o.instances, own = instanceBox(o, at), size = own.getSize(new T3.Vector3()), c = own.getCenter(new T3.Vector3());
+  const hx = size.x / 2, hy = size.y / 2, gap = 3, step = Math.max(2, Math.min(size.x, size.y) / 8);
   const boxes = objects.flatMap((ob) => ob.instances.map((i) => instanceBox(ob, i)));
-  const step = Math.max(8, Math.min(size.x, size.y) / 4);
-  for (let y = max.y - size.y / 2 - 2; y >= min.y + size.y / 2; y -= step)
-    for (let x = min.x + size.x / 2 + 2; x <= max.x - size.x / 2; x += step) {
-      const cand = new T3.Box3(new T3.Vector3(x - size.x / 2 - 3, y - size.y / 2 - 3, -1), new T3.Vector3(x + size.x / 2 + 3, y + size.y / 2 + 3, 1e4));
-      if (!boxes.some((b) => b.intersectsBox(cand))) return { x: x + at.x - c.x, y: y + at.y - c.y };
+  const spots: { x: number; y: number }[] = [];
+  for (let y = max.y - hy - 2; y >= min.y + hy && spots.length < count; y -= step)
+    for (let x = min.x + hx + 2; x <= max.x - hx && spots.length < count;) {
+      const hit = boxes.find((b) => x + hx + gap > b.min.x && x - hx - gap < b.max.x && y + hy + gap > b.min.y && y - hy - gap < b.max.y);
+      if (hit) { x = Math.max(x + 1e-3, hit.max.x + hx + gap); continue; }
+      const box = new T3.Box3(new T3.Vector3(x - hx, y - hy, 0), new T3.Vector3(x + hx, y + hy, 0));
+      if (area.length > 2 && !boxInArea(box, area)) { x += step; continue; }
+      spots.push({ x: x + at.x - c.x, y: y + at.y - c.y });
+      boxes.push(box);
     }
-  return null;
+  return spots;
 }
+
+export const nextFreeSpot = (objects: PlateObject[], o: PlateObject, area: THREE.Vector2[]): { x: number; y: number } | null => freeSpots(objects, o, area, 1)[0] ?? null;
 
 export function nearestFreeSpot(objects: PlateObject[], size: THREE.Vector2, from: THREE.Vector2, area: THREE.Vector2[]): THREE.Vector2 | null {
   const { min, max } = bedBounds(area);
   const boxes = objects.flatMap((ob) => ob.instances.map((i) => instanceBox(ob, i)));
   const step = Math.max(2, Math.min(size.x, size.y) / 4);
   const hx = size.x / 2 + 1, hy = size.y / 2 + 1;
-  let best: THREE.Vector2 | null = null;
+  let best: THREE.Vector2 | null = null, far = Infinity;
   for (let y = min.y + hy; y <= max.y - hy; y += step)
     for (let x = min.x + hx; x <= max.x - hx; x += step) {
-      const p = new T3.Vector2(x, y);
-      if (best && p.distanceTo(from) >= best.distanceTo(from)) continue;
-      const cand = new T3.Box3(new T3.Vector3(x - hx, y - hy, -1), new T3.Vector3(x + hx, y + hy, 1e4));
-      if (!boxes.some((b) => b.intersectsBox(cand))) best = p;
+      const d = Math.hypot(x - from.x, y - from.y);
+      if (d >= far || boxes.some((b) => x + hx >= b.min.x && x - hx <= b.max.x && y + hy >= b.min.y && y - hy <= b.max.y)) continue;
+      if (area.length > 2 && !boxInArea(new T3.Box3(new T3.Vector3(x - hx + 1, y - hy + 1, 0), new T3.Vector3(x + hx - 1, y + hy - 1, 0)), area)) continue;
+      best = new T3.Vector2(x, y);
+      far = d;
     }
   return best;
 }
