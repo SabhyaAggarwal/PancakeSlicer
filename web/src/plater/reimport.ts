@@ -5,6 +5,7 @@ import type { StepImportOptions } from '../components/StepImportDialog';
 import { importing } from '../flow/import';
 import { getState, type PlateObject, type State } from '../state/store';
 import { instanceBox, nearestFreeSpot } from './geometry';
+import { carryPaint } from './paint';
 
 export interface DiskLink { entry: FileSystemFileEntry; stamp: string; seen?: string; step?: StepImportOptions | null }
 
@@ -67,15 +68,16 @@ export async function newVersions(added: PlateObject[], link?: DiskLink): Promis
 
 function swap(o: PlateObject, n: PlateObject): PlateObject {
   const centre = (x: PlateObject) => new Vector3(...(x.geometry.userData.sourceCentre as [number, number, number] ?? [0, 0, 0]));
-  const back = centre(o).sub(centre(n)), move = new Matrix4().makeTranslation(...back.toArray());
+  const back = centre(o).sub(centre(n)), move = new Matrix4().makeTranslation(...back.toArray()), undo = move.clone().invert();
   const parts = n.volumes?.map((v) => {
     const was = o.volumes?.find((x) => x.type === 'part' && x.name === v.name);
-    return was ? { ...v, extruder: was.extruder, settings: was.settings } : v;
+    return was ? { ...v, extruder: was.extruder, settings: was.settings,
+      paint: carryPaint(was, v.geometry, new Matrix4().fromArray(was.matrix).invert().multiply(undo).multiply(new Matrix4().fromArray(v.matrix))) } : v;
   }) ?? [];
   const own = o.volumes?.filter((v) => !n.volumes || v.type !== 'part' || v.text || v.svg)
     .map((v) => ({ ...v, matrix: move.clone().multiply(new Matrix4().fromArray(v.matrix)).elements })) ?? [];
   const height = (x: PlateObject) => x.geometry.boundingBox!.max.z;
-  return { ...o, geometry: n.geometry, source: n.source, simplification: n.simplification, paint: undefined,
+  return { ...o, geometry: n.geometry, source: n.source, simplification: n.simplification, paint: carryPaint(o, n.geometry, undo),
     layerProfile: Math.abs(height(o) - height(n)) < 1e-3 ? o.layerProfile : undefined,
     brimEars: o.brimEars?.map((e) => ({ ...e, p: new Vector3(...e.p).add(back).toArray() })),
     volumes: parts.length + own.length ? [...parts, ...own] : undefined };
