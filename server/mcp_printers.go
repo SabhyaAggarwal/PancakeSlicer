@@ -144,6 +144,9 @@ func mcpRow(c ConnectionView, st *PrinterStatus, transfers []Transfer, full bool
 }
 
 func (a *mcpAPI) snapshot(wait time.Duration, settled func(*statusSnapshot) bool) (*statusSnapshot, error) {
+	if _, err := a.connections(); err != nil {
+		return nil, err
+	}
 	resp, stop, err := a.stream("/api/v1/events")
 	if err != nil {
 		return nil, err
@@ -169,6 +172,9 @@ func (a *mcpAPI) snapshot(wait time.Duration, settled func(*statusSnapshot) bool
 		if err := json.Unmarshal(data, next); err != nil {
 			return nil, err
 		}
+		a.names.mu.Lock()
+		next.Connections = a.names.label(next.Connections)
+		a.names.mu.Unlock()
 		if snap = next; settled(snap) {
 			break
 		}
@@ -176,9 +182,6 @@ func (a *mcpAPI) snapshot(wait time.Duration, settled func(*statusSnapshot) bool
 	if snap == nil {
 		return nil, mcpBad("timeout", "try again", "the service didn't report its printers in time")
 	}
-	a.names.mu.Lock()
-	a.names.list, a.names.at = append([]ConnectionView{}, snap.Connections...), time.Now()
-	a.names.mu.Unlock()
 	return snap, nil
 }
 
@@ -710,6 +713,9 @@ func mcpAMS(a *mcpAPI, in mcpArgs) (any, error) {
 			trays = append(trays, text)
 		}
 		out["trays"], out["live"] = trays, report.Online
+		if len(trays) == 0 && conn.Kind == "flashforge" {
+			out["next"] = "printer_preflight shows what its slots hold"
+		}
 		if !report.Online && !report.Updated.IsZero() {
 			out["last_seen"] = report.Updated
 		}
@@ -741,7 +747,7 @@ func mcpAMS(a *mcpAPI, in mcpArgs) (any, error) {
 		if err := in.need("slot", "colour"); err != nil {
 			return nil, err
 		}
-		body := in.pick("slot", "colour", "type", "nozzle_temp_min", "nozzle_temp_max")
+		body := in.pick("slot", "colour", "type")
 		if in.has("filament") {
 			filament, err := a.filament(in.text("filament"))
 			if err != nil {
@@ -940,7 +946,7 @@ func mcpCredentials(a *mcpAPI, in mcpArgs) (any, error) {
 
 func mcpPrinterTools() []mcpTool {
 	printer := arg("printer", "string", "Printer name or id", "required")
-	confirm := arg("confirm", "boolean", "true once the user agreed")
+	confirm := arg("confirm", "boolean", "User agreed")
 	verbose := arg("verbose", "boolean", "")
 	return []mcpTool{
 		{"fleet_overview", "Live state of every connected printer in one call: progress, temperatures, loaded trays, alerts, readiness and queue. Start here.", "read", []mcpArg{verbose}, mcpFleet},
@@ -958,8 +964,7 @@ func mcpPrinterTools() []mcpTool {
 			arg("value", "any", "Whole number, on or off", "required"), arg("fan", "string", "Fan name from printer_status"), arg("option", "string", "Option name from printer_status"), arg("extruder", "integer", "For printers with several nozzles")}, mcpDevice},
 		{"printer_ams", "Filament trays (AMS, CFS): list them, set what is in one, choose its library filament, load, unload, read a spool tag or dry.", "danger", []mcpArg{
 			printer, arg("action", "string", "Default list. assign picks the library filament for slicing. dry with hours=0 stops", "list", "refresh", "set_tray", "assign", "unassign", "load", "unload", "read_tag", "dry"),
-			arg("slot", "string", "Like ams0.2 or ext"), arg("filament", "string", "Library filament"), arg("colour", "string", "#RRGGBB"), arg("type", "string", "Like PLA"),
-			arg("nozzle_temp_min", "integer", ""), arg("nozzle_temp_max", "integer", ""), arg("unit", "integer", "AMS unit to dry"), arg("temp", "integer", ""), arg("hours", "integer", ""), arg("confirm", "boolean", "Needed to load, unload and dry"), verbose}, mcpAMS},
+			arg("slot", "string", "Like ams0.2 or ext"), arg("filament", "string", "Library filament"), arg("colour", "string", "#RRGGBB"), arg("type", "string", "Like PLA"), arg("unit", "integer", "AMS unit to dry"), arg("temp", "integer", ""), arg("hours", "integer", ""), arg("confirm", "boolean", "Needed to load, unload and dry"), verbose}, mcpAMS},
 		{"printer_macro", "Run a Klipper macro or raw G-code. Without name or gcode it lists the macros.", "danger", []mcpArg{
 			printer, arg("name", "string", "Macro"), arg("gcode", "string", "One or more lines"), arg("while_printing", "boolean", "Send gcode during a print"), arg("wait_seconds", "integer", "Default 10"), confirm}, mcpMacro},
 		{"printer_skip_objects", "Skip failed objects of a running print. Without objects it lists them.", "danger", []mcpArg{printer, arg("objects", "strings", "Object ids"), confirm}, mcpSkip},

@@ -78,9 +78,8 @@ func (t *mcpTool) schema(files bool) map[string]any {
 }
 
 var mcpHints = map[string]map[string]bool{
-	"read":   {"readOnlyHint": true},
-	"write":  {"destructiveHint": false},
-	"danger": {"destructiveHint": true},
+	"read":  {"readOnlyHint": true},
+	"write": {"destructiveHint": false},
 }
 
 var mcpToolLists [2]struct {
@@ -93,7 +92,11 @@ func mcpToolList(files bool) json.RawMessage {
 	list.once.Do(func() {
 		tools := []map[string]any{}
 		for _, t := range mcpTools() {
-			tools = append(tools, map[string]any{"name": t.Name, "description": t.Text, "inputSchema": t.schema(files), "annotations": mcpHints[t.hints]})
+			tool := map[string]any{"name": t.Name, "description": t.Text, "inputSchema": t.schema(files)}
+			if hints := mcpHints[t.hints]; hints != nil {
+				tool["annotations"] = hints
+			}
+			tools = append(tools, tool)
 		}
 		raw, _ := mcpEncode(map[string]any{"tools": tools})
 		list.raw = bytes.TrimSpace(raw)

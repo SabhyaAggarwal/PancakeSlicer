@@ -567,7 +567,7 @@ func (a *mcpAPI) arrangePlate(p *mcpPlate) error {
 	if err != nil {
 		return err
 	}
-	spec.Operation, spec.Events = "arrange", nil
+	spec.Operation, spec.Events, spec.ArrangeRotation = "arrange", nil, ptr(false)
 	placements, err := a.placements(spec)
 	if err != nil {
 		return err

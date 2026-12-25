@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +99,91 @@ func (a *mcpAPI) importURL(in mcpArgs) ([]urlImportFile, error) {
 
 func (a *mcpAPI) fetchImport(body map[string]string, reply *urlImportResult) error {
 	return a.do("POST", "/api/v1/imports/url", body, nil, reply)
+}
+
+func (a *mcpAPI) solid(in mcpArgs) (SpecFile, error) {
+	path := in.text("file_path")
+	if path == "" || !a.files {
+		file, err := a.model(in)
+		if err != nil || a.host == nil || !a.host.server.blobs.has(file.SHA256) {
+			return file, err
+		}
+		in, path = mcpArgs{"filename": must(json.Marshal(file.Name)), "sha256": must(json.Marshal(file.SHA256))}, a.host.server.blobs.path(file.SHA256)
+	}
+	name := cmp.Or(in.text("filename"), filepath.Base(path))
+	raw, err := mcpBinarySTL(a.ctx, path, name)
+	if err != nil {
+		return SpecFile{}, err
+	}
+	if raw == nil {
+		return a.model(in)
+	}
+	out := SpecFile{Name: strings.TrimSuffix(name, filepath.Ext(name)) + ".stl"}
+	return out, a.do("POST", "/api/v1/files", io.Reader(bytes.NewReader(raw)), nil, &out)
+}
+
+func mcpBinarySTL(ctx context.Context, path, name string) ([]byte, error) {
+	obj := strings.EqualFold(filepath.Ext(name), ".obj")
+	if !obj && !strings.EqualFold(filepath.Ext(name), ".stl") {
+		return nil, mcpBad("format_unsupported", "export the model as STL or OBJ", "top_surfaces reads STL and OBJ, not %s", filepath.Ext(name))
+	}
+	if !obj {
+		if _, err := readBinarySTL(path); err == nil {
+			return nil, nil
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, mcpBad("file_unreadable", "check file_path", "%v", err)
+	}
+	defer f.Close()
+	points, corners := [][3]float32{}, []int{}
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64<<10), 16<<20)
+	for n := 0; scanner.Scan(); n++ {
+		if n%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		words := strings.Fields(scanner.Text())
+		if len(words) < 4 {
+			continue
+		}
+		switch words[0] {
+		case "v", "vertex":
+			var p [3]float32
+			for i := range p {
+				v, _ := strconv.ParseFloat(words[i+1], 32)
+				p[i] = float32(v)
+			}
+			if points = append(points, p); !obj {
+				corners = append(corners, len(points)-1)
+			}
+		case "f":
+			face := []int{}
+			for _, word := range words[1:] {
+				at, _ := strconv.Atoi(strings.SplitN(word, "/", 2)[0])
+				if at < 0 {
+					at += len(points) + 1
+				}
+				face = append(face, at-1)
+			}
+			for i := 2; obj && i < len(face); i++ {
+				corners = append(corners, face[0], face[i-1], face[i])
+			}
+		}
+	}
+	corners = corners[:len(corners)/3*3]
+	if scanner.Err() != nil || len(corners) == 0 || slices.ContainsFunc(corners, func(at int) bool { return at < 0 || at >= len(points) }) {
+		return nil, mcpBad("model_unreadable", "export it as binary STL", "%s has no triangles that can be read", name)
+	}
+	var out bytes.Buffer
+	out.Write(make([]byte, 80))
+	binary.Write(&out, binary.LittleEndian, uint32(len(corners)/3))
+	for i := 0; i < len(corners); i += 3 {
+		binary.Write(&out, binary.LittleEndian, [4][3]float32{{}, points[corners[i]], points[corners[i+1]], points[corners[i+2]]})
+		out.Write([]byte{0, 0})
+	}
+	return out.Bytes(), nil
 }
 
 type mcpSliceRow struct {
@@ -411,7 +497,11 @@ func mcpInspect(a *mcpAPI, in mcpArgs) (any, error) {
 			if bytes.HasPrefix(line, []byte(";LAYER_CHANGE")) || bytes.HasPrefix(line, []byte("; CHANGE_LAYER")) {
 				layer++
 			}
-			if pattern.Match(line) {
+			text := line
+			if key, _, found := bytes.Cut(line, []byte(" = ")); found && line[0] == ';' {
+				text = key
+			}
+			if pattern.Match(text) {
 				if total++; len(hits) < limit {
 					text := strings.TrimRight(string(line), "\r\n")
 					hits = append(hits, hit{number, layer, text[:min(len(text), 200)]})
@@ -494,14 +584,12 @@ func mcpTopSurfaces(a *mcpAPI, in mcpArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := a.model(in)
+	file, err := a.solid(in)
 	if err != nil {
 		return nil, err
 	}
-	body := in.pick("mode", "max_angle", "min_area", "ignore_duct")
-	if body["mode"] == nil {
-		body["mode"] = "nonplanar_top"
-	}
+	body := in.pick("max_angle", "ignore_duct")
+	body["mode"] = "nonplanar_top"
 	if body["max_angle"] == nil {
 		body["max_angle"] = 45
 	}
@@ -657,10 +745,10 @@ func mcpSliceTools() []mcpTool {
 		{"slice_render", "Picture of the toolpaths: four views, or one layer.", "read", []mcpArg{job, arg("mode", "string", "Default sheet", "sheet", "layer"), arg("layer", "integer", ""), arg("z", "number", "mm"), arg("bbox", "string", "x0,y0,x1,y1 in mm"), arg("zoom", "string", "Like hotspot:0 from slice_inspect"),
 			arg("color_by", "string", "", "feature", "speed", "flow", "extruder", "z_delta"), arg("show_travels", "boolean", ""), arg("compare_to", "string", "Second job id"), arg("output_path", "string", "Save the PNG here instead", "files")}, mcpRender},
 		{"top_surfaces", "Which top surfaces of a model a printer can print curved, and why others stay flat.", "read", append(slices.Clone(mcpModelArgs),
-			arg("printer", "string", "Library printer"), arg("head", "string", "Print head profile instead of printer"), arg("mode", "string", "Default nonplanar_top"), arg("max_angle", "number", "Default 45"), arg("min_area", "number", "mm2"), arg("ignore_duct", "boolean", ""), arg("rot_z", "number", "Degrees"), verbose), mcpTopSurfaces},
+			arg("printer", "string", "Library printer"), arg("head", "string", "Print head profile instead of printer"), arg("max_angle", "number", "Default 45"), arg("ignore_duct", "boolean", ""), arg("rot_z", "number", "Degrees"), verbose), mcpTopSurfaces},
 		{"download_job", "Save the G-code or .gcode.3mf of a finished slice.", "read", []mcpArg{job, arg("output_path", "string", "", "required", "files"), arg("format", "string", "", "gcode", "gcode.3mf")}, mcpDownload},
 		{"send_job", "Send a slice to a printer and start it. dry_run=true only checks. Waits for the upload.", "danger", []mcpArg{
 			arg("job_id", "string", ""), arg("file_path", "string", "A .gcode or .gcode.3mf instead of job_id", "files"), arg("printer", "string", "Connected printer", "required"), arg("start", "boolean", "Default true for job_id, false for file_path"),
-			arg("options", "object", mcpSendOptions), arg("dry_run", "boolean", ""), arg("wait_seconds", "integer", "Default 20"), arg("confirm", "boolean", "true once the user agreed")}, mcpSend},
+			arg("options", "object", mcpSendOptions), arg("dry_run", "boolean", ""), arg("wait_seconds", "integer", "Default 20"), arg("confirm", "boolean", "User agreed")}, mcpSend},
 	}
 }

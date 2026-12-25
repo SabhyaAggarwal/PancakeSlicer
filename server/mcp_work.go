@@ -144,6 +144,9 @@ func mcpReprints(a *mcpAPI, in mcpArgs) (any, error) {
 			Sends []sendView `json:"sends"`
 			Total int        `json:"total"`
 		}
+		if _, err := a.connections(); err != nil {
+			return nil, err
+		}
 		if err := a.get("/api/v1/printer-sends"+mcpQuery("printer", printer, "limit", strconv.Itoa(max(1, in.whole("limit", 10))), "offset", strconv.Itoa(in.whole("offset", 0))), &view); err != nil {
 			return nil, err
 		}
@@ -152,7 +155,7 @@ func mcpReprints(a *mcpAPI, in mcpArgs) (any, error) {
 		}
 		rows := []map[string]any{}
 		for _, t := range view.Sends {
-			row := map[string]any{"file": t.Filename, "printer": t.Name, "state": t.State, "started": t.Started.UTC().Format(time.RFC3339)}
+			row := map[string]any{"file": t.Filename, "printer": a.label(t.Printer, t.Name), "state": t.State, "started": t.Started.UTC().Format(time.RFC3339)}
 			for key, text := range map[string]string{"print_id": t.Print, "error": t.Error, "ended": t.JobEnd, "project": t.Project} {
 				if text != "" {
 					row[key] = text
@@ -314,7 +317,11 @@ func mcpProjects(a *mcpAPI, in mcpArgs) (any, error) {
 	case "restore":
 		return change("restore", map[string]any{})
 	case "seal":
-		return a.pass("POST", "/api/v1/versions/"+id+"/seal", map[string]any{"revision": p.Revision})
+		var version projectVersion
+		if err := a.do("POST", "/api/v1/versions/"+id+"/seal", map[string]any{"revision": p.Revision}, nil, &version); err != nil {
+			return nil, err
+		}
+		return map[string]any{"project": p.ID, "version": version.ID, "sealed": version.Sealed}, nil
 	case "move":
 		return a.folders(func(revision uint64) (string, string, map[string]any) {
 			return "POST", "/move", map[string]any{"projectIds": []string{p.ID}, "folderId": in.text("folder")}
@@ -330,7 +337,11 @@ func mcpProjects(a *mcpAPI, in mcpArgs) (any, error) {
 		if err := in.need("job_id"); err != nil {
 			return nil, err
 		}
-		return a.pass("POST", path+"/slice", map[string]any{"revision": p.Revision, "jobId": in.text("job_id")})
+		var version projectVersion
+		if err := a.do("POST", path+"/slice", map[string]any{"revision": p.Revision, "jobId": in.text("job_id")}, nil, &version); err != nil {
+			return nil, err
+		}
+		return map[string]any{"project": p.ID, "version": version.ID, "job_id": in.text("job_id"), "sealed": version.Sealed}, nil
 	}
 	var view JobView
 	if err := a.do("POST", path+"/open-slice", nil, nil, &view); err != nil {
@@ -542,7 +553,12 @@ func (a *mcpAPI) exportProfiles(in mcpArgs) (any, error) {
 		}
 		return map[string]any{"path": path}, nil
 	}
-	return json.RawMessage(raw.Bytes()), nil
+	if in.on("verbose") {
+		return json.RawMessage(raw.Bytes()), nil
+	}
+	var profile map[string]json.RawMessage
+	_ = json.Unmarshal(raw.Bytes(), &profile)
+	return map[string]any{"name": stringValue(profile["name"]), "settings": len(profile), "bytes": raw.Len(), "next": "verbose=true returns the whole Orca profile"}, nil
 }
 
 var mcpKinds = map[string]string{"printer": "printers", "filament": "filaments", "process": "processes"}
@@ -1153,7 +1169,7 @@ func mcpSelect(raw json.RawMessage, path string) (json.RawMessage, error) {
 
 func mcpWorkTools() []mcpTool {
 	verbose := arg("verbose", "boolean", "")
-	confirm := arg("confirm", "boolean", "true once the user agreed")
+	confirm := arg("confirm", "boolean", "User agreed")
 	cleared := arg("bed_cleared", "boolean", "true once the plate is empty; camera_snapshot shows it")
 	accept := arg("accept", "strings", "Problem texts the user accepts")
 	trays := arg("trays", "object", "{\"1\":\"ams0.2\"}")
@@ -1177,7 +1193,7 @@ func mcpWorkTools() []mcpTool {
 			arg("action", "string", "Default get", "get", "add_printer", "add_filament", "record", "update", "archive", "restore", "import", "export", "import_url", "folders", "create_folder", "rename_folder", "delete_folder"),
 			arg("kind", "string", "", "printer", "filament", "process"), arg("name", "string", "Profile, bundled product or folder name"), arg("as", "string", "Own name for an added profile"), arg("nozzle", "string", "Default 0.4"), arg("filaments", "strings", "Slots of an added printer"),
 			arg("fields", "object", "Record fields to change; record shows them"), arg("printer", "string", "Export for this printer"), arg("url", "string", ""), arg("id", "string", "Folder id"), arg("parent", "string", "Folder id"),
-			arg("file_path", "string", "Profile to import", "files"), arg("content_base64", "string", ""), arg("filename", "string", ""), arg("output_path", "string", "Where to export", "files"), confirm}, mcpLibraryTool},
+			arg("file_path", "string", "Profile to import", "files"), arg("content_base64", "string", ""), arg("filename", "string", ""), arg("output_path", "string", "Where to export", "files"), confirm, verbose}, mcpLibraryTool},
 		{"settings", "Server settings, disk usage and logs.", "danger", []mcpArg{
 			arg("action", "string", "Default get", "get", "update", "storage", "logs", "clear_caches", "clear_jobs"), arg("values", "object", "Like {\"low_memory\":true}"), arg("lines", "integer", "Log lines, default 50"), arg("query", "string", "Filter"), confirm, verbose}, mcpSettings},
 		{"tokens", "Access tokens: list, create or revoke. Admin only.", "danger", []mcpArg{

@@ -180,7 +180,7 @@ func mcpPrompt(name string, args map[string]string) (any, error) {
 		}
 		text = mcpFill(text, param.Name, value)
 	}
-	return map[string]any{"description": p.Text, "messages": []any{map[string]any{"role": "user", "content": mcpContent{Type: "text", Text: text}}}}, nil
+	return map[string]any{"description": p.Text, "messages": []any{map[string]any{"role": "user", "content": mcpContent{Type: "text", Text: strings.ReplaceAll(text, " \n", "\n")}}}}, nil
 }
 
 func mcpFill(text, name, value string) string {

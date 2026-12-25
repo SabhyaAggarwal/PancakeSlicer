@@ -58,9 +58,10 @@ type mcpAPI struct {
 }
 
 type mcpNames struct {
-	mu   sync.Mutex
-	at   time.Time
-	list []ConnectionView
+	mu     sync.Mutex
+	at     time.Time
+	list   []ConnectionView
+	labels map[string]string
 }
 
 type mcpUpload struct {
@@ -203,17 +204,35 @@ func (a *mcpAPI) connections() ([]ConnectionView, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.list != nil && time.Since(n.at) < 15*time.Second {
-		return n.list, nil
+		return slices.Clone(n.list), nil
 	}
 	var reply struct {
-		Enabled     bool             `json:"enabled"`
 		Connections []ConnectionView `json:"connections"`
 	}
-	if err := a.get("/api/v1/printer-connections", &reply); err != nil {
+	var lib *mcpLibrary
+	if err := mcpTogether(func() error { return a.get("/api/v1/printer-connections", &reply) }, func() error { lib, _ = a.library(); return nil }); err != nil {
 		return nil, err
 	}
-	n.list, n.at = append([]ConnectionView{}, reply.Connections...), time.Now()
-	return n.list, nil
+	n.labels = map[string]string{}
+	for _, p := range lib.Printers {
+		n.labels[p.ID] = p.Name
+	}
+	n.at, n.list = time.Now(), n.label(reply.Connections)
+	return slices.Clone(n.list), nil
+}
+
+func (n *mcpNames) label(list []ConnectionView) []ConnectionView {
+	out := append([]ConnectionView{}, list...)
+	for i := range out {
+		out[i].Name = cmp.Or(n.labels[out[i].Printer], out[i].Name, out[i].Printer)
+	}
+	return out
+}
+
+func (a *mcpAPI) label(printer, fallback string) string {
+	a.names.mu.Lock()
+	defer a.names.mu.Unlock()
+	return cmp.Or(a.names.labels[printer], fallback, printer)
 }
 
 func (a *mcpAPI) forget() {
@@ -281,15 +300,8 @@ func (a *mcpAPI) connection(name string) (*ConnectionView, error) {
 
 func (a *mcpAPI) match(name string, list []ConnectionView) (*ConnectionView, error) {
 	ids, names := make([]string, 0, len(list)), map[string]string{}
-	pick := func(id string) *ConnectionView {
-		i := slices.IndexFunc(list, func(c ConnectionView) bool { return c.Printer == id })
-		if id == "" || i < 0 {
-			return nil
-		}
-		return &list[i]
-	}
 	for i, c := range list {
-		if c.ID == name || c.Printer == name && name != "" {
+		if name != "" && (c.ID == name || c.Printer == name) {
 			return &list[i], nil
 		}
 		if c.Printer != "" {
@@ -297,29 +309,15 @@ func (a *mcpAPI) match(name string, list []ConnectionView) (*ConnectionView, err
 			names[c.Printer] = c.Name
 		}
 	}
-	ambiguous := func(err error) error {
-		return mcpBad("printer_ambiguous", "use the printer id from list_printers", "%v", err)
-	}
 	id, err := matchName("printer", name, ids, names, true)
 	if err != nil {
-		return nil, ambiguous(err)
+		return nil, mcpBad("printer_ambiguous", "use the printer id from list_printers", "%v", err)
 	}
-	if conn := pick(id); conn != nil {
-		return conn, nil
-	}
-	lib, err := a.library()
-	if err != nil {
+	at := slices.IndexFunc(list, func(c ConnectionView) bool { return c.Printer == id })
+	if id == "" || at < 0 {
 		return nil, nil
 	}
-	for _, p := range lib.Printers {
-		if _, connected := names[p.ID]; connected {
-			names[p.ID] = p.Name
-		}
-	}
-	if id, err = matchName("printer", name, ids, names, true); err != nil {
-		return nil, ambiguous(err)
-	}
-	return pick(id), nil
+	return &list[at], nil
 }
 
 func (a *mcpAPI) printer(name string) (string, error) {
@@ -353,6 +351,8 @@ var mcpAdvice = map[string]string{
 	"could_not_curve":               "slice_model with method=off, or another method from list_profiles kind=methods",
 	"collision_refused":             "slice_model with a lower angle limit, or method=off",
 	"file_missing":                  "send the model again",
+	"control_unconfirmed":           "printer_status before sending it again",
+	"tray_unconfirmed":              "printer_ams before sending it again",
 	"macro_unknown":                 "printer_macro without name lists the macros",
 	"printer_has_no_macros":         "printer_macro with gcode, or printer_credentials to talk to it directly",
 	"printer_cant_skip_objects":     "printer_credentials to talk to it directly",
@@ -360,6 +360,7 @@ var mcpAdvice = map[string]string{
 	"skip_every_object":             "printer_control action=cancel",
 	"hang_second_waiting_live":      "printer_status, then retry in a few seconds",
 	"bed_not_cleared":               "camera_snapshot to check the plate, then pass bed_cleared=true",
+	"last_admin":                    "revoke the other tokens first",
 	"print_mismatch":                "ask the user, then pass the problem text in accept",
 	"print_incompatible":            "slice_model for this printer",
 	"printer_not_ready":             "printer_status",
