@@ -7597,7 +7597,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key.compare(0, 17, "nonplanar_curved_") == 0 && !curved_tops) return true;
         if (key.compare(0, 7, "z_rivet") == 0 && !z_rivets) return true;
         if (key.compare(0, 10, "brick_wall") == 0 && !brick_walls) return true;
-        if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom")
+        if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom" || key == "first_layer_holes_last")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -8588,9 +8588,11 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 wipe_support.emplace();
 
             const bool defer_unsupported = !is_infill_first;
-            auto waits_for_infill = [defer_unsupported](const ExtrusionEntity *ee) {
+            const bool holes_last = is_first_layer && m_config.first_layer_holes_last.value;
+            auto waits_for_infill = [defer_unsupported, holes_last](const ExtrusionEntity *ee) {
                 const auto *loop = ee->is_loop() ? static_cast<const ExtrusionLoop *>(ee) : nullptr;
-                return loop != nullptr && ((defer_unsupported && loop->print_after_infill) || loop->brick_raise > 0.f);
+                return loop != nullptr && ((defer_unsupported && loop->print_after_infill) || loop->brick_raise > 0.f ||
+                                           (holes_last && (loop->loop_role() & elrHole) != 0 && get_extents(loop->as_polyline()).size().maxCoeff() < scale_(20.)));
             };
 
             if (wipe_support && defer_unsupported && unsupported_loops_only)

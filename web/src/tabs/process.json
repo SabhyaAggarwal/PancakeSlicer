@@ -1215,6 +1215,7 @@
           "options": [
             "wall_sequence",
             "is_infill_first",
+            "first_layer_holes_last",
             "wall_direction",
             "print_flow_ratio",
             "top_solid_infill_flow_ratio",
@@ -1254,6 +1255,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:2952",
               "modes": {
                 "is_infill_first": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "first_layer_holes_last"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "first_layer_holes_last": "Simple"
               }
             },
             {
@@ -5084,6 +5094,7 @@
     "wall_maximum_deviation": "Expert",
     "wall_sequence": "Advanced",
     "is_infill_first": "Advanced",
+    "first_layer_holes_last": "Simple",
     "wall_direction": "Advanced",
     "print_flow_ratio": "Advanced",
     "top_solid_infill_flow_ratio": "Advanced",

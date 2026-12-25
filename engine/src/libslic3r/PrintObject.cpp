@@ -1923,6 +1923,7 @@ const std::unordered_set<std::string> &PrintObject::gcode_only_options()
 {
     static const std::unordered_set<std::string> keys = {
         "seam_slope_type",
+        "first_layer_holes_last",
         "seam_slope_conditional",
         "scarf_angle_threshold",
         "scarf_overhang_threshold",

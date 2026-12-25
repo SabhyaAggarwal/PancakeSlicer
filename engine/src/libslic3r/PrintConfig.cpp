@@ -2758,6 +2758,15 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool{false});
 
+    def = this->add("first_layer_holes_last", coBool);
+    def->label = L("Small first-layer holes last");
+    def->category = L("Quality");
+    def->tooltip = L("On the first layer, print the rings around holes smaller than 20 mm after the outline and the infill. Tiny rings laid "
+                     "on the bare bed are the first thing to peel up. Printed last, they stick to the plastic around them. Does not help "
+                     "when the outer wall is printed before the inner wall.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("wall_direction", coEnum);
     def->label = L("Wall loop direction");
     def->category = L("Quality");

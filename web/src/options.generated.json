@@ -3357,6 +3357,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:2801",
     "type_id": 8
   },
+  "first_layer_holes_last": {
+    "key": "first_layer_holes_last",
+    "type": "Bool",
+    "label": "Small first-layer holes last",
+    "full_label": "",
+    "tooltip": "On the first layer, print the rings around holes smaller than 20 mm after the outline and the infill. Tiny rings laid on the bare bed are the first thing to peel up. Printed last, they stick to the plastic around them. Does not help when the outer wall is printed before the inner wall.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "wall_direction": {
     "key": "wall_direction",
     "type": "Enum",
