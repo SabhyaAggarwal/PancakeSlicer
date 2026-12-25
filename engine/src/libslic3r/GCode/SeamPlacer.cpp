@@ -623,6 +623,53 @@ Polygons extract_perimeter_polygons(const Layer *layer, std::vector<const LayerR
   return polygons;
 }
 
+void add_load_penalty(PrintObjectSeamData::LayerSeams &layer, const AABBTreeLines::LinesDistancer<Linef> &outline) {
+  constexpr double reach = 3.0;
+  constexpr double farthest = 50.0;
+  for (const Perimeter &perimeter : layer.perimeters) {
+    const size_t count = perimeter.end_index - perimeter.start_index;
+    const auto at = [&](size_t i) -> Vec2d {
+      return layer.points[perimeter.start_index + i % count].position.head<2>().cast<double>();
+    };
+    double length = 0.0;
+    for (size_t i = 0; i < count; ++i)
+      length += (at(i + 1) - at(i)).norm();
+    const double arm = std::min(reach, length / 6.0);
+    const auto walk = [&](size_t i, size_t step) -> Vec2d {
+      const Vec2d from = at(i);
+      double left = arm;
+      for (size_t n = 0; n < count; ++n, i += step) {
+        const Vec2d a = at(i), b = at(i + step);
+        const double edge = (b - a).norm();
+        if (edge > left)
+          return a + (b - a) * (left / edge) - from;
+        left -= edge;
+      }
+      return Vec2d::Zero();
+    };
+    std::vector<double> depth(count, 0.0), turn(count, 0.0);
+    for (size_t i = 0; i < count; ++i) {
+      const Vec2d here = at(i), in = -walk(i, count - 1), out = walk(i, 1);
+      if ((in + out).squaredNorm() < EPSILON)
+        continue;
+      const Vec2d right = Vec2d((in + out).y(), -(in + out).x()).normalized() * farthest;
+      const auto wall_behind = [&](const Vec2d &towards) {
+        const auto hits = outline.intersections_with_line<true>(Linef(here, here + towards));
+        return hits.empty() ? 0.0 : (hits.front().first - here).norm();
+      };
+      const double to_right = wall_behind(right), to_left = wall_behind(-right);
+      depth[i] = std::max(to_right, to_left);
+      turn[i] = std::atan2(cross2(in, out), in.dot(out)) * (to_left > to_right ? 1.0 : -1.0);
+    }
+    const double deepest = std::max(EPSILON, *std::max_element(depth.begin(), depth.end()));
+    for (size_t i = 0; i < count; ++i) {
+      const double outside_corner = std::clamp(turn[i] / Geometry::deg2rad(60.0), 0.0, 1.0);
+      layer.points[perimeter.start_index + i].visibility +=
+          float((1.0 - outside_corner) * (2.0 - depth[i] / deepest) + 4.0 * std::max(0.0, -turn[i]));
+    }
+  }
+}
+
 void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const LayerRegion *region,
                                const GlobalModelInfo &global_model_info, PrintObjectSeamData::LayerSeams &result,
                                PreciseSeam::PreciseSeamWarnings* warnings = nullptr) {
@@ -677,6 +724,7 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
   size_t orig_angle_index = 0;
   perimeter.start_index = result.points.size();
   perimeter.flow_width = region != nullptr ? region->flow(FlowRole::frExternalPerimeter).width() : 0.0f;
+  const bool strong = layer != nullptr && layer->object()->config().strong_seams.value;
   bool some_point_enforced = false;
   while (!orig_polygon_points.empty() || !oversampled_points.empty()) {
     EnforcedBlockedSeamPoint type = EnforcedBlockedSeamPoint::Neutral;
@@ -706,9 +754,10 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
     if (orig_point) {
       Vec3f pos_of_next = orig_polygon_points.empty() ? first : orig_polygon_points.front();
       float distance_to_next = (position - pos_of_next).norm();
-      if (global_model_info.is_enforced(position, distance_to_next)) {
+      const bool near_enforcer = global_model_info.is_enforced(position, distance_to_next);
+      if (near_enforcer || strong) {
         Vec3f vec_to_next = (pos_of_next - position).normalized();
-        float step_size = SeamPlacer::enforcer_oversampling_distance;
+        float step_size = near_enforcer ? SeamPlacer::enforcer_oversampling_distance : 1.0f;
         float step = step_size;
         while (step < distance_to_next) {
           oversampled_points.push(position + vec_to_next * step);
@@ -1303,8 +1352,9 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
   using PerimeterDistancer = AABBTreeLines::LinesDistancer<Linef>;
 
   std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  const bool strong = po->config().strong_seams.value;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
-                    [po, &layers](tbb::blocked_range<size_t> r) {
+                    [po, &layers, strong](tbb::blocked_range<size_t> r) {
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
                       if (r.begin() > 0) {
                         prev_layer_distancer = std::make_unique<PerimeterDistancer>(to_unscaled_linesf(po->layers()[r.begin() - 1]->lslices));
@@ -1340,6 +1390,9 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
                                                                 + 0.65f * perimeter_point.perimeter.flow_width;
                           }
                         }
+
+                        if (strong)
+                          add_load_penalty(layer_seams, *current_layer_distancer);
 
                         prev_layer_distancer.swap(current_layer_distancer);
                       }

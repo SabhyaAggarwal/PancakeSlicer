@@ -1112,7 +1112,7 @@ static std::vector<std::string> s_Preset_print_options{
     "overhang_reverse_internal_only",
     "wall_direction",
     "seam_position",
-    "staggered_inner_seams", "seam_avoid_gaps", "seam_in_threads",
+    "staggered_inner_seams", "seam_avoid_gaps", "seam_in_threads", "strong_seams",
     "wall_sequence",
     "is_infill_first",
     "first_layer_holes_last",

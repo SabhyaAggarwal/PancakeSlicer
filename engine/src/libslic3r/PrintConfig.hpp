@@ -1166,6 +1166,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                staggered_inner_seams))
     ((ConfigOptionBool,                seam_avoid_gaps))
     ((ConfigOptionBool,                seam_in_threads))
+    ((ConfigOptionBool,                strong_seams))
     ((ConfigOptionFloat,               slice_closing_radius))
     ((ConfigOptionEnum<SlicingMode>,   slicing_mode))
     ((ConfigOptionBool,                enable_support))

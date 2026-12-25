@@ -13482,6 +13482,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:7822",
     "type_id": 8
   },
+  "strong_seams": {
+    "key": "strong_seams",
+    "type": "Bool",
+    "label": "Keep seams out of weak spots",
+    "full_label": "",
+    "tooltip": "Start and stop each wall where the part carries the least load: at outside corners, or else where the most plastic lies behind the wall. Seams normally hide in inside corners, which is where parts crack first. The seam can be easier to see. Painted seams still win.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "seam_gap": {
     "key": "seam_gap",
     "type": "FloatOrPercent",

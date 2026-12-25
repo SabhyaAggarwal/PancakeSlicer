@@ -7896,6 +7896,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->tooltip = L("This option causes the inner seams to be shifted backwards based on their depth, forming a zigzag pattern.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("strong_seams", coBool);
+    def->label = L("Keep seams out of weak spots");
+    def->category = L("Quality");
+    def->tooltip = L("Start and stop each wall where the part carries the least load: at outside corners, or else where the most plastic lies "
+                     "behind the wall. Seams normally hide in inside corners, which is where parts crack first. The seam can be easier to see. "
+                     "Painted seams still win.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("seam_gap", coFloatOrPercent);
     def->label = L("Seam gap");
