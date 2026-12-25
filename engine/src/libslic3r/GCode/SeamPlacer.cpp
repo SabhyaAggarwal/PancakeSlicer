@@ -2023,8 +2023,12 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
   const bool reinforced = std::any_of(layer->regions().begin(), layer->regions().end(), [](const LayerRegion *region) { return region->region().config().reinforce_holes.value; });
   const bool in_thread = loop.role() == erExternalPerimeter && layer_perimeters.points[seam_index].perimeter.in_thread;
   if (reinforced && !in_thread && layer_perimeters.points[seam_index].type != EnforcedBlockedSeamPoint::Enforced)
-    if (const std::optional<Point> turned = turning_seam_around_hole(*layer, loop))
-      seam_point = loop.get_closest_path_and_point(*turned, false).foot_pt;
+    if (const std::optional<Point> turned = turning_seam_around_hole(*layer, loop)) {
+      const Point  beside  = loop.get_closest_path_and_point(*turned, false).foot_pt;
+      const size_t closest = find_closest_point(*layer_perimeters.points_tree, to_3d(unscaled<float>(beside), float(unscaled_z)));
+      if (layer_perimeters.points[closest].type != EnforcedBlockedSeamPoint::Blocked)
+        seam_point = beside;
+    }
 
   if (!loop.split_at_vertex(seam_point, scaled<double>(0.0015))) {
     loop.split_at(seam_point, true);

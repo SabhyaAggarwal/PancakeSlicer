@@ -12413,7 +12413,7 @@
     "type": "Bool",
     "label": "Grip ribs in pockets",
     "full_label": "",
-    "tooltip": "Print pockets for magnets, bearings and nuts a little wider and with small ribs, so the part presses in and stays put even if the hole comes out slightly tight or loose. Draw round pockets the size of the part or up to half a millimeter wider. Works up to 36 mm across, through holes are left alone.",
+    "tooltip": "Print pockets for magnets, bearings and nuts a little wider and with small ribs, so the part presses in and stays put even if the hole comes out slightly tight or loose. Draw round pockets the size of the part or up to half a millimeter wider. Works up to 36 mm across. Through holes, closed pockets and holes with something already printed inside are left alone.",
     "category": "Strength",
     "sidetext": "",
     "enum_values": [],

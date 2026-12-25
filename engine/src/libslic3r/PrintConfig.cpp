@@ -7453,7 +7453,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->category = L("Strength");
     def->tooltip  = L("Print pockets for magnets, bearings and nuts a little wider and with small ribs, so the part presses in and "
                       "stays put even if the hole comes out slightly tight or loose. Draw round pockets the size of the part or up "
-                      "to half a millimeter wider. Works up to 36 mm across, through holes are left alone.");
+                      "to half a millimeter wider. Works up to 36 mm across. Through holes, closed pockets and holes with something "
+                      "already printed inside are left alone.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
     

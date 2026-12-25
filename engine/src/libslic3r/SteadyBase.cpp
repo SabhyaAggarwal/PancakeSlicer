@@ -125,7 +125,7 @@ Plane best_plane(const Body &body)
 
 bool weigh_down_base(PrintObject &object)
 {
-    if (!object.config().weigh_down_base.value || object.layers().empty())
+    if (!object.config().weigh_down_base.value || object.layers().empty() || object.print()->config().spiral_mode.value)
         return true;
     const LayerPtrs &layers = object.layers();
 

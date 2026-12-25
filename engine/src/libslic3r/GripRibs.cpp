@@ -23,6 +23,7 @@ struct Pocket
     size_t              first;
     double              nut;
     std::vector<double> radii;
+    bool                occupied = false;
 
     size_t last() const { return first + radii.size() - 1; }
     bool   continues(const Point &at, double radius, double nut_size, double previous) const
@@ -131,6 +132,9 @@ double spare_room(const Pocket &pocket, double across, double depth)
 {
     if (pocket.nut > 0.)
         return across - pocket.nut;
+    for (double inch : { 3.175, 6.35, 9.525, 12.7, 15.875, 19.05 })
+        if (std::abs(across - inch) < 0.03)
+            return 0.;
     const double room = across - std::floor(across + 0.01);
     return room < 0.55 && depth < 0.7 * across ? std::max(room, 0.) : 0.;
 }
@@ -205,8 +209,9 @@ void add_grip_ribs(PrintObject &object)
     if (!wanted)
         return;
     std::vector<Pocket> pockets;
-    for (size_t k = 0; k < object.layer_count(); ++k)
-        for (const ExPolygon &island : object.get_layer(int(k))->lslices)
+    for (size_t k = 0; k < object.layer_count(); ++k) {
+        const ExPolygons &islands = object.get_layer(int(k))->lslices;
+        for (const ExPolygon &island : islands)
             for (const Polygon &hole : island.holes) {
                 Point  center;
                 double radius, nut;
@@ -216,10 +221,15 @@ void add_grip_ribs(PrintObject &object)
                     return p.last() + 1 == k && p.continues(center, radius, nut, p.radii.back());
                 });
                 if (below == pockets.end())
-                    pockets.push_back({ center, k, nut, { radius } });
+                    below = pockets.insert(pockets.end(), Pocket{ center, k, nut, { radius } });
                 else
                     below->radii.push_back(radius);
+                below->occupied |= std::any_of(islands.begin(), islands.end(), [&](const ExPolygon &other) {
+                    const Point &inside = other.contour.points.front();
+                    return &other != &island && (inside - center).cast<double>().norm() < 1.2 * radius && hole.contains(inside);
+                });
             }
+    }
     for (const Pocket &pocket : pockets) {
         const Layer &lowest = *object.get_layer(int(pocket.first)), &highest = *object.get_layer(int(pocket.last()));
         const double floor  = lowest.print_z - lowest.height;
@@ -232,7 +242,7 @@ void add_grip_ribs(PrintObject &object)
         const double shelf = std::max(under, over);
         const bool   blind = shelf > 0.95;
         const bool   seat  = blind ? pocket.nut == 0. && across < MaxBlind : shelf > 0.1 && (pocket.nut > 0. || across > SmallStep || depth < Shallow * across);
-        if (!seat || std::min(under, over) > 0.02 || !has_room(object, pocket))
+        if (!seat || pocket.occupied || std::min(under, over) > 0.02 || !has_room(object, pocket))
             continue;
         const double spare = spare_room(pocket, across, depth);
         const double lead  = std::min(LeadIn, 0.4 * depth);

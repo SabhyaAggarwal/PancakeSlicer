@@ -1331,15 +1331,22 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	};
 
 	const size_t plain_fills = surface_fills.size();
+	std::optional<Polygons> around_holes, around_teeth;
 	for (size_t i = 0; i < plain_fills; i++) {
 		const PrintRegionConfig &config = layer.regions()[surface_fills[i].region_id]->region().config();
 		if (surface_fills[i].surface.surface_type != stInternalSolid || !(config.reinforce_holes.value || config.reinforce_teeth.value))
 			continue;
 		Polygons washers;
-		if (config.reinforce_holes.value)
-			washers = offset(washers_around_holes(layer), float(scale_(0.01)));
-		if (config.reinforce_teeth.value)
-			append(washers, offset(narrow_teeth(layer), float(scale_(1.51))));
+		if (config.reinforce_holes.value) {
+			if (!around_holes)
+				around_holes = offset(washers_around_holes(layer), float(scale_(0.01)));
+			washers = *around_holes;
+		}
+		if (config.reinforce_teeth.value) {
+			if (!around_teeth)
+				around_teeth = offset(narrow_teeth(layer), float(scale_(1.51)));
+			append(washers, *around_teeth);
+		}
 		ExPolygons     rings, others;
 		for (ExPolygon &expolygon : surface_fills[i].expolygons)
 			(diff_ex(ExPolygons{ expolygon }, washers).empty() ? rings : others).emplace_back(std::move(expolygon));

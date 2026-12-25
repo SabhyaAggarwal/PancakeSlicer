@@ -108,7 +108,7 @@ void reinforce_holes(PrintObject &object, bool flat_layers)
     bool             wanted = false;
     for (size_t region_id = 0; region_id < object.num_printing_regions(); ++region_id)
         wanted |= object.printing_region(region_id).config().reinforce_holes.value;
-    if (!wanted)
+    if (!wanted || object.print()->config().spiral_mode.value)
         return;
     const std::vector<Polygons> washers = washers_by_layer(object, flat_layers ? find_round_holes(object) : std::vector<RoundHole>());
     for (size_t k = 1; k < layers.size(); ++k) {

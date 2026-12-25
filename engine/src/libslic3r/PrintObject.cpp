@@ -714,12 +714,12 @@ void PrintObject::prepare_infill()
     reinforce_holes(*this, !m_multiplanar && !m_field && !m_native_field && !m_print->config().belt_printer.value);
     m_print->throw_if_canceled();
 
+    reinforce_teeth(*this);
+    m_print->throw_if_canceled();
+
     if (!weigh_down_base(*this))
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "base_too_small", warning_object(this->model_object()->name) },
                                       this->model_object()->name + ": more weight in the base is not enough to make it stand.");
-    m_print->throw_if_canceled();
-
-    reinforce_teeth(*this);
     m_print->throw_if_canceled();
 
     this->apply_wave_overhang_floor_layer_authority();
