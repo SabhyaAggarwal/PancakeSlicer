@@ -25,7 +25,7 @@ func (c *call) printer(query string) (Connection, error) {
 		return Connection{}, err
 	}
 	if conn == nil {
-		return Connection{}, &Error{Exit: ExitUnreachable, Code: "printer_unknown", Message: fmt.Sprintf("there's no printer connection called %q; run printers connections to see what's saved", query)}
+		return Connection{}, &Error{Exit: ExitNotFound, Code: "printer_unknown", Message: fmt.Sprintf("there's no printer connection called %q; run printers connections to see what's saved", query)}
 	}
 	if conn.Printer == "" {
 		conn.Printer = "unassigned:" + conn.ID

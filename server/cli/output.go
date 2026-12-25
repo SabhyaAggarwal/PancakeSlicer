@@ -68,6 +68,9 @@ func (c *call) view(raw []byte, spec string) {
 }
 
 func table(raw []byte, rows string) []map[string]any {
+	if head, tail, ok := strings.Cut(rows, "+"); ok {
+		return append(table(raw, head), table(raw, tail)...)
+	}
 	var doc any
 	if json.Unmarshal(raw, &doc) != nil {
 		return nil

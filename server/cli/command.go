@@ -235,6 +235,10 @@ func run(host Host, args []string, std stdio, tty bool) int {
 
 func (c *call) start(args []string) error {
 	shared := options(common)
+	if len(args) > 0 && args[0] == "__complete" {
+		c.args = args[1:]
+		return c.complete()
+	}
 	if at := slices.Index(args, "mcp"); at >= 0 && c.host.MCP != nil {
 		if rest, err := parse(shared, args[:at], false, c.flag); err == nil && len(rest) == 0 {
 			return c.host.MCP(c.str("url"), c.str("token"), args[at+1:])

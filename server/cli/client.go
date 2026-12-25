@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +39,7 @@ type Error struct {
 	Code    string
 	Message string
 	Problem json.RawMessage
+	Retry   time.Duration
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -89,9 +91,9 @@ func (c *Client) request(method, path string, body any, headers map[string]strin
 	switch b := body.(type) {
 	case nil:
 	case Body:
-		reader, contentType, size = b.Reader, b.ContentType, b.Size
+		reader, contentType, size = io.NopCloser(b.Reader), b.ContentType, b.Size
 	case *os.File:
-		reader, contentType = b, "application/octet-stream"
+		reader, contentType = io.NopCloser(b), "application/octet-stream"
 		if info, err := b.Stat(); err == nil && info.Mode().IsRegular() {
 			size = info.Size()
 		}
@@ -127,6 +129,33 @@ func (c *Client) request(method, path string, body any, headers map[string]strin
 }
 
 func (c *Client) Open(method, path string, body any, headers map[string]string) (*http.Response, error) {
+	for tries := 0; ; tries++ {
+		resp, err := c.open(method, path, body, headers)
+		var e *Error
+		if tries == 3 || !errors.As(err, &e) || e.Status != 429 || e.Retry <= 0 || e.Retry > 30*time.Second || !rewind(body) {
+			return resp, err
+		}
+		select {
+		case <-c.Ctx.Done():
+			return resp, err
+		case <-time.After(e.Retry):
+		}
+	}
+}
+
+func rewind(body any) bool {
+	if b, ok := body.(Body); ok {
+		body = b.Reader
+	}
+	if s, ok := body.(io.Seeker); ok {
+		_, err := s.Seek(0, io.SeekStart)
+		return err == nil
+	}
+	_, stream := body.(io.Reader)
+	return !stream
+}
+
+func (c *Client) open(method, path string, body any, headers map[string]string) (*http.Response, error) {
 	req, err := c.request(method, path, body, headers)
 	if err != nil {
 		return nil, err
@@ -135,6 +164,13 @@ func (c *Client) Open(method, path string, body any, headers map[string]string) 
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, &Error{Exit: ExitTimeout, Code: "timeout", Message: "the service took too long to answer"}
+		}
+		var wrapped *url.Error
+		if errors.As(err, &wrapped) {
+			err = wrapped.Err
+		}
+		if c.URL == "" {
+			return nil, &Error{Exit: ExitUnreachable, Code: "unreachable", Message: "the desktop app isn't running"}
 		}
 		return nil, &Error{Exit: ExitUnreachable, Code: "unreachable", Message: "couldn't reach " + c.URL + ": " + err.Error() + c.hint()}
 	}
@@ -174,6 +210,8 @@ func (c *Client) problem(resp *http.Response, raw []byte) error {
 	}
 	e.Message = fmt.Sprintf("%s (%s, HTTP %d)", cmp.Or(e.Message, http.StatusText(e.Status)), e.Code, e.Status)
 	if wait := resp.Header.Get("Retry-After"); wait != "" {
+		seconds, _ := strconv.Atoi(wait)
+		e.Retry = time.Duration(seconds) * time.Second
 		e.Message += "; try again in " + wait + " s"
 	}
 	if e.Status == 401 && c.Token == "" {

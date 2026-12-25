@@ -28,13 +28,34 @@ func (c *call) version(path string, pick func(id string) bool, body func(revisio
 	}
 	for _, v := range history.Versions {
 		if pick(v.ID.String()) {
-			return c.show("POST", path, body(v.Revision))
+			return c.editing(func() error { return c.show("POST", path, body(v.Revision)) })
 		}
 	}
 	return &Error{Exit: ExitNotFound, Code: "version_missing", Message: "couldn't find that project version"}
 }
 
+func (c *call) editing(write func() error) error {
+	session := "cli-" + randomHex()
+	headers := map[string]string{"X-Orca-Session": session}
+	for k, v := range c.Headers {
+		headers[k] = v
+	}
+	c.Headers = headers
+	if c.on("take") && !c.dry {
+		path := "/api/v1/project-leases/" + esc(c.args[0])
+		if _, err := c.Do("POST", path, map[string]any{"session": session, "label": "pancake CLI", "take": true}, nil, nil); err != nil {
+			return err
+		}
+		defer c.Do("POST", path+"/release", map[string]any{"session": session}, nil, nil)
+	}
+	return write()
+}
+
 func (c *call) project(action string, fields map[string]any) error {
+	return c.editing(func() error { return c.changeProject(action, fields) })
+}
+
+func (c *call) changeProject(action string, fields map[string]any) error {
 	id := c.args[0]
 	path := "/api/v1/projects/" + esc(id)
 	var record struct {
@@ -68,7 +89,9 @@ func (c *call) saveProject() error {
 	if _, err := c.Do("GET", path, nil, nil, &stored); err != nil && !(errors.As(err, &e) && e.Status == 404) {
 		return err
 	}
-	return c.show("PUT", path, map[string]any{"operationId": "cli-" + randomID(), "expectedRevision": stored.Meta.Revision, "record": raw})
+	return c.editing(func() error {
+		return c.show("PUT", path, map[string]any{"operationId": "cli-" + randomID(), "expectedRevision": stored.Meta.Revision, "record": raw})
+	})
 }
 
 func (c *call) folder(path string, fields map[string]any) error {
@@ -121,7 +144,7 @@ func (c *call) multipart(paths []string) (Body, error) {
 		part.Write(raw)
 	}
 	form.Close()
-	return Body{ContentType: form.FormDataContentType(), Size: int64(buf.Len()), Reader: &buf}, nil
+	return Body{ContentType: form.FormDataContentType(), Size: int64(buf.Len()), Reader: bytes.NewReader(buf.Bytes())}, nil
 }
 
 type libraryRecord struct {
@@ -153,6 +176,7 @@ func (c *call) importLibrary() error {
 	if err := json.Unmarshal(raw, &plan); err != nil {
 		return err
 	}
+	stored := slices.ContainsFunc(plan.Rows, func(r libraryRecord) bool { return r.Status == "unchanged" })
 	records := slices.DeleteFunc(plan.Rows, func(r libraryRecord) bool {
 		return r.Status == "skip" || r.Status == "unchanged" || r.Kind == "" || r.Record == nil
 	})
@@ -161,7 +185,10 @@ func (c *call) importLibrary() error {
 	}
 	if len(records) == 0 {
 		c.view(raw, "rows|name|status kind name file note")
-		return &Error{Exit: ExitFailed, Code: "nothing_to_import", Message: "nothing in those files needed saving"}
+		if stored {
+			return nil
+		}
+		return &Error{Exit: ExitFailed, Code: "nothing_to_import", Message: "there's no profile to save in those files"}
 	}
 	if slices.ContainsFunc(records, func(r libraryRecord) bool { return r.ExportedPrinter }) {
 		var resolved struct {
@@ -187,7 +214,7 @@ func (c *call) commit(records []libraryRecord) error {
 	json.Unmarshal(doc["revision"], &revision)
 	saved := []map[string]any{}
 	for _, r := range records {
-		key := map[string]string{"printer": "printers", "process": "processes", "filament": "filaments", "calibration": "calibrations"}[r.Kind]
+		key := libraryKinds[r.Kind]
 		var id struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
@@ -230,26 +257,55 @@ func (c *call) commit(records []libraryRecord) error {
 	return err
 }
 
+var libraryKinds = map[string]string{"printer": "printers", "process": "processes", "filament": "filaments", "calibration": "calibrations"}
+
+func (c *call) records(kind string) ([]map[string]any, error) {
+	if libraryKinds[kind] == "" {
+		return nil, usage("%s takes printer, process, filament or calibration", c.cmd.name)
+	}
+	var library struct {
+		Document map[string]json.RawMessage `json:"document"`
+	}
+	_, err := c.Do("GET", "/api/v1/library", nil, nil, &library)
+	return table(library.Document[libraryKinds[kind]], ""), err
+}
+
 func (c *call) putLibrary() error {
-	raw, err := c.data(`{"id":"my-pla","name":"My PLA",...}`)
+	raw, err := c.data(`{"name":"My PLA",...}`)
 	if err != nil {
+		return err
+	}
+	var next map[string]any
+	if json.Unmarshal(raw, &next) != nil || next == nil {
+		return usage("--data needs a JSON object")
+	}
+	rows, err := c.records(c.args[0])
+	if err != nil {
+		return err
+	}
+	record := map[string]any{"revision": 1, "id": map[bool]string{true: "calibration:", false: "profile:"}[c.args[0] == "calibration"] + randomHex()}
+	for _, row := range rows {
+		if next["id"] != nil && row["id"] == next["id"] {
+			record = row
+		}
+	}
+	for key, value := range next {
+		if record[key] = value; value == nil {
+			delete(record, key)
+		}
+	}
+	if raw, err = json.Marshal(record); err != nil {
 		return err
 	}
 	return c.commit([]libraryRecord{{Kind: c.args[0], Record: raw}})
 }
 
 func (c *call) archiveLibrary() error {
-	var library struct {
-		Document map[string]json.RawMessage `json:"document"`
-	}
-	if _, err := c.Do("GET", "/api/v1/library", nil, nil, &library); err != nil {
+	rows, err := c.records(c.args[0])
+	if err != nil {
 		return err
 	}
-	key := map[string]string{"printer": "printers", "process": "processes", "filament": "filaments"}[c.args[0]]
-	if key == "" {
-		return usage("library archive takes printer, process or filament")
-	}
-	for _, row := range table(library.Document[key], "") {
+	for _, row := range rows {
 		if row["id"] != c.args[1] && row["name"] != c.args[1] {
 			continue
 		}
@@ -370,7 +426,7 @@ func keys[V any](m map[string]V) []string {
 
 func (c *call) pickSettings(raw json.RawMessage, only []string) error {
 	if len(only) == 0 {
-		c.view(raw, "settings|id|id value default source")
+		c.view(raw, "settings|value|id value default source")
 		return nil
 	}
 	var view struct {
@@ -388,7 +444,7 @@ func (c *call) pickSettings(raw json.RawMessage, only []string) error {
 	}
 	picked, err := json.Marshal(map[string]any{"settings": out})
 	if err == nil {
-		c.view(picked, "settings|id|id value default source")
+		c.view(picked, "settings|value|id value default source")
 	}
 	return err
 }

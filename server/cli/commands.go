@@ -75,6 +75,9 @@ o=FILE  output file, or - for stdout`
 const dataFlag = `
 data=JSON  request body`
 
+const takeFlag = `
+take  take over a project that is open somewhere else`
+
 const searchFlags = `
 search=WORDS  keep entries with all of these words
 limit=N       most entries to keep with --search (default 25)`
@@ -149,7 +152,6 @@ remove     take it off again
 force      replace a different program of that name`},
 		{name: "completion", args: "bash|zsh|fish", about: "print a shell completion script", min: 1, run: (*call).completion},
 		{name: "mcp", about: "MCP server for AI agents over stdio", run: (*call).mcp},
-		{name: "__complete", hidden: true, max: -1, run: (*call).complete},
 
 		{name: "fleet", about: "every printer's state, temperatures, progress, trays and the queue", run: (*call).fleet},
 		{name: "events", about: "follow live server events, one JSON line each", long: true, run: func(c *call) error { return c.stream("/api/v1/events") }},
@@ -181,8 +183,8 @@ zoom=TARGET       zoom in, such as hotspot:0
 color-by=KIND     feature, speed, flow, extruder or z_delta
 compare-to=SLICE  draw a second slice beside it
 show-travels      draw travel moves` + outFlag},
-		{name: "top-surfaces", args: "FILE...", about: "which top surfaces can be curved", min: 1, max: -1, long: true, run: (*call).topSurfaces, flags: profileFlags + `
-plan                    plan with full profiles instead of --head
+		{name: "top-surfaces", args: "FILE...", about: "which top surfaces can be curved, on --printer or --head", min: 1, max: -1, long: true, run: (*call).topSurfaces, flags: profileFlags + `
+plan                    plan with full profiles (default with --printer)
 head=HEAD               print head ID
 mode=ID                 slicing method
 max-angle=DEG           steepest curved slope
@@ -195,7 +197,7 @@ piece=PIECE  piece of a cut to save
 printer=P    printer, for orient and arrange
 process=P    process, for orient and arrange` + outFlag},
 
-		{name: "jobs list", about: "recent slices", run: get("/slices"), view: "|id|id state filename created", flags: ""},
+		{name: "jobs list", about: "recent slices", run: (*call).jobs, view: "|id|id state filename created", flags: "full  include every submitted setting"},
 		{name: "jobs get", args: "SLICE", about: "one slice's state and result", min: 1, long: true, run: (*call).job, flags: "wait  wait until it finishes\nfull  include every submitted setting"},
 		{name: "jobs wait", args: "SLICE", about: "wait for a slice, or its upload or print with --for", min: 1, long: true, flags: "for=WHAT  slice, send or print", run: func(c *call) error {
 			if c.str("for") == "" || c.str("for") == "slice" {
@@ -274,7 +276,7 @@ process=P    process, for orient and arrange` + outFlag},
 		{name: "reprints printers", args: "PRINT", about: "which printers can take it", min: 1, run: get("/prints/{0}/printers"), view: "printers|printer|name state idle compatible"},
 		{name: "reprints thumbnail", args: "PRINT", about: "save its picture", min: 1, flags: outFlag, run: fetch("/prints/{0}/thumbnail", ".png")},
 
-		{name: "printers list", about: "library and bundled printers", run: func(c *call) error { return c.catalog("/printers") }, flags: searchFlags, view: "library|id|id name"},
+		{name: "printers list", about: "library and bundled printers", run: func(c *call) error { return c.catalog("/printers") }, flags: searchFlags, view: "library+catalog|id|id name"},
 		{name: "printers connections", about: "saved printer connections", run: get("/printer-connections"), view: "connections|printer|printer name kind host"},
 		{name: "printers discover", about: "search the network for printers", run: send("POST", "/printer-connections/discover"), view: "printers|serial|name kind host url serial"},
 		{name: "printers test", about: "try a connection without saving it", flags: connectionFlags, run: func(c *call) error { return c.connect(true) }},
@@ -358,13 +360,13 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 		{name: "projects get", args: "ID", about: "one project", min: 1, flags: "archived  look in the trash", run: func(c *call) error {
 			return c.get("/projects/" + esc(c.args[0]) + map[bool]string{true: "?archived=1"}[c.on("archived")])
 		}},
-		{name: "projects save", args: "ID", about: "create or replace a project", min: 1, acts: true, flags: dataFlag, run: (*call).saveProject},
-		{name: "projects rename", args: "ID NAME", about: "rename a project", min: 2, acts: true, run: func(c *call) error { return c.project("rename", map[string]any{"name": c.args[1]}) }},
+		{name: "projects save", args: "ID", about: "create or replace a project", min: 1, acts: true, flags: takeFlag + dataFlag, run: (*call).saveProject},
+		{name: "projects rename", args: "ID NAME", about: "rename a project", min: 2, acts: true, flags: takeFlag, run: func(c *call) error { return c.project("rename", map[string]any{"name": c.args[1]}) }},
 		{name: "projects duplicate", args: "ID [NAME]", about: "copy a project", min: 1, max: 2, run: func(c *call) error {
 			return c.project("duplicate", map[string]any{"newId": "cli-" + randomHex(), "name": strings.Join(c.args[1:], "")})
 		}},
-		{name: "projects archive", args: "ID", about: "move a project to the trash", min: 1, acts: true, run: func(c *call) error { return c.project("archive", map[string]any{}) }},
-		{name: "projects restore", args: "ID", about: "take a project out of the trash", min: 1, acts: true, run: func(c *call) error { return c.project("restore", map[string]any{}) }},
+		{name: "projects archive", args: "ID", about: "move a project to the trash", min: 1, acts: true, flags: takeFlag, run: func(c *call) error { return c.project("archive", map[string]any{}) }},
+		{name: "projects restore", args: "ID", about: "take a project out of the trash", min: 1, acts: true, flags: takeFlag, run: func(c *call) error { return c.project("restore", map[string]any{}) }},
 		{name: "projects versions", args: "ID", about: "a project's versions", min: 1, run: get("/versions/{0}"), view: "versions|id|id revision at name"},
 		{name: "projects version", args: "ID V", about: "what a version holds", min: 2, flags: "full  the whole document", run: func(c *call) error {
 			if c.on("full") {
@@ -372,10 +374,10 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 			}
 			return get("/versions/{0}/{1}/summary")(c)
 		}},
-		{name: "projects seal", args: "ID", about: "keep the latest version", min: 1, acts: true, run: func(c *call) error {
+		{name: "projects seal", args: "ID", about: "keep the latest version", min: 1, acts: true, flags: takeFlag, run: func(c *call) error {
 			return c.version(c.fill("/api/v1/versions/{0}/seal"), func(string) bool { return true }, func(revision uint64) any { return map[string]any{"revision": revision} })
 		}},
-		{name: "projects slice", args: "ID V", about: "attach a finished slice to a version", min: 2, acts: true, flags: "job=SLICE  slice to attach", run: func(c *call) error {
+		{name: "projects slice", args: "ID V", about: "attach a finished slice to a version", min: 2, acts: true, flags: takeFlag + "\njob=SLICE  slice to attach", run: func(c *call) error {
 			if c.str("job") == "" {
 				return usage("projects slice needs --job SLICE")
 			}
@@ -424,13 +426,13 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 			_, err = c.Do("POST", "/api/v1/library/export", raw, nil, c.out)
 			return err
 		}},
-		{name: "library put", args: "KIND", about: "add or replace one printer, process or filament", min: 1, acts: true, flags: dataFlag, run: (*call).putLibrary},
+		{name: "library put", args: "KIND", about: "add a printer, process or filament, or change the fields given", min: 1, acts: true, flags: dataFlag, run: (*call).putLibrary},
 		{name: "library archive", args: "KIND PROFILE", about: "archive one, or bring it back", min: 2, acts: true, flags: "restore  bring it back", run: (*call).archiveLibrary},
 
-		{name: "profiles printers", about: "library and bundled printers", flags: searchFlags, view: "library|id|id name", run: func(c *call) error { return c.catalog("/printers") }},
-		{name: "profiles processes", about: "library and bundled processes", flags: searchFlags, view: "library|id|id name", run: func(c *call) error { return c.catalog("/processes") }},
-		{name: "profiles filaments", about: "library and bundled filaments", flags: searchFlags, view: "library|id|id name", run: func(c *call) error { return c.catalog("/filaments") }},
-		{name: "profiles methods", about: "slicing methods, and which work on --printer", flags: "printer=P  printer to check", view: "|id|id name available reason", run: func(c *call) error {
+		{name: "profiles printers", about: "library and bundled printers", flags: searchFlags, view: "library+catalog|id|id name", run: func(c *call) error { return c.catalog("/printers") }},
+		{name: "profiles processes", about: "library and bundled processes", flags: searchFlags, view: "library+catalog|id|id name", run: func(c *call) error { return c.catalog("/processes") }},
+		{name: "profiles filaments", about: "library and bundled filaments", flags: searchFlags, view: "library+catalog|id|id name", run: func(c *call) error { return c.catalog("/filaments") }},
+		{name: "profiles methods", about: "slicing methods, and which work on --printer", flags: "printer=P  printer to check", view: "|id|id supported reason", run: func(c *call) error {
 			return c.get("/methods" + query(map[string]string{"printer": c.str("printer")}))
 		}},
 		{name: "profiles options", about: "slicer settings", flags: searchFlags, run: func(c *call) error { return c.catalog("/options") }},
@@ -482,12 +484,12 @@ data=JSON            request body
 file=FILE            send this file as the body
 header=KEY:VALUE...  extra request header` + outFlag},
 
-		{name: "methods", hidden: true, flags: "printer=P  printer to check", view: "|id|id name available reason", run: func(c *call) error {
+		{name: "methods", hidden: true, flags: "printer=P  printer to check", view: "|id|id supported reason", run: func(c *call) error {
 			return c.get("/methods" + query(map[string]string{"printer": c.str("printer")}))
 		}},
 		{name: "options", hidden: true, flags: searchFlags, run: func(c *call) error { return c.catalog("/options") }},
-		{name: "filaments", hidden: true, flags: searchFlags, view: "library|id|id name", run: func(c *call) error { return c.catalog("/filaments") }},
-		{name: "processes", hidden: true, flags: searchFlags, view: "library|id|id name", run: func(c *call) error { return c.catalog("/processes") }},
+		{name: "filaments", hidden: true, flags: searchFlags, view: "library+catalog|id|id name", run: func(c *call) error { return c.catalog("/filaments") }},
+		{name: "processes", hidden: true, flags: searchFlags, view: "library+catalog|id|id name", run: func(c *call) error { return c.catalog("/processes") }},
 		{name: "resolve", hidden: true, flags: dataFlag, run: post("/resolve", `{"printer":"ID","print":"ID","filaments":["ID"]}`)},
 	}
 	for i := range commands {

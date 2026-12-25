@@ -298,7 +298,8 @@ func (c *call) complete() error {
 		}
 	case len(before) == 0:
 		for _, cmd := range commands {
-			if head, _, _ := strings.Cut(cmd.name, " "); head != "__complete" {
+			if !cmd.hidden {
+				head, _, _ := strings.Cut(cmd.name, " ")
 				add(head)
 			}
 		}

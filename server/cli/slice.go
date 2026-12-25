@@ -167,7 +167,7 @@ func (c *call) attach(spec map[string]any) error {
 func (c *call) submit(path string, spec map[string]any) (sliceView, json.RawMessage, error) {
 	var view sliceView
 	var raw json.RawMessage
-	_, err := c.Do("POST", path, spec, map[string]string{"Idempotency-Key": "cli-" + randomID(), "Prefer": "wait=1"}, &raw)
+	_, err := c.Do("POST", path+"?request=0", spec, map[string]string{"Idempotency-Key": "cli-" + randomID(), "Prefer": "wait=1"}, &raw)
 	if err == nil {
 		err = json.Unmarshal(raw, &view)
 	}
@@ -186,7 +186,7 @@ func (c *call) await(view sliceView, raw json.RawMessage) (sliceView, json.RawMe
 			last = now
 		}
 		var next json.RawMessage
-		_, err := c.Do("GET", "/api/v1/slices/"+view.ID, nil, map[string]string{"Prefer": "wait=20"}, &next)
+		_, err := c.Do("GET", "/api/v1/slices/"+view.ID+"?request=0", nil, map[string]string{"Prefer": "wait=20"}, &next)
 		var e *Error
 		if errors.As(err, &e) && e.Exit == ExitUnreachable && e.Status == 0 && misses < 5 {
 			misses++
@@ -320,8 +320,14 @@ func (c *call) mesh() error {
 			spec[kind] = v
 		}
 	}
+	if spec["printer"] == nil {
+		spec["printer"] = "Bambu Lab A1 mini 0.4 nozzle"
+	}
 	if err := c.attach(spec); err != nil {
 		return err
+	}
+	if c.dry {
+		return c.plan("POST", "/api/v1/slices", spec)
 	}
 	view, raw, err := c.submit("/api/v1/slices", spec)
 	if err != nil {
@@ -533,10 +539,7 @@ func (c *call) transfer(path string, body any) error {
 func (c *call) job() error {
 	id := c.args[0]
 	var raw json.RawMessage
-	path := "/api/v1/slices/" + esc(id)
-	if c.on("full") {
-		path += "?full=1"
-	}
+	path := "/api/v1/slices/" + esc(id) + map[bool]string{true: "?full=1", false: "?request=0"}[c.on("full")]
 	if _, err := c.Do("GET", path, nil, nil, &raw); err != nil {
 		return err
 	}
@@ -552,6 +555,26 @@ func (c *call) job() error {
 	}
 	c.view(raw, "")
 	return nil
+}
+
+func (c *call) jobs() error {
+	if c.on("full") {
+		return c.get("/slices?full=1")
+	}
+	var list []map[string]json.RawMessage
+	if _, err := c.Do("GET", "/api/v1/slices", nil, nil, &list); err != nil {
+		return err
+	}
+	for _, row := range list {
+		for _, key := range []string{"request", "record", "links", "events_url", "download_url", "lifecycle_state"} {
+			delete(row, key)
+		}
+	}
+	raw, err := json.Marshal(list)
+	if err == nil {
+		c.view(raw, c.cmd.view)
+	}
+	return err
 }
 
 func (c *call) waitFor() error {
@@ -670,7 +693,7 @@ func (c *call) render() error {
 }
 
 func (c *call) topSurfaces() error {
-	if c.on("plan") {
+	if c.on("plan") || c.str("head") == "" && (c.has("printer") || c.has("printer-profile")) {
 		spec, err := c.spec()
 		if err != nil {
 			return err
@@ -692,7 +715,7 @@ func (c *call) topSurfaces() error {
 		return nil
 	}
 	if c.str("head") == "" {
-		return usage("top-surfaces needs --head HEAD (profiles heads lists your own), or --plan with --printer")
+		return usage("top-surfaces needs --printer, or --head with a print head ID")
 	}
 	meshes := []map[string]any{}
 	for _, path := range c.args {
