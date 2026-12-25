@@ -62,6 +62,7 @@ export interface JobRequest {
   calib_head?: string;
   force_planar?: boolean;
   floating?: boolean;
+  stiffness?: boolean;
   allow_mixed_temperatures?: boolean;
   priority?: 'low';
   preview_budget?: number;

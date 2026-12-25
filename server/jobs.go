@@ -74,6 +74,7 @@ type JobRequest struct {
 	ProjectSettings        [][2]string      `json:"project_settings,omitempty"`
 	ForcePlanar            bool             `json:"force_planar,omitempty"`
 	Floating               bool             `json:"floating,omitempty"`
+	Stiffness              bool             `json:"stiffness,omitempty"`
 	Calib                  string           `json:"calib,omitempty"`
 	CalibParams            string           `json:"calib_params,omitempty"`
 	CalibHead              string           `json:"calib_head,omitempty"`
@@ -839,6 +840,9 @@ func (m *JobManager) toolArgs(j *Job) []string {
 	}
 	if r.Floating {
 		args = append(args, "--floating")
+	}
+	if r.Stiffness {
+		args = append(args, "--stiffness")
 	}
 	if r.AllowMixedTemperatures {
 		args = append(args, "--allow-mixed-temperatures")

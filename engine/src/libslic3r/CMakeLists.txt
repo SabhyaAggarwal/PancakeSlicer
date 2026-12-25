@@ -132,6 +132,8 @@ set(lisbslic3r_sources
     VaseSlopes.hpp
     FloorEdges.cpp
     FloorEdges.hpp
+    Stiffness.cpp
+    Stiffness.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

@@ -37,7 +37,7 @@ import { useTier } from '../breakpoints';
 import { Glyph } from './Glyph';
 import { PrintingChip } from '../printers/PrintingChip';
 import { sliceAndCompare } from '../compare';
-import { sliceAllMethods, useMethods } from '../methods';
+import { compareStrength, sliceAllMethods, useMethods } from '../methods';
 import { settingsChangedSinceSlice } from '../compare-settings';
 import { useMachine } from '../flow/fsm';
 import { choicePending, OFFER_UNDECIDED, projectSlots } from '../flow/project-slots';
@@ -227,10 +227,11 @@ export function TabBar() {
   const methods = useMethods(), changed = useStore(settingsChangedSinceSlice) && !methods;
   const compareSlice = () => { sliceAndCompare(slice); setState({ tab: 'preview' }); };
   const sliceMethods: MenuEntry = {label: 'Slice all methods', action: () => void sliceAllMethods(), disabled: !hasObjects || !printer || busy || !!outside};
+  const strength: MenuEntry = {label: 'Compare walls and infill', action: () => void compareStrength(), disabled: sliceMethods.disabled};
   const allExport = wide && plates && exportMode === 'all';
   const exportPlainGcode: MenuEntry = { label: 'Export plain G-code (.gcode)', output: true, action: () => void download('gcode'), disabled: !exportEnabled };
   const more: MenuEntry[] = [
-    ...(folded ? [sliceMethods] : []),
+    ...(folded ? [sliceMethods, strength] : []),
     ...(folded && changed ? [{label: 'Slice and compare', action: compareSlice, disabled: !printer || busy || !!outside, tip: 'Slice with your updated settings and compare side by side with the previous slice'}] : []),
     ...(folded ? [{label: exportLabel, action: () => void download(), disabled: !exportEnabled, tip: job.stale ? STALE_RESULT_TIP : 'Slice the plate first'}] : []),
     ...(folded && kind === 'gcode.3mf' ? [exportPlainGcode] : []),
@@ -269,7 +270,7 @@ export function TabBar() {
         )}
         {!folded && <SideOptions className={ready ? 'btn' : 'btn-primary'} options={wide && plates ? ['Slice all', 'Slice plate'] : []} value={sliceMode}
           onChange={(v) => { setSliceMode(v); if (v === 'Slice all') void sliceAll(); else void slice(); }}
-          actions={[sliceMethods]} disabled={!printer || busy || (!plates && !hasObjects)} />}
+          actions={[sliceMethods, strength]} disabled={!printer || busy || (!plates && !hasObjects)} />}
         {!allSlice && !folded && changed && <button className="btn slant" disabled={!printer || busy || !!outside} onClick={compareSlice}>Slice and compare</button>}
         {!folded && <span className="export-actions" data-output>{allExport ? (
           <button className={exportClass} disabled={!exportAllEnabled} onClick={() => void exportAll()}>Export all sliced plates</button>

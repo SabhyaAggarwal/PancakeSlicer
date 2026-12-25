@@ -6,6 +6,7 @@
 #include "admesh/stl.h"
 #include <Eigen/Geometry>
 #include <boost/filesystem/directory.hpp>
+#include "libslic3r/Stiffness.hpp"
 #include "libslic3r/Nonplanar/Research.hpp"
 #include "libslic3r/Nonplanar/Report.hpp"
 #include "libslic3r/Nonplanar/Rests.hpp"
@@ -240,6 +241,7 @@ struct Args
     bool        arrange_rotation = true;
     bool        arrange_multi_materials = true;
     bool        surface_grid    = false;
+    bool        stiffness       = false;
     size_t      surface_grid_max_cells = 40000;
     std::string patch_preview;
     double      preview_budget        = 2.;
@@ -592,6 +594,7 @@ Args parse_args(int argc, char **argv)
         else if (arg == "--force-planar") a.force_planar = true;
         else if (arg == "--allow-mixed-temperatures") a.allow_mixed_temperatures = true;
         else if (arg == "--surface-grid") a.surface_grid = true;
+        else if (arg == "--stiffness") a.stiffness = true;
         else if (arg == "--surface-grid-max-cells") {
             const long n = std::atol(next().c_str());
             if (n < 1) usage("--surface-grid-max-cells expects a positive number");
@@ -4007,6 +4010,10 @@ int main(int argc, char **argv)
         if (!args.json.empty() || !args.moves_out.empty()) {
             const auto statistics = print_statistics_json(print, result);
             if (!args.json.empty()) record["statistics"] = statistics;
+            if (args.stiffness && !args.json.empty())
+                for (const PrintObject *object : print.objects())
+                    if (const std::optional<double> share = stiffness_against_solid(*object, [] {}))
+                        record["stiffness"].push_back({ { "object", object->model_object()->name }, { "share", *share } });
             if (!args.moves_out.empty() && !args.moves_extended)
                 write_moves(args.moves_out, result, args.filaments, statistics, false);
         }

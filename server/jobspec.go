@@ -45,6 +45,7 @@ type SliceSpec struct {
 	Up                     string                     `json:"up,omitempty"`
 	ForcePlanar            bool                       `json:"force_planar,omitempty"`
 	Floating               bool                       `json:"floating,omitempty"`
+	Stiffness              bool                       `json:"stiffness,omitempty"`
 	AllowMixedTemperatures bool                       `json:"allow_mixed_temperatures,omitempty"`
 	UseSurface             bool                       `json:"use_surface,omitempty"`
 	CutPlaceLower          bool                       `json:"cut_place_lower,omitempty"`
@@ -464,6 +465,9 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 	}
 	if spec.Floating {
 		req.Floating = true
+	}
+	if spec.Stiffness {
+		req.Stiffness = true
 	}
 	if spec.AllowMixedTemperatures {
 		req.AllowMixedTemperatures = true
