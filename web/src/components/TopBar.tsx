@@ -263,16 +263,15 @@ export function TabBar() {
           <span>Library</span>
         </button>
       </div>
-      <div className="title-zone">{tab !== 'projects' && <ProjectTitle/>}</div>
-      {tab !== 'device' && <PrintingLabel/>}
+      <div className="title-zone">{tab !== 'projects' && <ProjectTitle/>}{tab !== 'device' && <PrintingLabel/>}</div>
       {working && <div className="tabbar-actions">
         {undecided && !DEMO && <span className="demo-result-notice" role="note" data-offer-undecided>{OFFER_UNDECIDED}</span>}
         {DEMO ? <><span className="demo-result-notice" role="note">{NO_ENGINE}</span>
           <button className={sliceClass} disabled>{tier === 'phone' ? 'Slice' : 'Slice plate'}</button></> : <>
         {next ? <button className="btn-primary slant" onClick={() => online ? send() : void download()}>{online ? 'Send' : tier === 'phone' ? 'Export' : exportLabel}</button> : allSlice ? (
-          <button className={sliceClass} style={progress} disabled={!printer || busy} onClick={() => void sliceAll()}>Slice all</button>
+          <button className={sliceClass} style={progress} data-text="Slice all" disabled={!printer || busy} onClick={() => void sliceAll()}>Slice all</button>
         ) : (
-          <button className={sliceClass} style={progress} disabled={!hasObjects || !printer || busy || !!outside || ready} onClick={() => void slice()}>
+          <button className={sliceClass} style={progress} data-text={tier === 'phone' ? 'Slice' : 'Slice plate'} disabled={!hasObjects || !printer || busy || !!outside || ready} onClick={() => void slice()}>
             {tier === 'phone' ? 'Slice' : 'Slice plate'}
           </button>
         )}
@@ -283,7 +282,7 @@ export function TabBar() {
         {!folded && <span className="export-actions" data-output>{allExport ? (
           <button className={exportClass} disabled={!exportAllEnabled} onClick={() => void exportAll()}>Export all sliced plates</button>
         ) : (
-          <button className={exportClass} disabled={!exportEnabled} onClick={() => void download()}>
+          <button className={exportClass} data-text={exportLabel} disabled={!exportEnabled} onClick={() => void download()}>
             {exportLabel}
           </button>
         )}
@@ -294,7 +293,7 @@ export function TabBar() {
           actions={kind === 'gcode.3mf' ? [exportPlainGcode] : []}
           disabled={!exportEnabled && !(wide && plates && exportAllEnabled)} />}
         {hasPrinters && (
-          <button className={`${ready && online ? 'btn-primary' : 'btn'} slant`} disabled={!exportEnabled || undecided} onClick={send}>
+          <button className={`${ready && online ? 'btn-primary' : 'btn'} slant`} data-text="Send" disabled={!exportEnabled || undecided} onClick={send}>
             Send
           </button>
         )}

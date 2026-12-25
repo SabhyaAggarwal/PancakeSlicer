@@ -13,6 +13,6 @@ export function PrintingLabel() {
   if (!list.length) return null;
   const [first] = list;
   return <button type="button" className="btn-ghost printing-label" aria-label={list.map((j) => j.detail).join('; ')} onClick={() => openDevice(first.printer)}>
-    {list.length > 1 ? `${list.length} printing` : `${first.name} ${first.state} ${Math.round(Math.min(1, Math.max(0, first.progress)) * 100)}%`}
+    {list.length > 1 ? `${list.length} printing` : <>{first.name}<span className="status-text" data-tone="printing"><span className="printing-word">{first.state === 'paused' ? 'Paused' : 'Printing'} </span>{Math.round(Math.min(1, Math.max(0, first.progress)) * 100)}%</span></>}
   </button>;
 }
