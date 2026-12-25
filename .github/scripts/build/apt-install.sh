@@ -4,10 +4,9 @@ pkgs=()
 for arg in "$@"; do
   case "$arg" in
     --engine-libs)
-      pkgs+=(libcurl4-openssl-dev libssl-dev libgl-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev libx11-dev
-        libudev-dev libva-dev libjpeg-turbo8-dev liblzma-dev libxkbcommon-dev libwayland-dev libegl-dev) ;;
+      pkgs+=(libfontconfig1-dev libfreetype-dev libx11-dev libjpeg-turbo8-dev liblzma-dev) ;;
     --deps-tools)
-      pkgs+=(autoconf automake libtool texinfo nasm yasm gettext) ;;
+      pkgs+=(autoconf automake libtool texinfo nasm) ;;
     *) pkgs+=("$arg") ;;
   esac
 done
