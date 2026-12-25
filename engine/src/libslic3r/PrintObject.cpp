@@ -3438,19 +3438,25 @@ void PrintObject::apply_wave_overhang_floor_layer_authority()
                     if (layer->wave_overhang_shadow_polygons.empty())
                         continue;
 
-                    Polygons own = m_layers[idx_layer]->wave_overhang_floor_polygons;
-                    if (! own.empty())
-                        own = union_(own);
-                    Polygons solid;
-                    for (int d = 1; d <= floor_layers && (int) idx_layer - d >= 0; ++d)
-                        append(solid, m_layers[idx_layer - d]->wave_overhang_floor_polygons);
-                    if (! solid.empty())
-                        solid = union_(solid);
-                    const Polygons solid_only = solid.empty() ? Polygons{} : diff(solid, own);
-                    Polygons covered = own;
-                    append(covered, solid);
-                    if (! covered.empty())
-                        covered = union_(covered);
+                    Polygons solid_only, covered;
+                    bool     floor_known = false;
+                    const auto gather_floor = [&]() {
+                        if (std::exchange(floor_known, true))
+                            return;
+                        Polygons own = m_layers[idx_layer]->wave_overhang_floor_polygons;
+                        if (! own.empty())
+                            own = union_(own);
+                        Polygons solid;
+                        for (int d = 1; d <= floor_layers && (int) idx_layer - d >= 0; ++d)
+                            append(solid, m_layers[idx_layer - d]->wave_overhang_floor_polygons);
+                        if (! solid.empty())
+                            solid = union_(solid);
+                        solid_only = solid.empty() ? Polygons{} : diff(solid, own);
+                        covered    = own;
+                        append(covered, solid);
+                        if (! covered.empty())
+                            covered = union_(covered);
+                    };
 
                     const Polygons &shadow = layer->wave_overhang_shadow_polygons;
                     std::optional<PreparedClip> grown_shadow, grown_solid, grown_covered;
@@ -3459,14 +3465,17 @@ void PrintObject::apply_wave_overhang_floor_layer_authority()
                             cache.emplace(offset(source, ClipperSafetyOffset));
                         return *cache;
                     };
-                    BoundingBox shadow_box = get_extents(shadow);
-                    shadow_box.offset(SCALED_EPSILON + ClipperSafetyOffset * 4);
+                    std::vector<BoundingBox> shadow_boxes;
+                    shadow_boxes.reserve(shadow.size());
+                    for (const Polygon &polygon : shadow)
+                        shadow_boxes.emplace_back(get_extents(polygon).inflated(SCALED_EPSILON + ClipperSafetyOffset * 4));
                     LayerRegion *layerm = layer->m_regions[region_id];
                     Surfaces &surfs = layerm->fill_surfaces.surfaces;
                     Surfaces new_surfaces;
                     new_surfaces.reserve(surfs.size() + 6);
                     for (Surface &s : surfs) {
-                        if (! get_extents(s.expolygon).overlap(shadow_box)) {
+                        const BoundingBox surface_box = get_extents(s.expolygon);
+                        if (std::none_of(shadow_boxes.begin(), shadow_boxes.end(), [&surface_box](const BoundingBox &box) { return box.overlap(surface_box); })) {
                             new_surfaces.push_back(std::move(s));
                             continue;
                         }
@@ -3476,6 +3485,7 @@ void PrintObject::apply_wave_overhang_floor_layer_authority()
                             new_surfaces.push_back(std::move(s));
                             continue;
                         }
+                        gather_floor();
                         const Polygons    inside_p = to_polygons(inside);
                         const SurfaceType orig     = s.surface_type;
                         const bool        is_geometric_face =
