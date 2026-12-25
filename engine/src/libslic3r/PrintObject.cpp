@@ -135,6 +135,7 @@
 #include "libslic3r/WaveOverhangs/WaveOverhangs.hpp"
 #include "ZRivets.hpp"
 #include "BrickWalls.hpp"
+#include "LineDirections.hpp"
 #include "HoleWashers.hpp"
 #include "SolidFeet.hpp"
 #include "TearOffBraces.hpp"
@@ -2206,6 +2207,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "make_overhang_printable"
             || opt_key == "make_overhang_printable_angle"
             || opt_key == "make_overhang_printable_hole_size"
+            || opt_key == "colors_as_line_directions"
             || opt_key == "interlocking_beam"
             || opt_key == "skip_hidden_colors"
             || opt_key == "interlocking_orientation"
@@ -5456,15 +5458,17 @@ std::vector<unsigned int> PrintObject::object_extruders() const
     std::vector<unsigned int> extruders;
     extruders.reserve(this->all_regions().size() * 3);
 
+    const std::vector<size_t> becomes = regions_printed_as(*this);
     for (const PrintRegion &region : this->all_regions())
-        region.collect_object_printing_extruders(*this->print(), extruders);
+        if (becomes[region.print_object_region_id()] == size_t(region.print_object_region_id()))
+            region.collect_object_printing_extruders(*this->print(), extruders);
 
     const ModelObject* mo = this->model_object();
     for (const ModelVolume* mv : mo->volumes) {
         std::vector<int> volume_extruders = mv->get_extruders();
         for (int extruder : volume_extruders) {
             assert(extruder > 0);
-            extruders.push_back(extruder - 1);
+            extruders.push_back(printed_filament(*this, extruder) - 1);
         }
     }
     sort_remove_duplicates(extruders);

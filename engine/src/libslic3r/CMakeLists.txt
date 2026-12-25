@@ -134,6 +134,8 @@ set(lisbslic3r_sources
     FloorEdges.hpp
     Stiffness.cpp
     Stiffness.hpp
+    LineDirections.cpp
+    LineDirections.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

@@ -9,6 +9,7 @@
 #include "Flow.hpp"
 #include "SurfaceCollection.hpp"
 #include "ExtrusionEntityCollection.hpp"
+#include "LineDirections.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include <vector>
 #include <cstddef>
@@ -138,6 +139,7 @@ public:
     bool                slicing_errors;
     bool                top_textured = false;
     ExPolygons          zaa_flat_tops;
+    std::vector<TurnedLines> turned_lines;
     coordf_t            slice_z;
     coordf_t            print_z;
     coordf_t            height;

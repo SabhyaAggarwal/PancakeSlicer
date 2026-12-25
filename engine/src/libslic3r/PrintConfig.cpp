@@ -10047,6 +10047,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("colors_as_line_directions", coBool);
+    def->category = L("Flush options");
+    def->label = L("Show colors by line direction");
+    def->tooltip = L("Print the whole part in one filament. Where another color is painted or set, top and bottom faces get an outline and lines in another direction, "
+                     "so logos and letters show by the way they catch the light. Best with silk, glossy or dark filament, faint on white. "
+                     "Nothing shows on side walls. No filament changes and no purging.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("belt_purge_tower_object", coBool);
     def->category = L("Flush options");
     def->label = L("Belt purge tower object");

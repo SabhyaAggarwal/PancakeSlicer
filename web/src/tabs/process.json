@@ -4282,7 +4282,8 @@
             "flush_into_objects",
             "flush_into_support",
             "fewer_filament_changes",
-            "skip_hidden_colors"
+            "skip_hidden_colors",
+            "colors_as_line_directions"
           ],
           "lines": [
             {
@@ -4328,6 +4329,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "skip_hidden_colors": "Simple"
+              }
+            },
+            {
+              "options": [
+                "colors_as_line_directions"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "colors_as_line_directions": "Simple"
               }
             }
           ],
@@ -5669,6 +5679,7 @@
     "skip_hidden_colors": "Simple",
     "fewer_filament_changes": "Simple",
     "one_piece_colors": "Simple",
+    "colors_as_line_directions": "Simple",
     "interlocking_beam": "Advanced",
     "toolchange_ordering": "Advanced",
     "toolchange_cyclic_order": "Expert",

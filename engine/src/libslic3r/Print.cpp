@@ -2,6 +2,7 @@
 #include <Windows.h>
 #endif
 
+#include "LineDirections.hpp"
 #include "PrintBase.hpp"
 #include <utility>
 #include <string>
@@ -360,6 +361,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             osteps.emplace_back(posSlice);
         if (hidden_colours && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
             osteps.emplace_back(posSlice);
+        if (opt_key == "filament_type" && std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return shows_colours_by_lines(*object); }))
+            osteps.emplace_back(posSlice);
         if (steps_gcode.find(opt_key) != steps_gcode.end()) {
             steps.emplace_back(psGCodeExport);
         } else if (steps_ignore.find(opt_key) != steps_ignore.end()) {
@@ -614,9 +617,12 @@ std::vector<unsigned int> Print::object_extruders() const
     std::vector<unsigned int> extruders;
     extruders.reserve(m_print_regions.size() * m_objects.size() * 3);
 
-    for (const PrintObject *object : m_objects)
-		for (const PrintRegion &region : object->all_regions())
-        	region.collect_object_printing_extruders(*this, extruders);
+    for (const PrintObject *object : m_objects) {
+        const std::vector<size_t> becomes = regions_printed_as(*object);
+        for (const PrintRegion &region : object->all_regions())
+            if (becomes[region.print_object_region_id()] == size_t(region.print_object_region_id()))
+                region.collect_object_printing_extruders(*this, extruders);
+    }
 
     for (const PrintObject* object : m_objects) {
         const ModelObject* mo = object->model_object();
@@ -624,7 +630,7 @@ std::vector<unsigned int> Print::object_extruders() const
             std::vector<int> volume_extruders = mv->get_extruders();
             for (int extruder : volume_extruders) {
                 assert(extruder > 0);
-                extruders.push_back(extruder - 1);
+                extruders.push_back(printed_filament(*object, extruder) - 1);
             }
         }
 

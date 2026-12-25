@@ -21,6 +21,7 @@
 #include "HoveringFeet.hpp"
 #include "HangingHoles.hpp"
 #include "JointGaps.hpp"
+#include "LineDirections.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "FlatFaces.hpp"
 #include "RoundCurves.hpp"
@@ -1729,6 +1730,9 @@ void PrintObject::slice_volumes()
     }
 
     merge_hidden_colours(*this);
+    m_print->throw_if_canceled();
+
+    turn_colours_into_line_directions(*this);
     m_print->throw_if_canceled();
 
     InterlockingGenerator::generate_interlocking_structure(this, [print]() { print->throw_if_canceled(); });

@@ -1268,6 +1268,7 @@ static std::vector<std::string> s_Preset_print_options{
     "flush_into_support",
     "fewer_filament_changes",
     "skip_hidden_colors",
+    "colors_as_line_directions",
     "enable_mixed_color_sublayer",
     "tree_support_branch_angle",
     "tree_support_angle_slow",

@@ -45,6 +45,7 @@
 #include "../HoleWashers.hpp"
 #include "../SolidTeeth.hpp"
 #include "../BandLines.hpp"
+#include "../LineDirections.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
@@ -947,6 +948,56 @@ static bool mirrored_in_thin_plate(const Layer &layer, const Surface &surface, c
     return area(intersection_ex(ExPolygons{ surface.expolygon }, sparse)) < 0.5 * surface.expolygon.area();
 }
 
+static void turn_lines_by_colour(const Layer &layer, std::vector<SurfaceFill> &surface_fills)
+{
+	if (!shows_colours_by_lines(*layer.object()) || layer.regions().size() < 2)
+		return;
+	std::vector<TurnedLines> under_tops;
+	if (layer.upper_layer) {
+		ExPolygons tops;
+		for (const LayerRegion *layerm : layer.upper_layer->regions())
+			append(tops, to_expolygons(layerm->fill_surfaces.filter_by_type(stTop)));
+		for (const TurnedLines &lines : layer.upper_layer->turned_lines)
+			under_tops.push_back({ lines.angle, intersection_ex(lines.area, tops) });
+	}
+
+	const size_t plain_fills = surface_fills.size();
+	for (size_t i = 0; i < plain_fills; ++i) {
+		const Surface            surface = surface_fills[i].surface;
+		std::vector<TurnedLines> turned;
+		if (surface.is_nonplanar()) {
+			for (const NonplanarSurface &curved : layer.regions()[surface_fills[i].region_id]->nonplanar_surfaces())
+				if (curved.stable_id == surface.source_surface_id) {
+					turned = turned_lines(layer, curved);
+					break;
+				}
+		} else if (surface.surface_type == stTop || surface.surface_type == stBottom) {
+			turned = layer.turned_lines;
+			surface_fills[i].params.fixed_angle = true;
+		} else if (surface.surface_type == stInternalSolid && surface_fills[i].params.pattern != ipConcentricInternal)
+			turned = under_tops;
+		if (turned.empty())
+			continue;
+		const bool               edged = surface.surface_type == stTop || surface.surface_type == stBottom;
+		const float              line  = float(scale_(surface_fills[i].params.spacing));
+		std::vector<TurnedLines> split = split_by_direction(turned, std::move(surface_fills[i].expolygons), edged ? line : 2.f * line);
+		surface_fills[i].expolygons = std::move(split.front().area);
+		for (size_t k = 1; k < split.size(); ++k) {
+			SurfaceFill fill   = surface_fills[i];
+			ExPolygons  inside = edged ? offset2_ex(split[k].area, -1.85f * line, 0.75f * line) : offset_ex(split[k].area, 0.15f * line);
+			if (edged) {
+				fill.expolygons     = diff_ex(split[k].area, inside);
+				fill.params.pattern = ipConcentric;
+				surface_fills.push_back(fill);
+			}
+			fill.expolygons     = std::move(inside);
+			fill.params.pattern = surface_fills[i].params.pattern;
+			fill.params.angle  += split[k].angle;
+			surface_fills.push_back(std::move(fill));
+		}
+	}
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1404,6 +1455,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 			}
 		}
 	}
+
+	turn_lines_by_colour(layer, surface_fills);
 
 	return surface_fills;
 }
@@ -2040,22 +2093,25 @@ void Layer::make_ironing()
 		float  extrusion_width  = Flow::rounded_rectangle_extrusion_width_from_spacing(float(nozzle_dmr), float(extrusion_height));
 		double flow_mm3_per_mm = nozzle_dmr * extrusion_height;
         Surface surface_fill(stTop, ExPolygon());
-        for (ExPolygon &expoly : ironing_areas) {
-			surface_fill.expolygon = std::move(expoly);
-			Polylines polylines;
-			try {
-				polylines = f->fill_surface(&surface_fill, fill_params);
-			} catch (InfillFailedException &) {
+        for (TurnedLines &lines : split_by_direction(this->turned_lines, std::move(ironing_areas), float(scale_(nozzle_dmr)))) {
+			f->angle = float(ironing_params.angle) + lines.angle;
+			for (ExPolygon &expoly : lines.area) {
+				surface_fill.expolygon = std::move(expoly);
+				Polylines polylines;
+				try {
+					polylines = f->fill_surface(&surface_fill, fill_params);
+				} catch (InfillFailedException &) {
+				}
+				if (! polylines.empty()) {
+					ExtrusionEntityCollection *eec = nullptr;
+					ironing_params.layerm->fills.entities.push_back(eec = new ExtrusionEntityCollection());
+					eec->no_sort = true;
+					extrusion_entities_append_paths(
+						eec->entities, std::move(polylines),
+						erIroning,
+						flow_mm3_per_mm, extrusion_width, float(extrusion_height));
+				}
 			}
-	        if (! polylines.empty()) {
-				ExtrusionEntityCollection *eec = nullptr;
-		        ironing_params.layerm->fills.entities.push_back(eec = new ExtrusionEntityCollection());
-				eec->no_sort = true;
-		        extrusion_entities_append_paths(
-		            eec->entities, std::move(polylines),
-		            erIroning,
-		            flow_mm3_per_mm, extrusion_width, float(extrusion_height));
-		    }
 		}
 
 		i = j;
