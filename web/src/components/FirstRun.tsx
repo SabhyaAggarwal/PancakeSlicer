@@ -124,7 +124,7 @@ function DropZone() {
   useEffect(warmSamples, []);
   return (
     <div className="fr-drop">
-      <div className="fr-drop-title">Drop a model</div>
+      <div className="fr-drop-title">Drop a model here</div>
       <div className="fr-actions">
         <button type="button" className="btn-primary fr-add" onClick={openFileDialog}>
           Add model<kbd>{MOD}I</kbd>
