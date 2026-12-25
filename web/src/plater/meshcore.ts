@@ -100,7 +100,8 @@ export function vertexNormals(p: Float32Array, index: Uint32Array): Float32Array
 export function creaseSplit(p: Float32Array, index: Uint32Array, creaseDeg = 30, lineDeg = 40): { positions: Float32Array; normals: Float32Array; index: Uint32Array; edges: Float32Array } {
   const nt = index.length / 3, nv = p.length / 3;
   const limit = Math.cos(creaseDeg * Math.PI / 180), lineLimit = Math.cos(lineDeg * Math.PI / 180);
-  const fn = new Float32Array(nt * 3), angle = new Float32Array(nt * 3);
+  const fn = new Float32Array(nt * 3), angle = new Float32Array(nt * 3), needle = new Uint8Array(nt);
+  const thinnest = 2e-4 * diagonal(p);
   for (let t = 0; t < nt; t++) {
     const a = 3 * index[3 * t], b = 3 * index[3 * t + 1], c = 3 * index[3 * t + 2];
     const cbx = p[c] - p[b], cby = p[c + 1] - p[b + 1], cbz = p[c + 2] - p[b + 2];
@@ -108,6 +109,7 @@ export function creaseSplit(p: Float32Array, index: Uint32Array, creaseDeg = 30,
     const nx = cby * abz - cbz * aby, ny = cbz * abx - cbx * abz, nz = cbx * aby - cby * abx;
     const l = Math.hypot(nx, ny, nz);
     if (l > 0) fn[3 * t] = nx / l, fn[3 * t + 1] = ny / l, fn[3 * t + 2] = nz / l;
+    if (l <= thinnest * Math.max(Math.hypot(cbx, cby, cbz), Math.hypot(abx, aby, abz), Math.hypot(cbx - abx, cby - aby, cbz - abz))) needle[t] = 1;
     for (let k = 0; k < 3; k++) {
       const o = 3 * index[3 * t + k], u = 3 * index[3 * t + (k + 1) % 3], w = 3 * index[3 * t + (k + 2) % 3];
       const ux = p[u] - p[o], uy = p[u + 1] - p[o + 1], uz = p[u + 2] - p[o + 2];
@@ -159,17 +161,21 @@ export function creaseSplit(p: Float32Array, index: Uint32Array, creaseDeg = 30,
       if (shared === 1 && v > w) continue;
       const open = shared !== 1;
       const f = 3 * t, h = 3 * other;
-      const sliver = !(fn[f] || fn[f + 1] || fn[f + 2]) || !open && !(fn[h] || fn[h + 1] || fn[h + 2]);
+      const sliver = needle[t] || !open && needle[other];
       if (sliver || !open && fn[f] * fn[h] + fn[f + 1] * fn[h + 1] + fn[f + 2] * fn[h + 2] >= lineLimit) continue;
       ends.push(v, w);
     }
   return { positions: positions.slice(0, count * 3), normals: normals.slice(0, count * 3), index: out, edges: featureLines(p, ends) };
 }
 
-function featureLines(p: Float32Array, ends: number[]): Float32Array {
+function diagonal(p: Float32Array): number {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[i + k]); max[k] = Math.max(max[k], p[i + k]); }
-  const shortest = 0.03 * Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+  return Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+}
+
+function featureLines(p: Float32Array, ends: number[]): Float32Array {
+  const shortest = 0.05 * diagonal(p);
   const parent = new Map<number, number>();
   const root = (v: number): number => {
     let r = v;

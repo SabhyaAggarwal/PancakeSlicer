@@ -8,7 +8,6 @@ import { confirmDialog } from '../components/Ask';
 import { Check } from '../components/Check';
 import { NumberBox } from '../components/Field';
 import { Range } from '../components/Range';
-import { Segmented } from '../components/kit';
 import { responseError } from '../api/access';
 import { controlPrinter, deviceWebUi, presenceStatus, statusLine, type PrinterConnection, type PrinterStatus, type StatusTone } from './connections';
 import { printerCapabilities } from './capabilities';
@@ -39,9 +38,8 @@ const ControlError = ({ error }: { error: string | null }) => error ? <span clas
 function TemperatureRow({ printer, command, label, actual, target, min = 0, max, editable, offline }: { printer: string; command: DeviceCommand; label: string; actual: number; target?: number; min?: number; max: number; editable: boolean; offline: boolean }) {
   const ctl = useDeviceControl(printer, command, target);
   return <ControlRow label={label}>{(id) => <><span className="device-row-value"><span className="device-row-actual">{Math.round(actual)} °C</span>
-    <span className="device-row-to">Target</span>
-    {editable ? <NumberBox labelledBy={id} label={`${label} target`} value={ctl.value ?? 0} min={min} max={max} unit="°C" readOnly={offline} onCommit={ctl.commit} />
-      : <span>{target != null ? Math.round(target) : '–'} °C</span>}</span><ControlError error={ctl.error} /></>}</ControlRow>;
+    {editable ? <><span className="device-row-to">Target</span><NumberBox labelledBy={id} label={`${label} target`} value={ctl.value ?? 0} min={min} max={max} unit="°C" off="Off" readOnly={offline} onCommit={ctl.commit} /></>
+      : target != null && <><span className="device-row-to">Target</span><span>{Math.round(target)} °C</span></>}</span><ControlError error={ctl.error} /></>}</ControlRow>;
 }
 
 function FanRow({ printer, fan, label, reported, min, max, offline }: { printer: string; fan: string; label: string; reported: number; min: number; max: number; offline: boolean }) {
@@ -60,7 +58,7 @@ const fanLabel = (name: string) => {
   if (name.toLowerCase() === 'fan') return 'Fan';
   const words = name.toLowerCase().split(/[_\s]+/).filter((w) => w && w !== 'fan').map((w) => w === 'auxiliary' ? 'aux' : w);
   const label = (words[0] === 'aux' ? words.filter((w) => w !== 'cooling') : words).join(' ') || name;
-  return `${label[0].toUpperCase()}${label.slice(1)} fan`;
+  return `${label[0].toUpperCase()}${label.slice(1)}${label.length > 14 ? '' : ' fan'}`;
 };
 const duration = (seconds: number) => { const n = Math.max(0, Math.round(seconds / 60)); return n >= 60 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${n} min`; };
 const preciseDuration = (seconds: number) => { const n = Math.max(0, Math.floor(seconds)); return `${n >= 3600 ? `${Math.floor(n / 3600)}h ` : ''}${Math.floor(n / 60) % 60}m ${n % 60}s`; };
@@ -138,7 +136,7 @@ function DeviceWebUi({ url, api, name }: { url: string; api?: string; name: stri
     };
   }, [showDeviceUi, mixedContent, url, api]);
   return <div className="device-webui">
-    <div className="device-webui-bar"><span className="device-webui-url" title={url}>{url}</span><a className="btn slant device-action" href={url} target="_blank" rel="noreferrer noopener">Open in browser</a></div>
+    <div className="device-webui-bar"><span className="device-webui-url" title={url}>{url}</span><a className="btn device-action" href={url} target="_blank" rel="noreferrer noopener">Open in browser</a></div>
     {(mixedContent || error) && <p role="status" className="device-webui-blocked">{mixedContent ? 'This HTTP address can only be opened in a separate tab.' : 'The device web UI could not be embedded.'}</p>}
     {!mixedContent && ready && <iframe className="device-webui-frame" src={url} title={`${name} web UI`} referrerPolicy="no-referrer"
       sandbox="allow-same-origin allow-scripts allow-forms allow-downloads" />}
@@ -197,16 +195,18 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
     {capabilities.chamber && readings?.chamber && <TemperatureRow label="Chamber" actual={readings.chamber.actual} target={readings.controls?.chamber ? readings.chamber.target : undefined} min={readings.controls?.chamber?.min} max={readings.controls?.chamber?.max ?? 60} editable={(bambu || moonraker) && !!readings.controls?.chamber} offline={offline} printer={connection.printer} command={{ control: 'chamber' }} />}</>;
   const phrase = !live ? 'Reconnecting…' : canStop ? status?.state === 'paused' ? 'Paused' : status?.state === 'busy' ? 'Printer busy' : 'Printing' : end.label;
   const tone = !live ? 'offline' : canStop ? status?.state === 'busy' ? undefined : 'printing' : end.tone;
+  const idle = live && !canStop && status?.state !== 'finished' && !end.tone && !status?.file;
   const jobDuration = moonraker ? preciseDuration : duration;
-  const progress = canStop ? status?.progress : status?.state === 'finished' && filename ? 1 : undefined;
+  const progress = canStop ? status?.progress : undefined;
   const ams = bambu && trays.length > 0 && <AmsCard printer={connection.printer} model={model} trays={trays} busy={busy} idle={!canStop} act={act} />;
   const temperatures = !!(readings?.nozzle || readings?.nozzle_temps?.length || readings?.bed || (capabilities.chamber && readings?.chamber));
   const webUi = deviceWebUi(connection), [mode, setMode] = useState(() => deviceModes.get(connection.printer) ?? 'overview');
   const web = !!webUi && mode === 'web';
-  const switcher = webUi && <div className="device-mode"><Segmented label="Device view" value={web ? 'web' : 'overview'} options={[{ id: 'overview', label: 'Overview' }, { id: 'web', label: 'Web UI' }]}
-    onChange={(next) => { deviceModes.set(connection.printer, next); setMode(next); }} /></div>;
+  const shownJob = !idle && status !== undefined && !!filename;
+  const size = useStore((s) => s.records.printers.find((p) => p.id === connection.printer)?.nozzles.map((n) => `${Math.round(n.diameter * 1000) / 1000} mm`).join(' / '));
+  const head = <header className="device-head-row"><h1>{connection.name}{size && <span>{size}</span>}</h1>{!shownJob && !web && status !== undefined && <span className="device-head-state status-text" data-tone={tone}>{phrase}</span>}<span className="device-head-gap"/>{webUi && <button type="button" className="btn" onClick={() => { const next = web ? 'overview' : 'web'; deviceModes.set(connection.printer, next); setMode(next); }}>{web ? 'Overview' : 'Web UI'}</button>}{status && !status.online && status.link !== 'connecting' && <button type="button" className="btn" onClick={() => openConnection(connection.printer)}>Connection</button>}<button type="button" className="btn" onClick={() => openLibrary('machine', { name: connection.printer })}>Edit printer</button></header>;
   const webApi = connection.kind === 'moonraker' ? connection.url : undefined;
-  if (web) return <article className="device-panel" data-mode="web" aria-label={connection.name}>{switcher}<DeviceWebUi key={JSON.stringify([webUi, webApi])} url={webUi} api={webApi} name={connection.name} /></article>;
+  if (web) return <article className="device-panel" data-mode="web" aria-label={connection.name}>{head}<DeviceWebUi key={JSON.stringify([webUi, webApi])} url={webUi} api={webApi} name={connection.name} /></article>;
   if (hidden) return null;
   const waiting = status === undefined;
   const skelRows = (labels: string[]) => labels.map((label) => <div key={label} className="device-row"><span className="device-row-label">{label}</span><span className="device-row-value"><Skeleton width={150} height={12}/></span></div>);
@@ -214,30 +214,26 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const historySkeleton = !historyLoaded && <Card title="Recent jobs" className="device-recent"><ol className="device-history" role="status" aria-busy="true" aria-label="Fetching recent jobs…">
     {[0, 1, 2].map((i) => <li key={i}><strong><Skeleton width="40%" height={12}/></strong><time><Skeleton width={90} height={10}/></time><span><Skeleton width={56} height={10}/></span></li>)}</ol></Card>;
   return <article className="device-panel" aria-label={connection.name}>
-    {switcher}
+    {head}
     <RecordProblem kind="machine" id={connection.printer} className="device-problem"/>
     {error && <p role="alert" className="device-command-error">{error}</p>}
     <div className="device-layout">
-      <div className="device-left"><DeviceCamera printer={connection.printer} cover={cover} light={light} lightLabel={lightLabel} cameraLabel={capabilities.cameraLabel} busy={offline} onLight={() => lightCtl.commit(light ? 0 : 1)} />
-        {ams || amsSkeleton || <SlotsCard printer={connection.printer} live={live}/>}
-      </div>
-      <div className="device-status">
-        <section className="device-job" aria-label="Print job">
+      <div className="device-left">
+        {shownJob && <section className="device-job" aria-label="Print job">
           {status?.job?.thumbnail && !thumbnailFailed && <div className="device-job-art"><img src={appUrl(status.job.thumbnail)} alt={`Plate ${status.job.plate}`} onError={() => failThumbnail(true)} /></div>}
           <div className="device-job-content">
-            <strong className="device-job-name">{waiting ? <Skeleton width={'45%'} height={16} style={{ margin: '3px 0' }}/> : filename ? jobName(filename) : 'No active print'}</strong>
-            <span className="device-job-state">{status?.job && filename && <span>Plate {status.job.plate}</span>}<span className="status-text" data-tone={tone}>{phrase}</span>{!canStop && live && end.reason && <span>{end.reason}</span>}</span>
-            {progress != null && <div className="device-job-progress"><progress max="1" value={progress} aria-label="Print progress" /><strong>{moonraker ? Math.floor(progress * 100) : Math.round(progress * 100)}<small>%</small></strong></div>}
-            {canStop && moonraker && <div className="device-job-meta">
-              {status?.elapsed_s != null && <span>Elapsed {preciseDuration(status.elapsed_s)}</span>}
-              <span>File estimate {status?.file_estimate_s != null ? preciseDuration(status.file_estimate_s) : '–'}</span>
-              <span>Slicer estimate {status?.slicer_estimate_s != null ? preciseDuration(status.slicer_estimate_s) : '–'}</span>
-            </div>}
-            {canStop && <div className="device-job-meta">{status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` / ${status.layers}`}</span>}{status?.remaining_s != null && <span>{jobDuration(status.remaining_s)} left</span>}{eta && <span>ETA {eta}</span>}</div>}
+            <strong className="device-job-name">{jobName(filename)}</strong>
+            <span className="device-job-state"><span className="status-text" data-tone={tone}>{phrase}</span>{status?.job && <span>Plate {status.job.plate}</span>}{canStop && status?.layer != null && status.layer > 0 && <span>Layer {status.layer}{status.layers != null && ` of ${status.layers}`}</span>}{!canStop && live && end.reason && <span>{end.reason}</span>}</span>
+            {progress != null && <div className="device-job-progress"><progress max="1" value={progress} aria-label="Print progress" /><strong>{moonraker ? Math.floor(progress * 100) : Math.round(progress * 100)}%</strong></div>}
+            {canStop && status?.remaining_s != null && <strong className="device-job-left">{jobDuration(status.remaining_s)} left{eta && <span>Done at {eta}</span>}</strong>}
           </div>
           {canStop && <div className="device-job-actions">{canSkip && <button className="btn" type="button" disabled={busy} onClick={() => setSkipping(status?.file)}>Skip objects</button>}{active && !(status?.state === 'paused' && connection.limited_controls) && <button className="btn" type="button" disabled={busy} onClick={() => run(status?.state === 'paused' ? 'resume' : 'pause')}>{status?.state === 'paused' ? 'Resume' : 'Pause'}</button>}<button className="btn btn-danger" type="button" disabled={busy} onClick={() => run('stop')}>Stop</button></div>}
-        </section>
+        </section>}
         {canSkip && skipping !== undefined && skipping === status?.file && <SkipObjects printer={connection.printer} name={connection.name} status={status} offline={offline} onClose={() => setSkipping(undefined)} />}
+        <DeviceCamera printer={connection.printer} cover={cover} light={light} lightLabel={lightLabel} cameraLabel={capabilities.cameraLabel} busy={offline} onLight={() => lightCtl.commit(light ? 0 : 1)} />
+        {ams || amsSkeleton || <SlotsCard printer={connection.printer} live={live} nozzles={false}/>}
+      </div>
+      <div className="device-status">
         {temperatures ? <Card title="Temperatures" action={staleTag} className={`device-temperatures${stale ? ' device-stale' : ''}`}>{temperatureRows}</Card>
           : waiting && <Card title="Temperatures" className="device-temperatures"><div role="status" aria-busy="true" aria-label="Checking temperatures…">{skelRows(['Nozzle', 'Bed'])}</div></Card>}
         {(fans.length > 0 || speed != null || light != null) && <Card title="Controls" action={staleTag} className={`device-controls${stale ? ' device-stale' : ''}`}>
@@ -256,7 +252,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   </article>;
 }
 
-const openConnection = (printer: string) => openLibrary('machine', { name: printer });
+const openConnection = (printer: string) => openLibrary('machine', { name: printer, aux: 'Connection' });
 
 function OfflinePanel({ printer, name, cover }: { printer: string; name: string; cover?: string }) {
   const enabled = useStore((s) => s.printerConnections.enabled);
@@ -280,16 +276,15 @@ export function DeviceView({ hidden = false }: { hidden?: boolean }) {
   useEffect(() => { if (asked.at && asked.printer) select(asked.printer); }, [asked.at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!hidden) document.querySelector('.device-printer[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [current?.setup.key, hidden]);
   return <main className="device-view" aria-label="Device" hidden={hidden}>
-    <aside className="device-list" aria-label="Printers"><h2>Printers</h2><div className="device-printer-rows">{printers.map(({ setup, connection }) => {
-      const own = connection?.name && connection.name !== setup.name ? connection.name : connection?.serial ? `Serial ${connection.serial.slice(-4)}` : undefined;
+    <aside className="device-list" aria-label="Printers"><h2 className="field-label-hidden">Printers</h2><div className="device-printer-rows">{printers.map(({ setup, connection }) => {
+      const own = connection?.name && !setup.name.toLowerCase().includes(connection.name.toLowerCase()) ? connection.name : undefined;
       const cover = printerCover(setup.vendor, {}, setup.model);
       const state = connection ? presenceStatus(connections.live, connection, connections.status[connection.printer], true) : { label: 'Not connected', tone: 'offline' as const };
       return <button type="button" className="device-printer" aria-pressed={setup.key === current?.setup.key} key={setup.key} onClick={() => select(setup.key)}>
         <PrinterRender cover={cover} /><span><strong>{setup.name}</strong>{own && <span className="device-printer-own">{own}</span>}<span className="status-text" data-tone={state.tone}>{state.label}</span></span>
       </button>;
     })}{!printers.length && <p className="device-muted">No printers yet</p>}</div>
-      <div className="device-list-actions">{current && connections.enabled && <button type="button" className="btn" onClick={() => openConnection(current.setup.key)}>Connection</button>}
-        <button type="button" className="btn device-manage" onClick={() => openLibrary('machine')}>Manage printers</button></div></aside>
+      <div className="device-list-actions"><button type="button" className="btn device-manage" onClick={() => openLibrary('machine')}>Manage printers</button></div></aside>
     {current?.connection ? <DevicePanel key={current.setup.key} connection={{ ...current.connection, name: current.setup.name }} model={current.setup.model || current.connection.model || ''} cover={printerCover(current.setup.vendor, {}, current.setup.model)} status={connections.status[current.setup.key]} live={connections.live} hidden={hidden} />
       : current ? <OfflinePanel key={current.setup.key} printer={current.setup.key} name={current.setup.name} cover={printerCover(current.setup.vendor, {}, current.setup.model)}/>
       : <div className="device-empty"><h1>Add a printer</h1><p>Add your printer to start slicing for it and keep all its filaments handy here.</p></div>}

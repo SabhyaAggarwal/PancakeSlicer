@@ -6,11 +6,11 @@ import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { setState, toast, useStore } from '../state/store';
 import { setThemePref, subscribeTheme, themePref, type ThemePref } from '../theme';
 import { cameraPrefsSnapshot, setCameraPrefs, subscribeCamera, type CameraPrefs } from '../camera';
-import { InfoTip } from './InfoTip';
+import { LabelTip } from './InfoTip';
 import { appUrl } from '../app-url';
 import { writeClipboard } from '../clipboard';
 import { serverUsesAccessTokens } from '../api/client';
-import { Modal, ModalBody, ModalFooter, ModalTitle } from './Modal';
+import { Modal, ModalBody, ModalTitle } from './Modal';
 
 const About = preloadable(() => import('./About'));
 const PlateSettings = preloadable(() => import('./PlateSettings'));
@@ -88,10 +88,11 @@ function Preferences() {
   return (
     <Modal size="m" label="Preferences" onClose={close}>
       <ModalTitle title="Preferences" onClose={close} />
-      <ModalBody className="modal-fields">
+      <ModalBody className="modal-fields prefs-fields">
+        <h3 className="modal-group">General</h3>
         <div className="form-row"><span>Theme</span><Dropdown className="combo" aria-label="Theme" value={pref} onValueChange={(next) => setThemePref(next as typeof pref)} options={THEMES.map(([value, label]) => ({ value, label }))} /></div>
         <h3 className="modal-group">Camera</h3>
-        <div className="form-row"><span>Mouse controls<InfoTip label="Mouse controls">{'Default: Left-drag to rotate, right- or middle-drag to pan.\nTouchpad: Alt+drag to rotate, Shift+drag to pan.'}</InfoTip></span>
+        <div className="form-row"><LabelTip label="Mouse controls">{'Default: Left-drag to rotate, right- or middle-drag to pan.\nTouchpad: Alt+drag to rotate, Shift+drag to pan.'}</LabelTip>
           <Dropdown className="combo" aria-label="Camera style" value={camera.style} onValueChange={(next) => setCameraPrefs({ style: next as CameraPrefs['style'] })} options={[{ value: 'default', label: 'Default' }, { value: 'touchpad', label: 'Touchpad' }]} /></div>
         <label className="form-row"><span>Orbit speed</span>
           <input className="text num" type="number" min={0.05} max={2} step={0.05} value={camera.orbitMult}
@@ -109,7 +110,7 @@ function Preferences() {
         {!desktop && (
           <>
             <h3 className="modal-group">CLI &amp; MCP</h3>
-            <div className="form-row"><span>MCP client config<InfoTip label="MCP client config">{`Connects to ${serverUrl}. In the desktop app or Docker: docker exec -i CONTAINER pancakeslicer mcp`}</InfoTip></span>
+            <div className="form-row"><LabelTip label="MCP client config">{`Connects to ${serverUrl}. In the desktop app or Docker: docker exec -i CONTAINER pancakeslicer mcp`}</LabelTip>
               <span><button type="button" className="btn" onClick={() => void copyMcpConfig()}>{copied ? 'Copied' : 'Copy JSON'}</button></span></div>
           </>
         )}
@@ -117,7 +118,6 @@ function Preferences() {
         <label className="modal-check"><Check checked={developerMode} onCheckedChange={(next) => setDeveloperMode(next)} />Developer mode</label>
         {<label className="modal-check"><Check checked={mixed} onCheckedChange={(next) => setMixedTemperatures(next)} />Allow mixed filament temperatures</label>}
       </ModalBody>
-      <ModalFooter><button type="button" className="btn-primary" onClick={close}>Close</button></ModalFooter>
     </Modal>
   );
 }

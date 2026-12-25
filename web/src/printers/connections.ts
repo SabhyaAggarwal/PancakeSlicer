@@ -4,7 +4,7 @@ import { mutation, responseError } from '../api/access';
 import { getState, setState } from '../state/store';
 import { printerCapabilities, printerModel } from './capabilities';
 import type { Transfer } from '../flow/transfer';
-import { joinParts, SEP } from '../separator';
+import { SEP } from '../separator';
 
 export type ConnectionKind = 'bambu-lan' | 'bambu-connect' | 'moonraker' | 'octoprint' | 'prusalink' | 'duet' | 'flashforge' | 'creality' | 'elegoolink' | 'repetier';
 export interface PrinterConnection {
@@ -131,14 +131,14 @@ export function deviceWebUi(connection: PrinterConnection): string | undefined {
 export function statusLine(st: PrinterStatus | undefined): string {
   if (!st) return '';
   if (!st.online) return st.link === 'connecting' ? 'Connecting…' : 'Offline';
-  const word = { idle: 'Connected', printing: 'Printing', paused: 'Paused', finished: 'Finished', failed: 'Last print failed', busy: 'Busy', error: 'Error', offline: 'Printer offline', connecting: 'Connecting…', unknown: 'Connected (send only)' }[st.state];
+  const word = { idle: 'Online', printing: 'Printing', paused: 'Paused', finished: 'Finished', failed: 'Last print failed', busy: 'Busy', error: 'Error', offline: 'Printer offline', connecting: 'Connecting…', unknown: 'Online (send only)' }[st.state];
   const parts = [word + (st.progress != null && (st.state === 'printing' || st.state === 'paused') ? ` ${Math.round(st.progress * 100)}%` : '')];
   if (st.remaining_s && st.state === 'printing') {
     const m = Math.round(st.remaining_s / 60);
-    parts.push(m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${m} min left`);
+    parts.push(m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`);
   }
   if ((st.state === 'error' || st.state === 'failed') && st.detail && st.detail.toLowerCase() !== st.state) parts.push(st.detail);
-  return joinParts(parts);
+  return parts.join(', ');
 }
 export type StatusTone = 'online' | 'printing' | 'paused' | 'error' | 'offline';
 export function statusTone(st: PrinterStatus | undefined): StatusTone {

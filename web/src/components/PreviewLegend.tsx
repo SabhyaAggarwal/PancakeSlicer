@@ -4,7 +4,7 @@ import { Check } from './Check';
 import { MODE_LABELS } from '../nonplanar-mode';
 import { Dropdown } from './Dropdown';
 import { Caret } from './Caret';
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { effectiveConfig, getState, useStore } from '../state/store';
 import {
   CURVED_COLOR, EXTENDED_VIEWS, clearanceColor, NONPLANAR_COLORS, NONPLANAR_HUES, NONPLANAR_PLANAR_COLOR, OPTION_COLORS, RANGE_PALETTE, ROLE_COLORS, VIEW_TYPES, hexToRgb,
@@ -14,9 +14,10 @@ import type { PreviewData } from '../preview/data';
 import { ROLE_NAMES, spacedTime, type PrintStatistics } from '../preview/format';
 import type { PreviewScene } from '../preview/PreviewScene';
 import { canExtend, type PreviewUi } from './PreviewView';
+import { summarize } from '../flow/slice';
 import { clearanceScale } from '../preview/clearance';
-import { BP } from '../breakpoints';
-import { phoneSheetQuery } from '../workspace-sheet';
+import { phoneSheetQuery, useOverlayRail, usePhoneSheet } from '../workspace-sheet';
+import { RailSwitch } from './RailSwitch';
 import { Sep } from '../separator';
 import { slotFilaments } from '../profiles/slots';
 
@@ -47,6 +48,11 @@ export function Fold({ id, title, children }: { id: string; title: string; child
 
 function Swatch({ c }: { c: RGB }) {
   return <span className="lg-swatch" style={{ background: css(c) }} />;
+}
+
+const inkFor = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 140 ? 'dark' : 'light';
+function ToggleSwatch({ c }: { c: RGB }) {
+  return <span className="lg-toggle" data-ink={inkFor(c)} style={{ '--c': css(c) } as CSSProperties}><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden><path d="M3.5 7.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg></span>;
 }
 
 function RangeRows({ range, decimals, title }: { range: ColorRange | undefined; decimals: number; title?: string }) {
@@ -101,14 +107,14 @@ export const Legend = memo(function Legend(props: {
   headAction?: ReactNode;
 }) {
   const { data: d, ui, setUi, ranges } = props;
-  const [open, setOpen] = useState(true);
-  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(true), overlay = useOverlayRail(), phone = usePhoneSheet(), tablet = overlay && !phone;
+  const panel = useRef<HTMLDivElement>(null), contained = useRef<unknown>(null);
   useLayoutEffect(() => {
     const area = panel.current?.parentElement;
     if (!area) return;
     let band: number | null = null;
     const fit = () => {
-      const w = area.clientWidth, b = !phoneSheetQuery.matches && w >= BP.narrow ? 1 : 0;
+      const w = area.clientWidth, b = !phoneSheetQuery.matches && w >= 700 ? 1 : 0;
       if (w && b !== band) { band = b; setOpen(b === 1); }
     };
     fit();
@@ -123,7 +129,8 @@ export const Legend = memo(function Legend(props: {
     const fit = () => {
       const host = props.scene!.renderer.domElement.getBoundingClientRect(), r = el.getBoundingClientRect();
       const slider = el.parentElement?.querySelector('.layer-slider')?.getBoundingClientRect();
-      views.setInsets(open && r.width ? r.right - host.left + 12 : 0, slider ? host.right - slider.left : 0);
+      views.setInsets(open && r.width ? r.right - host.left + 12 : 0, slider ? host.right - slider.left + 12 : 0);
+      if (slider && r.width && contained.current !== props.scene) { contained.current = props.scene; props.scene!.contain(); }
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -131,7 +138,8 @@ export const Legend = memo(function Legend(props: {
     if (el.parentElement) ro.observe(el.parentElement);
     return () => { ro.disconnect(); views.setInsets(0, 0); };
   }, [open, props.scene]);
-  const total = d.totalTime(0);
+  const slicedTime = useStore((s) => s.job.state === 'done' ? summarize(s.job).timeS : null);
+  const total = (!d.done && slicedTime) || d.totalTime(0);
   const state = getState();
   const record = d.sourceUrl && state.job.id && d.sourceUrl === state.api?.movesUrl(state.job.id)
     ? state.job.status?.record : undefined;
@@ -155,6 +163,9 @@ export const Legend = memo(function Legend(props: {
   const focusRole = (r: number | null) => props.scene?.setFocus(r === null || ui.view !== 'feature' ? null : 1 << r);
   useEffect(() => () => props.scene?.setFocus(null), [props.scene, ui.view]);
 
+  const rest = total - d.roleTime.reduce((a, t) => a + t, 0);
+  const drawnMm = d.filamentMm.reduce((a, mm) => a + (mm ?? 0), 0), gramsPerMm = drawnMm > 0 ? filG / drawnMm : 0;
+
   const body = () => {
     if (EXTENDED_VIEWS.has(ui.view) && !d.header?.extended) return <div className="lg-row" role="status">Loading actual speed and clearance…</div>;
     switch (ui.view) {
@@ -164,9 +175,10 @@ export const Legend = memo(function Legend(props: {
             {ROLE_NAMES.map((name, r) => (d.roleTime[r] > 0 || d.roleFilament[r] > 0) && (
               <button key={r} type="button" className="lg-role-row" aria-pressed={!ui.vis.hiddenRoles.has(r)} onClick={() => toggleRole(r)}
                 onMouseEnter={() => focusRole(r)} onMouseLeave={() => focusRole(null)} onFocus={() => focusRole(r)} onBlur={() => focusRole(null)}>
-                <Swatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span>
+                <ToggleSwatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span><span className="lg-role-weight">{gramsPerMm > 0 && d.roleFilament[r] > 0 ? d.roleFilament[r] * gramsPerMm < 0.05 ? '<0.1 g' : spacedWeight(d.roleFilament[r] * gramsPerMm) : ''}</span>
               </button>
             ))}
+            {d.done && rest >= 1 && <button type="button" className="lg-role-row" aria-pressed={!!ui.vis.travel} onClick={() => toggle('travel')}><ToggleSwatch c={OPTION_COLORS.travel} /><span className="lg-role-name">Travel and other</span><span className="lg-role-time">{spacedTime(rest)}</span></button>}
           </div>
         );
       case 'height': return <RangeRows range={ranges?.height} decimals={2} />;
@@ -223,31 +235,33 @@ export const Legend = memo(function Legend(props: {
     ['seam', 'Seams', OPTION_COLORS.seam],
   ];
   const stats = props.scene?.lastFrame;
+  const fold = <button type="button" className="lg-collapse" aria-expanded={open} aria-label={open ? 'Fold legend' : 'Open legend'} onClick={() => setOpen(!open)}><Caret dir={open ? 'up' : 'down'} /></button>;
   const totalG = printStats?.total_weight_g ?? filG;
   const totalMm = totalsByExtruder.reduce((a, f) => a + f.mm, 0);
   return (
-    <div ref={panel} className={open ? 'legend' : 'legend closed'} aria-label="Legend">
-      <div className="lg-head">
-        <Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />
-        {props.headAction}
-        <button type="button" className="lg-collapse" aria-expanded={open} aria-label={open ? 'Fold legend' : 'Open legend'} onClick={() => setOpen(!open)}> {open ? <Caret dir="up" /> : 'Show'}</button>
-      </div>
+    <div ref={panel} className={open ? 'legend' : 'legend closed'} data-switch={tablet ? '' : undefined} aria-label="Legend">
+      <div className="lg-top">
+      {tablet && <RailSwitch panel="result"/>}
       {props.summary ?? (
         <div className="lg-summary">
           <div className="lg-stat"><span className="lg-stat-v">{spacedTime(total)}</span><span className="lg-stat-k">Print time</span></div>
-          <div className="lg-stat"><span className="lg-stat-v">{spacedWeight(totalG)}</span><span className="lg-stat-k">Filament{totalMm > 0 && <><Sep/>{(totalMm / 1000).toFixed(2)} m</>}</span></div>
+          <div className="lg-stat"><span className="lg-stat-v">{spacedWeight(totalG)}</span><span className="lg-stat-k">Filament{totalMm > 0 && <span className="lg-stat-more">{(totalMm / 1000).toFixed(2)} m</span>}</span></div>
           {!!printStats?.total_toolchanges && <div className="lg-stat"><span className="lg-stat-v">{printStats.total_toolchanges}</span><span className="lg-stat-k">{manualSwap ? 'Pauses' : 'Filament changes'}</span></div>}
         </div>
       )}
+        {(!open || tablet) && fold}
+      </div>
       {open && (
         <div className="lg-scroll">
-          {props.explain}
+          {props.explainOnly && <>{!tablet && <div className="lg-head lg-head-end">{fold}</div>}{props.explain}</>}
           {!props.explainOnly && (
             <>
+              <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}{!tablet && fold}</div>
               <div className="lg-body">{body()}</div>
-              <Fold id="show" title="Travel, seams and shells">
+              {props.explain}
+              <Fold id="show" title="Seams, retracts and shells">
                 <div className="lg-options">
-                  {options.map(([k, label, c]) => (
+                  {options.filter(([k]) => k !== 'travel' || ui.view !== 'feature').map(([k, label, c]) => (
                     <label key={k} className="lg-opt">
                       <Check checked={ui.vis[k] as boolean} onCheckedChange={() => toggle(k)} />
                       <Swatch c={c} />{label}

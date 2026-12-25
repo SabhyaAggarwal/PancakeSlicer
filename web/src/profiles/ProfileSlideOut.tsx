@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { recordOf } from './view';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { closeSlideOut, openSlideOutEditor } from '../navigation';
@@ -37,10 +38,11 @@ export default function ProfileSlideOut() {
     const t = setTimeout(() => focusSetting(target.type, target.setting!), reduced() ? 0 : 220);
     return () => clearTimeout(t);
   }, [target?.at]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!shown) return null;
-  return <aside ref={panel} tabIndex={-1} className="profile-slide-out" data-state={closing ? 'closing' : 'open'} aria-label="Profile settings">
+  const host = document.querySelector('.main');
+  if (!shown || !host) return null;
+  return createPortal(<aside ref={panel} tabIndex={-1} className="profile-slide-out" data-state={closing ? 'closing' : 'open'} aria-label="Profile settings">
     <div className="pso-content"><SlideOutEditor key={`${shown.type}:${shown.key}`} target={shown}/></div>
-  </aside>;
+  </aside>, host);
 }
 
 function SlideOutEditor({ target: { type, key, aux } }: { target: SlideOutTarget }) {

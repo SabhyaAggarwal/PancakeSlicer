@@ -1,3 +1,4 @@
+import { RailSwitch } from './components/RailSwitch';
 import { openUrlImport } from './url-import';
 import { UrlImportHost } from './components/UrlImport';
 import { Modal, ModalTitle } from './components/Modal';
@@ -330,7 +331,8 @@ export default function App() {
         {!sidebarHidden && <RailResizer />}
         <div className="canvas-area" data-viewport={tab}>
           <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
-          {sidebarHidden && (
+          {sidebarHidden && tab === 'preview' && <RailSwitch panel="result"/>}
+          {sidebarHidden && tab !== 'preview' && (
             <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Settings</button>
           )}
           <div style={{ display: tab === 'prepare' ? 'contents' : 'none' }}>
