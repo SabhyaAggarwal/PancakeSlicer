@@ -1131,8 +1131,9 @@ namespace Clipper2Lib {
     has_open_paths_ = false;
     if (scanline_list_.capacity() > 4096) std::vector<int64_t>().swap(scanline_list_);
     if (ending_edges_.capacity() > 4096) std::vector<Active*>().swap(ending_edges_);
-    if (sel_buf_.capacity() > 4096) std::vector<SelItem>().swap(sel_buf_);
-    if (sel_tmp_.capacity() > 4096) std::vector<SelItem>().swap(sel_tmp_);
+    if (beam_x_.capacity() > 4096) std::vector<int64_t>().swap(beam_x_);
+    if (beam_edges_.capacity() > 4096) std::vector<Active*>().swap(beam_edges_);
+    if (node_keys_.capacity() > 4096) std::vector<uint64_t>().swap(node_keys_);
     if (intersect_nodes_.capacity() > 4096) IntersectNodeList().swap(intersect_nodes_);
     if (outrec_list_.capacity() > 4096) OutRecList().swap(outrec_list_);
     if (minima_list_.capacity() > 4096) LocalMinimaList().swap(minima_list_);
@@ -3140,49 +3141,193 @@ namespace Clipper2Lib {
 
   bool ClipperBase::BuildIntersectList(const int64_t top_y)
   {
-    sel_buf_.clear();
-    for (Active* e = actives_; e; e = e->next_in_ael)
-      sel_buf_.push_back({ e->curr_x, e });
-
-    const size_t n = sel_buf_.size();
-    for (size_t lo = 0; lo + 1 < n; lo += 2)
+    if (beam_x_.size() < 2 * active_count_)
     {
-      if (sel_buf_[lo + 1].x < sel_buf_[lo].x)
-      {
-        AddNewIntersectNode(*sel_buf_[lo].edge, *sel_buf_[lo + 1].edge, top_y);
-        std::swap(sel_buf_[lo], sel_buf_[lo + 1]);
-      }
+      beam_x_.resize(4 * active_count_);
+      beam_edges_.resize(4 * active_count_);
     }
-
-    for (size_t width = 2; width < n; width <<= 1)
+    int64_t* const xs = beam_x_.data();
+    Active** const edges = beam_edges_.data();
+    size_t count = 0;
+    for (Active* e = actives_; e; e = e->next_in_ael)
     {
-      for (size_t lo = 0; lo + width < n; lo += (width << 1))
+      xs[count] = e->curr_x;
+      edges[count++] = e;
+    }
+    int64_t* const left_xs = xs + count;
+    Active** const left_edges = edges + count;
+
+    for (size_t width = 1; width < count; width *= 2)
+      for (size_t low = 0; low + width < count; low += 2 * width)
       {
-        const size_t mid = lo + width;
-        if (sel_buf_[mid - 1].x <= sel_buf_[mid].x) continue;
-        const size_t hi = (lo + (width << 1) < n) ? (lo + (width << 1)) : n;
-        sel_tmp_.assign(sel_buf_.begin() + lo, sel_buf_.begin() + mid);
-        size_t i = 0, j = mid, out = lo;
-        while (i < width && j < hi)
+        const size_t mid = low + width;
+        if (xs[mid - 1] <= xs[mid]) continue;
+        const size_t high = std::min(mid + width, count);
+        size_t out = mid - 1;
+        while (out > low && xs[out - 1] > xs[mid]) --out;
+        const size_t left_count = mid - out;
+        std::copy(xs + out, xs + mid, left_xs);
+        std::copy(edges + out, edges + mid, left_edges);
+        size_t left = 0, right = mid;
+        while (left < left_count && right < high)
         {
-          if (sel_buf_[j].x < sel_tmp_[i].x)
+          if (xs[right] < left_xs[left])
           {
-            Active* r_edge = sel_buf_[j].edge;
-            for (size_t k = width; k-- > i; )
-              AddNewIntersectNode(*sel_tmp_[k].edge, *r_edge, top_y);
-            sel_buf_[out++] = sel_buf_[j++];
+            for (size_t i = left_count; i-- > left; )
+              AddNewIntersectNode(*left_edges[i], *edges[right], top_y);
+            xs[out] = xs[right];
+            edges[out++] = edges[right++];
           }
           else
-            sel_buf_[out++] = sel_tmp_[i++];
+          {
+            xs[out] = left_xs[left];
+            edges[out++] = left_edges[left++];
+          }
         }
-        while (i < width) sel_buf_[out++] = sel_tmp_[i++];
+        std::copy(left_xs + left, left_xs + left_count, xs + out);
+        std::copy(left_edges + left, left_edges + left_count, edges + out);
       }
+    return intersect_nodes_.size() > 0;
+  }
+
+  static inline int BitCount(uint64_t value)
+  {
+    int bits = 0;
+    while (value >> bits) bits = bits < 63 ? bits + 1 : 64;
+    return bits;
+  }
+
+#if defined(__GLIBCXX__)
+  static inline void MoveMedianToFirst(uint64_t* first, uint64_t* a, uint64_t* b, uint64_t* c, int shift)
+  {
+    const uint64_t x = *a >> shift, y = *b >> shift, z = *c >> shift;
+    if (x < y) std::swap(*first, y < z ? *b : x < z ? *c : *a);
+    else std::swap(*first, x < z ? *a : y < z ? *c : *b);
+  }
+
+  static size_t PartitionKeys(uint64_t* keys, size_t count, uint64_t pivot, int shift, uint64_t* spare)
+  {
+    const uint64_t mask = (uint64_t(1) << shift) - 1;
+    const uint64_t low = pivot & ~mask, high = pivot | mask;
+    uint64_t* const lefts = spare, * const rights = spare + count + 1;
+    size_t left_count = 0, right_count = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+      lefts[left_count] = i;
+      left_count += keys[i] >= low;
+      rights[right_count] = count - 1 - i;
+      right_count += keys[count - 1 - i] <= high;
     }
-    return !intersect_nodes_.empty();
+    size_t swaps = 0;
+    const size_t limit = std::min(left_count, right_count);
+    for (; swaps < limit && lefts[swaps] < rights[swaps]; ++swaps)
+      std::swap(keys[lefts[swaps]], keys[rights[swaps]]);
+    size_t cut = count;
+    if (swaps < left_count) cut = lefts[swaps];
+    if (swaps > 0) cut = std::min<size_t>(cut, rights[swaps - 1]);
+    return cut;
+  }
+
+  static void RankKeys(uint64_t* keys, size_t count, int shift)
+  {
+    uint64_t values[16], sorted[16];
+    uint32_t ranks[16];
+    for (size_t i = 0; i < count; ++i)
+    {
+      values[i] = keys[i] >> shift;
+      uint32_t rank = static_cast<uint32_t>(i);
+      for (size_t j = 0; j < i; ++j)
+      {
+        const uint32_t before = values[i] < values[j];
+        ranks[j] += before;
+        rank -= before;
+      }
+      ranks[i] = rank;
+    }
+    for (size_t i = 0; i < count; ++i) sorted[ranks[i]] = keys[i];
+    std::copy(sorted, sorted + count, keys);
+  }
+
+  static bool SortKeys(uint64_t* keys, size_t count, int shift, int depth, uint64_t* spare)
+  {
+    while (count > 16)
+    {
+      if (depth-- == 0) return false;
+      MoveMedianToFirst(keys, keys + 1, keys + count / 2, keys + count - 1, shift);
+      const size_t cut = 1 + PartitionKeys(keys + 1, count - 1, keys[0], shift, spare);
+      if (!SortKeys(keys + cut, count - cut, shift, depth, spare)) return false;
+      count = cut;
+    }
+    RankKeys(keys, count, shift);
+    return true;
+  }
+#endif
+
+  bool ClipperBase::PackNodeKeys(int& index_bits)
+  {
+    const size_t count = intersect_nodes_.size();
+    int64_t left = intersect_nodes_[0].pt.x, right = left;
+    int64_t top = intersect_nodes_[0].pt.y, bottom = top;
+    for (const IntersectNode& node : intersect_nodes_)
+    {
+      left = std::min(left, node.pt.x);
+      right = std::max(right, node.pt.x);
+      top = std::min(top, node.pt.y);
+      bottom = std::max(bottom, node.pt.y);
+    }
+    index_bits = BitCount(count - 1);
+    const int x_shift = index_bits;
+    const int y_shift = x_shift + BitCount(static_cast<uint64_t>(right) - static_cast<uint64_t>(left));
+    if (y_shift + BitCount(static_cast<uint64_t>(bottom) - static_cast<uint64_t>(top)) > 63) return false;
+    if (node_keys_.size() < 3 * count) node_keys_.resize(6 * count);
+    for (size_t i = 0; i < count; ++i)
+    {
+      const Point64& pt = intersect_nodes_[i].pt;
+      node_keys_[i] = (static_cast<uint64_t>(bottom - pt.y) << y_shift) | (static_cast<uint64_t>(pt.x - left) << x_shift) | i;
+    }
+    return true;
+  }
+
+  void ClipperBase::ProcessManyIntersections()
+  {
+    const size_t count = intersect_nodes_.size();
+    bool sorted = false;
+#if defined(__GLIBCXX__)
+    int index_bits;
+    if (PackNodeKeys(index_bits))
+    {
+      uint64_t* const packed = node_keys_.data();
+      sorted = SortKeys(packed, count, index_bits, 2 * (BitCount(count) - 1), packed + count);
+      const uint64_t mask = (uint64_t(1) << index_bits) - 1;
+      for (size_t i = 0; i < count; ++i) packed[i] &= mask;
+    }
+#endif
+    if (!sorted)
+    {
+      std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSorter());
+      if (node_keys_.size() < count) node_keys_.resize(count);
+      std::iota(node_keys_.begin(), node_keys_.begin() + count, uint64_t(0));
+    }
+    uint64_t* const keys = node_keys_.data();
+    for (size_t i = 0; i < count; ++i)
+    {
+      if (!EdgesAdjacentInAEL(intersect_nodes_[keys[i]]))
+      {
+        size_t j = i + 1;
+        while (!EdgesAdjacentInAEL(intersect_nodes_[keys[j]])) ++j;
+        std::swap(keys[i], keys[j]);
+      }
+      ApplyIntersectNode(intersect_nodes_[keys[i]]);
+    }
   }
 
   void ClipperBase::ProcessIntersectList()
   {
+    if (intersect_nodes_.size() > 16)
+    {
+      ProcessManyIntersections();
+      return;
+    }
     if (intersect_nodes_.size() > 1)
       std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSorter());
 

@@ -294,16 +294,10 @@ namespace Clipper2Lib {
 		size_t vertex_slab_used_ = 0;
 		std::vector<int64_t> scanline_list_;
 		LocalMinimaList::const_iterator scanline_locmin_iter_;
-		struct SelItem {
-			int64_t x;
-			Active* edge;
-		};
 		std::vector<Active*> ending_edges_;
 		size_t ending_count_ = 0;
 		size_t active_count_ = 0;
 		bool beam_sorted_ = false;
-		std::vector<SelItem> sel_buf_;
-		std::vector<SelItem> sel_tmp_;
 		struct LevelRange { const int64_t* next; const int64_t* end; };
 		LevelRange levels_[2] = {};
 		size_t side_active_[2] = {};
@@ -315,6 +309,9 @@ namespace Clipper2Lib {
 		NodeArena outpt_nodes_{ sizeof(OutPt), alignof(OutPt) };
 		NodeArena outrec_nodes_{ sizeof(OutRec), alignof(OutRec) };
 		IntersectNodeList intersect_nodes_;
+		std::vector<int64_t> beam_x_;
+		std::vector<Active*> beam_edges_;
+		std::vector<uint64_t> node_keys_;
         HorzSegmentList horz_seg_list_;
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
@@ -349,6 +346,8 @@ namespace Clipper2Lib {
 		void ApplyIntersectNode(IntersectNode& node);
 		void ProcessIntersectList();
 		void FinishIntersectList(const int64_t top_y);
+		void ProcessManyIntersections();
+		bool PackNodeKeys(int& index_bits);
 		bool ProcessNearIntersectList();
 		bool NodesKeepOrder() const;
 		bool PopNearScanline(int64_t& y);
