@@ -464,7 +464,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .view-tab-job { margin-left: var(--s-3); color: var(--ink-3); font: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @container (max-width: 239px) { :root.orca-parity .pt-name > .pt-pencil { display: none; } }
 :where(.orca-parity) .view-tab-job > span { color: var(--info); }
-@media (max-width: 599px), (min-width: 900px) and (max-width: 1099px) { :where(.orca-parity) .view-tab-job { display: none; } }
+@media (max-width: 599px), (min-width: 900px) and (max-width: 1099px) { :root.orca-parity .view-tab > .view-tab-job { display: none; } }
 :where(.orca-parity) .view-switch.slant-seg > button { --slant-bg: transparent; color: var(--ink-2); }
 :where(.orca-parity) .view-switch.slant-seg > button[aria-pressed=true] { --slant-bg: var(--slant-fill-selected); color: var(--ink); }
 :where(.orca-parity) .menu-title[aria-current=page] { background: var(--selection-fill); }

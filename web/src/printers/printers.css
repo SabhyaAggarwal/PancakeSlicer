@@ -47,6 +47,7 @@
 :where(.orca-parity) .send-note { margin: 0; color: var(--ink-2); font: var(--t-small); }
 
 :where(.orca-parity) .connection-editor { display: grid; gap: var(--s-2); }
+:where(.orca-parity) .pf-full-editor .connection-editor { padding: var(--s-2) var(--s-5); }
 :where(.orca-parity) .connection-hint { padding-left: calc(11rem + var(--s-4)); }
 @media (max-width: 599px) { :where(.orca-parity) .connection-hint { padding-left: 0; } }
 :where(.orca-parity) .connection-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-1); }

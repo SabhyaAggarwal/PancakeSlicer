@@ -11,6 +11,7 @@
   :where(.orca-parity) .topbar-project-context { flex: none; }
   :where(.orca-parity) .compact-topbar .menu-title, :where(.orca-parity) .mock-badge { display: none; }
   :root.orca-parity .view-switch > .projects-button { display: none; }
+  :root.orca-parity .view-switch > .projects-button + .view-tab::before { border-left-width: 1px; border-top-left-radius: var(--slant-radius); border-bottom-left-radius: var(--slant-radius); }
   :where(.orca-parity) .app-menu-button { min-width: 44px; height: 44px; padding: 0 4px; }
   :where(.orca-parity) .app-menu-button > .app-menu-caret { display: inline-flex; }
   :where(.orca-parity) .compact-topbar .tabbar { height: 48px; gap: 4px; }
