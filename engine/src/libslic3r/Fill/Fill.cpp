@@ -272,6 +272,7 @@ struct SurfaceFillParams
 
     float       	density = 0.f;
     int   multiline = 1;
+    int   grid_sweep = -1;
     float 			anchor_length     = 1000.f;
     float 			anchor_length_max = 1000.f;
 
@@ -1369,6 +1370,83 @@ void export_group_fills_to_svg(const char *path, const std::vector<SurfaceFill> 
 }
 #endif
 
+static void take_turns_on_grid(const Layer &layer, std::vector<SurfaceFill> &fills)
+{
+    const size_t plain_fills = fills.size();
+    for (size_t i = 0; i < plain_fills; ++ i) {
+        const SurfaceFillParams &params = fills[i].params;
+        if (params.pattern != ipGrid || params.multiline > 1 || params.fixed_angle || fills[i].surface.thickness_layers > 1 || fills[i].expolygons.empty())
+            continue;
+        const LayerRegion       &layerm = *layer.regions()[fills[i].region_id];
+        const PrintRegionConfig &config = layerm.region().config();
+        if (! config.grid_infill_turns.value || config.infill_combination.value)
+            continue;
+        const double     nozzle  = params.flow.nozzle_diameter();
+        const double     limit   = config.infill_combination_max_layer_height.get_abs_value(nozzle);
+        const double     tallest = (limit > 0. ? std::min(limit, nozzle) : nozzle) + EPSILON;
+        auto pairs_with = [&layer, tallest](const Layer *other) { return other != nullptr && other->height + layer.height < tallest; };
+        if (! pairs_with(layer.lower_layer) && ! pairs_with(layer.upper_layer))
+            continue;
+        const float      sliver  = float(layerm.flow(frInfill).scaled_width());
+        const ExPolygons all     = std::move(fills[i].expolygons);
+        auto not_shared_with = [&](const Layer *other) {
+            if (! pairs_with(other))
+                return all;
+            ExPolygons sparse;
+            for (const size_t region_id : fills[i].region_id_group)
+                for (const Surface &surface : other->regions()[region_id]->fill_surfaces.surfaces)
+                    if (surface.surface_type == stInternal && surface.thickness_layers == 1)
+                        sparse.emplace_back(surface.expolygon);
+            return opening_ex(diff_ex(all, sparse), sliver);
+        };
+        const ExPolygons unpaired = not_shared_with(layer.lower_layer);
+        const ExPolygons last     = not_shared_with(layer.upper_layer);
+        const int        turn     = int(layer.id() % 2);
+        const SurfaceFill plain   = fills[i];
+        auto add = [&fills, &plain](ExPolygons &&expolygons, int sweep, const Flow &flow) {
+            if (expolygons.empty())
+                return;
+            fills.emplace_back(plain);
+            fills.back().params.flow       = flow;
+            fills.back().params.grid_sweep = sweep;
+            fills.back().expolygons        = std::move(expolygons);
+        };
+        if (layer.lower_layer != nullptr)
+            add(diff_ex(all, unpaired), turn, layerm.flow(frInfill, layer.height + layer.lower_layer->height));
+        add(ExPolygons(unpaired), turn, plain.params.flow);
+        add(ExPolygons(last), 1 - turn, plain.params.flow);
+    }
+}
+
+static void keep_wall_joins_thin(ExtrusionEntityCollection &fill, double direction, const Flow &thin)
+{
+    const Vec2d along(std::cos(direction), std::sin(direction));
+    for (ExtrusionEntity *&entity : fill.entities) {
+        const auto *path = dynamic_cast<const ExtrusionPath *>(entity);
+        if (path == nullptr)
+            continue;
+        auto         split  = std::make_unique<ExtrusionMultiPath>();
+        const auto  &points = path->polyline.points;
+        for (size_t i = 1; i < points.size(); ++ i) {
+            const Vec2d step = (points[i].to_point() - points[i - 1].to_point()).cast<double>();
+            const bool  join = std::abs(cross2(along, step)) > 0.01 * step.norm();
+            if (split->empty() || (split->paths.back().height != path->height) != join) {
+                split->paths.emplace_back(*path);
+                split->paths.back().polyline.points.assign(1, points[i - 1]);
+                if (join) {
+                    split->paths.back().mm3_per_mm = thin.mm3_per_mm();
+                    split->paths.back().height     = thin.height();
+                }
+            }
+            split->paths.back().polyline.points.emplace_back(points[i]);
+        }
+        if (! path->can_reverse())
+            split->set_reverse();
+        delete entity;
+        entity = split.release();
+    }
+}
+
 void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator)
 {
 	for (LayerRegion *layerm : m_regions)
@@ -1379,6 +1457,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 #endif
     LockRegionParam lock_param;
     std::vector<SurfaceFill>     surface_fills = group_fills(*this, lock_param);
+    take_turns_on_grid(*this, surface_fills);
 	const Slic3r::BoundingBox bbox 			= this->object()->bounding_box();
 	const auto                resolution 	= this->object()->print()->config().resolution.value;
 
@@ -1459,6 +1538,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         params.config               = &region_config;
         params.pattern              = surface_fill.params.pattern;
         params.fill_order           = surface_fill.params.fill_order;
+        params.grid_sweep           = surface_fill.params.grid_sweep;
 
         bool is_top_or_bottom = params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface;
         if (is_top_or_bottom) {
@@ -1523,6 +1603,10 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 			f->fill_surface_extrusion(&surface_fill.surface,
 				params,
 				region_fills);
+            if (surface_fill.params.grid_sweep >= 0 && surface_fill.params.flow.height() > this->height + EPSILON)
+                for (size_t i = fills_begin; i < region_fills.size(); ++ i)
+                    keep_wall_joins_thin(*static_cast<ExtrusionEntityCollection *>(region_fills[i]), f->angle + surface_fill.params.grid_sweep * M_PI / 2.,
+                                         layerm->flow(frInfill, this->height));
             for (size_t i = fills_begin; i < region_fills.size(); ++ i)
                 mark_fill_provenance(region_fills[i], surface_fill.surface, this->id());
 		}

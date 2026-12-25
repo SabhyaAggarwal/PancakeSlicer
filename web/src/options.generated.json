@@ -7646,6 +7646,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:4868",
     "type_id": 5
   },
+  "grid_infill_turns": {
+    "key": "grid_infill_turns",
+    "type": "Bool",
+    "label": "Grid lines take turns",
+    "full_label": "",
+    "tooltip": "Print one direction of the grid per layer, with each line two layers tall, so the nozzle hardly ever drives through lines it has just printed. Same grid, far less scraping at the crossings, and a little faster. Does nothing when two layers together are taller than the nozzle is wide.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "enable_wrapping_detection": {
     "key": "enable_wrapping_detection",
     "type": "Bool",

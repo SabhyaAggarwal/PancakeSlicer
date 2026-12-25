@@ -4781,6 +4781,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(100., true));
 
+    def = this->add("grid_infill_turns", coBool);
+    def->label = L("Grid lines take turns");
+    def->category = L("Strength");
+    def->tooltip = L("Print one direction of the grid per layer, with each line two layers tall, so the nozzle hardly ever drives through "
+                     "lines it has just printed. Same grid, far less scraping at the crossings, and a little faster. Does nothing when two "
+                     "layers together are taller than the nozzle is wide.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def          = this->add("enable_wrapping_detection", coBool);
     def->label   = L("Enable clumping detection");
     def->tooltip = L("Enable clumping detection");

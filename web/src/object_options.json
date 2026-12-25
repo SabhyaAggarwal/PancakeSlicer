@@ -231,6 +231,7 @@
 "skeleton_infill_line_width",
 "infill_combination",
 "infill_combination_max_layer_height",
+"grid_infill_turns",
 "fill_multiline",
 "tpms_adaptive",
 "tpms_interior_density",

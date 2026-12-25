@@ -1280,6 +1280,7 @@ static std::vector<std::string> s_Preset_print_options{
     "overhang_layer_contact",
     "infill_combination",
     "infill_combination_max_layer_height",
+    "grid_infill_turns",
     "support_bottom_interface_spacing",
     "enable_overhang_speed",
     "slowdown_for_curled_perimeters",

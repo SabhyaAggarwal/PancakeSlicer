@@ -2933,6 +2933,16 @@ Polylines FillGrid::fill_surface(const Surface *surface, const FillParams &param
 {
     Polylines polylines_out;
 
+    if (params.grid_sweep >= 0) {
+        FillParams one_way = params;
+        one_way.density *= 0.5f;
+        fill_surface_by_multilines(surface, one_way, { { float(params.grid_sweep * M_PI / 2.), 0.f } }, polylines_out);
+        if (this->layer_id / 2 % 2 == 1)
+            for (Polyline &polyline : polylines_out)
+                polyline.reverse();
+        return polylines_out;
+    }
+
     if (params.multiline > 1) {
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 0))

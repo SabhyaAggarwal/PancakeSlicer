@@ -2079,6 +2079,7 @@
             "tpms_interior_density",
             "tpms_adaptive_gradient",
             "gyroid_optimized",
+            "grid_infill_turns",
             "sparse_infill_smooth_factor",
             "infill_direction",
             "sparse_infill_rotate_template",
@@ -2187,6 +2188,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3035",
               "modes": {
                 "gyroid_optimized": "Simple"
+              }
+            },
+            {
+              "options": [
+                "grid_infill_turns"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "grid_infill_turns": "Simple"
               }
             },
             {
@@ -5208,6 +5218,7 @@
     "tpms_interior_density": "Advanced",
     "tpms_adaptive_gradient": "Advanced",
     "gyroid_optimized": "Simple",
+    "grid_infill_turns": "Simple",
     "sparse_infill_smooth_factor": "Advanced",
     "infill_direction": "Advanced",
     "sparse_infill_rotate_template": "Advanced",
@@ -5803,6 +5814,15 @@
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:856",
       "condition_source": "have_infill && pattern == ipGyroid && !have_tpms_adaptive"
+    },
+    {
+      "options": [
+        "grid_infill_turns"
+      ],
+      "condition": "(sparse_infill_density > 0) && (sparse_infill_pattern) == \"grid\" && !(infill_combination) && !(fill_multiline > 1)",
+      "effect": "visible",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "have_infill && pattern == ipGrid && !infill_combination && fill_multiline == 1"
     },
     {
       "options": [
