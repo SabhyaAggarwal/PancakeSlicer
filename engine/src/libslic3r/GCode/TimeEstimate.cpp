@@ -729,7 +729,8 @@ bool GCodeProcessor::Estimator::settles()
         if (settled())
             return true;
     }
-    return waits = false;
+    waits = false;
+    return false;
 }
 
 GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer& buffer)

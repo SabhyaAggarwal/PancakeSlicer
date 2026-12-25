@@ -4964,10 +4964,11 @@ SLIC3R_ALWAYS_INLINE void GCodeProcessor::move_to(const MoveTarget& target, G1Di
             TimeMachine& machine = m_time_processor.machines[i];
             if (!machine.enabled)
                 continue;
-            TimeBlock block;
-            static_cast<PlannedBlock&>(block) = motion.plan(i, time_delta, m_feedrate, type, machine.prev, machine.curr,
-                                                            machine.blocks.empty() ? nullptr : &machine.blocks.back(), m_tool_kinematics ? &rotary : nullptr);
+            const PlannedBlock planned = motion.plan(i, time_delta, m_feedrate, type, machine.prev, machine.curr,
+                                                     machine.blocks.empty() ? nullptr : &machine.blocks.back(), m_tool_kinematics ? &rotary : nullptr);
             std::swap(machine.prev, machine.curr);
+            TimeBlock& block = machine.blocks.emplace_back();
+            static_cast<PlannedBlock&>(block) = planned;
             block.move_type = type;
             block.skippable_type = m_skippable_type;
             block.g1_line_id = m_g1_line_id;
@@ -4980,7 +4981,6 @@ SLIC3R_ALWAYS_INLINE void GCodeProcessor::move_to(const MoveTarget& target, G1Di
             block.arc_continuation = origin == G1DiscretizationOrigin::G2G3 && !m_arc_first_block;
             if (origin == G1DiscretizationOrigin::G2G3)
                 m_arc_first_block = false;
-            machine.blocks.push_back(block);
         }
 
         if (m_time_processor.machines[0].blocks.size() > TimeProcessor::Planner::refresh_threshold)
