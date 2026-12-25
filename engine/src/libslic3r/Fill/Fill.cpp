@@ -915,8 +915,11 @@ static bool mirrored_in_thin_plate(const Layer &layer, const Surface &surface, c
     if (layer.print_z > z_limit || !config.solid_infill_rotate_template.value.empty() || !along(config.top_layer_direction.value) || !along(config.bottom_layer_direction.value) ||
         ((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction))
         return false;
-    const auto covered = [&surface](const Layer &other) {
-        return area(intersection_ex(ExPolygons{ surface.expolygon }, other.lslices)) > 0.5 * surface.expolygon.area();
+    if (first.id() % 2 != 0 && (config.top_layer_direction.value >= 0. || config.bottom_layer_direction.value >= 0.))
+        return false;
+    const BoundingBox box     = get_extents(surface.expolygon).inflated(SCALED_EPSILON);
+    const auto        covered = [&surface, &box](const Layer &other) {
+        return area(intersection_ex(ExPolygons{ surface.expolygon }, outlines_near(other, box))) > 0.5 * surface.expolygon.area();
     };
     const Layer *top = &layer;
     while (top->upper_layer != nullptr && covered(*top->upper_layer)) {
@@ -929,7 +932,9 @@ static bool mirrored_in_thin_plate(const Layer &layer, const Surface &surface, c
         return false;
     ExPolygons sparse;
     for (const LayerRegion *partner : layer.object()->get_layer(int(count - 1 - index))->regions())
-        append(sparse, to_expolygons(partner->fill_surfaces.filter_by_type(stInternal)));
+        for (const Surface &hollow : partner->fill_surfaces.surfaces)
+            if (hollow.surface_type == stInternal && box.overlap(get_extents(hollow.expolygon)))
+                sparse.emplace_back(hollow.expolygon);
     return area(intersection_ex(ExPolygons{ surface.expolygon }, sparse)) < 0.5 * surface.expolygon.area();
 }
 
@@ -1106,7 +1111,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
                                                                        region_config.solid_infill_rotate_template.value);
                         params.fixed_angle = !region_config.solid_infill_rotate_template.value.empty();
-                        if (runs_along_top_above(layer, surface, region_config) || (!is_bridge && mirrored_in_thin_plate(layer, surface, region_config)))
+                        if (runs_along_top_above(layer, surface, region_config) || (!is_bridge && params.pattern != ipAlignedRectilinear && mirrored_in_thin_plate(layer, surface, region_config)))
                             params.angle += float(M_PI / 2.);
                     }
                 }
@@ -1434,7 +1439,9 @@ static void split_fast_grid(const Layer &layer, std::vector<SurfaceFill> &fills)
             for (const LayerRegion *region : other->regions()) {
                 const PrintRegionConfig &same = region->region().config();
                 if (same.sparse_infill_pattern.value != config.sparse_infill_pattern.value || same.sparse_infill_density.value != config.sparse_infill_density.value ||
-                    same.infill_direction.value != config.infill_direction.value || same.sparse_infill_line_width != config.sparse_infill_line_width)
+                    same.infill_direction.value != config.infill_direction.value || same.sparse_infill_line_width != config.sparse_infill_line_width ||
+                    same.sparse_infill_rotate_template.value != config.sparse_infill_rotate_template.value || same.fill_multiline.value != config.fill_multiline.value ||
+                    same.z_rivets.value != config.z_rivets.value)
                     continue;
                 for (const Surface &surface : region->fill_surfaces.surfaces)
                     if (surface.surface_type == stInternal)
@@ -1880,6 +1887,10 @@ void Layer::make_ironing()
                     Geometry::deg2rad(config.top_layer_direction.value) :
                     calculate_infill_rotation_angle(this->object(), this->id(), config.solid_infill_direction.value, config.solid_infill_rotate_template.value);
                 double ironing_angle = (config.ironing_angle_fixed ? 0. : top_layer_base_angle) + config.ironing_angle * M_PI / 180.;
+                if (!config.ironing_angle_fixed && !top_layer_direction_set && config.top_surface_pattern.value != ipAlignedRectilinear &&
+                    std::any_of(layerm->fill_surfaces.surfaces.begin(), layerm->fill_surfaces.surfaces.end(),
+                                [&](const Surface &surface) { return surface.surface_type == stTop && mirrored_in_thin_plate(*this, surface, config); }))
+                    ironing_angle += 0.5 * M_PI;
                 if (config.align_infill_direction_to_model) {
                     auto m = this->object()->trafo().matrix();
                     ironing_angle += atan2((double)m(1, 0), (double)m(0, 0));

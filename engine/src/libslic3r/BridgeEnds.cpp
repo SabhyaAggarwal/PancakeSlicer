@@ -1,6 +1,7 @@
 #include "BridgeEnds.hpp"
 
 #include "Algorithm/LineSplit.hpp"
+#include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ExPolygon.hpp"
 #include "ExtrusionEntityCollection.hpp"
@@ -13,14 +14,25 @@
 
 namespace Slic3r {
 
+Polygons outlines_near(const Layer &layer, const BoundingBox &box)
+{
+    Polygons   out;
+    const bool known = layer.lslices_bboxes.size() == layer.lslices.size();
+    for (size_t i = 0; i < layer.lslices.size(); ++i)
+        if (box.overlap(known ? layer.lslices_bboxes[i] : get_extents(layer.lslices[i])))
+            append(out, ClipperUtils::clip_clipper_polygons_with_subject_bbox(layer.lslices[i], box));
+    return out;
+}
+
 static ExPolygons solid_below(const Layer &layer, const ExPolygon &area, float reach)
 {
-    ExPolygons hollow;
+    const BoundingBox box = get_extents(area).inflated(SCALED_EPSILON);
+    ExPolygons        hollow;
     for (const LayerRegion *below : layer.lower_layer->regions())
         for (const Surface &surface : below->fill_surfaces.surfaces)
-            if (surface.surface_type == stInternal || surface.surface_type == stInternalVoid || surface.is_bridge())
+            if ((surface.surface_type == stInternal || surface.surface_type == stInternalVoid || surface.is_bridge()) && box.overlap(get_extents(surface.expolygon)))
                 hollow.emplace_back(surface.expolygon);
-    return intersection_ex(offset_ex(intersection_ex(diff_ex(ExPolygons{ area }, hollow), layer.lower_layer->lslices), reach), ExPolygons{ area });
+    return intersection_ex(offset_ex(intersection_ex(diff_ex(ExPolygons{ area }, hollow), outlines_near(*layer.lower_layer, box)), reach), ExPolygons{ area });
 }
 
 void fit_supported_bridge_lines(const Layer &layer, const ExPolygon &area, double spacing, ExtrusionEntity *lines)

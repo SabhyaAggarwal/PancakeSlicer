@@ -1362,7 +1362,7 @@ static Polylines wall_runs_inside(const Polyline &wall, const Polygons &zone)
 ExPolygons PerimeterGenerator::open_walls_for_bridges(const ExPolygon &island)
 {
     m_bridged_gaps.clear();
-    if (m_spiral_vase || this->lower_slices == nullptr || this->config->wall_loops < 2 || this->config->wave_overhangs_instead_of_bridges ||
+    if (m_spiral_vase || this->lower_slices == nullptr || !has_bottom_shell_layers(*this->config) || this->config->wall_loops < 2 || this->config->wave_overhangs_instead_of_bridges ||
         (this->wave_overhangs && this->object_config->enable_support) || this->loops->entities.size() <= m_island_loops_begin)
         return {};
 
@@ -1388,7 +1388,9 @@ ExPolygons PerimeterGenerator::open_walls_for_bridges(const ExPolygon &island)
             hole.make_counter_clockwise();
             return intersection(offset(hole, 0.1f * width), anchors).empty();
         });
-        const auto [direction, floating] = detect_bridging_direction(to_polygons(gap), lower);
+        auto [direction, floating] = detect_bridging_direction(to_polygons(gap), lower);
+        if (const double angle = Geometry::deg2rad(this->config->bridge_angle.value); angle > 0.)
+            direction = this->config->relative_bridge_angle ? Vec2d(Eigen::Rotation2Dd(angle) * direction) : Vec2d(std::cos(angle), std::sin(angle));
         if (unheld_hole || floating > 0.2 * total_length(to_polygons(gap)) || area(diff(to_polygons(gap), Polygons{ hull })) > 0.2 * gap.area())
             continue;
 
@@ -1413,10 +1415,11 @@ ExPolygons PerimeterGenerator::open_walls_for_bridges(const ExPolygon &island)
     ExtrusionEntityCollection kept = clip_inner_perimeters_in_zone(walls, opened, 1);
     walls.swap(kept);
     if (this->gap_fill != nullptr && !this->gap_fill->entities.empty()) {
+        append(opened, intersection(this->gap_fill->polygons_covered_by_width(10.f), m_bridged_gaps));
         ExtrusionEntityCollection kept_gap_fill = clip_inner_perimeters_in_zone(*this->gap_fill, m_bridged_gaps, 0);
         this->gap_fill->swap(kept_gap_fill);
     }
-    return union_ex(opened);
+    return closing_ex(opened, float(scale_(0.1)));
 }
 
 void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const ExPolygon &island_region)

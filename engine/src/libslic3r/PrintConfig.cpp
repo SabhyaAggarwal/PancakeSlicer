@@ -1930,7 +1930,7 @@ void PrintConfigDef::init_fff_params()
          "2. Partially Bridged: Only a part of the unsupported area will be bridged\n"
          "3. Sacrificial Layer: A full sacrificial bridge layer is created\n"
          "4. Slot, square, round: The opening starts as a slot and becomes square, then eight-sided, then round, one layer each. Every "
-         "line over the recess is straight and held at both ends, and there is nothing to cut out afterwards");
+         "line over the recess is straight and held at both ends, and there is nothing to cut out afterwards. Webs thinner than four layers are left as they are");
     def->mode = comAdvanced;
     def->enum_keys_map = &ConfigOptionEnum<CounterboreHoleBridgingOption>::get_enum_values();
     def->enum_values.emplace_back("none");
