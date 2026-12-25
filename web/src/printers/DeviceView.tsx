@@ -19,7 +19,7 @@ import type { Transfer } from '../flow/transfer';
 import { useDeviceControl, type DeviceCommand } from './device-controls';
 import './printers.css';
 import './device.css';
-import { NozzleCard, SlotsCard } from './DeviceSlots';
+import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { RecordProblem } from '../profiles/RecordProblem';
@@ -202,7 +202,8 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const temperatures = !!(readings?.nozzle || readings?.nozzle_temps?.length || readings?.bed || (capabilities.chamber && readings?.chamber));
   const webUi = deviceWebUi(connection), [mode, setMode] = useState(() => deviceModes.get(connection.printer) ?? 'overview');
   const web = !!webUi && mode === 'web';
-  const head = <header className="device-head-row"><h1>{connection.name}</h1>{webUi && <button type="button" className="btn" onClick={() => { const next = web ? 'overview' : 'web'; deviceModes.set(connection.printer, next); setMode(next); }}>{web ? 'Overview' : 'Web UI'}</button>}<button type="button" className="btn" onClick={() => openConnection(connection.printer)}>Connection</button></header>;
+  const size = useStore((s) => s.records.printers.find((p) => p.id === connection.printer)?.nozzles.map((n) => `${Math.round(n.diameter * 1000) / 1000} mm`).join(' / '));
+  const head = <header className="device-head-row"><h1>{connection.name}{size && <span>{size}</span>}</h1>{webUi && <button type="button" className="btn" onClick={() => { const next = web ? 'overview' : 'web'; deviceModes.set(connection.printer, next); setMode(next); }}>{web ? 'Overview' : 'Web UI'}</button>}{status && !status.online && status.link !== 'connecting' && <button type="button" className="btn" onClick={() => openConnection(connection.printer)}>Connection</button>}<button type="button" className="btn" onClick={() => openLibrary('machine', { name: connection.printer })}>Edit printer</button></header>;
   const webApi = connection.kind === 'moonraker' ? connection.url : undefined;
   if (web) return <article className="device-panel" data-mode="web" aria-label={connection.name}>{head}<DeviceWebUi key={JSON.stringify([webUi, webApi])} url={webUi} api={webApi} name={connection.name} /></article>;
   if (hidden) return null;
@@ -233,7 +234,6 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
         {canSkip && skipping !== undefined && skipping === status?.file && <SkipObjects printer={connection.printer} name={connection.name} status={status} offline={offline} onClose={() => setSkipping(undefined)} />}
         {temperatures ? <Card title="Temperatures" action={staleTag} className={`device-temperatures${stale ? ' device-stale' : ''}`}>{temperatureRows}</Card>
           : waiting && <Card title="Temperatures" className="device-temperatures"><div role="status" aria-busy="true" aria-label="Checking temperatures…">{skelRows(['Nozzle', 'Bed'])}</div></Card>}
-        <NozzleCard printer={connection.printer}/>
         {(fans.length > 0 || speed != null || light != null) && <Card title="Controls" action={staleTag} className={`device-controls${stale ? ' device-stale' : ''}`}>
           {fans.map(([name, value]) => { const capability = readings!.controls!.fans![name]; return <FanRow key={name} printer={connection.printer} fan={name} label={fanLabel(name)} reported={value} min={capability.min} max={capability.max} offline={offline} />; })}
           {speed != null && <ControlRow label="Speed">{() => <><Dropdown aria-label="Print speed" value={String(speed)} disabled={offline} options={SPEEDS.map((o) => ({ value: o.id, label: o.label }))} onValueChange={(value) => speedCtl.commit(Number(value))} /><ControlError error={speedCtl.error} /></>}</ControlRow>}

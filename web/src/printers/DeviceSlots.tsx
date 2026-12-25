@@ -4,9 +4,6 @@ import { FilamentColourMenu } from '../profiles/FilamentColourMenu';
 import { getState, toast, useStore } from '../state/store';
 import { editSetup, setUnits, setupOf } from './device-slots';
 import { feedOf, nozzleFor, slotLabels, unitsOf } from './feeds';
-import { INSTALLED } from '../profiles/records';
-import { extruderLabel } from '../multinozzle/config';
-import { openLibrary } from '../navigation';
 import { NozzleSize } from '../profiles/NozzleSize';
 import { ExtruderRows } from '../profiles/ExtruderRows';
 import { useAskedValues } from '../profiles/view';
@@ -17,15 +14,6 @@ const edit = (...args: Parameters<typeof editSetup>) => { editSetup(...args).cat
 export function NozzleBar({ printer }: { printer: string }) {
   useAskedValues({ type: 'machine', id: printer });
   return <div className="device-nozzles"><NozzleSize printerId={printer}/><ExtruderRows printerId={printer}/></div>;
-}
-
-export function NozzleCard({ printer }: { printer: string }) {
-  const record = useStore((s) => s.records.printers.find((p) => p.id === printer));
-  if (!record?.nozzles.length) return null;
-  const many = record.nozzles.length > 1, bambu = record.vendor === 'BBL';
-  return <section className="device-card"><div className="device-card-head"><h2>Nozzle</h2><button type="button" className="btn" onClick={() => openLibrary('machine', { name: printer })}>Edit printer</button></div>
-    {record.nozzles.map((n, i) => <div key={i} className="device-row"><span className="device-row-label">{many ? extruderLabel(i, record.nozzles.length, bambu) : 'Size'}</span>
-      <span>{[`${Math.round(n.diameter * 1000) / 1000} mm`, bambu && (n.volume ?? INSTALLED.volume)].filter(Boolean).join(', ')}</span></div>)}</section>;
 }
 
 export function SlotsCard({ printer, live, nozzles = true }: { printer: string; live: boolean; nozzles?: boolean }) {

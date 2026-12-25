@@ -47,9 +47,9 @@ function Tile({ printer, tray, where, slot, colour, name, chosen, selected, sele
     aria-label={`${where}, ${tray.type || 'empty'}${name ? `, ${name}` : tray.type ? ', not picked' : ''}${tray.active ? ', in use' : ''}${bad ? ', mismatch' : ''}${remaining != null ? `, ${remaining}% left` : ''}`}>
     <span className="device-tile-row"><span className="device-tile-swatch" data-ink={colour ? inkOn(colour) : undefined} style={{ backgroundColor: colour }}>{slot != null ? slot + 1 : ''}</span>
       <span className="device-tile-type">{tray.type}</span>{tray.active && <span className="device-tile-use">In use</span>}</span>
-    <span className="device-tile-name" data-tone={name ? undefined : tray.type ? 'warn' : 'off'}>{name ?? (tray.type ? 'Not picked' : 'Empty')}</span>
+    {!name && <span className="device-tile-name" data-tone={tray.type ? 'warn' : 'off'}>{tray.type ? 'Not picked' : 'Empty'}</span>}
     <span className="device-tile-row device-tile-foot">{bad ? <span data-tone="warn">Mismatch</span> : !tray.type && name ? <span data-tone="off">Empty</span> : null}
-      {remaining != null && <span className="device-tile-left" data-tone={remaining <= 10 ? 'low' : undefined}>{remaining}%</span>}</span>
+      {remaining != null && <span className="device-tile-left" data-tone={remaining <= 10 ? 'low' : undefined}>{remaining}% left</span>}</span>
     {remaining != null && <span className="device-tile-gauge"><span style={{ width: `${remaining}%` }}/></span>}
   </button>{selected && slot != null && <FilamentColourMenu printer={printer} slot={slot} band/>}</span>;
 }
