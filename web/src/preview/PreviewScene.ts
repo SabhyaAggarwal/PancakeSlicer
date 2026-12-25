@@ -20,6 +20,7 @@ const FRAME_BUDGET_MS = 14;
 const RECOLOR_SLICE_MS = 14;
 const RECOLOR_STEP = 524288;
 const STILL_MS = 250;
+const REDRAW_MS = 250;
 
 export class PreviewScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -64,6 +65,7 @@ export class PreviewScene {
   onLost: (() => void) | null = null;
   private moving = false;
   private still = 0;
+  private later = 0;
   private upscale: { prog: WebGLProgram; vao: WebGLVertexArrayObject; tex: WebGLTexture; scale: WebGLUniformLocation | null; w: number; h: number } | null = null;
   private scale = 1;
   private basePixelRatio = 1;
@@ -85,10 +87,12 @@ export class PreviewScene {
     window.addEventListener('camera-fit', this.onFit);
     this.controls.addEventListener('start', () => {
       clearTimeout(this.still);
+    clearTimeout(this.later);
       this.moving = true;
     });
     this.controls.addEventListener('end', () => {
       clearTimeout(this.still);
+    clearTimeout(this.later);
       this.still = window.setTimeout(() => {
         this.moving = false;
         this.request();
@@ -291,7 +295,7 @@ export class PreviewScene {
     this.segments.addChunk(start, d.loaded - start);
     if (this.colorCtx) this.segments.recolorRange(this.colorCtx, start, d.loaded);
     this.uploaded = d.loaded;
-    this.request();
+    this.requestLoading();
   }
 
   setColors(ctx: ColorContext) {
@@ -307,6 +311,7 @@ export class PreviewScene {
     }
     if (this.recoloring) cancelAnimationFrame(this.recoloring.frame);
     const segments = this.segments, job = (this.recoloring = { next: 0, frame: 0 });
+    let shown = performance.now();
     const slice = () => {
       if (this.recoloring !== job || this.data !== d || this.segments !== segments) return;
       const t0 = performance.now(), end = d.loaded;
@@ -317,9 +322,12 @@ export class PreviewScene {
         i = to;
       }
       job.next = i;
-      this.request();
       if (i < end) job.frame = requestAnimationFrame(slice);
       else this.recoloring = null;
+      if (i >= end || performance.now() - shown > REDRAW_MS) {
+        shown = performance.now();
+        this.request();
+      }
     };
     slice();
   }
@@ -330,7 +338,7 @@ export class PreviewScene {
     if (d && toolAt != null && toolAt < d.loaded) {
       this.setToolPose(toolAt);
     } else this.tool.visible = false;
-    this.request();
+    this.requestLoading();
   }
 
   setToolPose(i: number, dir?: [number, number, number]) {
@@ -439,7 +447,23 @@ export class PreviewScene {
     return this.segments.gpuBytes();
   }
 
+  private get frameCost() {
+    return Number.isFinite(this.timer.gpuMs) ? this.timer.gpuMs : this.lastFrame.frameMs;
+  }
+
+  private requestLoading() {
+    if (!this.data || this.data.done || this.frameCost < FRAME_BUDGET_MS) return this.request();
+    this.later ||= window.setTimeout(() => {
+      this.later = 0;
+      this.request();
+    }, Math.min(this.frameCost * 4, REDRAW_MS));
+  }
+
   request() {
+    if (this.later) {
+      clearTimeout(this.later);
+      this.later = 0;
+    }
     if (this.disposed || this.frame || !this.hostW) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -456,8 +480,8 @@ export class PreviewScene {
       gl.deleteQuery(tq.query);
       tq.query = null;
     }
-    const cost = Number.isFinite(tq.gpuMs) ? tq.gpuMs : this.lastFrame.frameMs;
-    const scale = (this.scale = !this.moving ? 1 : cost > FRAME_BUDGET_MS * 1.5 ? 0.5 : cost < FRAME_BUDGET_MS ? 1 : this.scale);
+    const cost = this.frameCost;
+    const scale = (this.scale = !this.moving ? 1 : cost > FRAME_BUDGET_MS * 1.5 ? 0.5 : this.scale);
     const w = this.hostW, h = this.hostH;
     if (scale < 1) this.renderer.setViewport(0, 0, w * scale, h * scale);
     const timing = tq.ext && !tq.query ? gl.createQuery() : null;
@@ -594,6 +618,7 @@ void main() { frag = texture(tex, uv * scale); }`);
     if (this.timer.query) (this.renderer.getContext() as WebGL2RenderingContext).deleteQuery(this.timer.query);
     if (this.recoloring) cancelAnimationFrame(this.recoloring.frame);
     clearTimeout(this.still);
+    clearTimeout(this.later);
     window.removeEventListener('camera-fit', this.onFit);
     if (this.upscale) {
       const gl = this.renderer.getContext() as WebGL2RenderingContext;

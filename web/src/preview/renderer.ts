@@ -9,6 +9,7 @@ const LOD2_PIXEL = 0.28;
 const TRAVEL_RADIUS = 0.1;
 const WIPE_RADIUS = 0.1;
 const STAGE_VERTS = 524288;
+const BATCH = 256;
 
 const SEGMENT_VS = `#version 300 es
 precision highp float;
@@ -35,6 +36,7 @@ uniform bool table_ac;
 uniform sampler2D color_tex;
 uniform usampler2D lod_tex;
 uniform int first_instance;
+uniform int last_segment;
 uniform bool lod;
 uniform int ribbon_mode;
 uniform ivec2 range;
@@ -45,7 +47,7 @@ uniform int focus_mask;
 uniform bool diff_on;
 uniform usampler2D diff_tex;
 uniform vec3 diff_color;
-in float corner;
+in uint vertex;
 out vec3 color;
 ivec2 tc(int id) { return ivec2(id & ${TEX_WIDTH - 1}, id >> 12); }
 vec3 nozzle_axis(int id) {
@@ -69,13 +71,14 @@ float direct_lighting(vec3 eye_position, vec3 eye_normal) {
   return top_diffuse + front_diffuse + top_specular;
 }
 void main() {
-  int vertex_id = int(corner);
+  int vertex_id = int(vertex & 7u), segment = first_instance + gl_InstanceID * ${BATCH} + int(vertex >> 3);
+  if (segment >= last_segment) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); color = vec3(0.0); return; }
   int id_a, id_b;
   if (lod) {
-    uvec2 p = texelFetch(lod_tex, tc(first_instance + gl_InstanceID), 0).xy;
+    uvec2 p = texelFetch(lod_tex, tc(segment), 0).xy;
     id_a = int(p.x); id_b = int(p.y);
   } else {
-    id_b = first_instance + gl_InstanceID;
+    id_b = segment;
     id_a = id_b - 1;
   }
   vec4 pb = texelFetch(position_tex, tc(id_b), 0);
@@ -175,12 +178,13 @@ uniform sampler2D color_tex;
 uniform usampler2D option_tex;
 uniform ivec2 range;
 uniform int type_mask;
+uniform int first_option;
 in vec3 in_position;
 in vec3 in_normal;
 out vec3 color;
 ivec2 tc(int id) { return ivec2(id & ${TEX_WIDTH - 1}, id >> 12); }
 void main() {
-  int id = int(texelFetch(option_tex, tc(gl_InstanceID), 0).x);
+  int id = int(texelFetch(option_tex, tc(first_option + gl_InstanceID), 0).x);
   vec4 pb = texelFetch(position_tex, tc(id), 0);
   uint bits = floatBitsToUint(pb.w);
   int type = int(bits & 15u);
@@ -222,6 +226,12 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
     shaders.forEach((shader) => { if (gl.isProgram(p)) gl.detachShader(p, shader); gl.deleteShader(shader); });
   }
   return p;
+}
+
+function segmentIndices(corners: number[]) {
+  const out = new Uint16Array(BATCH * corners.length);
+  for (let i = 0, n = 0; i < BATCH; ++i) for (const c of corners) out[n++] = i * 8 + c;
+  return out;
 }
 
 export interface DrawState {
@@ -298,44 +308,30 @@ export class SegmentRenderer {
     this.prog = compile(gl, SEGMENT_VS, FS);
     this.optProg = compile(gl, OPTION_VS, FS);
     for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'camera_position', 'position_tex', 'color_tex',
-      'orientation_tex', 'oriented', 'table_rotary', 'table_ac', 'lod_tex', 'first_instance', 'lod', 'ribbon_mode', 'range', 'role_mask', 'type_mask', 'radii', 'focus_mask', 'diff_on', 'diff_tex', 'diff_color'])
+      'orientation_tex', 'oriented', 'table_rotary', 'table_ac', 'lod_tex', 'first_instance', 'last_segment', 'lod', 'ribbon_mode', 'range', 'role_mask', 'type_mask', 'radii', 'focus_mask', 'diff_on', 'diff_tex', 'diff_color'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
-    for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'position_tex', 'color_tex', 'option_tex', 'range', 'type_mask'])
+    for (const n of ['light_top_dir', 'view_matrix', 'projection_matrix', 'position_tex', 'color_tex', 'option_tex', 'range', 'type_mask', 'first_option'])
       this.ou[n] = gl.getUniformLocation(this.optProg, n);
 
-    this.vao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.vao);
-    const vb = gl.createBuffer();
+    const vb = gl.createBuffer(), loc = gl.getAttribLocation(this.prog, 'vertex');
     gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 2, 3, 4, 5, 6, 7]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(this.prog, 'corner');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 1, gl.FLOAT, false, 0, 0);
-    const ib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1, 5, 4, 7, 5, 7, 6]), gl.STATIC_DRAW);
-
-    this.ribbonVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.ribbonVao);
-    const rb = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, rb);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 2, 3, 4, 5]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 1, gl.FLOAT, false, 0, 0);
-    const rib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4]), gl.STATIC_DRAW);
-
-    this.quadVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.quadVao);
-    const qb = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, qb);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 2, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 1, gl.FLOAT, false, 0, 0);
-    const qib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, qib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 3, 0, 3, 2]), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, segmentIndices([0, 1, 2, 3, 4, 5, 6, 7]), gl.STATIC_DRAW);
+    const shape = (corners: number[]) => {
+      const vao = gl.createVertexArray()!, ib = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribIPointer(loc, 1, gl.UNSIGNED_SHORT, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, segmentIndices(corners), gl.STATIC_DRAW);
+      return [vao, ib] as const;
+    };
+    const [vao, ib] = shape([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1, 5, 4, 7, 5, 7, 6]);
+    const [ribbonVao, rib] = shape([0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4]);
+    const [quadVao, qib] = shape([0, 1, 3, 0, 3, 2]);
+    this.vao = vao;
+    this.ribbonVao = ribbonVao;
+    this.quadVao = quadVao;
 
     this.optVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.optVao);
@@ -354,7 +350,7 @@ export class SegmentRenderer {
     gl.enableVertexAttribArray(nl);
     gl.vertexAttribPointer(nl, 3, gl.FLOAT, false, 0, 0);
     this.optIndexCount = oct.getAttribute('position').count;
-    this.buffers = [vb, ib, rb, rib, qb, qib, ob, nb];
+    this.buffers = [vb, ib, rib, qib, ob, nb];
     gl.bindVertexArray(null);
 
     this.posTex = gl.createTexture()!;
@@ -690,8 +686,10 @@ export class SegmentRenderer {
         curLodTex = batchLod;
       }
       const cnt = batchEnd - batchFirst;
+      const per = batchRibbon === 2 ? 6 : batchRibbon === 1 ? 12 : 24;
       gl.uniform1i(u.first_instance, batchFirst);
-      gl.drawElementsInstanced(gl.TRIANGLES, batchRibbon === 2 ? 6 : batchRibbon === 1 ? 12 : 24, gl.UNSIGNED_BYTE, 0, cnt);
+      gl.uniform1i(u.last_segment, batchEnd);
+      gl.drawElementsInstanced(gl.TRIANGLES, per * Math.min(cnt, BATCH), gl.UNSIGNED_SHORT, 0, Math.ceil(cnt / BATCH));
       stats.segments += cnt;
       batchActive = false;
     };
@@ -734,20 +732,37 @@ export class SegmentRenderer {
     flushBatch();
 
     if (this.optCount && state.optionMask) {
-      gl.useProgram(this.optProg);
-      gl.bindVertexArray(this.optVao);
-      const o = this.ou;
-      gl.uniformMatrix4fv(o.view_matrix, false, camera.matrixWorldInverse.elements);
-      gl.uniformMatrix4fv(o.projection_matrix, false, camera.projectionMatrix.elements);
-      gl.uniform3f(o.light_top_dir, -0.4574957, 0.4574957, 0.7624929);
-      gl.uniform2i(o.range, state.range[0], state.range[1]);
-      gl.uniform1i(o.type_mask, state.optionMask);
-      bind(0, this.posTex, o.position_tex);
-      bind(2, this.colorTex, o.color_tex);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, this.optTex);
-      gl.uniform1i(o.option_tex, 4);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, this.optIndexCount, this.optCount);
+      const ids = d.optionIds;
+      const nOpt = Math.min(this.optCount, ids.length);
+      let lo = 0, hi = nOpt;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (ids[mid] < r0) lo = mid + 1; else hi = mid;
+      }
+      const o0 = lo;
+      hi = nOpt;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (ids[mid] < r1) lo = mid + 1; else hi = mid;
+      }
+      const oCount = lo - o0;
+      if (oCount > 0) {
+        gl.useProgram(this.optProg);
+        gl.bindVertexArray(this.optVao);
+        const o = this.ou;
+        gl.uniformMatrix4fv(o.view_matrix, false, camera.matrixWorldInverse.elements);
+        gl.uniformMatrix4fv(o.projection_matrix, false, camera.projectionMatrix.elements);
+        gl.uniform3f(o.light_top_dir, -0.4574957, 0.4574957, 0.7624929);
+        gl.uniform2i(o.range, state.range[0], state.range[1]);
+        gl.uniform1i(o.type_mask, state.optionMask);
+        gl.uniform1i(o.first_option, o0);
+        bind(0, this.posTex, o.position_tex);
+        bind(2, this.colorTex, o.color_tex);
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.optTex);
+        gl.uniform1i(o.option_tex, 4);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, this.optIndexCount, oCount);
+      }
     }
     gl.bindVertexArray(null);
     this.renderer.resetState();
