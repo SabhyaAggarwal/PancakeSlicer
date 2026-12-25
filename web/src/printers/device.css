@@ -213,7 +213,7 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
 .device-messages ul { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s-4); }
 .device-messages li > span { display: block; margin-top: var(--s-2); color: var(--ink-3); font: var(--t-small); }
 .device-history { list-style: none; padding: 0; margin: 0; }
-.device-history li { display: grid; grid-template-columns: minmax(0, 320px) 9.5em minmax(8em, 1fr); align-items: baseline; gap: var(--s-1) var(--s-4); padding: var(--s-2) 0; }
+.device-history li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); align-items: baseline; gap: var(--s-1) var(--s-2); padding: var(--s-2) 0; }
 .device-history li:first-child { border-top: 0; }
 .device-history li strong { font: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-history time { font: var(--t-small); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }

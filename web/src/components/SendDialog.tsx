@@ -74,7 +74,7 @@ export default function SendDialog({ close: dismiss }: { close: () => void }) {
         ? <Dropdown className="combo" value={printer} aria-label="Printer" onValueChange={setTarget} options={choices.map((k) => ({ value: k, label: setupName(k) }))} />
         : <span className="send-target-name">{name}</span>}
       <span className="send-target-state status-text" data-tone={presence?.tone ?? 'offline'}>{presence?.label ?? 'Not connected'}</span>
-      {connection && <button type="button" className="text-action send-action" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
+      {connection && <button type="button" className="btn send-action" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
     </div>
     {(!connection || editing) && <ConnectionEditor key={printer} printer={printer} name={name} onSaved={() => setEditing(false)} />}
   </div>;

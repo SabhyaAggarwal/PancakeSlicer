@@ -288,7 +288,7 @@
   :root.orca-parity .canvas-area[data-viewport=preview] .notifications { top: var(--cv-below); bottom: auto; left: var(--pv-inset); right: 184px; width: auto; }
   :root.orca-parity .canvas-area[data-viewport=preview]:has(.preview > .legend:not(.closed)) .notifications { top: auto; bottom: var(--pv-floor); left: var(--pv-cube); max-height: 160px; }
   :root.orca-parity .preview > .legend { left: var(--pv-inset); max-height: calc(100% - var(--pv-top) - 220px); }
-  :where(.orca-parity) .legend[data-switch] .rail-switch { height: 40px; padding: 0 var(--s-3); }
+  :where(.orca-parity) .legend[data-switch] .rail-switch { height: 40px; padding: 0 var(--s-4); }
   :where(.orca-parity) .legend[data-switch] .lg-collapse { position: absolute; top: 6px; right: 6px; }
   :root.orca-parity .preview > .legend.closed { width: auto; }
   :where(.orca-parity) .legend.closed[data-switch] .lg-top { display: flex; align-items: center; }

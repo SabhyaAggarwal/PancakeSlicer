@@ -45,7 +45,6 @@
 
 :where(.orca-parity) .send-risk { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-4); color: var(--status-warn); font: var(--t-body); }
 :where(.orca-parity) .send-risk > p { flex: 1 0 100%; margin: 0; color: var(--ink-2); }
-:where(.orca-parity) .send-target > .text-action { flex: none; }
 :where(.orca-parity) .send-map-cell { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 :where(.orca-parity) .ams-swatch { display: inline-block; width: 18px; height: 18px; border-radius: var(--control-radius); box-shadow: inset 0 0 0 1px var(--swatch-ring); flex: none; }
 :where(.orca-parity) .send-note { margin: 0; color: var(--ink-2); font: var(--t-small); }
