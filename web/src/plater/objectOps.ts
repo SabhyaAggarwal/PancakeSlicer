@@ -70,7 +70,7 @@ export async function partsToObjects(id: number) {
   replace('Set as individual objects', s.objects.flatMap((x) => (x.id === id ? [rest, ...objects] : [x])));
 }
 
-function stl(g: THREE.BufferGeometry): Blob {
+export function stl(g: THREE.BufferGeometry): Blob {
   const p = g.attributes.position.array as Float32Array, idx = g.index?.array;
   const n = idx ? idx.length / 3 : p.length / 9;
   const buf = new ArrayBuffer(84 + 50 * n), dv = new DataView(buf);

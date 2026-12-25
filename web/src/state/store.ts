@@ -228,6 +228,7 @@ export interface State {
   selected: Selected | null;
   gizmo: Gizmo;
   uniformScale: boolean;
+  keepHoles: boolean;
   contextMenu: { x: number; y: number; object?: number; instance?: number; volume?: number } | null;
   renaming: number | null;
   meshErrors: Record<number, number>;
@@ -326,6 +327,7 @@ let state: State = {
   selected: null,
   gizmo: 'none',
   uniformScale: true,
+  keepHoles: false,
   contextMenu: null,
   renaming: null,
   meshErrors: {},

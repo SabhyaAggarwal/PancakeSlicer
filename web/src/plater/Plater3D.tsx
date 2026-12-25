@@ -940,7 +940,7 @@ void main() {
       const o = s.objects.find((ob) => ob.id === s.selected?.object);
       const i = o?.instances.find((ii) => ii.id === s.selected?.instance);
       const v = o?.volumes?.find((vv) => vv.id === s.selected?.volume);
-      if (!o || !i || s.gizmo === 'none' || s.gizmo === 'flatten' || s.gizmo === 'measure' || isPaint(s.gizmo) || s.gizmo === 'layers' || s.gizmo === 'brimears' || s.gizmo === 'boolean' || s.gizmo === 'text' || s.gizmo === 'svg' || s.selected?.all || o.project?.placeholder) {
+      if (!o || !i || s.gizmo === 'none' || (s.gizmo === 'scale' && s.keepHoles && !v) || s.gizmo === 'flatten' || s.gizmo === 'measure' || isPaint(s.gizmo) || s.gizmo === 'layers' || s.gizmo === 'brimears' || s.gizmo === 'boolean' || s.gizmo === 'text' || s.gizmo === 'svg' || s.selected?.all || o.project?.placeholder) {
         tc.detach();
         rotateGizmo!.detach();
         return;
@@ -1739,6 +1739,11 @@ void main() {
         syncGizmo(s);
         render();
         last = { ...last, cut: s.cut };
+      }
+      if (last && s.keepHoles !== last.keepHoles) {
+        syncGizmo(s);
+        render();
+        last = { ...last, keepHoles: s.keepHoles };
       }
       const colours = slotFilaments(s).map((_, i) => filamentColor(s, i + 1)).join();
       if (last && colours === lastColours && s.objects === last.objects && s.selected === last.selected && s.printer === last.printer && s.projectPlates === last.projectPlates &&
