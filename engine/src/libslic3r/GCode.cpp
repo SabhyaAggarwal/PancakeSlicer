@@ -5024,6 +5024,94 @@ private:
     std::vector<Lines>       m_lines;
 };
 
+static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
+{
+    return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
+}
+
+class GCode::AheadWriters
+{
+public:
+    AheadWriters(const GCode &gcode, const Print &print, const std::vector<const PrintInstance *> *ordering, size_t single_object_instance_idx,
+                 RecycledBuffers &recycled)
+        : m_gcode(gcode)
+        , m_print(print)
+        , m_ordering(ordering)
+        , m_instance(single_object_instance_idx)
+        , m_recycled(recycled)
+        , m_overhang_fan(overhang_fan_enabled(print.config(), gcode.m_enable_cooling_markers))
+        , m_model(gcode.can_write_ahead(print) ? gcode.make_ahead_writer() : nullptr)
+        , m_layer_index(gcode.m_layer_index)
+        , m_below_z(gcode.m_last_layer_z)
+    {}
+
+    void add(const std::vector<LayerToPrint> &layers, const LayerTools &tools)
+    {
+        const Layer *layer = first_layer_of(layers);
+        const bool   used  = layer != nullptr && !tools.extruders.empty();
+        const float  top_z = used ? static_cast<float>(layer->print_z) : m_below_z;
+        m_layer_index += used && m_gcode.m_layer_count > 0 ? 1 : 0;
+        LayerStart &start = m_starts.emplace_back(LayerStart{ &tools, m_layer_index, top_z - m_below_z, {} });
+        m_below_z         = top_z;
+        if (!used || !m_model)
+            return;
+        for (const LayerToPrint &l : layers)
+            if (l.object_layer != nullptr && m_gcode.prepares_overhang_estimator(*l.object_layer, tools.extruders.front()))
+                start.below.emplace_back(l.original_object, std::exchange(m_prepared[l.original_object], l.object_layer));
+    }
+
+    void precompute(PrecomputedLayer &layer, const std::vector<LayerToPrint> &layers)
+    {
+        const LayerStart &start  = m_starts[layer.index];
+        const Layer      *first  = first_layer_of(layers);
+        const bool        writes = m_model && can_write_layer_ahead(m_print, first, start.index, *start.tools);
+        layer.overhang_layers    = std::make_shared<const std::vector<PrecomputedOverhangLayer>>(precompute_overhang_layers(layers, m_overhang_fan, !writes));
+        if (!m_model || first == nullptr || start.tools->extruders.empty())
+            return;
+        std::unique_ptr<GCode> writer = this->take_writer();
+        try {
+            layer.ahead = writer->write_layer_ahead(m_print, layers, start, m_ordering, m_instance, layer.overhang_layers, [this]() { return m_recycled.text(); });
+        } catch (const std::exception &) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_writers.emplace_back(std::move(writer));
+    }
+
+    void recycle(PrecomputedLayer &layer)
+    {
+        if (layer.ahead)
+            for (LayerAhead::Segment &segment : layer.ahead->segments)
+                m_recycled.give(std::move(segment.gcode));
+        layer.ahead.reset();
+    }
+
+private:
+    std::unique_ptr<GCode> take_writer()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_writers.empty())
+            return m_model->make_ahead_writer();
+        std::unique_ptr<GCode> writer = std::move(m_writers.back());
+        m_writers.pop_back();
+        return writer;
+    }
+
+    const GCode                                            &m_gcode;
+    const Print                                            &m_print;
+    const std::vector<const PrintInstance *>               *m_ordering;
+    const size_t                                            m_instance;
+    RecycledBuffers                                        &m_recycled;
+    const bool                                              m_overhang_fan;
+    const std::unique_ptr<GCode>                            m_model;
+    int                                                     m_layer_index;
+    float                                                   m_below_z;
+    std::vector<LayerStart>                                 m_starts;
+    std::unordered_map<const PrintObject *, const Layer *>  m_prepared;
+    std::mutex                                              m_mutex;
+    std::vector<std::unique_ptr<GCode>>                     m_writers;
+};
+
 template<typename OutputStream, typename Estimated>
 static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycled, Estimated estimated)
 {
@@ -5089,11 +5177,6 @@ static auto cooling_filters(CoolingBuffer &cooling_buffer)
                [&cooling_buffer](Jobs jobs) -> std::string { return cooling_buffer.finish(std::move(jobs)); });
 }
 
-static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
-{
-    return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
-}
-
 void GCode::process_layers(
     const Print                                                         &print,
     const ToolOrdering                                                  &tool_ordering,
@@ -5104,48 +5187,11 @@ void GCode::process_layers(
     size_t layer_to_print_idx = 0;
     RecycledBuffers recycled;
     PrintedLayers printed_layers(m_release_printed, layers_to_print.size(), m_seam_placer, m_extrusion_quality_estimator);
-    std::vector<std::pair<int, float>> layer_starts;
-    layer_starts.reserve(layers_to_print.size());
-    int   layer_index = m_layer_index;
-    float below_z     = m_last_layer_z;
-    for (const auto &[z, layers] : layers_to_print) {
-        const Layer *layer = first_layer_of(layers);
-        const bool   used  = layer != nullptr && !tool_ordering.tools_for_layer(z).extruders.empty();
-        const float  top_z = used ? static_cast<float>(layer->print_z) : below_z;
-        layer_index += used && m_layer_count > 0 ? 1 : 0;
-        layer_starts.emplace_back(layer_index, top_z - below_z);
-        below_z = top_z;
-    }
-    const std::unique_ptr<GCode>        ahead_model = this->can_write_ahead(print) ? this->make_ahead_writer() : nullptr;
-    std::mutex                          ahead_mutex;
-    std::vector<std::unique_ptr<GCode>> ahead_writers;
-    const bool                          overhang_fan = overhang_fan_enabled(print.config(), m_enable_cooling_markers);
-    const auto precompute = [&](PrecomputedLayer &layer, const std::vector<LayerToPrint> &layers) {
-        const LayerTools &layer_tools        = tool_ordering.tools_for_layer(layers_to_print[layer.index].first);
-        const auto &[layer_index, height]    = layer_starts[layer.index];
-        const bool  has_distances            = !ahead_model || !can_write_layer_ahead(print, first_layer_of(layers), layer_index, layer_tools);
-        layer.overhang_layers = std::make_shared<const std::vector<PrecomputedOverhangLayer>>(precompute_overhang_layers(layers, overhang_fan, has_distances));
-        if (!ahead_model || layer_tools.extruders.empty() || first_layer_of(layers) == nullptr)
-            return;
-        std::unique_ptr<GCode> writer;
-        {
-            std::lock_guard<std::mutex> lock(ahead_mutex);
-            if (ahead_writers.empty())
-                writer = ahead_model->make_ahead_writer();
-            else {
-                writer = std::move(ahead_writers.back());
-                ahead_writers.pop_back();
-            }
-        }
-        try {
-            layer.ahead = writer->write_layer_ahead(print, layers, layer_tools, layer_index, height, &print_object_instances_ordering,
-                                                    layer.overhang_layers, [&recycled]() { return recycled.text(); });
-        } catch (const std::exception &) {
-            return;
-        }
-        std::lock_guard<std::mutex> lock(ahead_mutex);
-        ahead_writers.emplace_back(std::move(writer));
-    };
+    m_short_speed_lines = !m_spiral_vase && !m_pressure_equalizer;
+    AheadWriters ahead_writers(*this, print, &print_object_instances_ordering, size_t(-1), recycled);
+    for (const auto &[z, layers] : layers_to_print)
+        ahead_writers.add(layers, tool_ordering.tools_for_layer(z));
+    const auto precompute = [&ahead_writers](PrecomputedLayer &layer, const std::vector<LayerToPrint> &layers) { ahead_writers.precompute(layer, layers); };
     const auto source = precomputed_layers_source<PrecomputedLayer>(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         [&layers_to_print, &print](size_t index) -> const std::vector<LayerToPrint> & {
             unpack_layers(print, layers_to_print[index]);
@@ -5153,7 +5199,7 @@ void GCode::process_layers(
         },
         [&printed_layers]() { printed_layers.release(); }, precompute);
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &printed_layers, &recycled](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &printed_layers, &recycled, &ahead_writers](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             const std::pair<coordf_t, std::vector<LayerToPrint>>& layer = layers_to_print[precomputed.index];
@@ -5168,9 +5214,7 @@ void GCode::process_layers(
             const bool last_layer = &layer == &layers_to_print.back();
             LayerResult result = this->process_layer(print, layer.second, layer_tools, last_layer, &print_object_instances_ordering, tool_ordering.get_most_used_extruder(), size_t(-1), false, precomputed.ahead.get());
             result.last_layer = last_layer;
-            if (precomputed.ahead)
-                for (LayerAhead::Segment &segment : precomputed.ahead->segments)
-                    recycled.give(std::move(segment.gcode));
+            ahead_writers.recycle(precomputed);
             printed_layers.written(layer.second);
             return result;
         });
@@ -5234,6 +5278,7 @@ void GCode::process_layers(
     else
     	arena.execute([&]() { tbb::parallel_pipeline(layers_in_flight, source & generator & cooling & fan_mover & pa_processor_filter & output); });
     m_extrusion_quality_estimator.set_precomputed_layers({});
+    m_short_speed_lines = false;
 
 }
 
@@ -5247,13 +5292,15 @@ void GCode::process_layers(
 {
     RecycledBuffers recycled;
     size_t layer_to_print_idx = 0;
+    m_short_speed_lines = !m_spiral_vase && !m_pressure_equalizer;
+    AheadWriters ahead_writers(*this, print, nullptr, single_object_idx, recycled);
+    for (const LayerToPrint &layer : layers_to_print)
+        ahead_writers.add({ layer }, tool_ordering.tools_for_layer(layer.print_z()));
     const auto source = precomputed_layers_source<PrecomputedLayer>(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; }, []() {},
-        [overhang_fan = overhang_fan_enabled(print.config(), m_enable_cooling_markers)](PrecomputedLayer &layer, const std::vector<LayerToPrint> &layers) {
-            layer.overhang_layers = std::make_shared<const std::vector<PrecomputedOverhangLayer>>(precompute_overhang_layers(layers, overhang_fan));
-        });
+        [&ahead_writers](PrecomputedLayer &layer, const std::vector<LayerToPrint> &layers) { ahead_writers.precompute(layer, layers); });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder, &recycled](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder, &recycled, &ahead_writers](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             LayerToPrint &layer = layers_to_print[precomputed.index];
@@ -5269,8 +5316,9 @@ void GCode::process_layers(
             }
             m_gcode_buffer = recycled.text();
             const bool last_layer = &layer == &layers_to_print.back();
-            LayerResult result = this->process_layer(print, { std::move(layer) }, tools, last_layer, nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
+            LayerResult result = this->process_layer(print, { std::move(layer) }, tools, last_layer, nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder, precomputed.ahead.get());
             result.last_layer = last_layer;
+            ahead_writers.recycle(precomputed);
             return result;
         });
     if (m_spiral_vase) {
@@ -5330,6 +5378,7 @@ void GCode::process_layers(
     else
     	arena.execute([&]() { tbb::parallel_pipeline(layers_in_flight, source & generator & cooling & fan_mover & pa_processor_filter & output); });
     m_extrusion_quality_estimator.set_precomputed_layers({});
+    m_short_speed_lines = false;
 }
 
 std::string GCode::placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_filament_id, const DynamicConfig *config_override)
@@ -6434,27 +6483,20 @@ bool GCode::joins_ahead(std::string &gcode, size_t region, size_t entity)
     return true;
 }
 
-void GCode::prepare_overhang_estimator(const std::vector<LayerToPrint> &layers, LayerAhead *ahead)
+bool GCode::prepares_overhang_estimator(const Layer &layer, unsigned int filament_id) const
 {
-    const bool overhang_fan   = overhang_fan_enabled(m_config, m_enable_cooling_markers);
-    const auto overhang_speed = [this](const LayerRegion &region) {
-        return bool(region.region().config().enable_overhang_speed.get_at(get_nozzle_config_index(m_writer.filament()->id())));
-    };
-    for (const LayerToPrint &layer_to_print : layers) {
-        const Layer *layer = layer_to_print.object_layer;
-        if (layer == nullptr || !prepares_overhang_estimator(*layer, overhang_fan, overhang_speed))
-            continue;
-        const PrintObject *object = layer_to_print.original_object;
-        if (ahead != nullptr) {
-            const Layer *below = layer->lower_layer;
-            while (below != nullptr && !prepares_overhang_estimator(*below, overhang_fan, overhang_speed))
-                below = below->lower_layer;
-            m_extrusion_quality_estimator.assume_prepared(object, below);
-            ahead->below.emplace_back(object, below);
+    return Slic3r::prepares_overhang_estimator(layer, overhang_fan_enabled(m_config, m_enable_cooling_markers), [this, filament_id](const LayerRegion &region) {
+        return bool(region.region().config().enable_overhang_speed.get_at(get_nozzle_config_index((int) filament_id)));
+    });
+}
+
+void GCode::prepare_overhang_estimator(const std::vector<LayerToPrint> &layers)
+{
+    for (const LayerToPrint &layer : layers)
+        if (layer.object_layer != nullptr && this->prepares_overhang_estimator(*layer.object_layer, m_writer.filament()->id())) {
+            m_extrusion_quality_estimator.prepare_for_new_layer(layer.original_object, layer.object_layer);
+            m_overhang_fade.next_layer(layer.original_object);
         }
-        m_extrusion_quality_estimator.prepare_for_new_layer(object, layer);
-        m_overhang_fade.next_layer(object);
-    }
 }
 
 bool GCode::can_write_ahead(const Print &print) const
@@ -6472,7 +6514,7 @@ bool GCode::can_write_ahead(const Print &print) const
            print.calib_mode() == CalibMode::Calib_None && !m_config.belt_printer.value && !print.has_belt_brim() &&
            m_config.nonplanar_kinematics.value == RotaryLayout::None && m_config.use_relative_e_distances.value &&
            !(m_config.reduce_crossing_wall.value && skirts) && m_config.change_extrusion_role_gcode.value.empty() &&
-           m_config.process_change_extrusion_role_gcode.value.empty() &&
+           m_config.process_change_extrusion_role_gcode.value.empty() && !Nonplanar::sequential_shell_tower(print) &&
            std::all_of(filament_role_gcode.begin(), filament_role_gcode.end(), [](const std::string &gcode) { return gcode.empty(); });
 }
 
@@ -6492,6 +6534,7 @@ std::unique_ptr<GCode> GCode::make_ahead_writer() const
     out.m_enable_cooling_markers         = m_enable_cooling_markers;
     out.m_enable_extrusion_role_markers  = m_enable_extrusion_role_markers;
     out.m_enable_exclude_object          = m_enable_exclude_object;
+    out.m_short_speed_lines              = m_short_speed_lines;
     out.m_label_objects_ids              = m_label_objects_ids;
     out.m_instance_names                 = m_instance_names;
     out.m_filament_instances_code        = m_filament_instances_code;
@@ -6520,15 +6563,16 @@ bool GCode::can_write_layer_ahead(const Print &print, const Layer *layer, int la
            !(print.config().skirt_type == stPerObject && layer_tools.has_skirt);
 }
 
-std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
-                                                            int layer_index, float height, const std::vector<const PrintInstance *> *ordering,
+std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerStart &start,
+                                                            const std::vector<const PrintInstance *> *ordering, size_t single_object_instance_idx,
                                                             std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers,
                                                             const std::function<std::string()> &buffer)
 {
-    const Layer *layer = first_layer_of(layers);
-    auto         ahead = std::make_unique<LayerAhead>();
-    ahead->plan        = this->plan_layer(print, layers, layer_tools, ordering, size_t(-1));
-    if (!can_write_layer_ahead(print, layer, layer_index, layer_tools))
+    const LayerTools &layer_tools = *start.tools;
+    const Layer      *layer       = first_layer_of(layers);
+    auto              ahead       = std::make_unique<LayerAhead>();
+    ahead->plan                   = this->plan_layer(print, layers, layer_tools, ordering, single_object_instance_idx);
+    if (!can_write_layer_ahead(print, layer, start.index, layer_tools))
         return ahead;
 
     const ScopeGuard finish([this]() {
@@ -6537,8 +6581,8 @@ std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, 
         m_extrusion_quality_estimator.forget_layers();
     });
     m_cur_layer_idx = layer->id();
-    m_layer_index   = layer_index;
-    m_last_height   = height;
+    m_layer_index   = start.index;
+    m_last_height   = start.height;
     m_writer.set_is_first_layer(false);
     m_config.apply(layer->object()->config(), true);
     this->update_layer_related_config(m_layer_index);
@@ -6547,6 +6591,9 @@ std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, 
     m_layer                    = layer;
     m_object_layer_over_raft   = false;
     m_extrusion_quality_estimator.set_precomputed_layers(std::move(overhang_layers));
+    for (const auto &[object, below] : start.below)
+        m_extrusion_quality_estimator.assume_prepared(object, below);
+    ahead->below = start.below;
 
     ahead->segments.reserve(layer_tools.extruders.size());
     for (const unsigned int filament_id : layer_tools.extruders) {
@@ -6555,7 +6602,7 @@ std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, 
         Extruder &filament = *m_writer.filament();
         filament.set_config_index((int) get_filament_config_index((int) filament_id));
         if (ahead->segments.empty())
-            this->prepare_overhang_estimator(layers, ahead.get());
+            this->prepare_overhang_estimator(layers);
         LayerAhead::Segment &segment = ahead->segments.emplace_back();
         segment.filament_id          = filament_id;
         segment.gcode                = buffer();
@@ -12993,6 +13040,7 @@ void GCode::_extrude(std::string &gcode, const ExtrusionPath &path, const std::s
         }
     } else {
         double last_set_speed = new_points[0].speed * 60.0;
+        double written_speed  = last_set_speed;
 
         double total_length = 0;
         if (sloped != nullptr) {
@@ -13070,13 +13118,17 @@ void GCode::_extrude(std::string &gcode, const ExtrusionPath &path, const std::s
                     m_last_mm3_mm = _mm3_per_mm;
                 }
             }
-            if ((std::abs(last_set_speed - new_speed) > 60)) {
-                m_writer.set_speed(gcode, new_speed, "", comment);
-                last_set_speed = new_speed;
-            } else if ((std::abs(F - new_speed) <= 60)) {
-                m_writer.set_speed(gcode, F, "", comment);
-                last_set_speed = F;
-            }
+            const auto set_speed = [this, &gcode, &comment, &written_speed, &last_set_speed](double wanted) {
+                if (m_short_speed_lines && wanted == written_speed && !comment.empty())
+                    gcode += CoolingBuffer::SameSpeedLine;
+                else
+                    m_writer.set_speed(gcode, wanted, "", comment);
+                written_speed = last_set_speed = wanted;
+            };
+            if ((std::abs(last_set_speed - new_speed) > 60))
+                set_speed(new_speed);
+            else if ((std::abs(F - new_speed) <= 60))
+                set_speed(F);
             auto dE = e_per_mm * line_length;
             if (_needSAFC(path)) {
                 auto oldE = dE;

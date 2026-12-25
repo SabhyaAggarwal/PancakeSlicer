@@ -8,6 +8,7 @@
 #include <mutex>
 #include <map>
 #include <string>
+#include <string_view>
 #include <cfloat>
 #include <memory>
 #include <vector>
@@ -68,6 +69,7 @@ public:
     };
 
     static constexpr const char *ZaaMaxFeedTag = ";_ZAA_MAX_FEED:";
+    static constexpr std::string_view SameSpeedLine = ";_S\n";
     CoolingBuffer(GCode &gcodegen);
     ~CoolingBuffer();
     void        reset(const Vec3d &position);

@@ -663,8 +663,16 @@ protected:
     bool                        can_write_ahead(const Print &print) const;
     std::unique_ptr<GCode>      make_ahead_writer() const;
     static bool                 can_write_layer_ahead(const Print &print, const Layer *layer, int layer_index, const LayerTools &layer_tools);
-    std::unique_ptr<LayerAhead> write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
-                                                  int layer_index, float height, const std::vector<const PrintInstance *> *ordering,
+    class AheadWriters;
+    struct LayerStart
+    {
+        const LayerTools                                          *tools;
+        int                                                        index;
+        float                                                      height;
+        std::vector<std::pair<const PrintObject *, const Layer *>> below;
+    };
+    std::unique_ptr<LayerAhead> write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerStart &start,
+                                                  const std::vector<const PrintInstance *> *ordering, size_t single_object_instance_idx,
                                                   std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers,
                                                   const std::function<std::string()> &buffer);
     PathState                   path_state() const;
@@ -672,7 +680,8 @@ protected:
     bool                        joins_ahead(std::string &gcode, size_t region, size_t entity);
     void                        apply_object_config(const Print &print, const PrintObject &object);
     void                        apply_region_config(const PrintRegion &region);
-    void                        prepare_overhang_estimator(const std::vector<LayerToPrint> &layers, LayerAhead *ahead = nullptr);
+    bool                        prepares_overhang_estimator(const Layer &layer, unsigned int filament_id) const;
+    void                        prepare_overhang_estimator(const std::vector<LayerToPrint> &layers);
 
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
     void            extrude_perimeters(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
@@ -821,6 +830,7 @@ protected:
     bool                                m_enable_loop_clipping;
     bool                                m_resonance_avoidance; 
     bool                                m_enable_cooling_markers;
+    bool                                m_short_speed_lines{ false };
     
     bool m_enable_exclude_object;
     std::vector<size_t> m_label_objects_ids;
