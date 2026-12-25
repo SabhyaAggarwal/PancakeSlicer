@@ -688,9 +688,14 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         polygons_rotate(filled_area, aligning_angle);
         BoundingBox bb = get_extents(filled_area);
 
+        if (std::min(bb.size().x(), bb.size().y()) < 4 * scaled_spacing - SCALED_EPSILON)
+            continue;
+
         Polygons inner_area = intersection(filled_area, opening(filled_area, 2 * scaled_spacing, 3 * scaled_spacing));
 
         inner_area = shrink(inner_area, scaled_spacing * 0.5 - scaled<double>(fill.params.overlap));
+        if (inner_area.empty())
+            continue;
 
         const size_t  n_vlines = (bb.max.x() - bb.min.x() + scaled_spacing - 1) / scaled_spacing;
         const coord_t y_min    = bb.min.y();
@@ -821,6 +826,11 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         normal_fill_bboxes.emplace_back(outline_bbox(expolygon));
 
     for (auto iter = narrow_fill_areas.begin(); iter != narrow_fill_areas.end();) {
+        const BoundingBox reach = get_extents(iter->contour).inflated(scaled_spacing);
+        if (std::none_of(normal_fill_bboxes.begin(), normal_fill_bboxes.end(), [&reach](const BoundingBox &bbox) { return bbox.overlap(reach); })) {
+            iter++;
+            continue;
+        }
         auto shrinked_expoly = offset_ex(*iter, -scaled_spacing * 0.5);
         if (shrinked_expoly.empty()) {
             auto     expanede_exploy          = offset_ex(*iter, scaled_spacing * 0.3);
