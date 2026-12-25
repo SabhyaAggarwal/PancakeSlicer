@@ -936,6 +936,13 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         Vec3d target = { dest_point(0) - m_x_offset, dest_point(1) - m_y_offset, dest_point(2) };
         Vec3d delta = target - source;
         Vec2d delta_no_z = { delta(0), delta(1) };
+        const double z_cap = (max_speed_z > 0. && m_z_travel_cap > 0.) ? std::min(max_speed_z, m_z_travel_cap) : std::max(max_speed_z, m_z_travel_cap);
+        auto lift_travel_speed = [&](const Vec3d &move_delta) {
+            double speed = event_travel_speed(travel_speed);
+            if (z_cap > 0. && std::abs(move_delta.z()) > EPSILON)
+                speed = std::min(speed, 0.99 * z_cap * move_delta.norm() / std::abs(move_delta.z()));
+            return speed;
+        };
         if (delta(2) > 0 && delta_no_z.norm() != 0.0f)    {
             if (m_to_lift_type == LiftType::SpiralLift && this->is_current_position_clear()) {
                 double radius = delta(2) / (2 * PI * atan(this->filament()->travel_slope()));
@@ -954,7 +961,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 Vec3d slope_top_point = Vec3d(temp(0), temp(1), delta(2)) + source;
                 GCodeG1Formatter w0;
                 w0.emit_xyz(has_axis_remap() ? apply_axis_remap(slope_top_point) : slope_top_point);
-                w0.emit_f(event_travel_speed(travel_speed) * 60.0);
+                w0.emit_f(lift_travel_speed(slope_top_point - source) * 60.0);
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 slop_move = w0.string();
             }
@@ -965,16 +972,17 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
 
         std::string xy_z_move;
         {
+            const double xy_z_speed = slop_move.empty() ? lift_travel_speed(delta) : event_travel_speed(travel_speed);
             GCodeG1Formatter w0;
             if (has_axis_remap()) {
                 w0.emit_xyz(apply_axis_remap(target));
-                w0.emit_f(event_travel_speed(travel_speed) * 60.0);
+                w0.emit_f(xy_z_speed * 60.0);
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 xy_z_move = w0.string();
             }
             else if (this->is_current_position_clear()) {
                 w0.emit_xyz(target);
-                w0.emit_f(event_travel_speed(travel_speed) * 60.0);
+                w0.emit_f(xy_z_speed * 60.0);
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 xy_z_move = w0.string();
             }
@@ -1093,6 +1101,10 @@ std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, c
     }
     if (m_limit_next_travel_z && this->max_speed_z() > 0.)
         speed = std::min(speed, this->max_speed_z());
+    if (const double dz = std::abs(z - m_pos(2)); m_z_travel_cap > 0. && dz > EPSILON) {
+        const double path_len = std::hypot(2. * M_PI * ij_offset.norm(), dz);
+        speed = std::min(speed, 0.99 * m_z_travel_cap * path_len / dz);
+    }
 
     if (!this->config.enable_arc_fitting) {
         const double z_start = m_pos(2);
