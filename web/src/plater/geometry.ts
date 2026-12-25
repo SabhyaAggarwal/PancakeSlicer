@@ -537,9 +537,8 @@ function hullInArea(o: PlateObject, inst: Instance, area: THREE.Vector2[]): bool
   const pieces = [{ geometry: o.geometry, at: instanceMatrix(o, inst) }, ...(o.volumes ?? []).filter((v) => v.type === 'part').map((v) => ({ geometry: v.geometry, at: volumeWorld(o, inst, v) }))];
   const p = new T3.Vector3();
   return pieces.every(({ geometry, at }) => {
-    const hull = geometry.userData.hull as Float32Array | undefined;
-    if (!hull) return false;
-    for (let i = 0; i < hull.length; i += 3) if (p.fromArray(hull, i).applyMatrix4(at) && !inPolygon(area, p.x, p.y)) return false;
+    const all = geometry.attributes.position, points = (geometry.userData.hull as Float32Array | undefined) ?? (all.count <= 200_000 ? all.array : []);
+    for (let i = 0; i < points.length; i += 3) if (p.fromArray(points, i).applyMatrix4(at) && !inPolygon(area, p.x, p.y)) return false;
     return true;
   });
 }
