@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+const (
+	crealityMaxCFSBoxes = 4
+	crealitySlotsPerBox = 4
+)
+
 type crealityCFSBox struct {
 	ID        int `json:"id"`
 	State     int `json:"state"`
@@ -31,7 +36,17 @@ type crealityCFS struct {
 }
 
 func (b crealityCFSBox) connected() bool {
-	return b.Type == 0 && b.State == 1 && b.ID >= 1 && b.ID <= 4
+	return b.Type == 0 && b.State == 1 && b.ID >= 1 && b.ID <= crealityMaxCFSBoxes
+}
+
+func (c crealityCFS) slotCapacity() int {
+	slots := 0
+	for _, box := range c.Boxes {
+		if box.connected() {
+			slots = max(slots, box.ID*crealitySlotsPerBox)
+		}
+	}
+	return slots
 }
 
 func (w *crealityWS) requestCFS() error {
@@ -54,7 +69,7 @@ func (c crealityCFS) loadedSlots() []crealityCFSSlot {
 			continue
 		}
 		for _, material := range box.Materials {
-			if material.State <= 0 || material.ID == nil || *material.ID < 0 || *material.ID >= 4 {
+			if material.State <= 0 || material.ID == nil || *material.ID < 0 || *material.ID >= crealitySlotsPerBox {
 				continue
 			}
 			colour := strings.TrimPrefix(strings.TrimSpace(material.Color), "#")
@@ -70,7 +85,7 @@ func (c crealityCFS) loadedSlots() []crealityCFSSlot {
 				strings.TrimSpace(material.Name), strings.TrimSpace(material.Type), colour})
 		}
 	}
-	slices.SortStableFunc(slots, func(a, b crealityCFSSlot) int { return (a.Box-b.Box)*4 + a.Slot - b.Slot })
+	slices.SortStableFunc(slots, func(a, b crealityCFSSlot) int { return (a.Box-b.Box)*crealitySlotsPerBox + a.Slot - b.Slot })
 	return slots
 }
 

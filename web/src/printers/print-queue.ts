@@ -44,7 +44,7 @@ export function noticeQueued(name: string) {
 
 const fleetKey = (s: State) => {
   const c = s.printerConnections;
-  return JSON.stringify([c.queue, s.profileLibraryRevision, c.connections.map((x) => x.printer), Object.values(c.status).map((x) => [x.printer, x.online, x.state, x.trays, x.nozzles, x.cfs_connected]),
+  return JSON.stringify([c.queue, s.profileLibraryRevision, c.connections.map((x) => x.printer), Object.values(c.status).map((x) => [x.printer, x.online, x.state, x.trays, x.nozzles, x.cfs_slots]),
     c.transfers.map((t) => [t.id, t.state, t.outcome, t.job_end])]);
 };
 const SETTLING = ['starting', 'sending', 'connecting'];

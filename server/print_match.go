@@ -102,7 +102,7 @@ func (s *Server) readFeed(ctx context.Context, p *PrinterConfig, status PrinterS
 		}
 		return slots, status.Trays != nil
 	}
-	if !status.Online || !(caps.cfs && status.CFSConnected || caps.ifs) {
+	if !status.Online || !(caps.cfs && status.CFSSlots > 0 || caps.ifs) {
 		return nil, false
 	}
 	secret := ""
