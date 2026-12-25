@@ -177,14 +177,14 @@ struct GCodeProcessor::Estimate
             : m_estimate(estimate)
             , m_jump(std::lower_bound(estimate.jumps.begin(), estimate.jumps.end(), first, [](const Jump &jump, size_t id) { return jump.id < id; }))
         {}
-        AxisCoords next(size_t id, const AxisCoords &start)
+        AxisCoords next(size_t id, const AxisCoords &from)
         {
             if (m_jump != m_estimate.jumps.end() && m_jump->id == id)
                 return (m_jump++)->delta;
             AxisCoords        delta;
             const AxisCoords &end = m_estimate.records[id].end;
             for (size_t axis = 0; axis < delta.size(); ++axis)
-                delta[axis] = end[axis] - start[axis];
+                delta[axis] = end[axis] - from[axis];
             return delta;
         }
 
@@ -266,7 +266,7 @@ struct GCodeProcessor::Estimator
     Vec3d                                  last_tip{ Vec3d::Zero() };
     std::shared_ptr<Estimate::SharedChunk> open_chunk;
 
-    void resume_serial(GCodeProcessor &processor, const Estimate::Carried &carried) const;
+    void resume_serial(GCodeProcessor &processor, const Estimate::Carried &open) const;
 };
 
 inline size_t moved_axes(const std::array<double, 4> &delta)

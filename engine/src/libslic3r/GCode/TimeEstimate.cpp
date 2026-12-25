@@ -663,30 +663,29 @@ GCodeProcessorResult::MoveVertex GCodeProcessor::Estimate::vertex(const GCodePro
     return move;
 }
 
-void GCodeProcessor::Estimator::resume_serial(GCodeProcessor& processor, const Estimate::Carried& carried) const
+void GCodeProcessor::Estimator::resume_serial(GCodeProcessor& processor, const Estimate::Carried& open) const
 {
     using Record = Estimate::Record;
     using Jump   = Estimate::Jump;
     GCodeProcessorResult& result = processor.m_result;
-    const auto& [records, jumps, styles, contexts, states, blocks, speeds, first_record] = carried;
     result.moves.push_back(last_move);
     if (processor.keep_joints()) {
         result.joints.resize(result.moves.size());
         result.joints.back().xyz = last_tip;
     }
-    auto jump = std::upper_bound(jumps.begin(), jumps.end(), first_record, [](size_t id, const Jump& jump) { return id < jump.id; });
+    auto jump = std::upper_bound(open.jumps.begin(), open.jumps.end(), open.first_record, [](size_t id, const Jump& jump) { return id < jump.id; });
     std::array<size_t, 2> next_block{ 0, 0 };
-    for (size_t i = 1; i < records.size(); ++i) {
-        const Record& record = records[i];
-        const Estimate::Style& style = styles[record.style];
-        const Estimate::Context& context = contexts[style.context];
+    for (size_t i = 1; i < open.records.size(); ++i) {
+        const Record& record = open.records[i];
+        const Estimate::Style& style = open.styles[record.style];
+        const Estimate::Context& context = open.contexts[style.context];
         AxisCoords delta;
         for (size_t axis = 0; axis < 4; ++axis)
-            delta[axis] = record.end[axis] - records[i - 1].end[axis];
-        if (jump != jumps.end() && jump->id == first_record + i)
+            delta[axis] = record.end[axis] - open.records[i - 1].end[axis];
+        if (jump != open.jumps.end() && jump->id == open.first_record + i)
             delta = (jump++)->delta;
         result.moves.push_back(Estimate::vertex(processor, record, style, delta));
-        result.moves.back().state = processor.intern_move_state(states[style.move.state], false);
+        result.moves.back().state = processor.intern_move_state(open.states[style.move.state], false);
         if (processor.keep_joints()) {
             result.joints.resize(result.moves.size());
             result.joints.back().xyz = Vec3d(record.end[X], record.end[Y], record.end[Z]);
@@ -694,10 +693,10 @@ void GCodeProcessor::Estimator::resume_serial(GCodeProcessor& processor, const E
         if (!record.has(StepFlags::Step))
             continue;
         for (size_t mode = 0; mode < 2; ++mode) {
-            if (blocks[mode].empty())
+            if (open.blocks[mode].empty())
                 continue;
             TimeBlock& block = processor.m_time_processor.machines[mode].blocks.emplace_back();
-            static_cast<PlannedBlock&>(block) = blocks[mode][next_block[mode]++];
+            static_cast<PlannedBlock&>(block) = open.blocks[mode][next_block[mode]++];
             block.move_type = record.type;
             block.skippable_type = context.skippable_type;
             block.move_id = static_cast<unsigned int>(result.moves.size() - (record.has(StepFlags::OnPrevious) ? 2 : 1));
@@ -710,8 +709,8 @@ void GCodeProcessor::Estimator::resume_serial(GCodeProcessor& processor, const E
             block.arc_continuation = record.has(mode == 0 ? StepFlags::ArcContinuation : StepFlags::StealthArcContinuation);
         }
     }
-    for (const auto& [id, feedrate] : speeds)
-        result.moves[result.moves.size() + id - first_record - records.size()].actual_feedrate = feedrate;
+    for (const auto& [id, feedrate] : open.speeds)
+        result.moves[result.moves.size() + id - open.first_record - open.records.size()].actual_feedrate = feedrate;
 }
 
 GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer& buffer)
