@@ -229,7 +229,6 @@
 @media (max-width: 599px) { :where(.orca-parity) .sidebar .opt-line:not(.full) { grid-template-columns: minmax(0, 1fr) max(var(--ctl-w), min(45%, 168px)); } :where(.orca-parity) .sidebar .option-row { grid-template-columns: minmax(0, 1fr) auto max(var(--ctl-w), min(45%, 168px)); } }
 
 :where(.orca-parity) .pf-full-editor .page-bar { margin-inline: calc(-1 * var(--pane, var(--s-4))); padding-inline: calc(var(--pane, var(--s-4)) + var(--space-section) + var(--tab-run) - var(--tab-seam)); }
-:where(.orca-parity) .pf-full-editor .page-flow[data-few] { columns: auto; }
 @media (min-width: 600px) {
   :where(.orca-parity) .pf-full-editor .optgroup-headrow { display: grid; grid-template-columns: minmax(0, var(--label-w, 240px)) 168px var(--opt-end, 20px); column-gap: var(--s-3); padding-inline: var(--space-section, var(--s-5)); }
   :where(.orca-parity) .pf-full-editor .optgroup-headrow .optgroup-head { padding-inline: 0; }

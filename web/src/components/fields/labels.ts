@@ -24,6 +24,8 @@ export const SHORT_LABELS: Record<string, string> = {
   nonplanar_max_patch_height: 'Max band height', nonplanar_conformal_ramp_layers: 'Ramp layers', nonplanar_conformal_rounding: 'Shell rounding',
   nonplanar_conformal_fallback_angle: 'Fallback angle',
   nonplanar_slant_angle: 'Tilt', nonplanar_slant_direction: 'Direction', nonplanar_slant_start_height: 'Start height', nonplanar_slant_morph_layers: 'Morph layers',
+  ...Object.fromEntries(['speed', 'acceleration', 'jerk'].flatMap((kind) => ['X', 'Y', 'Z', 'Extruder'].map((axis) => [`machine_max_${kind}_${axis[0].toLowerCase()}`, axis]))),
+  machine_max_acceleration_extruding: 'While extruding', machine_max_acceleration_retracting: 'While retracting', machine_max_acceleration_travel: 'Travel',
 };
 
 const SWAPS: [RegExp, string][] = [

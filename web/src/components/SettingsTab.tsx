@@ -55,6 +55,7 @@ export interface ProfileFields { readOnlyKeys?: ReadonlySet<string>; name: strin
   sources?: Record<string, SettingSource>; sourceText?: Record<string, string>; resetToBase?(key: string): void;
   overridden?(key: string): boolean | undefined }
 export interface Aux { label: string; icon?: string; content: React.ReactNode; modified?: boolean; initial?: boolean }
+const GROUP_NAMES: Record<string, string> = { 'Speed limitation': 'Maximum speed', 'Acceleration limitation': 'Maximum acceleration', 'Jerk limitation': 'Maximum jerk', 'Volumetric speed limitation': 'Volumetric speed' };
 const PAGE_NAMES: Record<string, string> = { Multimaterial: 'Materials', 'Basic information': 'Basic', 'Motion ability': 'Motion', 'Machine G-code': 'G-code' };
 const JOINS: Record<string, string> = { Seam: 'Walls and surfaces', Ironing: 'Walls and surfaces', 'Wall generator': 'Walls and surfaces', 'Z-Hop': 'Retraction' };
 const joinLoneRows = <G extends { title: string; lines: TabLine[] }>(groups: G[]): G[] => {
@@ -148,10 +149,13 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
         .filter((line, _, all) => line.options.length || (customRow(line) && all.some((l) => l.options.includes('nonplanar_head')))) }))
       .filter((g) => g.lines.length) }))
     .filter((p) => p.groups.length), [desc, env, states, uiMode, config, availability, type, focusKey, overrides?.keys, stripped]);
-  const joined = useMemo((): (typeof ownPages[number] & { holds?: string })[] => {
+  const joined = useMemo((): (typeof ownPages[number] & { holds?: string[]; label?: string })[] => {
+    const everything = ownPages.flatMap((p) => p.groups), rows = everything.flatMap((g) => g.lines);
+    if (editor && type === 'machine' && ownPages.length > 1 && rows.length <= 30 && new Set(everything.map((g) => g.title)).size === everything.length && !rows.some((l) => l.options.some((k) => isGcode(splitKey(k)[0]))))
+      return [{ ...ownPages[0], groups: everything, holds: ownPages.slice(1).map((p) => p.title), label: 'Settings' }];
     const extruder = ownPages.findIndex((p) => p.title === 'Extruder'), [first] = ownPages;
     if (!editor || type !== 'machine' || extruder < 1 || first.groups.flatMap((g) => g.lines).length > 2) return ownPages;
-    return [{ ...first, groups: [...first.groups, ...ownPages[extruder].groups], holds: 'Extruder' }, ...ownPages.filter((_, i) => i && i !== extruder)];
+    return [{ ...first, groups: [...first.groups, ...ownPages[extruder].groups], holds: ['Extruder'] }, ...ownPages.filter((_, i) => i && i !== extruder)];
   }, [ownPages, !!editor, type]);
   const pages = useMemo(() => joined.map((p) => ({ ...p, groups: joinLoneRows(p.groups) })), [joined]);
   const legacyKeys = useMemo(() => type !== 'process' || overrides ? [] : (desc?.pages ?? []).flatMap((p) => p.groups).filter((g) => RETIRED_GROUPS.has(g.title))
@@ -179,8 +183,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   const focus = useStore((s) => (s.settingsFocus?.type === type ? s.settingsFocus : null));
   const strip = useRef<HTMLDivElement>(null);
   const breaks = useTabFit(strip, `${pages.map((p) => p.title).join('|')}|${auxes.map((a) => a.label).join('|')}`);
-  const few = !!editor && type === 'machine' && groups.flatMap((g) => g.lines).length <= 8;
-  const short = !!editor && groups.flatMap((g) => g.lines).length <= 24;
+  const short = !!editor && groups.flatMap((g) => g.lines).length <= 30;
   const openByDefault = short || (editor || overrides && !compact ? typeof window !== 'undefined' && window.innerWidth >= 1100 : uiMode === 'simple');
   const body = useRef<HTMLDivElement>(null);
   const textMeasure = useRef<CanvasRenderingContext2D | null>(null);
@@ -224,7 +227,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   }, [!!editor, rowKeys, auxiliaryOn, pageIdx, !!env.silent_mode]);
   useEffect(() => {
     if (!focus || !desc) return;
-    const i = pages.findIndex((p) => p.title === focus.page || p.holds === focus.page);
+    const i = pages.findIndex((p) => p.title === focus.page || p.holds?.includes(focus.page));
     if (i >= 0) setPageIdx(i);
     const holder = pages[i]?.groups.find((g) => g.lines.some((l) => l.options.some((k) => splitKey(k)[0] === focus.key)));
     if (holder) setGroupOpen(groupId(pages[i].title, holder.title), true);
@@ -249,17 +252,17 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
       <Tabs.Root className="settings-pages" value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx, pages.length - 1))} onValueChange={v => {const a = v.startsWith('aux:') ? Number(v.slice(4)) : null; setAuxIdx(a); if (a === null) setPageIdx(Number(v));}}><Tabs.List ref={strip} className="page-bar" data-rows={breaks.length + 1} aria-label={`${TYPE_NAME[type]} settings`}>
         {pages.map((p, i) => [breaks.includes(i) && <span key={`break-${i}`} className="tab-break" aria-hidden />, (
           <Tabs.Trigger key={p.title} value={String(i)} aria-label={p.title} className={`page-tab ${p === page && !auxiliaryOn ? 'active' : ''} ${pageMark(p) ? `modified ${pageMark(p)}` : ''}`} onClick={() => setPageIdx(i)}>
-            <span className="page-tab-label">{PAGE_NAMES[p.title] ?? p.title}</span>
+            <span className="page-tab-label">{p.label ?? PAGE_NAMES[p.title] ?? p.title}</span>
           </Tabs.Trigger>
         )])}
         {auxes.map((a, i) => [breaks.includes(pages.length + i) && <span key={`break-aux-${i}`} className="tab-break" aria-hidden />,
           <Tabs.Trigger key={`aux-${i}`} value={`aux:${i}`} className={`page-tab ${auxIdx === i ? 'active' : ''} ${a.modified ? 'modified unsaved' : ''}`}><span className="page-tab-label">{a.label}</span></Tabs.Trigger>])}
       </Tabs.List>
       <Tabs.Content forceMount value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx,pages.length-1))} className="page-body" ref={body}>
-        {aux ? aux.content : <><div className="page-flow" data-few={few ? '' : undefined}>
+        {aux ? aux.content : <><div className="page-flow">
         {type === 'machine' && !editor && <NozzleField />}
-        {type === 'machine' && !overrides && (lead && page === pages[0] ? <section className="optgroup page-lead"><h3 className="optgroup-title page-lead-title">Nozzle and plate</h3>{lead}{page?.holds === 'Extruder' && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}</section>
-          : (page?.title === 'Extruder' || page?.holds === 'Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />)}
+        {type === 'machine' && !overrides && (lead && page === pages[0] ? <section className="optgroup page-lead"><h3 className="optgroup-title page-lead-title">Nozzle and plate</h3>{lead}{page?.holds?.includes('Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}</section>
+          : (page?.title === 'Extruder' || page?.holds?.includes('Extruder')) && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />)}
         {!valuesReady && (answer.state === 'failed'
           ? <div className="settings-load" role="alert"><span>{answer.error ?? 'Hmm, we couldn\'t resolve these settings.'}</span></div>
           : <div className="settings-load" role="status"><span>Resolving…</span></div>)}
@@ -294,12 +297,12 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
           const sub = (l: TabLine, k: string) => l.overrides?.[splitKey(k)[0]]?.label ?? OPTIONS[splitKey(k)[0]]?.label ?? '';
           const perExtruder = !overrides && g.lines.some((l) => l.options.some((k) => variantKeys.has(splitKey(k)[0])));
           const only = g.lines.length === 1 && g.lines[0].options.length === 1 ? g.lines[0] : undefined;
-          const fixed = !few && !!only && (!!ownLine || !perExtruder && !single && sharesWord(g.title, only.label ?? OPTIONS[splitKey(only.options[0])[0]]?.label ?? ''));
+          const fixed = !page?.label && !!only && (!!ownLine || !perExtruder && !single && sharesWord(g.title, only.label ?? OPTIONS[splitKey(only.options[0])[0]]?.label ?? ''));
           const pairable = g.lines.length > 0 && own < 0 && g.lines.every((l) => l.options.length === 2 && !l.index_labels && !l.indexed_columns && !customRow(l));
           const pairs = pairable && sub(g.lines[0], g.lines[0].options[0]) && g.lines.every((l) => sub(l, l.options[0]) === sub(g.lines[0], g.lines[0].options[0]) && sub(l, l.options[1]) === sub(g.lines[0], g.lines[0].options[1]))
             ? [sub(g.lines[0], g.lines[0].options[0]), sub(g.lines[0], g.lines[0].options[1])] : null;
           return <section key={g.title} className="optgroup" data-collapsed={open || fixed ? undefined : ''} data-single={single ? '' : undefined} data-pairs={pairs ? '' : undefined} data-lone={fixed ? '' : undefined}>
-            {g.title && !single && !fixed && <GroupHead id={id} title={g.title} modified={modified} open={open} onReset={readOnly ? undefined : () => undoable('Reset section', () => g.lines.flatMap((l) => l.options.map((k) => splitKey(k)[0])).filter((k) => k in dirty).forEach((k) => fields ? fields.reset(k) : resetOption(type, k, slot)))} aside={(ownLine || perExtruder) && <>{perExtruder && <ExtruderSwitch type={type} config={config} printer={extruderPrinter} selection={extruderSelection} onChange={setExtruderSelection}/>}{ownLine && field(ownLine, ownLine.options, ownLine.options[0], 0, undefined, false, ownLine.tooltip && OPTIONS[ownLine.tooltip] ? OPTIONS[ownLine.tooltip].tooltip : ownLine.tooltip, true)}</>} />}
+            {g.title && !single && !fixed && <GroupHead id={id} title={GROUP_NAMES[g.title] ?? g.title} modified={modified} open={open} onReset={readOnly ? undefined : () => undoable('Reset section', () => g.lines.flatMap((l) => l.options.map((k) => splitKey(k)[0])).filter((k) => k in dirty).forEach((k) => fields ? fields.reset(k) : resetOption(type, k, slot)))} aside={(ownLine || perExtruder) && <>{perExtruder && <ExtruderSwitch type={type} config={config} printer={extruderPrinter} selection={extruderSelection} onChange={setExtruderSelection}/>}{ownLine && field(ownLine, ownLine.options, ownLine.options[0], 0, undefined, false, ownLine.tooltip && OPTIONS[ownLine.tooltip] ? OPTIONS[ownLine.tooltip].tooltip : ownLine.tooltip, true)}</>} />}
             {open && pairs && <div className="opt-pair-head" aria-hidden><span>{pairs[0]}</span><span>{pairs[1]}</span></div>}
             {(open || fixed) && g.lines.map((line, row) => {
               if (row === own && !fixed) return null;
