@@ -24,6 +24,7 @@ import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
 import type { DiskLink } from './plater/reimport';
 import { copiesIn } from './plater/object-names';
+import { turnToFit } from './plater/turnToFit';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
 import { stepImportDialog, type StepImportOptions } from './components/StepImportDialog';
 import {
@@ -133,6 +134,8 @@ export function bedArea() {
   return parsePoints(printerPreset(getState())?.config.printable_area);
 }
 
+const bedBlocked = () => parsePoints(printerPreset(getState())?.config.bed_exclude_area);
+
 export async function printerBed(): Promise<THREE.Vector2[]> {
   const answer = await (await import('./flow/resolved')).selectionAnswer();
   const area = parsePoints(answer.printer.values.printable_area);
@@ -207,7 +210,11 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   const versions = await reimport.newVersions(added, opts.link);
   if (!task.current() || !canImport()) { added.forEach(dispose); task.done(); return imported; }
   if (opts.link && !versions.size) { added.forEach(dispose); task.done(); return imported; }
-  const fresh = added.filter((o) => !versions.has(o)).map((o) => ({ ...o, instances: Array.from({ length: copiesIn(o.name) }, (_, i) => (i ? { ...o.instances[0], id: newId() } : o.instances[0])) }));
+  const height = Number(printerPreset(getState())?.config.printable_height ?? 0) || Infinity;
+  const fresh = added.filter((o) => !versions.has(o)).map((o) => {
+    const first = o.instances[0], turn = outsideBed([arrange([o], area)[0]], area, height).size ? turnToFit(o, area, height, bedBlocked()) : null;
+    return { ...o, instances: Array.from({ length: copiesIn(o.name) }, (_, i) => ({ ...first, id: i ? newId() : first.id, rotZ: turn ?? first.rotZ })) };
+  });
   const simplified = added.flatMap((o) => o.simplification ? [o.simplification] : []);
   if (simplified.length) void import('./simplify/ui').then((m) => m.noteSimplified(simplified));
   const place = (list: PlateObject[]) => list.length && undoable(list.length > 1 ? 'Add objects' : 'Add object', () => setState((s) => {
@@ -483,6 +490,19 @@ export function outsideVolumeWarning(s = getState()): string | null {
       : `${o.name} sticks out past the edge of the plate (Model XY ${xy(b.min)}–${xy(b.max)}, printable area ${xy(bed.min)}–${xy(bed.max)}).`;
   }));
   return lines.length ? `${lines.join('\n')}\nMove ${lines.length > 1 ? 'them' : 'it'} fully onto the print bed, then slice again.` : null;
+}
+
+export function turnsToFit(s = getState()): Map<number, number> {
+  const area = bedArea(), height = Number(printerPreset(s)?.config.printable_height ?? 0) || Infinity, outside = outsideBed(s.objects, area, height);
+  return new Map(s.objects.flatMap((o) => {
+    const turn = !o.project && o.instances.some((i) => outside.has(i.id)) ? turnToFit(o, area, height, bedBlocked()) : null;
+    return turn === null ? [] : [[o.id, o.instances[0].rotZ + turn] as const];
+  }));
+}
+
+export function turnOntoBed() {
+  const turns = turnsToFit();
+  undoable('Turn to fit', () => setState((s) => ({ objects: arrange(s.objects.map((o) => turns.has(o.id) ? { ...o, instances: o.instances.map((i) => ({ ...i, rotZ: turns.get(o.id)! })) } : o), bedArea()) })));
 }
 
 export interface JobSink {

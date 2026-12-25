@@ -12,7 +12,7 @@ import { ACCESS_FAILURES, accessNotice, accessSnapshot, forgetAccessToken, saveA
 import { useMachine } from '../flow/fsm';
 import { libraryWrites } from '../profiles/library-writes';
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
-import { addInstance, arrangeAll, cancelSlice, fileUse, openFileDialog, removeInstance, toolbarOperation, outsideVolumeWarning, canBoolean, toggleBoolean, toggleSvg, toggleText } from '../actions';
+import { addInstance, arrangeAll, cancelSlice, fileUse, openFileDialog, removeInstance, toolbarOperation, outsideVolumeWarning, turnOntoBed, turnsToFit, canBoolean, toggleBoolean, toggleSvg, toggleText } from '../actions';
 import { setCompareWanted } from '../compare';
 import { toggleNonplanarView, useNonplanarView, usePatchPreview } from '../patch-preview';
 import { applyRecommended, curveFailures, pendingRecommendations, plateResults, sliceFlatInstead, tryIgnoreDuct, trySmoothest, type CurveFailure } from '../recommend';
@@ -210,6 +210,7 @@ export function SliceNotification() {
   const plateIndex = useStore((s) => s.plateIndex);
   const job = useStore((s) => s.job);
   const outside = useStore(outsideVolumeWarning);
+  const canTurn = useMemo(() => !!outside && turnsToFit().size > 0, [outside]);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [expired, setExpired] = useState<Set<string>>(new Set());
   const brief = job.state === 'canceled' ? `canceled` : null;
@@ -331,6 +332,7 @@ export function SliceNotification() {
         <div className="notification warning" role="alert">
           <div className="notif-title">Model extends outside the build volume</div>
           <div className="notif-body">{outside}</div>
+          {canTurn && <div className="notif-body"><button type="button" className="notif-link" onClick={turnOntoBed}>Turn to fit</button></div>}
         </div>
       )}
       {suggest.length > 0 && !closed.has(`pip${suggestIds}`) && (
