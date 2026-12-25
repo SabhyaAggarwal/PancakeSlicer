@@ -909,6 +909,34 @@ static bool runs_along_top_above(const Layer &layer, const Surface &surface, con
     return !tops.empty() && area(intersection_ex(ExPolygons{ surface.expolygon }, tops)) > 0.5 * surface.expolygon.area();
 }
 
+static bool mirrored_in_thin_plate(const Layer &layer, const Surface &surface, const PrintRegionConfig &config)
+{
+    const Layer &first   = *layer.object()->layers().front();
+    const double z_limit = first.bottom_z() + 3. + EPSILON;
+    const auto   along   = [&config](double direction) {
+        return direction < 0. || std::abs(std::cos(Geometry::deg2rad(direction - config.solid_infill_direction.value))) > 0.72;
+    };
+    if (layer.print_z > z_limit || !config.solid_infill_rotate_template.value.empty() || !along(config.top_layer_direction.value) || !along(config.bottom_layer_direction.value) ||
+        ((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction))
+        return false;
+    const auto covered = [&surface](const Layer &other) {
+        return area(intersection_ex(ExPolygons{ surface.expolygon }, other.lslices)) > 0.5 * surface.expolygon.area();
+    };
+    const Layer *top = &layer;
+    while (top->upper_layer != nullptr && covered(*top->upper_layer)) {
+        top = top->upper_layer;
+        if (top->print_z > z_limit)
+            return false;
+    }
+    const size_t count = top->id() - first.id() + 1, index = layer.id() - first.id();
+    if (count % 2 != 0 || count == 2 || 2 * index < count || !covered(first))
+        return false;
+    ExPolygons sparse;
+    for (const LayerRegion *partner : layer.object()->get_layer(int(count - 1 - index))->regions())
+        append(sparse, to_expolygons(partner->fill_surfaces.filter_by_type(stInternal)));
+    return area(intersection_ex(ExPolygons{ surface.expolygon }, sparse)) < 0.5 * surface.expolygon.area();
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1083,7 +1111,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
                                                                        region_config.solid_infill_rotate_template.value);
                         params.fixed_angle = !region_config.solid_infill_rotate_template.value.empty();
-                        if (runs_along_top_above(layer, surface, region_config))
+                        if (runs_along_top_above(layer, surface, region_config) || (!is_bridge && mirrored_in_thin_plate(layer, surface, region_config)))
                             params.angle += float(M_PI / 2.);
                     }
                 }
