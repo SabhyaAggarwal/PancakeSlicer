@@ -2116,6 +2116,14 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
 
+    def = this->add("brim_perforated", coBool);
+    def->label = L("Perforated brim");
+    def->category = L("Support");
+    def->tooltip = L("Attach the brim only at small tabs, at sharp corners and about every 8 mm between them, with a clear gap everywhere else. "
+                     "It holds the part down and tears off like a stamp.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("brim_flow_ratio", coFloat);
     def->label = L("Brim flow ratio");
     def->category = L("Support");

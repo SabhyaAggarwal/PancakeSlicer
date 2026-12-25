@@ -2,6 +2,7 @@
 "_source": "PrintObjectConfig and PrintRegionConfig keys in src/libslic3r/PrintConfig.hpp (SettingsFactory::get_options)",
 "object": [
 "brim_object_gap",
+"brim_perforated",
 "brim_flow_ratio",
 "brim_use_efc_outline",
 "brim_type",

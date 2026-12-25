@@ -2054,6 +2054,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:2169",
     "type_id": 1
   },
+  "brim_perforated": {
+    "key": "brim_perforated",
+    "type": "Bool",
+    "label": "Perforated brim",
+    "full_label": "",
+    "tooltip": "Attach the brim only at small tabs, at sharp corners and about every 8 mm between them, with a clear gap everywhere else. It holds the part down and tears off like a stamp.",
+    "category": "Support",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "brim_flow_ratio": {
     "key": "brim_flow_ratio",
     "type": "Float",

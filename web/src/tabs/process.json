@@ -4296,6 +4296,7 @@
             "brim_width",
             "leading_brim_length",
             "extra_brim_width",
+            "brim_perforated",
             "brim_object_gap",
             "brim_flow_ratio",
             "brim_use_efc_outline",
@@ -4339,6 +4340,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3295",
               "modes": {
                 "extra_brim_width": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "brim_perforated"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "brim_perforated": "Simple"
               }
             },
             {
@@ -5325,6 +5335,7 @@
     "brim_width": "Simple",
     "leading_brim_length": "Advanced",
     "extra_brim_width": "Advanced",
+    "brim_perforated": "Simple",
     "brim_object_gap": "Advanced",
     "brim_flow_ratio": "Advanced",
     "brim_use_efc_outline": "Advanced",
@@ -6659,9 +6670,18 @@
     },
     {
       "options": [
+        "brim_perforated"
+      ],
+      "condition": "(brim_type != \"no_brim\") && !(belt_printer == true)",
+      "effect": "visible",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "have_brim && !belt_printer"
+    },
+    {
+      "options": [
         "brim_object_gap"
       ],
-      "condition": "(brim_type != \"no_brim\")",
+      "condition": "(brim_type != \"no_brim\") && !(brim_perforated == true)",
       "effect": "enabled",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:998",
       "condition_source": "have_brim"

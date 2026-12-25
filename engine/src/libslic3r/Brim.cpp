@@ -75,7 +75,7 @@ static void append_and_translate(Polygons &dst, const Polygons &src, const Print
 
 static bool use_brim_efc_outline(const PrintObject &object)
 {
-    return object.config().brim_use_efc_outline.value
+    return (object.config().brim_use_efc_outline.value || object.config().brim_perforated.value)
         && object.config().elefant_foot_compensation.value > 0.
         && object.config().elefant_foot_compensation_layers.value > 0
         && object.config().raft_layers.value == 0;
@@ -381,6 +381,62 @@ static ExPolygons make_brim_ears(const PrintObject* object)
     return mouse_ears_ex;
 }
 
+static ExPolygons brim_tabs(const Polygons &outlines, const ExPolygons &part)
+{
+    struct Corner { double at; bool outward; };
+    const double  pitch      = scale_(8.);
+    const double  sharp      = Geometry::deg2rad(45.);
+    const double  pointed    = Geometry::deg2rad(100.);
+    const Polygon tab        = make_circle(scale_(0.75), scale_(0.01));
+    const Polygon point_tab  = make_circle(scale_(1.25), scale_(0.01));
+    Polygons      tabs;
+    for (Polygon outline : outlines) {
+        outline.make_counter_clockwise();
+        outline.douglas_peucker(scale_(0.05));
+        const Points &pts    = outline.points;
+        const double  length = outline.length();
+        if (pts.size() < 3)
+            continue;
+        std::vector<Corner> corners;
+        std::vector<double> walked{ 0. };
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const Vec2d  in   = (pts[i] - pts[i == 0 ? pts.size() - 1 : i - 1]).cast<double>();
+            const Vec2d  out  = (pts[i + 1 == pts.size() ? 0 : i + 1] - pts[i]).cast<double>();
+            const double turn = std::atan2(cross2(in, out), in.dot(out));
+            const double at   = walked.back();
+            if (std::abs(turn) > sharp && (corners.empty() || (at - corners.back().at > 0.5 * pitch && corners.front().at + length - at > 0.5 * pitch))) {
+                corners.push_back({ at, turn > 0. });
+                if (turn > 0.) {
+                    tabs.emplace_back(turn > pointed ? point_tab : tab);
+                    tabs.back().translate(pts[i]);
+                }
+            }
+            walked.emplace_back(at + out.norm());
+        }
+        auto add_side_tab = [&](double at) {
+            at             = std::fmod(at, length);
+            const size_t i = std::min(size_t(std::upper_bound(walked.begin(), walked.end(), at) - walked.begin()), pts.size()) - 1;
+            const Vec2d  a = pts[i].cast<double>(), b = pts[i + 1 == pts.size() ? 0 : i + 1].cast<double>();
+            tabs.emplace_back(tab);
+            tabs.back().translate(Point((a + (b - a).normalized() * (at - walked[i])).cast<coord_t>()));
+        };
+        if (corners.empty()) {
+            const int count = std::max(3, int(std::lround(length / pitch)));
+            for (int k = 0; k < count; ++k)
+                add_side_tab(length * k / count);
+        }
+        for (size_t i = 0; i < corners.size(); ++i) {
+            const Corner &from  = corners[i];
+            const Corner  to    = i + 1 < corners.size() ? corners[i + 1] : Corner{ corners.front().at + length, corners.front().outward };
+            const double  first = from.outward ? 1. : 0.5, last = to.outward ? 1. : 0.5;
+            const int     count = int(std::lround((to.at - from.at) / pitch - first - last + 1.));
+            for (int k = 0; k < count; ++k)
+                add_side_tab(from.at + (to.at - from.at) * (first + k) / (first + last + count - 1.));
+        }
+    }
+    return diff_ex(tabs, part);
+}
+
 static ExPolygons outer_inner_brim_area(Print& print,
     const float no_brim_offset, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
     std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
@@ -407,7 +463,9 @@ static ExPolygons outer_inner_brim_area(Print& print,
         for (const auto& objectWithExtruder : objPrintVec) {
             const PrintObject* object = print.get_object(objectWithExtruder.first);
             const BrimType     brim_type = object->config().brim_type.value;
-            float              brim_offset = scale_(object->config().brim_object_gap.value);
+            const bool         perforated = object->config().brim_perforated.value;
+            const double       overlap = use_brim_efc_outline(*object) ? object->config().elefant_foot_compensation.value : 0.;
+            float              brim_offset = scale_(perforated ? std::clamp(overlap + 0.1, 0.25, 0.5) : object->config().brim_object_gap.value);
             double             flowWidth = print.brim_flow().scaled_spacing() * SCALING_FACTOR;
             float              brim_width = scale_(floor(object->config().brim_width.value / flowWidth / 2) * flowWidth * 2);
             const float        scaled_flow_width = print.brim_flow().scaled_spacing();
@@ -428,6 +486,18 @@ static ExPolygons outer_inner_brim_area(Print& print,
                 brim_slices_storage = get_print_object_bottom_layer_expolygons(*object);
             brim_slices = use_efc_outline ? &brim_slices_storage : &object->layers().front()->lslices;
 
+            ExPolygons         outer_tabs, inner_tabs;
+            if (perforated) {
+                Polygons contours, openings;
+                for (const ExPolygon &island : *brim_slices) {
+                    contours.emplace_back(island.contour);
+                    append(openings, island.holes);
+                }
+                if (has_outer_brim)
+                    outer_tabs = brim_tabs(contours, *brim_slices);
+                if (has_inner_brim)
+                    inner_tabs = brim_tabs(openings, *brim_slices);
+            }
             ExPolygons         brim_area_object;
             ExPolygons         no_brim_area_object;
             ExPolygons         no_brim_area_support;
@@ -492,7 +562,7 @@ static ExPolygons outer_inner_brim_area(Print& print,
                                 }else {
                                     outerExpoly = offset_ex(innerExpoly, brim_width_mod, jtRound, SCALED_RESOLUTION);
                                 }
-                                append(brim_area_object, diff_ex(outerExpoly, innerExpoly));
+                                append(brim_area_object, diff_ex(outerExpoly, outer_tabs.empty() ? innerExpoly : diff_ex(innerExpoly, outer_tabs)));
                             }
                             if (has_inner_brim) {
                                 ExPolygons outerExpoly;
@@ -505,6 +575,8 @@ static ExPolygons outer_inner_brim_area(Print& print,
                                 }else {
                                     outerExpoly = offset_ex(ex_poly_holes_reversed, -brim_offset);
                                 }
+                                if (!inner_tabs.empty())
+                                    outerExpoly = union_ex(outerExpoly, inner_tabs);
                                 append(brim_area_object, intersection_ex(diff_ex(outerExpoly, innerExpoly), ex_poly_holes_reversed));
                             }
                             if (!has_inner_brim) {
@@ -516,6 +588,9 @@ static ExPolygons outer_inner_brim_area(Print& print,
                         }
                     }
                 auto objectIsland = offset_ex(*brim_slices, brim_offset, jtRound, SCALED_RESOLUTION);
+                for (const ExPolygons *tabs : { &outer_tabs, &inner_tabs })
+                    if (!tabs->empty())
+                        objectIsland = diff_ex(objectIsland, *tabs);
                 append(no_brim_area_object, objectIsland);
 
                 brimToWrite.at(object->id()).obj = false;
