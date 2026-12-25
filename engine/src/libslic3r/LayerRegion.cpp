@@ -1107,6 +1107,118 @@ void LayerRegion::simplify_entity_collection(ExtrusionEntityCollection* entity_c
     }
 }
 
+static void round_inner_wall_pass(ExtrusionPath &path, double min_turn, double max_turn, double max_shift, double min_edge,
+                                  const Point *prev_pt, const Point *next_pt)
+{
+    const Points3 &points = path.polyline.points;
+    const size_t   n      = points.size();
+    if (n < 2)
+        return;
+    const bool closed = n >= 4 && points.front() == points.back();
+    if (!closed && n < 3 && (prev_pt == nullptr || next_pt == nullptr))
+        return;
+
+    std::vector<double> turns(n, 0.);
+    auto turn_angle = [](const Point &p0, const Point &p1, const Point &p2) {
+        const Vec2d in  = (p1 - p0).cast<double>();
+        const Vec2d out = (p2 - p1).cast<double>();
+        if (in.squaredNorm() < 1. || out.squaredNorm() < 1.)
+            return 0.;
+        return std::atan2(cross2(in, out), in.dot(out));
+    };
+    for (size_t i = 1; i + 1 < n; ++i)
+        turns[i] = turn_angle(points[i - 1].to_point(), points[i].to_point(), points[i + 1].to_point());
+    if (closed) {
+        turns[0] = turn_angle(points[n - 2].to_point(), points[0].to_point(), points[1].to_point());
+        turns[n - 1] = turns[0];
+    } else {
+        if (prev_pt != nullptr)
+            turns[0] = turn_angle(*prev_pt, points[0].to_point(), points[1].to_point());
+        if (next_pt != nullptr)
+            turns[n - 1] = turn_angle(points[n - 2].to_point(), points[n - 1].to_point(), *next_pt);
+    }
+
+    Points3 rounded;
+    rounded.reserve(n * 2);
+    rounded.emplace_back(points.front());
+    bool changed = false;
+    for (size_t i = 1; i < n; ++i) {
+        const double before = turns[i - 1];
+        const double after  = turns[i];
+        const double ab     = std::abs(before);
+        const double aa     = std::abs(after);
+        const double lo     = std::min(ab, aa);
+        const double hi     = std::max(ab, aa);
+        if (before * after > 0. && lo > min_turn && hi < max_turn && hi <= 2.5 * lo) {
+            const Vec2d  a     = points[i - 1].to_point().cast<double>();
+            const Vec2d  edge  = points[i].to_point().cast<double>() - a;
+            const double len   = edge.norm();
+            const double bulge = 0.25 * (std::tan(0.25 * before) + std::tan(0.25 * after));
+            if (len > min_edge && std::abs(bulge) * len < max_shift) {
+                const Vec2d middle = a + 0.5 * edge + bulge * Vec2d(edge.y(), -edge.x());
+                rounded.emplace_back(coord_t(std::llround(middle.x())), coord_t(std::llround(middle.y())), (points[i - 1].z() + points[i].z()) / 2);
+                changed = true;
+            }
+        }
+        rounded.emplace_back(points[i]);
+    }
+    if (changed)
+        path.polyline.points = std::move(rounded);
+}
+
+static bool can_round_inner_wall(const ExtrusionPath &path)
+{
+    return path.role() == erPerimeter && !path.z_contoured && !path.nonplanar_source && !path.wave_overhang && !path.wave_overhang_perimeter;
+}
+
+static void round_inner_wall_path(ExtrusionPath &path, int inset_idx, const Point *prev_pt = nullptr, const Point *next_pt = nullptr)
+{
+    if (!can_round_inner_wall(path))
+        return;
+    constexpr double deg = PI / 180.;
+    if (inset_idx >= 2) {
+        round_inner_wall_pass(path, 5.5 * deg, 36. * deg, scale_(0.025), scale_(0.12), prev_pt, next_pt);
+        round_inner_wall_pass(path, 9.0 * deg, 24. * deg, scale_(0.015), scale_(0.12), prev_pt, next_pt);
+    } else {
+        round_inner_wall_pass(path, 5.5 * deg, 30. * deg, scale_(0.015), scale_(0.14), prev_pt, next_pt);
+    }
+}
+
+static void round_inner_wall_paths(ExtrusionPaths &paths, int inset_idx, bool is_loop)
+{
+    const size_t m = paths.size();
+    if (m == 0)
+        return;
+    if (m == 1) {
+        round_inner_wall_path(paths[0], inset_idx);
+        return;
+    }
+    std::vector<Point> prev_pts(m), next_pts(m);
+    std::vector<bool>  has_prev(m, false), has_next(m, false);
+    for (size_t i = 0; i < m; ++i) {
+        if (!can_round_inner_wall(paths[i]) || paths[i].polyline.points.size() < 2)
+            continue;
+        if (i > 0 || is_loop) {
+            const ExtrusionPath &prev = paths[i > 0 ? i - 1 : m - 1];
+            if (can_round_inner_wall(prev) && prev.polyline.points.size() >= 2 &&
+                prev.polyline.points.back().to_point() == paths[i].polyline.points.front().to_point()) {
+                prev_pts[i] = prev.polyline.points[prev.polyline.points.size() - 2].to_point();
+                has_prev[i] = true;
+            }
+        }
+        if (i + 1 < m || is_loop) {
+            const ExtrusionPath &next = paths[i + 1 < m ? i + 1 : 0];
+            if (can_round_inner_wall(next) && next.polyline.points.size() >= 2 &&
+                next.polyline.points.front().to_point() == paths[i].polyline.points.back().to_point()) {
+                next_pts[i] = next.polyline.points[1].to_point();
+                has_next[i] = true;
+            }
+        }
+    }
+    for (size_t i = 0; i < m; ++i)
+        round_inner_wall_path(paths[i], inset_idx, has_prev[i] ? &prev_pts[i] : nullptr, has_next[i] ? &next_pts[i] : nullptr);
+}
+
 void LayerRegion::simplify_path(ExtrusionPath* path)
 {
     const auto &print_config = this->layer()->object()->print()->config();
@@ -1122,6 +1234,8 @@ void LayerRegion::simplify_path(ExtrusionPath* path)
             path->simplify_by_fitting_arc(scaled_resolution);
     } else {
         path->simplify(scaled_resolution);
+        if (!spiral_mode)
+            round_inner_wall_path(*path, path->inset_idx);
     }
 }
 
@@ -1143,6 +1257,8 @@ void LayerRegion::simplify_multi_path(ExtrusionMultiPath* multipath)
             multipath->paths[i].simplify(scaled_resolution);
         }
     }
+    if (!enable_arc_fitting && !spiral_mode)
+        round_inner_wall_paths(multipath->paths, multipath->inset_idx, false);
 }
 
 void LayerRegion::simplify_loop(ExtrusionLoop* loop)
@@ -1163,6 +1279,8 @@ void LayerRegion::simplify_loop(ExtrusionLoop* loop)
             loop->paths[i].simplify(scaled_resolution);
         }
     }
+    if (!enable_arc_fitting && !spiral_mode)
+        round_inner_wall_paths(loop->paths, loop->inset_idx, true);
 }
 
 
