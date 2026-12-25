@@ -702,7 +702,7 @@ void PrintObject::prepare_infill()
     this->bridge_over_infill();
     m_print->throw_if_canceled();
 
-    reinforce_holes(*this);
+    reinforce_holes(*this, !m_multiplanar && !m_field && !m_native_field && !m_print->config().belt_printer.value);
     m_print->throw_if_canceled();
 
     if (!weigh_down_base(*this))

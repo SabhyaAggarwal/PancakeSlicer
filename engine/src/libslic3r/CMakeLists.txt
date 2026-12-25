@@ -110,6 +110,8 @@ set(lisbslic3r_sources
     HoveringFeet.hpp
     SteadyBase.cpp
     SteadyBase.hpp
+    RoundHoles.cpp
+    RoundHoles.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

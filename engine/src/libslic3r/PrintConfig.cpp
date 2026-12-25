@@ -7382,8 +7382,9 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def = this->add("reinforce_holes", coBool);
     def->label    = L("Reinforce screw holes");
     def->category = L("Strength");
-    def->tooltip  = L("Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so a screw clamps "
-                      "plastic instead of air. Adds nothing where the walls are already that thick.");
+    def->tooltip  = L("Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so screws and "
+                      "heat-set inserts sit in plastic instead of air. Works for through holes, blind holes and round holes in the "
+                      "sides of a part, at any angle. Adds nothing where the walls are already that thick.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
