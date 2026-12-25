@@ -3386,6 +3386,7 @@
             "support_interface_bottom_layers",
             "support_interface_pattern",
             "support_interface_spacing",
+            "support_interface_cross",
             "nonplanar_support_interface",
             "support_bottom_interface_spacing",
             "support_expansion",
@@ -3484,6 +3485,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3194",
               "modes": {
                 "support_interface_spacing": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "support_interface_cross"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "support_interface_cross": "Simple"
               }
             },
             {
@@ -5308,6 +5318,7 @@
     "support_interface_bottom_layers": "Advanced",
     "support_interface_pattern": "Advanced",
     "support_interface_spacing": "Advanced",
+    "support_interface_cross": "Simple",
     "nonplanar_support_interface": "Advanced",
     "support_bottom_interface_spacing": "Advanced",
     "support_expansion": "Advanced",
@@ -7280,6 +7291,15 @@
       "condition": "(enable_support || (raft_layers > 0 && !(belt_printer == true))) && (support_interface_top_layers > 0 || support_interface_bottom_layers > 0)",
       "effect": "enabled",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:1082",
+      "condition_source": "have_support_material && have_support_interface"
+    },
+    {
+      "options": [
+        "support_interface_cross"
+      ],
+      "condition": "(enable_support || (raft_layers > 0 && !(belt_printer == true))) && support_interface_top_layers > 0 && !support_ironing",
+      "effect": "enabled",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
       "condition_source": "have_support_material && have_support_interface"
     },
     {

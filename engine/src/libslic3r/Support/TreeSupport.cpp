@@ -1555,6 +1555,8 @@ void TreeSupport::generate_toolpaths()
                         fill_params.density = interface_density;
                         filler_Roof1stLayer->spacing = interface_flow.spacing();
                         filler_Roof1stLayer->angle = m_support_params.support_interface_angle(area_group.interface_id);
+                        if (m_support_params.cross_part_lines)
+                            filler_Roof1stLayer->angle = angle_across_part_lines(*m_object, ts_layer->print_z, poly, filler_Roof1stLayer->angle);
                         fill_params.dont_sort = true;
                         filler_Roof1stLayer->fixed_angle = (m_object_config->support_interface_pattern == smipRectilinearInterlaced ||
                                                             m_object_config->support_interface_pattern == smipRectilinear);
@@ -1585,6 +1587,8 @@ void TreeSupport::generate_toolpaths()
                             filler_interface.get(), fill_params, interface_role, interface_base_flow);
                     } else if (area_group.type == SupportLayer::RoofType) {
                         bool interface_as_base = area_group.interface_as_base;
+                        if (m_support_params.cross_part_lines)
+                            filler_interface->angle = angle_across_part_lines(*m_object, ts_layer->print_z, poly, filler_interface->angle);
                         fill_params.density       = interface_density;
                         filler_interface->spacing = interface_flow.spacing();
 

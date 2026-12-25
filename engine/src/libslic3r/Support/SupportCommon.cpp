@@ -13,6 +13,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -490,6 +491,35 @@ static inline void fill_expolygons_generate_paths(
     fill_params.density     = density;
     fill_params.dont_adjust = true;
     fill_expolygons_generate_paths(dst, std::move(expolygons), filler, fill_params, density, role, flow);
+}
+
+float angle_across_part_lines(const PrintObject &object, coordf_t print_z, const ExPolygon &island, float angle)
+{
+    const coordf_t reach = print_z + object.slicing_parameters().gap_support_object + object.config().layer_height.value + EPSILON;
+    for (const Layer *layer : object.layers()) {
+        if (layer->bottom_z() < print_z - EPSILON)
+            continue;
+        if (layer->bottom_z() > reach)
+            break;
+        Polylines lines;
+        for (const LayerRegion *region : layer->regions()) {
+            region->perimeters.collect_polylines(lines);
+            region->fills.collect_polylines(lines);
+        }
+        lines = intersection_pl(lines, island);
+        if (lines.empty())
+            continue;
+        const std::array<double, 3> turns{ 0., M_PI_4, -M_PI_4 };
+        std::array<double, 3>       hanging{ 0., 0., 0. };
+        for (const Polyline &line : lines)
+            for (const Line &segment : line.lines())
+                for (size_t i = 0; i < turns.size(); ++i)
+                    if (std::abs(std::sin(segment.orientation() - angle - turns[i])) < 0.42)
+                        hanging[i] += segment.length();
+        const size_t best = std::min_element(hanging.begin(), hanging.end()) - hanging.begin();
+        return hanging[best] < 0.9 * hanging.front() ? angle + float(turns[best]) : angle;
+    }
+    return angle;
 }
 
 static Polylines draw_perimeters(const ExPolygon &expoly, double clip_length)
@@ -1515,11 +1545,16 @@ void generate_support_toolpaths(
                     filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
                         interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
                     filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
-                    fill_expolygons_generate_paths(
-                        layer_ex.extrusions,
-                        union_safety_offset_ex(layer_ex.polygons_to_extrude()),
-                        filler, float(density),
-                        interface_as_base ? ExtrusionRole::erSupportMaterial : ExtrusionRole::erSupportMaterialInterface, interface_flow);
+                    const float angle = filler->angle;
+                    for (ExPolygon &island : union_safety_offset_ex(layer_ex.polygons_to_extrude())) {
+                        if (support_params.cross_part_lines && (raft_contact || interface_layer_type == InterfaceLayerType::TopContact))
+                            filler->angle = angle_across_part_lines(*support_layer.object(), layer_ex.layer->print_z, island, angle);
+                        fill_expolygons_generate_paths(
+                            layer_ex.extrusions,
+                            ExPolygons{ std::move(island) },
+                            filler, float(density),
+                            interface_as_base ? ExtrusionRole::erSupportMaterial : ExtrusionRole::erSupportMaterialInterface, interface_flow);
+                    }
                 }
             };
             extrude_interface(top_contact_layer,    raft_layer ? InterfaceLayerType::RaftContact : top_interfaces ? InterfaceLayerType::TopContact : InterfaceLayerType::InterfaceAsBase);

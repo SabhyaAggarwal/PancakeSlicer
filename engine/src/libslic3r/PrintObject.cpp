@@ -2192,6 +2192,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_interface_bottom_layers"
             || opt_key == "support_interface_pattern"
             || opt_key == "support_interface_loop_pattern"
+            || opt_key == "support_interface_cross"
             || opt_key == "support_interface_filament"
             || opt_key == "support_interface_not_for_body"
             || opt_key == "support_interface_spacing"
@@ -2505,7 +2506,8 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         m_slicing_params.valid = false;
     }
 
-    if (step >= posPerimeters && step <= posNonplanar && (this->has_conformal_support() || Nonplanar::support_free(m_config)))
+    if (step >= posPerimeters && step <= posNonplanar && (this->has_conformal_support() || Nonplanar::support_free(m_config) ||
+                                                           (m_config.support_interface_cross.value && this->has_support_material())))
         invalidated |= this->invalidate_step(posSupportMaterial);
     else if (step >= posPerimeters && step <= posNonplanar)
         for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)

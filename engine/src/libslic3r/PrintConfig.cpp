@@ -8805,6 +8805,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("support_interface_cross", coBool);
+    def->label = L("Cross the part's lines");
+    def->category = L("Support");
+    def->tooltip = L("Turn the top support layer so its lines cross the lines of the part printed on it. Otherwise both can run the same way, "
+                     "and whole lines of the part sag into the gaps between the support lines.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("support_interface_filament", coInt);
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label    = L("Support/raft interface");
