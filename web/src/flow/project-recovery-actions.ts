@@ -4,7 +4,7 @@ import { newKey, type ProjectMeta, type ProjectStore, type ProjectCommandStatus,
 import { changeForSave, savedVersionBase } from '../projects/versions';
 import type { DraftRef, ProjectDraft, ProjectDraftMeta, ProjectDraftStore } from '../persist/drafts';
 import type { StoredDoc } from '../persist/session';
-import { clearPlate } from '../actions';
+import { clearPlate, newProject } from '../actions';
 import { documentGeneration, leaveDocument, newDocument, snapshot, type Doc } from '../state/history';
 import { clearPlateJobs } from '../plater/plates';
 import { IDLE_JOB, setState } from '../state/store';
@@ -214,6 +214,15 @@ export async function viewProjectVersion(runtime: RecoveryRuntime, id: string, r
     newDocument(true);
     settleOffer();
   });
+  return true;
+}
+export async function copyProjectVersion(runtime: RecoveryRuntime, id: string, record: { doc: StoredDocBase }, name: string) {
+  const document = recoveryDocument(record.doc) as StoredDoc, offered = documentOffer(document);
+  const fields = await (await codec()).decode(document, (k) => runtime.storage()!.getBlob(id, k));
+  const settleOffer = await offered;
+  if (!await newProject()) return false;
+  setState({ ...fields, projectName: name, tab: 'prepare', gizmo: 'none', dialog: null, job: IDLE_JOB });
+  settleOffer();
   return true;
 }
 export async function renameProject(runtime: RecoveryRuntime, id: string, name: string) {

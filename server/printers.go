@@ -285,6 +285,7 @@ type Transfer struct {
 	JobEndAt  *time.Time       `json:"job_end_at,omitempty"`
 	Running   bool             `json:"running,omitempty"`
 	JobErrors []PrinterMessage `json:"job_errors,omitempty"`
+	Layer     int              `json:"layer,omitempty"`
 	Project   string           `json:"project,omitempty"`
 	Version   uint64           `json:"version,omitempty"`
 	Started   time.Time        `json:"started"`

@@ -557,6 +557,9 @@ func (h *sendHistory) recordEnd(st PrinterStatus) bool {
 		if t.Outcome != "printing" || t.JobEnd != "" || st.At.Before(t.Started) || sendStem(t.Filename) != sendStem(st.File) {
 			return false
 		}
+		if st.Layer != nil && *st.Layer > 0 && (st.State == "printing" || st.State == "paused") {
+			t.Layer = *st.Layer
+		}
 		if running || !t.Running {
 			changed := running && !t.Running
 			t.Running = t.Running || running

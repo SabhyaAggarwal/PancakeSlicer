@@ -199,6 +199,8 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
 .device-history li { display: grid; grid-template-columns: minmax(0, 1fr) 9.5em 8em; align-items: baseline; gap: var(--s-1) var(--s-4); padding: var(--s-2) 0; border-top: 1px solid var(--line); }
 .device-history li:first-child { border-top: 0; }
 .device-history li strong { font: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-history-job { display: flex; align-items: baseline; gap: var(--s-4); min-width: 0; }
+.device-history-job > button { flex: none; }
 .device-history time { font: var(--t-small); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .device-history .status-text { font: var(--t-small); }
 .device-history li > p { grid-column: 1 / -1; font: var(--t-small); }

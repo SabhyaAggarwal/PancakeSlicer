@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { bedArea } from '../actions';
 import { responseError } from '../api/access';
 import { appendLibrary, plateSignature } from '../slice-input';
-import { undoable } from '../state/history';
+import { beginStep, undoable } from '../state/history';
 import { effectiveConfig, getState, newId, setState, toast, type Instance, type PlateObject, type State, type Volume, type VolumeType } from '../state/store';
 import { projectBlob } from '../saveProject';
 import { bakeStl, centred, instanceBox, instanceMatrix, loadMesh, loadProject, nearestFreeSpot, objectMatrix } from './geometry';
-import { canPerformCut, cutNormal, cutPoint, cutTarget } from './cut';
+import { canPerformCut, cutNormal, cutPoint, cutTarget, initialCut } from './cut';
 import { archivePainting, paintJson } from './paint';
 import type { ProjectItem } from './threemf';
 import { attachFiles, postJob, type SliceInput } from '../api/blobs';
@@ -177,5 +177,26 @@ export async function performCut() {
   } finally {
     busy = false;
     overlay.end();
+  }
+}
+
+export async function keepAbove(height: number) {
+  const end = beginStep('Keep the rest');
+  try {
+    for (const { id, instances: [inst] } of getState().objects) {
+      const box = instanceBox(getState().objects.find((o) => o.id === id)!, inst);
+      if (box.max.z <= height + .05) setState((s) => ({ objects: s.objects.filter((o) => o.id !== id), selected: null }));
+      else if (box.min.z < height) {
+        setState({ selected: { object: id, instance: inst.id, allInstances: true } });
+        setState({ cut: { ...initialCut()!, z: height, keepLower: false } });
+        await performCut();
+        if (getState().objects.some((o) => o.id === id)) return;
+      }
+    }
+    const { events } = getState(), slot = Number(events.filter((e) => e.type === 'change' && e.z <= height).at(-1)?.text), down = (z: number) => Math.max(0, Number((z - height).toFixed(3)));
+    setState((s) => ({ selected: null, cut: null, events: events.filter((e) => e.z > height).map((e) => ({ ...e, z: down(e.z) })),
+      objects: s.objects.map((o) => ({ ...o, extruder: slot || o.extruder, ranges: o.ranges?.map((r) => ({ ...r, z: [down(r.z[0]), down(r.z[1])] as [number, number] })).filter((r) => r.z[1] > 0) })) }));
+  } finally {
+    end();
   }
 }

@@ -22,6 +22,7 @@ import './printers.css';
 import './device.css';
 import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
+import { canPrintRest, printRest } from './print-rest';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { RecordProblem } from '../profiles/RecordProblem';
 
@@ -99,7 +100,7 @@ const jobReason = (job: History) => job.job_end === 'failed' ? (job.job_errors ?
 function HistoryRow({ job, running, printer }: { job: History; running: boolean; printer?: boolean }) {
   const reason = jobReason(job);
   return <li>
-    <strong title={job.filename}>{jobName(job.filename)}</strong>{printer && <span className="device-history-printer" title={job.name}>{job.name}</span>}<time dateTime={job.started}>{when(job.started)}</time>
+    <span className="device-history-job"><strong title={job.filename}>{jobName(job.filename)}</strong>{canPrintRest(job) && <button type="button" className="link" onClick={() => void printRest(job)}>Print the rest</button>}</span>{printer && <span className="device-history-printer" title={job.name}>{job.name}</span>}<time dateTime={job.started}>{when(job.started)}</time>
     <span className="status-text" data-tone={outcomeTone(job, running)} title={reason || undefined}>{outcomeLabel(job, running)}</span>
     {(job.error || reason) && <p className="device-error">{reason || [job.error, job.recovery].filter(Boolean).join('. ')}</p>}
   </li>;
