@@ -285,7 +285,7 @@ export function SliceNotification() {
             <Glyph name="close" size={14} />
           </button>
           <div className="notif-title">{bareName(o.name)}</div>
-          <div className="notif-body">Tip: Stand this part upright to use less support<Sep/><button type="button" className="notif-link" onClick={() => void import('../plater/orientPrompt').then((m) => m.confirmOrientPrompt(o.id))}>Apply</button></div>
+          <div className="notif-body">Tip: Turn this part to use less support<Sep/><button type="button" className="notif-link" onClick={() => void import('../plater/orientPrompt').then((m) => m.confirmOrientPrompt(o.id))}>Apply</button></div>
         </div>
       );
     }),
