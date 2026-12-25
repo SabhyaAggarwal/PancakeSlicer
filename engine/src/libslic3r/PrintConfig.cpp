@@ -9936,6 +9936,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 
+    def = this->add("round_coarse_curves", coBool);
+    def->label = L("Round off coarse curves");
+    def->category = L("Quality");
+    def->tooltip = L("Models saved with few segments print round holes, pins and rounded corners as visible flats, and the holes come out too tight. "
+                     "This puts the true curve back. Shapes with 12 sides or fewer, such as hexagon pockets, stay as drawn.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("hole_to_polyhole", coBool);
     def->label = L("Convert holes to polyholes");
     def->category = L("Quality");

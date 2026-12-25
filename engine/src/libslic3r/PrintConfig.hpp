@@ -1276,6 +1276,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsNullable,     travel_jerk))
     ((ConfigOptionBool,               precise_z_height))
     ((ConfigOptionFloat,              adaptive_layer_height_error))
+    ((ConfigOptionBool,               round_coarse_curves))
     ((ConfigOptionPercent,            overhang_layer_contact))
     ((ConfigOptionFloatsNullable,     default_junction_deviation))
 

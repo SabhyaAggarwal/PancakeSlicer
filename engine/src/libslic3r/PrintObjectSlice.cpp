@@ -20,6 +20,7 @@
 #include "HiddenColours.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "FlatFaces.hpp"
+#include "RoundCurves.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
@@ -274,6 +275,10 @@ static std::vector<VolumeSlices> slice_volumes_inner(
             if (! out.empty() && out.back().slices.empty())
                 out.pop_back();
         }
+
+    if (print_object_config.round_coarse_curves.value)
+        for (VolumeSlices &volume : out)
+            tbb::parallel_for(size_t(0), volume.slices.size(), [&volume](size_t i) { round_coarse_curves(volume.slices[i]); });
 
     return out;
 }

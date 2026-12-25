@@ -409,6 +409,7 @@
             "adaptive_layer_height_error",
             "overhang_layer_contact",
             "fit_sideways_holes",
+            "round_coarse_curves",
             "hole_to_polyhole",
             "hole_to_polyhole_threshold",
             "hole_to_polyhole_twisted",
@@ -539,6 +540,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "fit_sideways_holes": "Simple"
+              }
+            },
+            {
+              "options": [
+                "round_coarse_curves"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "round_coarse_curves": "Simple"
               }
             },
             {
@@ -5171,6 +5181,7 @@
     "adaptive_layer_height_error": "Advanced",
     "overhang_layer_contact": "Advanced",
     "fit_sideways_holes": "Simple",
+    "round_coarse_curves": "Simple",
     "hole_to_polyhole": "Advanced",
     "hole_to_polyhole_threshold": "Advanced",
     "hole_to_polyhole_twisted": "Advanced",

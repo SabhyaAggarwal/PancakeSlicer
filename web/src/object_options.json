@@ -314,6 +314,7 @@
 "make_overhang_printable",
 "extra_perimeters_on_overhangs",
 "slowdown_for_curled_perimeters",
+"round_coarse_curves",
 "hole_to_polyhole",
 "fit_sideways_holes",
 "hole_to_polyhole_threshold",

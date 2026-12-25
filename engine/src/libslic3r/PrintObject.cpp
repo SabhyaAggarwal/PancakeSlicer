@@ -2162,6 +2162,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_interface_top_layers"
             || opt_key == "support_critical_regions_only"
             || opt_key == "nonplanar_auto_support"
+            || opt_key == "round_coarse_curves"
             || opt_key == "hole_to_polyhole"
             || opt_key == "fit_sideways_holes"
             || opt_key == "hole_to_polyhole_threshold"

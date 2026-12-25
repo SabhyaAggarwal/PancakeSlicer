@@ -1392,6 +1392,7 @@ static std::vector<std::string> s_Preset_print_options{
     "tree_support_branch_distance_organic",
     "tree_support_branch_diameter_organic",
     "tree_support_branch_angle_organic",
+    "round_coarse_curves",
     "hole_to_polyhole",
     "hole_to_polyhole_threshold",
     "hole_to_polyhole_twisted",

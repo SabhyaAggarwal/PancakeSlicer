@@ -17783,6 +17783,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:9833",
     "type_id": 1
   },
+  "round_coarse_curves": {
+    "key": "round_coarse_curves",
+    "type": "Bool",
+    "label": "Round off coarse curves",
+    "full_label": "",
+    "tooltip": "Models saved with few segments print round holes, pins and rounded corners as visible flats, and the holes come out too tight. This puts the true curve back. Shapes with 12 sides or fewer, such as hexagon pockets, stay as drawn.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "hole_to_polyhole": {
     "key": "hole_to_polyhole",
     "type": "Bool",
