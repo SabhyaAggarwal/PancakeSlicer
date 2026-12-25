@@ -209,16 +209,17 @@ function WarningLines({ warnings, open, onToggle }: { warnings: PlainWarning[]; 
 const TRANSIENT_MS = 8000;
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
 
-function ObjectNotice({ name, result, warnings, inPreview, open, onToggle, close, compare }: { name: string; result?: PlateResult; warnings: PlainWarning[]; inPreview: boolean; open: boolean; onToggle(): void; close: ReactNode; compare: ReactNode }) {
+function ObjectNotice({ name, only, result, warnings, inPreview, open, onToggle, close, compare }: { name: string; only: boolean; result?: PlateResult; warnings: PlainWarning[]; inPreview: boolean; open: boolean; onToggle(): void; close: ReactNode; compare: ReactNode }) {
   const said = warnings.flatMap((w) => w.text ? [{ text: w.text, risk: RISKS.has(w.code) }] : []), risk = said.find((x) => x.risk)?.text;
   const notes = [...new Set([...(result?.partial ? [sentence(result.partial)] : []), ...said.map((x) => x.text)])].filter((x) => x !== risk), first = risk ? undefined : notes.shift();
   const more = [...notes, ...warnings.flatMap((w) => w.detail ? [w.detail] : [])];
+  const details = more.length > 0 && <button type="button" className="notif-link" aria-expanded={open} onClick={onToggle}>{open ? 'Hide details' : 'Details'}</button>;
   return <div className={`notification ${risk || warnings.length && !result ? 'warning' : 'done'}`}>
     {close}
-    <div className="notif-title notif-sentence">{risk ?? (result ? `${name}: ${result.style}` : name)}</div>
+    <div className="notif-title notif-sentence"><span>{risk ? only ? risk : `${name}: ${risk}` : result ? `${name}: ${result.style}` : name}</span>{risk && details}</div>
     {result && !inPreview && <div className="notif-body">{result.fact}{result.curved && <><Sep/>{compare}</>}</div>}
     {first && <div className="notif-body">{first}</div>}
-    {(risk || more.length > 0) && <div className="notif-body notif-actions">{risk && <span>{name}</span>}{more.length > 0 && <button type="button" className="notif-link" aria-expanded={open} onClick={onToggle}>{open ? 'Hide details' : 'Details'}</button>}</div>}
+    {!risk && details && <div className="notif-body notif-actions">{details}</div>}
     {open && more.map((line) => <div key={line} className="notif-body">{line}</div>)}
   </div>;
 }
@@ -325,7 +326,7 @@ export function SliceNotification() {
       </div>
     ),
     ...perObject.filter((n) => !n.f && !closed.has(n.key) && !expired.has(n.key) && !(inPreview && !n.ws.length && !n.r?.partial)).map(({ bare, key, r, ws }) => (
-      <ObjectNotice key={key} name={bare} result={r} warnings={ws} inPreview={inPreview} open={details.has(key)} onToggle={() => toggleDetails(key)} close={close(key)} compare={compareLink} />
+      <ObjectNotice key={key} name={bare} only={plateObjects.length === 1} result={r} warnings={ws} inPreview={inPreview} open={details.has(key)} onToggle={() => toggleDetails(key)} close={close(key)} compare={compareLink} />
     )),
   ].filter((el): el is ReactElement => !!el);
   useEffect(() => { if (tips.length < 2) setTipsOpen(false); }, [tips.length]);

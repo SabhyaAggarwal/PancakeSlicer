@@ -317,7 +317,7 @@ func collidingObjects(raw json.RawMessage, c Config, j *Job) (failures []map[str
 		}
 		if !refuse {
 			if duct > 0 {
-				warnings = append(warnings, name+": May graze the part with the fan duct in "+strconv.Itoa(duct)+" spots")
+				warnings = append(warnings, name+": Fan duct may touch the part in "+strconv.Itoa(duct)+" places")
 			}
 			continue
 		}
@@ -364,7 +364,7 @@ func ductGrazedObjects(raw json.RawMessage, j *Job) (failures []map[string]any, 
 		}
 		name, _ := o["name"].(string)
 		if duct <= limit {
-			warnings = append(warnings, name+": May graze the part with the fan duct in "+strconv.Itoa(duct)+" spots")
+			warnings = append(warnings, name+": Fan duct may touch the part in "+strconv.Itoa(duct)+" places")
 			continue
 		}
 		failures = append(failures, map[string]any{"object": i, "name": o["name"], "mode": mode, "method": method, "planar_limit": "clearance",
