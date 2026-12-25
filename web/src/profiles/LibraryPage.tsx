@@ -25,7 +25,6 @@ import { modelLabel, nozzleField, rowDetail, vendorField, vendorLabel } from './
 import { Check } from '../components/Check';
 import { requestPreset } from '../components/PresetCombo';
 import { ActionMenu, MenuButton } from '../components/Menu';
-import { Segmented } from '../components/kit';
 import { Dropdown } from '../components/Dropdown';
 import './library-page.css';
 import { useContainerTier } from '../breakpoints';
@@ -39,7 +38,6 @@ import { getState, resolvePreset, setState, toast, useStore, type State } from '
 import { useMachine } from '../flow/fsm';
 import { libraryWrites } from './library-writes';
 import { windowOps, type CopyRequest, type WindowOp } from '../flow/profiles-window-ops';
-import { SettingsDetail } from '../components/VisibilityControl';
 import { AddPrintMenu } from './AddPrintMenu';
 import { checksDialog, confirmDialog, promptDialog } from '../components/Ask';
 import { scopeNote, scopePrinters } from './printer-scope';
@@ -571,11 +569,7 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
   return <section className="pf-window pf-page" aria-label="Library" hidden={hidden} onKeyDown={event=>{if(event.key!=='Escape')return;if(busy || (event.target as Element | null)?.closest?.('.pf-name-input')){event.preventDefault();return;}
     const act=adding ? (selected.length > 1 ? ()=>dispatch({type:'ESCAPE'}) : ()=>showLibrary(false)) : drill && mobilePane!=='list' ? backToList : selected.length > 1 ? ()=>dispatch({type:'ESCAPE'}) : null;
     if(act){event.preventDefault();act();}}}>
-    <header className="pf-workspace-title">
-      <h1 className="field-label-hidden">Library</h1>
-      <Segmented label="Profile type" value={type} options={TYPES.map(([id,label])=>({id,label}))} onChange={v=>void leave(()=>{setDrafts({});clearFilters();pickType(v as PresetType);})}/>
-      {type !== 'process' && <SettingsDetail compact/>}
-    </header>
+    <h1 className="field-label-hidden">Library</h1>
     <ProfileLibraryNotice/>
     {!adding && <RemovedElsewhere type={type} onRestored={key=>dispatch({type:'CLICK',key})}/>}
     {pendingCopy && <div className="pf-copy-pending" role={pendingCopy.error ? 'alert' : 'status'}>
@@ -586,6 +580,7 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
     <div className="np-dialog-body" ref={body}>
       <div className={`pf-split${filtersOpen ? ' filters-open' : ''}`} data-library={adding ? 'master' : 'mine'} data-rail={noRail ? 'none' : undefined} data-type={type} data-mobile-pane={mobilePane} style={renderedListWidth === null ? undefined : {'--profile-list-width': `${renderedListWidth}px`} as React.CSSProperties} inert={busy}>
       <div className="pf-mobile-navigation"><button ref={mobileBack} type="button" className="btn-ghost pf-back" onClick={backToList}><Glyph name="back"/>Back</button><strong>{mobilePane === 'filters' ? 'Filters' : item?.name ?? ''}</strong></div>
+      <nav className="pf-types" aria-label="Profile type">{TYPES.map(([key,label])=><button key={key} type="button" aria-pressed={type === key} onClick={()=>void leave(()=>{setDrafts({});clearFilters();pickType(key);})}>{label}</button>)}</nav>
       <aside id={`${id}-filters`} className="pf-facets facets" aria-label="Library and filters">
         {railFilters && <FacetsHead active={filtersActive} onClear={clearFilters}/>}
         {type === 'filament' && <FacetGroup label="Material" options={[...facets.materials].sort((a,b)=>materialRank(a)-materialRank(b) || a.localeCompare(b)).map(value=>({value,label:value}))} value={materialFilter} onChange={next=>{setMaterialFilter(next);setMaterialDefault(false);}}/>}

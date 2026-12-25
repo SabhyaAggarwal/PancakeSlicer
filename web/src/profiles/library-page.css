@@ -1,18 +1,20 @@
 :where(.orca-parity) .pf-window.pf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); container: profiles / inline-size; }
 :where(.orca-parity) .pf-window.pf-page[hidden] { display: none; }
-:where(.orca-parity) .pf-workspace-title { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 48px; padding: 0 var(--s-5); background: var(--panel); border-bottom: 1px solid var(--line); }
-:where(.orca-parity) .pf-workspace-title h1 { margin: 0; font: var(--t-page); color: var(--text); }
-:where(.orca-parity) .pf-workspace-title > .detail-menu { margin-left: auto; color: var(--ink-2); font: var(--t-small); }
+:where(.orca-parity) .pf-types { grid-area: types; display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-4) var(--s-3) var(--s-3); }
+:where(.orca-parity) .pf-types > button { display: flex; align-items: center; height: 32px; min-height: 32px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-body); text-align: left; cursor: pointer; }
+:where(.orca-parity) .pf-types > button:hover { background: var(--hover); color: var(--ink); }
+:where(.orca-parity) .pf-types > button[aria-pressed=true] { background: var(--selection-fill); color: var(--ink); font-weight: 600; }
 :where(.orca-parity) .pf-window .profile-library-notice { padding: var(--s-3) var(--s-5); }
 :where(.orca-parity) .pf-copy-pending { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); background: var(--surface); font: var(--t-body); overflow-wrap: anywhere; }
 :where(.orca-parity) .pf-copy-pending > span { flex: 1 1 200px; min-width: 0; color: var(--label); }
 :where(.orca-parity) .pf-window .np-dialog-body { position: relative; display: flex; flex: 1; min-height: 0; padding: 0; overflow: hidden; gap: 0; }
 
 :where(.orca-parity) .pf-page .page-flow { max-width: 900px; }
-:where(.orca-parity) .pf-window .pf-split { position: relative; display: grid; flex: 1; min-width: 0; min-height: 0; --pf-head: 56px; grid-template-columns: 200px var(--profile-list-width, 264px) 1px minmax(0, 1fr); grid-template-areas: 'facets list resizer detail'; overflow: hidden; }
+:where(.orca-parity) .pf-window .pf-split { position: relative; display: grid; flex: 1; min-width: 0; min-height: 0; --pf-head: 56px; grid-template-columns: 200px var(--profile-list-width, 264px) 1px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: 'types list resizer detail' 'facets list resizer detail'; overflow: hidden; }
 :where(.orca-parity) .pf-window .pf-split > .pf-facets { grid-area: facets; }
+:where(.orca-parity) .pf-window .pf-split:not([data-rail=none]) > .pf-types { border-right: 1px solid var(--line); }
 @container profiles (min-width: 1200px) {
-  :where(.orca-parity) .pf-window .pf-split[data-rail=none] { grid-template-columns: var(--profile-list-width, 264px) 1px minmax(0, 1fr); grid-template-areas: 'list resizer detail'; }
+  :where(.orca-parity) .pf-window .pf-split[data-rail=none] { grid-template-columns: var(--profile-list-width, 264px) 1px minmax(0, 1fr); grid-template-areas: 'types resizer detail' 'list resizer detail'; }
   :where(.orca-parity) .pf-window .pf-split[data-rail=none] > .pf-facets { display: none; }
 }
 :where(.orca-parity) .pf-window .pf-split > .pf-my-profiles { grid-area: list; }
@@ -153,7 +155,7 @@
 :where(.orca-parity) .pf-window .np-dialog-body > .pf-editor-error { position: absolute; inset: auto var(--s-5) var(--s-5) auto; z-index: 13; max-width: min(480px, calc(100% - 32px)); }
 
 @container profiles (max-width: 1199px) {
-  :where(.orca-parity) .pf-window .pf-split { grid-template-columns: 264px minmax(0, 1fr); grid-template-areas: 'list detail'; }
+  :where(.orca-parity) .pf-window .pf-split { grid-template-columns: 264px minmax(0, 1fr); grid-template-areas: 'types detail' 'list detail'; }
   :where(.orca-parity) .pf-window .pf-split > .pf-resizer { display: none; }
   :where(.orca-parity) .pf-window .pf-split > .pf-detail-pane { border-left: 1px solid var(--line); }
   :where(.orca-parity) .pf-window .pf-split > .pf-facets { display: none; }
@@ -167,9 +169,10 @@
 @container profiles (max-width: 899px) { :where(.orca-parity) .pf-editor-controls .opt-label { display: none; } :where(.orca-parity) .pf-editor-heading { gap: var(--s-3); } }
 :where(.orca-parity) .pf-window .pf-filter-toggle[hidden] { display: none; }
 @container profiles (max-width: 599px) {
-  :where(.orca-parity) .pf-workspace-title { gap: var(--s-4); padding: var(--s-3) var(--s-4) var(--s-3) var(--s-5); }
   :where(.orca-parity) .pf-window .profile-library-notice, :where(.orca-parity) .pf-copy-pending { max-height: 28dvh; overflow: auto; padding: var(--s-3) var(--s-4); }
   :where(.orca-parity) .pf-window .pf-split { display: flex; flex-direction: column; }
+  :where(.orca-parity) .pf-types { flex: none; flex-direction: row; padding: var(--s-3); border-bottom: 1px solid var(--line); }
+  :where(.orca-parity) .pf-types > button { flex: 1 1 auto; justify-content: center; }
   :where(.orca-parity) .pf-window .pf-split > :is(.pf-facets, .pf-my-profiles, .pf-detail-pane) { display: none; }
   :where(.orca-parity) .pf-window .pf-split[data-mobile-pane=list] > .pf-my-profiles,
   :where(.orca-parity) .pf-window .pf-split[data-mobile-pane=detail] > .pf-detail-pane,
@@ -189,11 +192,6 @@
 }
 @container profiles (max-width: 599px) {
   :where(.orca-parity) .pf-window :is(.pf-list-head, .pf-library) { height: auto; min-height: var(--pf-head); padding-block: var(--s-3); }
-  :where(.orca-parity) .pf-workspace-title { flex-wrap: wrap; height: auto; min-height: 48px; padding-block: var(--s-2); row-gap: var(--s-2); }
-  :where(.orca-parity) .pf-workspace-title h1 { flex: 1; }
-  :where(.orca-parity) .pf-workspace-title > :has(> [role=tablist]) { order: 4; flex-basis: 100%; }
-  :where(.orca-parity) .pf-workspace-title [role=tablist] { display: flex; }
-  :where(.orca-parity) .pf-workspace-title [role=tablist] > * { flex: 1 1 auto; padding-inline: var(--s-2); white-space: nowrap; }
   :where(.orca-parity) .pf-window .pf-library-item { min-height: 44px; }
   :where(.orca-parity) .pf-list { --pf-row: 44px; }
 }
@@ -206,8 +204,6 @@
 :where(.orca-parity) .pf-window .pf-group-rows > .pf-item[data-child] { padding-left: calc(var(--s-3) + var(--s-5)); }
 @media (pointer: coarse), (hover: none) {
   :where(.orca-parity) .pf-window :is(.pf-list-head, .pf-library, .pf-editor-heading) { height: auto; min-height: var(--pf-head); padding-block: var(--s-4); }
-  :where(.orca-parity) .pf-workspace-title { height: auto; min-height: 56px; }
-  :where(.orca-parity) .pf-workspace-title .seg > button { min-height: 44px; }
 }
 @container profiles (max-width: 599px) {
   :where(.orca-parity) .pf-window .pf-split[data-mobile-pane=list] > .pf-detail-pane, :where(.orca-parity) .pf-window .pf-split[data-mobile-pane=detail] > .pf-my-profiles { display: none; }
@@ -216,3 +212,8 @@
   :where(.orca-parity) .pf-window .pf-split[data-mobile-pane=detail] > .pf-detail-pane { border-top: 0; }
 }
 :where(.orca-parity) .pf-window .pf-detail-empty { margin: 0; padding: var(--s-5); }
+:where(.orca-parity) .pf-leave { flex: none; gap: var(--s-2); margin-left: calc(-1 * var(--s-3)); padding: 0 var(--s-3) 0 var(--s-2); }
+:where(.orca-parity) .page-lead-title { display: flex; align-items: center; min-height: 32px; margin: 0; padding-inline: var(--space-section, var(--s-5)); }
+:where(.orca-parity) .page-lead > .page-lead-title + * { margin-top: var(--s-1); }
+:root.orca-parity .pf-full-editor .page-flow[data-few] { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; gap: var(--s-6) var(--s-5); max-width: 1140px; }
+:root.orca-parity .pf-full-editor .page-flow[data-few] > .optgroup { margin-top: 0; }

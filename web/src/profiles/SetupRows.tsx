@@ -24,10 +24,10 @@ export function PlateTypeField({ bare = false }: { bare?: boolean }) {
     onValueChange={(value) => void setBuildPlate(value)} options={options} />;
   return bare ? field : <div className="rail-row rail-plate">{field}</div>;}
 
-export function BuildPlateField({ printerId, disabled = false, draft }: { printerId: string; disabled?: boolean; draft?: PlateSetup }) {
+export function BuildPlateField({ printerId, disabled = false, draft, grid = false }: { printerId: string; disabled?: boolean; draft?: PlateSetup; grid?: boolean }) {
   const saved = useStore((s) => plateSetup(s, printerId)), setup = draft ?? saved;
   if (!setup?.plates.length) return null;
-  return <div className="nozzle-row"><span className="opt-label">Build plate</span><span className="opt-field">
+  return <div className={grid ? 'opt-line' : 'nozzle-row'}><span className="opt-label">Build plate</span><span className="opt-field">
     <Dropdown className="combo" aria-label="Build plate" value={setup.plate} disabled={disabled}
       onValueChange={(value) => void setBuildPlate(value, printerId)} options={setup.plates.map((p) => ({ value: p.value, label: p.label }))} /></span></div>;
 }
