@@ -13355,6 +13355,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             wipe_volume *= m_config.flush_multiplier.get_at(new_extruder_id);
         }
         wipe_volume = std::max(0.f, wipe_volume-grab_purge_volume);
+        if (wipe_volume > 0.f && m_wipe_tower == nullptr)
+            wipe_volume = std::max(wipe_volume, g_min_purge_volume + float(m_config.filament_prime_volume.get_at(new_filament_id)));
 
         old_filament_e_feedrate = (int) (60.0 * m_config.filament_max_volumetric_speed.get_at(old_fi) / filament_area);
         old_filament_e_feedrate = old_filament_e_feedrate == 0 ? 100 : old_filament_e_feedrate;
@@ -13481,7 +13483,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     }
     dyn_config.set_key_value("flush_length", new ConfigOptionFloat(wipe_length));
 
-    int flush_count = std::min(g_max_flush_count, (int)std::round(wipe_volume / g_purge_volume_one_time));
+    int flush_count = std::min(g_max_flush_count, std::max((int)std::round(wipe_volume / g_purge_volume_one_time), wipe_volume > 0.f && m_wipe_tower == nullptr ? 1 : 0));
     float flush_unit = wipe_length / flush_count;
     int flush_idx = 0;
     for (; flush_idx < flush_count; flush_idx++) {
