@@ -68,6 +68,7 @@
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
+#include "SharedWalls.hpp"
 #include "Slicing.hpp"
 #include "Tesselate.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -721,6 +722,9 @@ void PrintObject::prepare_infill()
     m_print->throw_if_canceled();
 
     this->tag_wave_overhang_perimeters();
+    m_print->throw_if_canceled();
+
+    share_hidden_infill(*this);
     m_print->throw_if_canceled();
 
     this->combine_infill();
@@ -2095,6 +2099,7 @@ bool PrintObject::invalidate_state_by_config_options(
         } else if (
                opt_key == "wall_loops"
             || opt_key == "alternate_extra_wall"
+            || opt_key == "one_piece_colors"
             || opt_key == "brick_walls"
             || opt_key == "brick_wall_flow"
             || opt_key == "brace_tall_parts"

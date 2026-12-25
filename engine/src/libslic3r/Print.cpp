@@ -349,7 +349,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
         return object->config().adaptive_layer_height_error.value > 0. || object->config().overhang_layer_contact.value > 0.;
     });
     const bool hidden_colours = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().skip_hidden_colors.value; });
+    const bool one_piece = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().one_piece_colors.value; });
     for (const t_config_option_key &opt_key : opt_keys) {
+        if (one_piece && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
+            osteps.emplace_back(posPerimeters);
         if (layer_rules && (opt_key == "enable_prime_tower" || opt_key == "filament_diameter"))
             osteps.emplace_back(posSlice);
         if (hidden_colours && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))

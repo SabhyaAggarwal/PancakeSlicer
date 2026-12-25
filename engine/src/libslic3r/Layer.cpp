@@ -9,6 +9,7 @@
 #include "Flow.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
+#include "SharedWalls.hpp"
 #include "ShortestPath.hpp"
 #include "SVG.hpp"
 #include "BoundingBox.hpp"
@@ -220,6 +221,7 @@ void Layer::make_perimeters()
     };
 
     std::vector<unsigned char> done(m_regions.size(), false);
+    share_walls(*this, done);
 
     for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm)
     	if ((*layerm)->slices.empty()) {

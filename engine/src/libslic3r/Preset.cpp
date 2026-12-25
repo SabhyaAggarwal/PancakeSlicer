@@ -1398,6 +1398,7 @@ static std::vector<std::string> s_Preset_print_options{
     "hole_to_polyhole_twisted",
     "hole_to_polyhole_max_edges",
     "fit_sideways_holes",
+    "one_piece_colors",
     "mmu_segmented_region_max_width",
     "mmu_segmented_region_interlocking_depth",
     "small_area_infill_flow_compensation",

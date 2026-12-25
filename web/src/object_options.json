@@ -26,6 +26,7 @@
 "line_width",
 "interface_shells",
 "layer_height",
+"one_piece_colors",
 "mmu_segmented_region_max_width",
 "mmu_segmented_region_interlocking_depth",
 "raft_contact_distance",

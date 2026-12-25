@@ -5019,6 +5019,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def           = this->add("one_piece_colors", coBool);
+    def->label    = L("Print colors as one piece");
+    def->tooltip  = L("Where colors meet, keep the walls whole and only change filament along the line, with one infill behind them, instead of "
+                      "building each color as its own piece with walls all around. No groove at the color border and less plastic. Borders you "
+                      "can see on top and bottom faces keep their outline. Only for filaments of the same type.");
+    def->category = L("Advanced");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def           = this->add("mmu_segmented_region_max_width", coFloat);
     def->label    = L("Maximum width of a segmented region");
     def->tooltip  = L("Maximum width of a segmented region. A value of 0 disables this feature.");

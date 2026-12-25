@@ -500,6 +500,8 @@ set(lisbslic3r_sources
     Shape/TextShape.hpp
     ShortEdgeCollapse.cpp
     ShortEdgeCollapse.hpp
+    SharedWalls.cpp
+    SharedWalls.hpp
     ShortestPath.cpp
     ShortestPath.hpp
     SLA/AGGRaster.hpp

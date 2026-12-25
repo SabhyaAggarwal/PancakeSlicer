@@ -253,7 +253,7 @@ std::string stage_cache_key(const PrintObject &object)
         line(what);
         for (const std::string &key : c.keys())
             if ((Print::gcode_only_options().count(key) == 0 && PrintObject::gcode_only_options().count(key) == 0) ||
-                (key == "filament_colour" && object.config().skip_hidden_colors))
+                (key == "filament_colour" && (object.config().skip_hidden_colors || object.config().one_piece_colors)))
                 line(key + "=" + c.opt_serialize(key));
     };
     line("slicing revision 2");

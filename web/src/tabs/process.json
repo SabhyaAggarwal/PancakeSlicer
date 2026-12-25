@@ -4257,6 +4257,7 @@
         {
           "title": "Advanced",
           "options": [
+            "one_piece_colors",
             "interlocking_beam",
             "toolchange_ordering",
             "toolchange_cyclic_order",
@@ -4271,6 +4272,15 @@
             "interlocking_boundary_avoidance"
           ],
           "lines": [
+            {
+              "options": [
+                "one_piece_colors"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "one_piece_colors": "Simple"
+              }
+            },
             {
               "options": [
                 "interlocking_beam"
@@ -5550,6 +5560,7 @@
     "flush_into_support": "Simple",
     "skip_hidden_colors": "Simple",
     "fewer_filament_changes": "Simple",
+    "one_piece_colors": "Simple",
     "interlocking_beam": "Advanced",
     "toolchange_ordering": "Advanced",
     "toolchange_cyclic_order": "Expert",

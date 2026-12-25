@@ -8141,6 +8141,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:5082",
     "type_id": 8
   },
+  "one_piece_colors": {
+    "key": "one_piece_colors",
+    "type": "Bool",
+    "label": "Print colors as one piece",
+    "full_label": "",
+    "tooltip": "Where colors meet, keep the walls whole and only change filament along the line, with one infill behind them, instead of building each color as its own piece with walls all around. No groove at the color border and less plastic. Borders you can see on top and bottom faces keep their outline. Only for filaments of the same type.",
+    "category": "Advanced",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "mmu_segmented_region_max_width": {
     "key": "mmu_segmented_region_max_width",
     "type": "Float",
