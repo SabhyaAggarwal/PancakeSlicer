@@ -52,7 +52,6 @@ func apiOperations() []apiOperation {
 		{"get", "/slices/{id}", "getSlice", nil, SliceView{}, ""},
 		{"delete", "/slices/{id}", "deleteSlice", nil, nil, ""},
 		{"get", "/slices/{id}/events", "followSlice", nil, nil, "text/event-stream"},
-		{"get", "/slices/{id}/transitions", "sliceTransitions", nil, object{}, ""},
 		{"post", "/slices/{id}/cancel", "cancelSlice", nil, SliceView{}, ""},
 		{"post", "/slices/{id}/retry", "retrySlice", nil, SliceView{}, ""},
 		{"get", "/slices/{id}/gcode", "downloadSlice", nil, nil, "application/octet-stream"},
