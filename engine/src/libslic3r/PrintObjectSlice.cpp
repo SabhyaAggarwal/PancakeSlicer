@@ -905,7 +905,9 @@ void PrintObject::slice()
     m_layers = new_layers(this, object_layers);
     this->slice_volumes();
     m_print->throw_if_canceled();
-    if (const RepairedMeshErrors repaired = this->model_object()->get_object_stl_stats().repaired_errors; repaired.repaired()) {
+    if (const RepairedMeshErrors repaired = this->model_object()->get_object_stl_stats().repaired_errors;
+        repaired.edges_fixed > 0 || repaired.facets_reversed > 0 || repaired.backwards_edges > 0 || repaired.duplicate_facets > 0 ||
+        repaired.nonmanifold_edges > 0 || repaired.holes_filled > 0 || repaired.facets_removed > repaired.degenerate_facets) {
         const std::string message = (boost::format(_u8L("%1%: mesh repaired on load: %2%.")) % this->model_object()->name % repaired.summary()).str();
         BOOST_LOG_TRIVIAL(warning) << message;
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "mesh_repaired", warning_object(this->model_object()->name) }, message);
@@ -1012,7 +1014,7 @@ void PrintObject::slice()
         m_auto_support = !m_auto_floating_planar && seed >= MinFloatingSeed;
         BOOST_LOG_TRIVIAL(info) << "Support guard " << this->model_object()->name << ": Orca's check " << int(m_auto_support_need)
                                 << ", largest region starting in the air " << seed << " mm2" << (m_auto_support ? ", supported" : "");
-    } else if (oneshot_support && !m_layers.empty())
+    } else if ((oneshot_support || (m_native_field && m_config.nonplanar_mode.value == NonplanarMode::Slant)) && !m_layers.empty())
         m_auto_support_need = this->is_support_necessary();
 
     this->set_done(posSlice);

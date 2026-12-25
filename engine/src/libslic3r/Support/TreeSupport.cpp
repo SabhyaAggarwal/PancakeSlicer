@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <list>
 #include <cstdlib>
 #include <cmath>
@@ -671,6 +672,61 @@ bool TreeSupport::belt_polygon_landed(const ExPolygon &poly, double print_z) con
     return print_z <= min_floor;
 }
 
+static bool has_floating_region(const PrintObject &object, coord_t line_width)
+{
+    std::vector<double> below;
+    for (size_t layer_nr = 0; layer_nr < object.layer_count(); ++layer_nr) {
+        const Layer *layer = object.get_layer(int(layer_nr));
+        std::vector<double> starts(layer->lslices.size(), -1.);
+        if (layer_nr > 0) {
+            const Layer *lower = object.get_layer(int(layer_nr) - 1);
+            for (size_t i = 0; i < layer->lslices.size(); ++i) {
+                const ExPolygon &island = layer->lslices[i];
+                const auto start_of = [&](const ExPolygons &pieces) {
+                    double start = layer->print_z - layer->height;
+                    const BoundingBox box = get_extents(pieces);
+                    for (size_t j = 0; j < lower->lslices.size() && start >= 0.; ++j)
+                        if (box.overlap(lower->lslices_bboxes[j]) && overlaps(pieces, lower->lslices[j]))
+                            start = std::min(start, below[j]);
+                    return start;
+                };
+                starts[i] = start_of({ island });
+                if (starts[i] >= 0.)
+                    starts[i] = start_of(offset_ex(island, 0.1 * line_width));
+                if (starts[i] < 0.)
+                    continue;
+                const double wide = area(opening_ex({ island }, 0.5 * line_width)) * SCALING_FACTOR * SCALING_FACTOR;
+                if (wide >= 2. || (wide >= 0.25 && layer->print_z - starts[i] >= 2.))
+                    return true;
+            }
+        }
+        below = std::move(starts);
+    }
+    return false;
+}
+
+static double cantilever_length(const ExPolygons &overhang, const Polygons &anchor)
+{
+    Points anchors;
+    for (const Polygon &poly : anchor)
+        append(anchors, poly.equally_spaced_points(scale_(0.5)));
+    double longest = 0.;
+    for (const ExPolygon &piece : overhang)
+        for (const Point &point : piece.contour.points) {
+            const auto nearest = std::min_element(anchors.begin(), anchors.end(), [&point](const Point &a, const Point &b) {
+                return (a - point).cast<double>().squaredNorm() < (b - point).cast<double>().squaredNorm(); });
+            if (nearest == anchors.end())
+                break;
+            const Vec2d  toward   = (*nearest - point).cast<double>();
+            const double distance = toward.norm();
+            if (distance > longest && std::none_of(anchors.begin(), anchors.end(), [&](const Point &a) {
+                    const Vec2d other = (a - point).cast<double>();
+                    return other.dot(toward) < -0.5 * other.norm() * distance; }))
+                longest = distance;
+        }
+    return longest;
+}
+
 #define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 void TreeSupport::detect_overhangs(bool check_support_necessity )
 {
@@ -808,6 +864,12 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
 
     max_cantilever_dist = 0;
     m_highest_overhang_layer = 0;
+    std::mutex cantilever_mutex;
+    bool       waves = false;
+    for (size_t ri = 0; ri < m_object->num_printing_regions(); ++ri)
+        waves = waves || WaveOverhangs::enabled(m_object->printing_region(ri).config(), *m_object);
+    if (check_support_necessity && !belt_ovh_active && !has_tilt)
+        has_sharp_tails = has_floating_region(*m_object, extrusion_width_scaled);
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_object->layer_count()),
         [&](const tbb::blocked_range<size_t>& range) {
@@ -886,6 +948,21 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 overhangs_all_layers[layer_nr] = diff_ex(curr_polys, lower_layer_offseted);
 
                 double duration{ std::chrono::duration_cast<second_>(clock_::now() - t0).count() };
+                if (check_support_necessity && !belt_ovh_active && !has_tilt) {
+                    if (duration > 30)
+                        continue;
+                    const ExPolygons held = offset_ex(lower_layer_offseted, scale_(std::max(extrusion_width - lower_layer_offset, 0.) + 0.1));
+                    for (const ExPolygon &poly : overhangs_all_layers[layer_nr]) {
+                        const ExPolygons bare = waves ? diff_ex(poly, layer->wave_overhang_covered_polygons) : ExPolygons{ poly };
+                        const double reach = cantilever_length(opening_ex(bare, 0.5 * extrusion_width_scaled), to_polygons(intersection_ex(poly, held)));
+                        if (reach > scale_(3)) {
+                            std::lock_guard<std::mutex> lock(cantilever_mutex);
+                            max_cantilever_dist = std::max(max_cantilever_dist, reach);
+                            has_cantilever      = true;
+                        }
+                    }
+                    continue;
+                }
                 if (duration > 30 || overhangs_all_layers[layer_nr].size() > 100) {
                     BOOST_LOG_TRIVIAL(info) << "detect_overhangs takes more than 30 secs, skip cantilever and sharp tails detection: layer_nr=" << layer_nr << " duration=" << duration;
                     config_detect_sharp_tails = false;
