@@ -675,7 +675,8 @@ func (c *client) startLocal(data, tool, resources string) (func(), error) {
 		os.RemoveAll(jobRoot)
 		return nil, err
 	}
-	server := &http.Server{Handler: NewServer(cfg, jobs, catalog), ReadHeaderTimeout: 10 * time.Second}
+	handler, _ := NewServer(cfg, jobs, catalog)
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go server.Serve(listener)
 	c.base, c.token = "http://"+listener.Addr().String(), cfg.BearerToken
 	return func() { server.Close(); jobs.Shutdown(); os.RemoveAll(jobRoot) }, nil

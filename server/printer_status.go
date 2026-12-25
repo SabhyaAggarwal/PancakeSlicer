@@ -25,6 +25,9 @@ type statusHub struct {
 	monitors  map[string]*monitor
 	wake      chan struct{}
 	idle      *time.Timer
+	keep      bool
+	closed    bool
+	running   sync.WaitGroup
 	listeners map[string]map[chan bambuHeard]struct{}
 }
 
@@ -83,12 +86,21 @@ func (h *statusHub) heard(from *monitor, r bambuHeard) {
 }
 
 type monitor struct {
-	hub    *statusHub
-	cfg    *PrinterConfig
-	cancel context.CancelFunc
-	poke   chan struct{}
-	link   LinkState
-	noCFS  bool
+	hub      *statusHub
+	cfg      *PrinterConfig
+	cancel   context.CancelFunc
+	poke     chan struct{}
+	link     LinkState
+	failures int
+	noCFS    bool
+	idlePoll time.Duration
+}
+
+func (mon *monitor) nudge() {
+	select {
+	case mon.poke <- struct{}{}:
+	default:
+	}
 }
 
 type LinkState string
@@ -119,8 +131,14 @@ func (h *statusHub) linkTo(mon *monitor, next LinkState) bool {
 	return true
 }
 
-const pollInterval = 2 * time.Second
-const monitorLinger = time.Minute
+const (
+	pollInterval     = 2 * time.Second
+	idlePollInterval = 15 * time.Second
+	monitorLinger    = time.Minute
+	retryFirst       = 3 * time.Second
+	retryWatched     = 30 * time.Second
+	retryMost        = 5 * time.Minute
+)
 
 func newStatusHub(m *SendManager) *statusHub {
 	return &statusHub{m: m, status: map[string]PrinterStatus{}, monitors: map[string]*monitor{}, wake: make(chan struct{})}
@@ -138,19 +156,32 @@ func (h *statusHub) changed() {
 	go h.reconcile()
 }
 
+func (h *statusHub) watching() bool { return h.subs > 0 || h.idle != nil }
+
 func (h *statusHub) subscribe() func() {
+	release, _ := h.attach()
+	return release
+}
+
+func (h *statusHub) attach() (func(), bool) {
 	h.mu.Lock()
+	woken := !h.watching()
 	h.subs++
 	if h.idle != nil {
 		h.idle.Stop()
 		h.idle = nil
+	}
+	if woken {
+		for _, mon := range h.monitors {
+			mon.nudge()
+		}
 	}
 	h.mu.Unlock()
 	h.reconcile()
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.subs--; h.subs == 0 {
+		if h.subs--; h.subs == 0 && !h.closed {
 			var idle *time.Timer
 			idle = time.AfterFunc(monitorLinger, func() {
 				h.mu.Lock()
@@ -164,7 +195,18 @@ func (h *statusHub) subscribe() func() {
 			})
 			h.idle = idle
 		}
+	}, woken
+}
+
+func (h *statusHub) close() {
+	h.mu.Lock()
+	h.closed = true
+	if h.idle != nil {
+		h.idle.Stop()
+		h.idle = nil
 	}
+	h.mu.Unlock()
+	h.reconcile()
 }
 
 func (h *statusHub) reconcile() {
@@ -173,9 +215,9 @@ func (h *statusHub) reconcile() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	conns := h.m.conns
-	watching := h.subs > 0 || h.idle != nil
+	h.keep = h.m.background.Printers
 	want := map[string]*PrinterConfig{}
-	if watching {
+	if !h.closed && (h.keep || h.watching()) {
 		for _, p := range conns {
 			if p.Printer != "" && !p.capabilities().external {
 				want[p.Printer] = p
@@ -196,8 +238,14 @@ func (h *statusHub) reconcile() {
 			mon := &monitor{hub: h, cfg: p, cancel: cancel, poke: make(chan struct{}, 1), link: LinkConnecting}
 			h.monitors[key] = mon
 			h.status[key] = PrinterStatus{Printer: key, Link: LinkConnecting, State: "connecting", At: time.Now().UTC()}
+			h.running.Add(1)
 			go h.run(ctx, mon)
 		}
+	}
+	if h.keep && h.m.background.Cameras {
+		h.m.cameras.keep(want)
+	} else {
+		h.m.cameras.keep(nil)
 	}
 	close(h.wake)
 	h.wake = make(chan struct{})
@@ -240,17 +288,44 @@ func (h *statusHub) current(key string) (PrinterStatus, bool) {
 	return st, ok
 }
 
+func (h *statusHub) awaitOnline(ctx context.Context, key string) bool {
+	for {
+		h.mu.Lock()
+		online, wake := h.status[key].Online, h.wake
+		h.mu.Unlock()
+		if ctx.Err() != nil {
+			return false
+		}
+		if online {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wake:
+		}
+	}
+}
+
 func (h *statusHub) watched(ctx context.Context, key string, limit time.Duration, ready func(PrinterStatus) bool) (PrinterStatus, bool) {
-	release := h.subscribe()
+	release, woken := h.attach()
 	defer release()
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
+	h.mu.Lock()
+	first, failures := h.monitors[key], 0
+	if first != nil {
+		failures = first.failures
+	}
+	h.mu.Unlock()
 	for {
 		h.mu.Lock()
 		st, ok := h.status[key]
 		wake := h.wake
+		mon := h.monitors[key]
+		retrying := woken && mon != nil && mon == first && failures > 0 && !st.Online && mon.failures == failures
 		h.mu.Unlock()
-		if ok && ready(st) {
+		if ok && !retrying && ready(st) {
 			return st, ok
 		}
 		select {
@@ -267,16 +342,14 @@ func (h *statusHub) poke(key string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if mon := h.monitors[key]; mon != nil {
-		select {
-		case mon.poke <- struct{}{}:
-		default:
-		}
+		mon.nudge()
 	}
 }
 
 func (h *statusHub) run(ctx context.Context, mon *monitor) {
+	defer h.running.Done()
 	p := mon.cfg
-	backoff := 3 * time.Second
+	retry := backoff{first: retryFirst, most: retryMost}
 	for ctx.Err() == nil {
 		secret, err := p.secret()
 		began := time.Now()
@@ -288,20 +361,22 @@ func (h *statusHub) run(ctx context.Context, mon *monitor) {
 		}
 		h.mu.Lock()
 		h.linkTo(mon, LinkRetrying)
+		mon.failures++
+		limit := retryMost
+		if h.watching() {
+			limit = retryWatched
+		}
 		h.mu.Unlock()
 		h.set(mon, PrinterStatus{State: "offline", Detail: redact(fmt.Sprint(err), secret)})
+		h.bump()
 		if time.Since(began) > time.Minute {
-			backoff = 3 * time.Second
+			retry.reset()
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-mon.poke:
-		case <-time.After(backoff):
+		if rest(ctx, retry.next(limit), mon.poke) {
+			retry.reset()
 		}
-		backoff = min(2*backoff, 30*time.Second)
 		h.mu.Lock()
-		moved := h.monitors[p.Printer] == mon && h.linkTo(mon, LinkConnecting)
+		moved := h.monitors[p.Printer] == mon && h.linkTo(mon, LinkConnecting) && !h.keep
 		h.mu.Unlock()
 		if moved {
 			h.set(mon, PrinterStatus{State: "connecting"})
@@ -310,6 +385,18 @@ func (h *statusHub) run(ctx context.Context, mon *monitor) {
 }
 
 func (mon *monitor) publish(st PrinterStatus) { mon.hub.set(mon, st) }
+
+func (mon *monitor) interval() time.Duration {
+	mon.hub.mu.Lock()
+	defer mon.hub.mu.Unlock()
+	switch {
+	case mon.hub.watching():
+		return pollInterval
+	case mon.idlePoll > 0:
+		return mon.idlePoll
+	}
+	return idlePollInterval
+}
 
 func (mon *monitor) poll(ctx context.Context, timeout time.Duration, next func(context.Context) (PrinterStatus, error)) error {
 	for {
@@ -320,11 +407,8 @@ func (mon *monitor) poll(ctx context.Context, timeout time.Duration, next func(c
 			return err
 		}
 		mon.publish(st)
-		select {
-		case <-ctx.Done():
+		if rest(ctx, mon.interval(), mon.poke); ctx.Err() != nil {
 			return ctx.Err()
-		case <-mon.poke:
-		case <-time.After(pollInterval):
 		}
 	}
 }
@@ -334,13 +418,17 @@ type statusSnapshot struct {
 	Connections []ConnectionView `json:"connections"`
 	Status      []PrinterStatus  `json:"status"`
 	Transfers   []Transfer       `json:"transfers"`
+
+	Background backgroundSettings `json:"background"`
 }
 
 func (s *Server) snapshot() statusSnapshot {
 	m := s.sends
-	snap := statusSnapshot{Enabled: m.store != nil, Connections: []ConnectionView{}, Status: []PrinterStatus{}, Transfers: m.activeTransfers()}
+	snap := statusSnapshot{Enabled: m.store != nil, Background: m.backgroundSettings(), Connections: []ConnectionView{}, Status: []PrinterStatus{}, Transfers: m.activeTransfers()}
 	for _, p := range m.connections() {
-		snap.Connections = append(snap.Connections, p.view())
+		view := p.view()
+		view.Cameras = m.cameras.known(p)
+		snap.Connections = append(snap.Connections, view)
 	}
 	m.hub.mu.Lock()
 	for _, st := range m.hub.status {

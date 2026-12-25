@@ -265,7 +265,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := &http.Server{Addr: cfg.Listen, Handler: NewServer(cfg, jobs, catalog), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, MaxHeaderBytes: 2 << 20}
+	handler, closePrinters := NewServer(cfg, jobs, catalog)
+	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, MaxHeaderBytes: 2 << 20}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -277,6 +278,7 @@ func main() {
 		jobs.Shutdown()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		closePrinters(shutdownCtx)
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Printf("HTTP shutdown: %v", err)
 			srv.Close()

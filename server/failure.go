@@ -143,6 +143,8 @@ var failureTexts = map[string]failureText{
 	"couldnt_save_print_settings":          {Text: "Oops! Couldn't save the print settings for this job. Please try slicing again."},
 	"couldnt_save_printer_connection":      {Text: "Oops! Couldn't save the printer connection."},
 	"couldnt_save_printer_connections":     {Text: "Oops! Couldn't save your printer connections."},
+	"couldnt_save_background_settings":     {Text: "Oops! Couldn't save the background printer settings."},
+	"expected_background_settings":         {Text: "expected {\"printers\": true | false, \"cameras\": true | false}"},
 	"couldnt_save_printers_access":         {Text: "Oops! Couldn't save the printer's access code or password on the server."},
 	"couldnt_save_retry_settings":          {Text: "Oops! Couldn't save the retry settings. Please slice the project again."},
 	"couldnt_set_upload_timeout":           {Text: "Couldn't set an upload timeout on the server."},

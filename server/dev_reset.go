@@ -68,7 +68,7 @@ func (s *Server) resetAll(epoch string) error {
 	if m := s.sends; m != nil && m.store != nil {
 		m.mu.Lock()
 		err := clearDir(m.store.dir)
-		m.store.printers, m.conns = nil, nil
+		m.store.printers, m.conns, m.background = nil, nil, defaultBackground
 		m.mu.Unlock()
 		if err != nil {
 			return err

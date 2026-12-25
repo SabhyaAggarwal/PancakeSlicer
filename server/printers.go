@@ -70,6 +70,8 @@ type ConnectionView struct {
 	Limited     bool   `json:"limited_controls,omitempty"`
 	NoTelemetry bool   `json:"no_telemetry,omitempty"`
 	WebUI       string `json:"web_ui,omitempty"`
+
+	Cameras cameraList `json:"cameras,omitzero"`
 }
 
 func (p *PrinterConfig) view() ConnectionView {
@@ -334,6 +336,8 @@ type SendManager struct {
 	cameras *cameraHub
 	hub     *statusHub
 	history *sendHistory
+
+	background backgroundSettings
 }
 
 const sendBurst = 3
@@ -344,9 +348,10 @@ const deviceBurst, deviceRate = 20, 2
 func NewSendManager(store *printerStore) *SendManager {
 	m := &SendManager{store: store, busy: map[string]bool{}, live: map[string]*Job{}, cards: map[string]string{}, buckets: map[string]tokenBucket{}}
 	m.hub = newStatusHub(m)
-	m.cameras = &cameraHub{feeds: map[string]*cameraFeed{}}
+	m.cameras = newCameraHub(m.hub)
 	if store != nil {
 		m.conns = store.printers
+		m.background = loadBackground(store.dir)
 		for _, p := range m.conns {
 			m.watchTrust(p)
 		}

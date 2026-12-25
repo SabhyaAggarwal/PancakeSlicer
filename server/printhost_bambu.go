@@ -122,15 +122,15 @@ func (bambuDriver) cameras(_ context.Context, p *PrinterConfig) (cameraList, err
 	return list, nil
 }
 
-func (bambuDriver) stream(ctx context.Context, p *PrinterConfig, camera cameraSource, emit func([]byte, bool)) error {
+func (bambuDriver) stream(ctx context.Context, p *PrinterConfig, camera cameraSource, tap cameraTap) error {
 	secret, err := p.secret()
 	if err != nil {
 		return err
 	}
 	if camera.Format == "mp4" {
-		return rtspCamera(ctx, p, secret, emit)
+		return rtspCamera(ctx, p, secret, tap)
 	}
-	return jpegCamera(ctx, p, secret, emit)
+	return jpegCamera(ctx, p, secret, tap)
 }
 
 func (bambuDriver) send(ctx context.Context, u *upload) (string, error) {

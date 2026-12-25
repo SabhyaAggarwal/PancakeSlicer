@@ -46,7 +46,7 @@ type Server struct {
 	userHeadsMu   sync.Mutex
 }
 
-func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handler {
+func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handler, func(context.Context)) {
 	s := &Server{cfg: c, jobs: jobs, catalog: catalog, library: &libraryStore{dir: c.DataDir}, sends: NewSendManager(c.PrinterStore), filamentSlots: newFilamentSlotStore(filepath.Join(c.DataDir, "printers")),
 		bambuIDs: loadBambuFilamentIDs(c.Resources)}
 	var err error
@@ -62,7 +62,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		log.Printf("token store: %v", err)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "http_internal", "Token storage is unavailable.")
-		})
+		}), func(context.Context) {}
 	}
 	s.library.swap, s.library.catalog = catalog.Swap, catalog
 	s.library.extruders = func(variant string) int {
@@ -82,6 +82,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	}
 	s.live = newLiveFeed(s)
 	s.reconcileStoredConnections("startup")
+	s.sends.hub.reconcile()
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
 	mux := http.NewServeMux()
@@ -167,6 +168,8 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("POST /api/printer-connections/{printer}/files", s.sendFile)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
 	mux.HandleFunc("GET /api/printer-sends", s.listSends)
+	mux.HandleFunc("GET /api/printer-background", s.getBackground)
+	mux.HandleFunc("PUT /api/printer-background", s.putBackground)
 	s.printerSlotRoutes(mux)
 	s.catalogRoutes(mux)
 	s.updateRoutes(mux)
@@ -188,7 +191,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	if c.Metrics {
 		mux.HandleFunc("GET /metrics", s.metrics)
 	}
-	return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))
+	return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux)))), s.sends.close
 }
 
 func underBasePath(base string, next http.Handler) http.Handler {

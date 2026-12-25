@@ -120,6 +120,8 @@ func apiOperations() []apiOperation {
 			NozzleTempMax *int   `json:"nozzle_temp_max,omitempty"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/unload", "unloadFilament", nil, object{}, ""},
+		{"get", "/printer-background", "getBackground", nil, backgroundSettings{}, ""},
+		{"put", "/printer-background", "setBackground", backgroundSettings{}, backgroundSettings{}, ""},
 		{"get", "/printer-slots", "listPrinterSlots", nil, object{}, ""},
 		{"get", "/printer-slots/{printer}", "printerSlots", nil, object{}, ""},
 		{"put", "/printer-slots/{printer}/{slot}", "chooseSlotFilament", struct {
