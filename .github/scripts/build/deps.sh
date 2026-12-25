@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Build the headless engine's native dependencies into engine/deps/build/OrcaSlicer_dep.
 #   deps.sh <os> <arch>     the configure step lives in deps-<os>.sh so each OS's prefix is keyed on its own recipe
-# The deps target also builds wxWidgets and wxInspector, which only the desktop GUI uses: wxWidgets needs GTK on
-# Linux and its macOS patch no longer applies. Build the listed dependencies that exist on this platform.
 set -euo pipefail
 os=$1 arch=$2
 here=$(dirname "$0")
