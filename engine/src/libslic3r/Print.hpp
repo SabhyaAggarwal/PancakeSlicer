@@ -44,7 +44,6 @@
 #include <functional>
 #include <memory>
 #include <map>
-#include <mutex>
 #include <math.h>
 #include <optional>
 #include <set>
@@ -1280,7 +1279,6 @@ private:
     PrintIndexMap m_nozzle_index_map;
     size_t        m_config_index_generation{0};
     std::set<int> m_missing_nozzle_group_logged;
-    std::mutex    m_config_index_mutex;
     std::vector<int> m_filament_self_index;
 
     ToolOrdering 							m_tool_ordering;

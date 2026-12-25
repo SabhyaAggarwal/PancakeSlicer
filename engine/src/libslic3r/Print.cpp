@@ -4647,9 +4647,11 @@ bool Print::is_dynamic_group_reorder() const
     return true;
 }
 
+static std::mutex s_config_index_mutex;
+
 int Print::get_filament_config_indx(int filament_id, int layer_id, bool use_cache)
 {
-    std::unique_lock<std::mutex> lock(m_config_index_mutex, std::defer_lock);
+    std::unique_lock<std::mutex> lock(s_config_index_mutex, std::defer_lock);
     if (use_cache)
         lock.lock();
     return get_config_index(filament_id, layer_id, m_config.filament_extruder_variant.values, m_filament_self_index, use_cache ? &m_filament_index_map : nullptr);
@@ -4691,7 +4693,7 @@ void Print::update_filament_self_index_cache()
 
 int Print::get_nozzle_config_index(int filament_id, int layer_id)
 {
-    std::lock_guard<std::mutex> lock(m_config_index_mutex);
+    std::lock_guard<std::mutex> lock(s_config_index_mutex);
     return get_config_index(filament_id, layer_id, m_default_region_config.print_extruder_variant.values, m_default_region_config.print_extruder_id.values, m_nozzle_index_map);
 }
 
