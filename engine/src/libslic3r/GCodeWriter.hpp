@@ -66,7 +66,7 @@ public:
         std::string      object_end;
         bool             operator==(const Motion &rhs) const
         {
-            return pos == rhs.pos && lifted == rhs.lifted && to_lift == rhs.to_lift && to_lift_type == rhs.to_lift_type &&
+            return pos == rhs.pos && lifted == rhs.lifted && to_lift == rhs.to_lift && (to_lift == 0. || to_lift_type == rhs.to_lift_type) &&
                    position_clear == rhs.position_clear && limit_next_travel_z == rhs.limit_next_travel_z && speed == rhs.speed && jerk == rhs.jerk &&
                    acceleration == rhs.acceleration && travel_acceleration == rhs.travel_acceleration && extruder == rhs.extruder &&
                    filament == rhs.filament && extrusion == rhs.extrusion && object_start == rhs.object_start && object_end == rhs.object_end;

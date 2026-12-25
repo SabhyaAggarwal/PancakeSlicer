@@ -566,12 +566,13 @@ protected:
         size_t              phase{ 0 };
         size_t              region{ 0 };
         size_t              entity{ 0 };
+        Point               order_from{ 0, 0 };
         std::vector<size_t> island_order;
         std::shared_ptr<const std::vector<const ExtrusionEntity *>> wall_order;
         bool                operator==(const PathPlace &rhs) const
         {
             return visit == rhs.visit && island == rhs.island && phase == rhs.phase && region == rhs.region && entity == rhs.entity &&
-                   island_order == rhs.island_order &&
+                   order_from == rhs.order_from && island_order == rhs.island_order &&
                    (wall_order == rhs.wall_order || (wall_order && rhs.wall_order && *wall_order == *rhs.wall_order));
         }
     };
@@ -611,7 +612,8 @@ protected:
 
     struct LayerAhead
     {
-        static constexpr size_t MaxCheckpoints = 64;
+        static constexpr size_t EveryCheckpoint = 32;
+        static constexpr size_t LaterCheckpoint = 16;
         struct Checkpoint
         {
             PathPlace place;
@@ -745,7 +747,7 @@ protected:
     SeamPlacer                          m_seam_placer;
     const SeamPlacer                   *m_seams{ &m_seam_placer };
     std::vector<std::pair<float, float>> *m_seam_log{ nullptr };
-    size_t                              m_join_attempts{ 0 };
+    size_t                              m_checkpoints{ 0 };
     bool                                m_joined{ false };
     PathPlace                           m_place;
     const PrintObjectConfig            *m_applied_object{ nullptr };

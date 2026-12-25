@@ -6453,14 +6453,12 @@ bool GCode::joins_ahead(std::string &gcode, size_t region, size_t entity)
     m_place.entity = entity;
     if (m_recording != nullptr) {
         LayerAhead::Segment &ahead = *m_recording;
-        if (ahead.checkpoints.size() < LayerAhead::MaxCheckpoints)
+        if (const size_t index = m_checkpoints++; index < LayerAhead::EveryCheckpoint || index % LayerAhead::LaterCheckpoint == 0)
             ahead.checkpoints.push_back({ m_place, this->path_state(), gcode.size(), ahead.extruded.size(), ahead.seams.size() });
         return false;
     }
-    if (m_join_attempts++ == LayerAhead::MaxCheckpoints) {
-        m_joining = nullptr;
+    if (m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head && !m_farthest_point_timelapse.inserted_this_layer)
         return false;
-    }
     const LayerAhead::Segment &ahead = *m_joining;
     const auto                 same  = std::find_if(ahead.checkpoints.begin(), ahead.checkpoints.end(),
         [this](const LayerAhead::Checkpoint &checkpoint) { return checkpoint.place == m_place; });
@@ -6957,7 +6955,7 @@ void GCode::extrude_visits(std::string &gcode, VisitContext &context, LayerPlan 
     const bool                       is_anything_overridden = const_cast<LayerTools&>(layer_tools).wiping_extrusions().is_anything_overridden();
     m_joining       = nullptr;
     m_joined        = false;
-    m_join_attempts = 0;
+    m_checkpoints   = 0;
     auto &filament_plan = plan.visits[extruder_id];
     std::vector<InstanceToPrint>     &instances_to_print = filament_plan.first;
     const std::vector<InstanceVisit> &instance_visits    = filament_plan.second;
@@ -7102,7 +7100,8 @@ void GCode::extrude_visits(std::string &gcode, VisitContext &context, LayerPlan 
                     return nonplanar_island_before(key(islands[a]), key(islands[b]));
                 });
             }
-            m_joining = context.needs_timelapse && !context.has_timelapse ? nullptr : context.ahead;
+            const bool inserts_timelapse = !context.has_wipe_tower && context.needs_timelapse && m_config.printer_structure.value == PrinterStructure::psI3;
+            m_joining = inserts_timelapse && !context.has_timelapse ? nullptr : context.ahead;
             for (size_t island_idx : island_order) {
                 ObjectByExtruder::Island &island = islands[island_idx];
                 m_place.island                   = island_idx;
@@ -7129,8 +7128,7 @@ void GCode::extrude_visits(std::string &gcode, VisitContext &context, LayerPlan 
                     this->extrude_perimeters(gcode, print, by_region_specific, first_layer, false);
                     if (m_joined)
                         return;
-                    if (!context.has_wipe_tower && context.needs_timelapse && m_config.printer_structure.value == PrinterStructure::psI3
-                        && !context.has_timelapse && has_infill(by_region_specific)) {
+                    if (inserts_timelapse && !context.has_timelapse && has_infill(by_region_specific)) {
                         gcode += this->retract(false, false, context.auto_lift_type, true);
 
                         gcode += context.timelapse_gcode();
@@ -7527,7 +7525,7 @@ LayerResult GCode::process_layer(
     };
     
     this->prepare_overhang_estimator(layers);
-    const bool can_join = ahead != nullptr && !ahead->segments.empty() && !m_farthest_point_timelapse.enabled &&
+    const bool can_join = ahead != nullptr && !ahead->segments.empty() &&
         std::all_of(ahead->below.begin(), ahead->below.end(), [this](const std::pair<const PrintObject *, const Layer *> &below) {
             return m_extrusion_quality_estimator.previous_layer(below.first) == below.second;
         });
@@ -9641,6 +9639,8 @@ void GCode::extrude_infill(std::string &gcode, const Print &print, const std::ve
                     tops.assign(split, extrusions.end());
                     extrusions.erase(split, extrusions.end());
                 }
+                size_t entity      = 0;
+                m_place.order_from = m_last_pos.to_point();
                 for (int pass = 0; pass < 2; ++pass) {
                 reversed.clear();
                 if (pass == 1)
@@ -9649,6 +9649,8 @@ void GCode::extrude_infill(std::string &gcode, const Print &print, const std::ve
                     chain_and_reorder_extrusion_entities(extrusions, m_last_pos.to_point(), reversed);
                 auto next_reversed = reversed.begin();
                 for (const ExtrusionEntity *fill : extrusions) {
+                    if (this->joins_ahead(gcode, size_t(&region - by_region.data()), ++entity))
+                        return;
                     ExtrusionEntity *own_copy = next_reversed != reversed.end() && next_reversed->get() == fill ? (next_reversed++)->get() : nullptr;
                     auto *eec = dynamic_cast<const ExtrusionEntityCollection*>(fill);
                     if (eec) {
@@ -9663,6 +9665,7 @@ void GCode::extrude_infill(std::string &gcode, const Print &print, const std::ve
                 }
                 }
             }
+            m_place.order_from = Point(0, 0);
             if (!pours.empty()) {
                 this->apply_region_config(print.get_print_region(&region - &by_region.front()));
                 std::vector<std::unique_ptr<ExtrusionEntity>> unused;
