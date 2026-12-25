@@ -177,7 +177,8 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   const strip = useRef<HTMLDivElement>(null);
   const breaks = useTabFit(strip, `${pages.map((p) => p.title).join('|')}|${auxes.map((a) => a.label).join('|')}`);
   const few = !!editor && type === 'machine' && groups.flatMap((g) => g.lines).length <= 8;
-  const openByDefault = few || (editor || overrides && !compact ? typeof window !== 'undefined' && window.innerWidth >= 1100 : uiMode === 'simple');
+  const short = !!editor && groups.flatMap((g) => g.lines).length <= 24;
+  const openByDefault = short || (editor || overrides && !compact ? typeof window !== 'undefined' && window.innerWidth >= 1100 : uiMode === 'simple');
   const body = useRef<HTMLDivElement>(null);
   const textMeasure = useRef<CanvasRenderingContext2D | null>(null);
   const rowKeys = groups.flatMap((g) => g.lines.flatMap((l) => l.options)).join(',');

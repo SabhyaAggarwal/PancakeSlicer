@@ -153,7 +153,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .color { width: 44px; height: 24px; border: 1px solid var(--border); padding: 0 2px; background: var(--bg); }
 
 :where(.orca-parity) .canvas-area { flex: 1; position: relative; min-width: 0; background: var(--canvas); overflow: clip; }
-:where(.orca-parity) .title-zone { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--s-4); padding: 0 var(--s-3); }
+:where(.orca-parity) .title-zone { container-type: inline-size; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--s-4); padding: 0 var(--s-3); }
 
 :where(.orca-parity) .view-tab { display: inline-flex; align-items: center; gap: var(--s-2); }
 
@@ -181,7 +181,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .notification.warning > .notif-title { color: var(--status-warn); }
 :where(.orca-parity) .notif-title { font-weight: 600; display: flex; gap: 6px; align-items: center; }
 :where(.orca-parity) .notification > .notif-title.notif-sentence { font-weight: 400; display: block; white-space: normal; overflow-wrap: anywhere; }
-:where(.orca-parity) .notif-actions { display: flex; flex-wrap: wrap; column-gap: var(--s-4); }
+:where(.orca-parity) .notif-actions { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-4); }
 :where(.orca-parity) .notif-detail { color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .notification.curve-failed > .notif-title { color: var(--danger); }
 :where(.orca-parity) .notif-file { display: flex; min-width: 0; }
@@ -463,6 +463,8 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .export-actions { display: inline-flex; align-items: center; }
 :where(.orca-parity) .tabbar-actions .slant:not(.side-drop, .output-overflow) { padding: 0 var(--s-5); font-weight: 600; }
 :where(.orca-parity) .printing-link { flex: none; height: var(--h-compact); padding: 0 var(--s-3); border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+@container (max-width: 239px) { :where(.orca-parity) .printing-link { display: none; } :root.orca-parity .pt-name > .pt-pencil { display: none; } }
+@media (max-width: 599px) { :root.orca-parity .printing-link { display: none; } }
 :where(.orca-parity) .printing-link:hover { background: var(--hover); color: var(--ink); }
 :where(.orca-parity) .printing-link > span { color: var(--info); }
 :where(.orca-parity) .view-switch.slant-seg { --slant-fill-selected: var(--accent); }
