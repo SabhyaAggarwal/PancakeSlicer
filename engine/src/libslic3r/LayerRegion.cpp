@@ -1278,6 +1278,9 @@ void LayerRegion::project_nonplanar_surfaces()
 static bool nonplanar_triangle_height(const NonplanarFacet &facet, double x, double y,
                                       double margin, double &z, double &distance2)
 {
+    if (x < double(facet.stats.min.x) - margin - 1e-6 || x > double(facet.stats.max.x) + margin + 1e-6 ||
+        y < double(facet.stats.min.y) - margin - 1e-6 || y > double(facet.stats.max.y) + margin + 1e-6)
+        return false;
     const auto &a = facet.vertex[0], &b = facet.vertex[1], &c = facet.vertex[2];
     const double bx = double(b.x) - a.x, by = double(b.y) - a.y;
     const double cx = double(c.x) - a.x, cy = double(c.y) - a.y;
@@ -1392,15 +1395,23 @@ std::vector<ExtrusionPath> LayerRegion::project_nonplanar_path(const ExtrusionPa
         current = blank;
     };
 
+    std::vector<double> ts;
+    ts.reserve(32);
     for (size_t i = 1; i < source.polyline.points.size(); ++i) {
         const Point3 &a = source.polyline.points[i-1], &b = source.polyline.points[i];
         if (a == b) continue;
         const double ax = unscale<double>(a.x()), ay = unscale<double>(a.y());
         const double dx = unscale<double>(b.x()-a.x()), dy = unscale<double>(b.y()-a.y());
-        std::vector<double> ts{0.0, 1.0};
-        index.visit_near(std::min(ax, ax + dx) - margin, std::min(ay, ay + dy) - margin,
-                         std::max(ax, ax + dx) + margin, std::max(ay, ay + dy) + margin, [&](const NonplanarProjectionIndex::Ref &ref) {
+        const double seg_x0 = std::min(ax, ax + dx), seg_x1 = std::max(ax, ax + dx);
+        const double seg_y0 = std::min(ay, ay + dy), seg_y1 = std::max(ay, ay + dy);
+        ts.clear();
+        ts.push_back(0.0);
+        ts.push_back(1.0);
+        index.visit_near(seg_x0 - margin, seg_y0 - margin, seg_x1 + margin, seg_y1 + margin, [&](const NonplanarProjectionIndex::Ref &ref) {
                 const NonplanarFacet &f = *ref.facet;
+                if (double(f.stats.max.x) < seg_x0 - 1e-6 || double(f.stats.min.x) > seg_x1 + 1e-6 ||
+                    double(f.stats.max.y) < seg_y0 - 1e-6 || double(f.stats.min.y) > seg_y1 + 1e-6)
+                    return;
                 for (int e = 0; e < 3; ++e) {
                     const auto &v = f.vertex[e], &w = f.vertex[(e+1)%3];
                     const double ex = w.x-v.x, ey = w.y-v.y;
