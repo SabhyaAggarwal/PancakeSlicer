@@ -39,6 +39,7 @@
 #include "FillTpmsD.hpp"
 #include "FillTpmsFK.hpp"
 #include "FillConcentric.hpp"
+#include "../BridgeEnds.hpp"
 #include "../HoleWashers.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
@@ -1614,6 +1615,9 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
                 for (size_t i = fills_begin; i < region_fills.size(); ++ i)
                     keep_wall_joins_thin(*static_cast<ExtrusionEntityCollection *>(region_fills[i]), f->angle + surface_fill.params.grid_sweep * M_PI / 2.,
                                          layerm->flow(frInfill, this->height));
+            if (surface_fill.params.bridge && surface_fill.surface.is_bridge() && surface_fill.params.flow.height() > this->height + EPSILON)
+                for (size_t i = fills_begin; i < region_fills.size(); ++ i)
+                    fit_supported_bridge_lines(*this, surface_fill.surface.expolygon, f->spacing / params.density, region_fills[i]);
             for (size_t i = fills_begin; i < region_fills.size(); ++ i)
                 mark_fill_provenance(region_fills[i], surface_fill.surface, this->id());
 		}
