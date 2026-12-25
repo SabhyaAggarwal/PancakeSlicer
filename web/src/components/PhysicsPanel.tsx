@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from './Dropdown';
-import { MATERIALS, materialOf, type MaterialKey, type SimEnv, type SimInput, type SimResult } from '../preview/physics/sim';
+import { MATERIALS, SURFACES, materialOf, surfaceOf, type Surface, type MaterialKey, type SimEnv, type SimInput, type SimResult } from '../preview/physics/sim';
 import type { Channel, Finding } from '../preview/physics/advice';
 import type { FixOutcome, PhysicsIn, PhysicsOut } from '../preview/physics/physics.worker';
 import { physicsColor, type PhysicsColors, type RGB } from '../preview/colors';
@@ -13,8 +13,12 @@ import type { ConfigValue } from '../api/types';
 export const CHANNELS: { key: Channel; label: string; title: string; map: 'turbo' | 'inferno'; decimals: number; scale: number; travel?: boolean }[] = [
   { key: 'thermal', label: 'Thermal', title: 'Surface under bead (°C)', map: 'turbo', decimals: 0, scale: 1 },
   { key: 'warp', label: 'Warp', title: 'Lift off bed (mm)', map: 'inferno', decimals: 2, scale: 1 },
+  { key: 'curl', label: 'Curl', title: 'Edge rise (mm)', map: 'inferno', decimals: 2, scale: 1 },
   { key: 'sag', label: 'Sag', title: 'Droop (mm)', map: 'inferno', decimals: 2, scale: 1 },
+  { key: 'lean', label: 'Sway', title: 'Sway under the nozzle (mm)', map: 'inferno', decimals: 2, scale: 1 },
+  { key: 'crack', label: 'Layer bond', title: 'Split risk (% of bond)', map: 'inferno', decimals: 0, scale: 100 },
   { key: 'sheen', label: 'Surface', title: 'Gloss (%)', map: 'turbo', decimals: 0, scale: 100 },
+  { key: 'flow', label: 'Flow', title: 'Under-extrusion (%)', map: 'inferno', decimals: 0, scale: 100 },
   { key: 'string', label: 'Stringing', title: 'String risk (%)', map: 'inferno', decimals: 0, scale: 100, travel: true },
 ];
 
@@ -41,7 +45,7 @@ function defaults(d: PreviewData): { env: SimEnv; detected: MaterialKey } {
     detected: material,
     env: {
       material, nozzle: null, bed: bed > 0 ? bed : MATERIALS[material].bed, chamber: chamber > 25 ? chamber : 25, draft: 0, draftFrom: 0, draftTemp: 20,
-      maxFlow: flow > 0 ? flow : 15, retract: retract > 0 ? retract : 0.8, brim: 0, shield: false,
+      maxFlow: flow > 0 ? flow : 15, retract: retract > 0 ? retract : 0.8, brim: 0, shield: false, surface: surfaceOf(plate),
     },
   };
 }
@@ -66,7 +70,9 @@ function extract(d: PreviewData): { input: SimInput; layerZ: Float32Array; trans
 
 function range(d: PreviewData, values: Float32Array, channel: Channel, env: SimEnv): [number, number] {
   if (channel === 'string') return [0, 1];
-  if (channel === 'warp' || channel === 'sag') {
+  if (channel === 'crack') return [0, 1];
+  if (channel === 'flow') return [0, 0.5];
+  if (channel === 'warp' || channel === 'sag' || channel === 'curl' || channel === 'lean') {
     let hi = 0;
     for (let i = 1; i < d.loaded; ++i) if (values[i] > hi) hi = values[i];
     return [0, Math.max(0.1, hi)];
@@ -95,6 +101,9 @@ export interface Physics {
   busy: boolean;
   colors: PhysicsColors | null;
   scale: [number, number] | null;
+  deform: number;
+  setDeform(v: number): void;
+  shown: SimResult | null;
 }
 
 export function usePhysics(d: PreviewData | null, active: boolean): Physics {
@@ -106,6 +115,7 @@ export function usePhysics(d: PreviewData | null, active: boolean): Physics {
   const [outcomes, setOutcomes] = useState<FixOutcome[]>([]);
   const [show, setShow] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deform, setDeform] = useState(0);
   const worker = useRef<{ w: Worker; data: PreviewData } | null>(null);
   const runId = useRef(0);
 
@@ -146,7 +156,7 @@ export function usePhysics(d: PreviewData | null, active: boolean): Physics {
   const scale = useMemo(() => (d && result && env ? range(d, result[channel], channel, env) : null), [d, result, channel, env]);
   const colors = useMemo<PhysicsColors | null>(() => shown && scale ? { key: `${runId.current}:${show}:${channel}:${scale[0]}:${scale[1]}`, values: shown[channel], lo: scale[0], hi: scale[1], map: ch.map, travel: !!ch.travel } : null, [shown, scale, channel, ch, show]);
 
-  const fallback: SimEnv = { material: 'PLA', nozzle: null, bed: 60, chamber: 25, draft: 0, draftFrom: 0, draftTemp: 20, maxFlow: 15, retract: 0.8, brim: 0, shield: false };
+  const fallback: SimEnv = { material: 'PLA', nozzle: null, bed: 60, chamber: 25, draft: 0, draftFrom: 0, draftTemp: 20, maxFlow: 15, retract: 0.8, brim: 0, shield: false, surface: 'textured' };
   return {
     env: env ?? fallback, detected,
     setEnv: (patch) => setEnvState((e) => {
@@ -157,7 +167,7 @@ export function usePhysics(d: PreviewData | null, active: boolean): Physics {
       }
       return next;
     }),
-    channel, setChannel, result, findings, outcomes, show, setShow, busy, colors, scale,
+    channel, setChannel, result, findings, outcomes, show, setShow, busy, colors, scale, deform, setDeform, shown,
   };
 }
 
@@ -216,6 +226,14 @@ export function PhysicsKey({ p }: { p: Physics }) {
           <Dropdown className="ph-drop" aria-label="Draft from" value={p.env.draftFrom} onValueChange={(v) => p.setEnv({ draftFrom: Number(v) })} options={DRAFT_SIDES} disabled={p.env.draft === 0} />
         </label>
         <Slider label="Draft air" value={p.env.draftTemp} min={0} max={40} step={1} unit="°C" onChange={(v) => p.setEnv({ draftTemp: v })} />
+        <label className="ph-slider">
+          <span className="ph-slider-k">Bed surface</span>
+          <Dropdown className="ph-drop" aria-label="Bed surface" value={p.env.surface} onValueChange={(v) => p.setEnv({ surface: v as Surface })} options={SURFACES.map((x) => ({ value: x.key, label: x.label }))} />
+        </label>
+        <label className="ph-slider">
+          <span className="ph-slider-k">Deform</span>
+          <Dropdown className="ph-drop" aria-label="Deform" value={p.deform} onValueChange={(v) => p.setDeform(Number(v))} options={[{ value: 0, label: 'Off' }, { value: 1, label: '1×' }, { value: 5, label: '5×' }, { value: 20, label: '20×' }]} />
+        </label>
       </div>
       <div className="lg-sec">Findings</div>
       {!p.result && <div className="lg-row lg-dim">Simulating…</div>}

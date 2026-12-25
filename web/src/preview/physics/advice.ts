@@ -1,6 +1,6 @@
 import { MATERIALS, type SimEnv, type SimInput, type SimMods, type SimResult } from './sim';
 
-export type Channel = 'thermal' | 'warp' | 'sag' | 'sheen' | 'string';
+export type Channel = 'thermal' | 'warp' | 'curl' | 'sag' | 'lean' | 'crack' | 'sheen' | 'flow' | 'string';
 
 export interface Edit { type: 'process' | 'filament'; key: string; value: number | string }
 export interface Fix { id: string; label: string; env?: Partial<SimEnv>; mods?: SimMods; edits?: Edit[] }
@@ -14,6 +14,10 @@ export function metric(channel: Channel, r: SimResult): number {
     case 'sag': return s.maxSag;
     case 'sheen': return s.glossJump;
     case 'string': return s.stringCount + s.maxString;
+    case 'curl': return s.maxCurl + 0.0001 * s.collisions;
+    case 'lean': return s.tipZ >= 0 ? 10 + 1 / Math.max(0.01, s.tipMargin) : s.maxLean;
+    case 'crack': return s.crackRisk;
+    case 'flow': return s.starveShare + s.starve * 0.1 + s.bulge * 0.01;
   }
 }
 
@@ -25,6 +29,10 @@ export function metricText(channel: Channel, r: SimResult): string {
     case 'sag': return `${s.maxSag.toFixed(2)} mm`;
     case 'sheen': return `${Math.round(s.glossJump * 100)}% step`;
     case 'string': return `${s.stringCount} travels`;
+    case 'curl': return `${s.maxCurl.toFixed(2)} mm`;
+    case 'lean': return s.tipZ >= 0 ? `tips at ${s.tipZ.toFixed(0)} mm` : `${s.maxLean.toFixed(2)} mm`;
+    case 'crack': return `${Math.round(s.crackRisk * 100)}% of bond`;
+    case 'flow': return s.starveShare > 0.005 ? `${Math.round(s.starveShare * 100)}% starved` : `${s.bulge.toFixed(2)} mm³ blobs`;
   }
 }
 
@@ -108,6 +116,53 @@ export function analyze(inp: SimInput, env: SimEnv, r: SimResult, layerZ: (l: nu
       fixes: [
         { id: 'retract', label: `Retraction ${len} mm`, mods: { retractAdd: 0.4 }, edits: [{ type: 'filament', key: 'filament_retraction_length', value: len }] },
         { id: 'ooze', label: 'Nozzle −10 °C', mods: { nozzleDelta: -10 } },
+      ],
+    });
+  }
+  if (s.maxCurl > 0.1 || s.collisions > 20) {
+    out.push({
+      id: 'curl', channel: 'curl', title: s.collisions > 20 ? 'Curl into nozzle' : 'Overhang curl',
+      where: s.collideZ >= 0 ? `edges rise ${s.maxCurl.toFixed(2)} mm, nozzle hits from ${s.collideZ.toFixed(1)} mm` : `at ${s.curlZ.toFixed(1)} mm`,
+      fixes: [
+        { id: 'curlfan', label: 'Overhang fan 50%', mods: { fanScale: 0.5 }, edits: [{ type: 'filament', key: 'overhang_fan_speed', value: 50 }] },
+        ...(env.chamber < mat.tsol - 20 ? [{ id: 'curlchamber', label: `Chamber ${Math.round(Math.min(65, mat.tsol - 15))} °C`, env: { chamber: Math.round(Math.min(65, mat.tsol - 15)) } }] : []),
+        { id: 'curlslow', label: 'Speed −40%', mods: { speedScale: 0.6 } },
+      ],
+    });
+  }
+  if (s.crackRisk > 0.8) {
+    const fixes: Fix[] = [];
+    if (env.chamber < mat.tsol - 40) { const c = Math.min(65, mat.tsol - 40); fixes.push({ id: 'crackchamber', label: `Chamber ${c} °C`, env: { chamber: c }, edits: [{ type: 'filament', key: 'chamber_temperature', value: c }] }); }
+    if (env.draft > 0 && !env.shield) fixes.push({ id: 'crackshield', label: 'Draft shield', env: { shield: true }, edits: [{ type: 'process', key: 'draft_shield', value: 'enabled' }] });
+    fixes.push({ id: 'crackhot', label: 'Nozzle +10 °C', mods: { nozzleDelta: 10 } });
+    fixes.push({ id: 'crackfan', label: 'Fan 50%', mods: { fanScale: 0.5 }, edits: [{ type: 'filament', key: 'fan_max_speed', value: 50 }] });
+    out.push({ id: 'crack', channel: 'crack', title: 'Layer split risk', where: `at ${s.crackZ.toFixed(1)} mm, weakest weld ${Math.round(s.minWeld * 100)}%`, fixes });
+  }
+  if (s.tipZ >= 0 || s.maxLean > 0.15) {
+    out.push({
+      id: 'lean', channel: 'lean', title: s.tipZ >= 0 ? 'Knock-over' : 'Tower wobble',
+      where: s.tipZ >= 0 ? `breaks loose at ${s.tipZ.toFixed(1)} mm` : `sways ${s.maxLean.toFixed(2)} mm at ${s.leanZ.toFixed(0)} mm`,
+      fixes: [
+        { id: 'leanbrim', label: 'Brim 8 mm', env: { brim: 8 }, edits: [{ type: 'process', key: 'brim_type', value: 'outer_only' }, { type: 'process', key: 'brim_width', value: 8 }] },
+        { id: 'leanslow', label: 'Speed −50%', mods: { speedScale: 0.5 } },
+        ...(env.surface === 'glass' || env.surface === 'cool' ? [{ id: 'leanpei', label: 'Textured PEI', env: { surface: 'textured' as const } }] : []),
+      ],
+    });
+  }
+  if (s.maxFoot > 0.15) {
+    out.push({
+      id: 'foot', channel: 'sag', title: "Elephant's foot", where: `bottom layers bulge ${s.maxFoot.toFixed(2)} mm`,
+      fixes: [{ id: 'footbed', label: `Bed ${Math.max(20, env.bed - 10)} °C`, env: { bed: Math.max(20, env.bed - 10) } }],
+    });
+  }
+  if (s.starveShare > 0.02 || s.bulge > 0.3) {
+    const cap = Math.max(4, Math.round(env.maxFlow * 0.8));
+    out.push({
+      id: 'flow', channel: 'flow', title: s.starveShare > 0.02 ? 'Under-extrusion' : 'Corner blobs',
+      where: s.starveShare > 0.02 ? `${Math.round(s.starveShare * 100)}% of path, up to ${Math.round(s.starve * 100)}% short` : `pressure lag at corners, ${s.bulge.toFixed(2)} mm³`,
+      fixes: [
+        { id: 'flowcap', label: `Max flow ${cap} mm³/s`, mods: { flowCap: cap }, edits: [{ type: 'filament', key: 'filament_max_volumetric_speed', value: cap }] },
+        { id: 'flowhot', label: 'Nozzle +10 °C', mods: { nozzleDelta: 10 } },
       ],
     });
   }

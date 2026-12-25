@@ -19,7 +19,7 @@ let latest = 0;
 const queue: PhysicsIn[] = [];
 let busy = false;
 
-const arrays = (r: SimResult) => [r.thermal.buffer, r.warp.buffer, r.sag.buffer, r.sheen.buffer, r.string.buffer, r.exposed.buffer] as ArrayBuffer[];
+const arrays = (r: SimResult) => [r.thermal, r.warp, r.sag, r.sheen, r.string, r.curl, r.weld, r.crack, r.flow, r.lean, r.disp, r.exposed].map((a) => a.buffer) as ArrayBuffer[];
 
 async function run(id: number, env: SimEnv) {
   if (!input) return;

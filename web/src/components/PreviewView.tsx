@@ -309,6 +309,30 @@ export function PreviewView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.view, ui.nonplanar, ui.vis, physics.colors]);
 
+  const deformBase = useRef<{ data: PreviewData; pos: Float32Array } | null>(null);
+  useEffect(() => {
+    const scene = sceneRef.current, d = data, base = deformBase.current;
+    const disp = physics.shown?.disp;
+    const want = !!d?.done && ui.view === 'physics' && physics.deform > 0 && !!disp && disp.length === d.loaded * 3;
+    if (base && (base.data !== d || !want)) {
+      base.data.pos.set(base.pos);
+      deformBase.current = null;
+      if (scene && base.data === d && scene.holds(d)) { scene.setData(d); recolor(d); scene.sync(); }
+    }
+    if (!want || !scene || !d || !disp) return;
+    if (!deformBase.current) deformBase.current = { data: d, pos: d.pos.slice(0, d.loaded * 4) };
+    const src = deformBase.current.pos, k = physics.deform;
+    for (let i = 0; i < d.loaded; ++i) {
+      d.pos[i * 4] = src[i * 4] + disp[i * 3] * k;
+      d.pos[i * 4 + 1] = src[i * 4 + 1] + disp[i * 3 + 1] * k;
+      d.pos[i * 4 + 2] = src[i * 4 + 2] + disp[i * 3 + 2] * k;
+    }
+    scene.setData(d);
+    recolor(d);
+    scene.sync();
+  }, [ui.view, physics.deform, physics.shown, data, data?.done]);
+  useEffect(() => () => { const b = deformBase.current; if (b) b.data.pos.set(b.pos); deformBase.current = null; }, []);
+
   const layerCount = data?.layers.length ?? 0;
   const hi = Math.min(layers[1], Math.max(0, layerCount - 1));
   const lo = oneLayer ? hi : Math.min(layers[0], Math.max(0, layerCount - 1));
