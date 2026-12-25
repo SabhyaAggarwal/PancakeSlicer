@@ -7026,8 +7026,8 @@ LayerResult GCode::process_layer(
                             island_centroids.reserve(island_order.size());
                             for (size_t i : island_order)
                                 island_centroids.emplace_back(layer_to_print.object_layer->lslices[i].contour.centroid());
-                            const Point start_near = this->last_pos();
-                            std::vector<size_t> chain = chain_points(island_centroids, this->last_pos_defined() ? &start_near : nullptr);
+                            const Point start_near = instance_to_print.print_object.bounding_box().min;
+                            std::vector<size_t> chain = chain_points(island_centroids, &start_near);
                             std::vector<size_t> ordered;
                             ordered.reserve(island_order.size());
                             for (size_t k : chain)
