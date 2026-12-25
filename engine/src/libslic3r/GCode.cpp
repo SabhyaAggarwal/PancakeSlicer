@@ -6278,7 +6278,8 @@ LayerResult GCode::process_layer(
         for (const LayerToPrint &l : layers)
             if (l.object_layer != nullptr)
                 parts.push_back(l.object_layer);
-        gcode += CoolingBuffer::CoolingShareTag + std::to_string(cooling_share(parts)) + "\n";
+        if (!parts.empty())
+            gcode += CoolingBuffer::CoolingShareTag + std::to_string(cooling_share(parts)) + "\n";
     }
     m_last_layer_z = static_cast<float>(print_z);
     m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);

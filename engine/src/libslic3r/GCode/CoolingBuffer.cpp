@@ -301,12 +301,12 @@ finished:
 
 float CoolingBuffer::take_cooling_share()
 {
-    const size_t begin = m_gcode.find(CoolingShareTag);
-    if (begin == std::string::npos)
-        return 1.f;
-    const float share = float(atof_decimal_point(m_gcode.c_str() + begin + std::strlen(CoolingShareTag)));
-    m_gcode.erase(begin, m_gcode.find('\n', begin) + 1 - begin);
-    return share;
+    float share = 0.f;
+    for (size_t begin = m_gcode.find(CoolingShareTag); begin != std::string::npos; begin = m_gcode.find(CoolingShareTag, begin)) {
+        share = std::max(share, float(atof_decimal_point(m_gcode.c_str() + begin + std::strlen(CoolingShareTag))));
+        m_gcode.erase(begin, m_gcode.find('\n', begin) + 1 - begin);
+    }
+    return share > 0.f ? share : 1.f;
 }
 
 std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush)

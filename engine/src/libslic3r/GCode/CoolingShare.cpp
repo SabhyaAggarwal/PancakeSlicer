@@ -61,16 +61,21 @@ double layer_share(const Layer &layer)
         return 1.;
     const ExPolygons  &islands = layer.lslices;
     std::vector<double> volume(islands.size(), 0.);
+    std::vector<BoundingBox> boxes;
+    for (const ExPolygon &island : islands)
+        boxes.emplace_back(get_extents(island));
     for (const LayerRegion *region : layer.regions())
         for (const ExtrusionEntityCollection *part : { &region->perimeters, &region->fills })
             for (const ExtrusionEntity *entity : part->entities) {
                 if (hangs(*entity))
                     return 1.;
                 const Point start = entity->first_point();
-                const auto  home  = std::find_if(islands.begin(), islands.end(), [&start](const ExPolygon &island) { return island.contains(start); });
-                if (home == islands.end())
+                size_t      home  = 0;
+                while (home < islands.size() && !(boxes[home].contains(start) && islands[home].contains(start)))
+                    ++home;
+                if (home == islands.size())
                     return 1.;
-                volume[home - islands.begin()] += entity->total_volume();
+                volume[home] += entity->total_volume();
             }
     if (!opening_ex(diff_ex(islands, offset_ex(layer.lower_layer->lslices, float(scale_(steep_step * layer.height)))), float(scale_(0.05))).empty())
         return 1.;

@@ -448,6 +448,8 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
                         if (!layerm->fills.entities.empty() && do_infill_filament_detect) {
                             if (!fill_expolys) {
                                 fill_expolys = layerm->fill_expolygons;
+                                if (this->config().one_piece_colors)
+                                    append(*fill_expolys, to_expolygons(layerm->fill_surfaces.surfaces));
                                 fill_bbox = get_extents(*fill_expolys);
                             }
                             if (fill_bbox.overlap(unprintable_area_bbox[idx]) &&
@@ -478,6 +480,8 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
                             if (!wall_expolys) {
                                 if (!fill_expolys) {
                                     fill_expolys = layerm->fill_expolygons;
+                                    if (this->config().one_piece_colors)
+                                        append(*fill_expolys, to_expolygons(layerm->fill_surfaces.surfaces));
                                     fill_bbox = get_extents(*fill_expolys);
                                 }
                                 wall_expolys = diff_ex(layerm->raw_slices, *fill_expolys);

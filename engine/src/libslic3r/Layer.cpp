@@ -186,7 +186,7 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls;
 }
 
-static SurfaceCollection reach_neighbours(const Layer &layer, const LayerRegionPtrs &group, const SurfaceCollection &slices)
+SurfaceCollection reach_neighbours(const Layer &layer, const LayerRegionPtrs &group, const SurfaceCollection &slices)
 {
     Polygons neighbours;
     for (const LayerRegion *other : layer.regions())

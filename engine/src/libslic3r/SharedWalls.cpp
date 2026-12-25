@@ -53,14 +53,17 @@ static bool differs_only_in_filament(PrintRegionConfig a, const PrintRegionConfi
     return a == b;
 }
 
-static bool can_share(const PrintConfig &config, const PrintRegion &a, const PrintRegion &b)
+static bool can_share(const Print &print, const PrintRegion &a, const PrintRegion &b)
 {
+    const PrintConfig &config = print.config();
     const int fa = only_filament(a.config()), fb = only_filament(b.config());
     if (fa < 1 || fb < 1 || fa == fb || a.gradient_volume_id() != b.gradient_volume_id())
         return false;
     for (int f : { fa - 1, fb - 1 })
         if (config.filament_is_support.get_at(f) || config.filament_soluble.get_at(f))
             return false;
+    if (nozzle_diameter_for_filament(config, fa, print.is_BBL_printer()) != nozzle_diameter_for_filament(config, fb, print.is_BBL_printer()))
+        return false;
     return config.filament_type.get_at(fa - 1) == config.filament_type.get_at(fb - 1) && differs_only_in_filament(a.config(), b.config());
 }
 
@@ -69,6 +72,13 @@ static double brightness(const PrintConfig &config, const PrintRegion &region)
     ColorRGB colour;
     return decode_color(config.filament_colour.get_at(only_filament(region.config()) - 1), colour) ?
                0.3 * colour.r() + 0.59 * colour.g() + 0.11 * colour.b() : 0.5;
+}
+
+static bool see_through(const PrintConfig &config, const PrintRegion &region)
+{
+    ColorRGBA colour;
+    const int filament = only_filament(region.config());
+    return filament > 0 && decode_color(config.filament_colour.get_at(filament - 1), colour) && colour.a() < 0.99f;
 }
 
 struct Owner
@@ -360,6 +370,19 @@ static void print_side_by_side(std::vector<Piece> &pieces, double reach, Extrusi
     }
 }
 
+static std::vector<ExtrusionPaths> connected_runs(const ExtrusionPaths &paths)
+{
+    std::vector<ExtrusionPaths> runs;
+    for (const ExtrusionPath &path : paths) {
+        if (path.polyline.points.empty())
+            continue;
+        if (runs.empty() || (runs.back().back().last_point() - path.first_point()).cast<double>().norm() > SCALED_EPSILON)
+            runs.emplace_back();
+        runs.back().emplace_back(path);
+    }
+    return runs;
+}
+
 static void hand_out(ExtrusionEntityCollection &from, ColourCutter &cutter, bool walls, double reach)
 {
     std::vector<Owner> &owners = cutter.owners();
@@ -375,9 +398,13 @@ static void hand_out(ExtrusionEntityCollection &from, ColourCutter &cutter, bool
             if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity))
                 pieces = cutter.cut(loop->paths, true, inset);
             else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(entity))
-                pieces = cutter.cut(multi->paths, false, inset);
+                for (const ExtrusionPaths &run : connected_runs(multi->paths))
+                    append(pieces, cutter.cut(run, false, inset));
             else if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity))
                 pieces = cutter.cut(ExtrusionPaths{ *path }, false, inset);
+            if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(entity); multi != nullptr && pieces.size() > 1 &&
+                std::all_of(pieces.begin(), pieces.end(), [&pieces](const auto &piece) { return piece.first == pieces.front().first; }))
+                pieces.resize(1);
             for (auto &[owner, paths] : pieces) {
                 if (paths.empty())
                     continue;
@@ -430,7 +457,8 @@ static bool shows_a_border(const Layer &layer, const ExPolygon &island, const st
 
 void share_walls(Layer &layer, std::vector<unsigned char> &done)
 {
-    const PrintConfig &config = layer.object()->print()->config();
+    const Print       &print  = *layer.object()->print();
+    const PrintConfig &config = print.config();
     if (layer.regions().size() < 2 || !enabled(*layer.object()))
         return;
     const LayerRegionPtrs &regions = layer.regions();
@@ -440,7 +468,7 @@ void share_walls(Layer &layer, std::vector<unsigned char> &done)
         LayerRegionPtrs     group{ regions[first] };
         std::vector<size_t> ids{ first };
         for (size_t other = first + 1; other < regions.size(); ++other)
-            if (!done[other] && !regions[other]->slices.empty() && can_share(config, regions[first]->region(), regions[other]->region())) {
+            if (!done[other] && !regions[other]->slices.empty() && can_share(print, regions[first]->region(), regions[other]->region())) {
                 group.emplace_back(regions[other]);
                 ids.emplace_back(other);
             }
@@ -456,6 +484,10 @@ void share_walls(Layer &layer, std::vector<unsigned char> &done)
             owners.back().box = get_extents(owners.back().area);
             append(all, offset_ex(owners.back().area, ClipperSafetyOffset));
         }
+        for (const LayerRegion *other : regions)
+            if (!other->slices.empty() && std::find(group.begin(), group.end(), other) == group.end())
+                for (const LayerRegion *layerm : group)
+                    plain &= !Layer::is_perimeter_compatible(print, layerm->region(), other->region());
         if (!plain)
             continue;
         all = union_ex(all);
@@ -489,7 +521,7 @@ void share_walls(Layer &layer, std::vector<unsigned char> &done)
         SurfaceCollection         fill_surfaces;
         ExPolygons                fill_no_overlap;
         LayerRegion              *maker = group.front();
-        maker->make_perimeters(shared, group, &fill_surfaces, &fill_no_overlap);
+        maker->make_perimeters(reach_neighbours(layer, group, shared), group, &fill_surfaces, &fill_no_overlap);
         ExtrusionEntityCollection walls = std::move(maker->perimeters), thin = std::move(maker->thin_fills);
         maker->perimeters.clear();
         maker->thin_fills.clear();
@@ -499,13 +531,23 @@ void share_walls(Layer &layer, std::vector<unsigned char> &done)
                 SurfaceCollection own;
                 own.append(intersection_ex(owners[i].area, apart), stInternal);
                 if (!own.empty())
-                    layerm->make_perimeters(own, { layerm }, &layerm->fill_surfaces, &layerm->fill_no_overlap_expolygons);
+                    layerm->make_perimeters(reach_neighbours(layer, { layerm }, own), { layerm }, &layerm->fill_surfaces, &layerm->fill_no_overlap_expolygons);
             }
             if (!fill_surfaces.empty()) {
                 layerm->fill_surfaces.append(intersection_ex(fill_surfaces.surfaces, owners[i].area), fill_surfaces.surfaces.front());
                 append(layerm->fill_no_overlap_expolygons, intersection_ex(owners[i].area, fill_no_overlap));
             }
             layerm->fill_expolygons = to_expolygons(layerm->fill_surfaces.surfaces);
+        }
+        if (!fill_surfaces.empty() && maker->region().config().counterbore_hole_bridging.value != chbNone) {
+            ExPolygons owned;
+            for (const Owner &owner : owners)
+                append(owned, owner.area);
+            if (ExPolygons over_holes = diff_ex(to_expolygons(fill_surfaces.surfaces), owned, ApplySafetyOffset::Yes); !over_holes.empty()) {
+                append(maker->fill_expolygons, over_holes);
+                maker->fill_expolygons = union_ex(maker->fill_expolygons);
+                maker->fill_surfaces.append(std::move(over_holes), fill_surfaces.surfaces.front());
+            }
         }
         ExPolygons hidden;
         if (layer.upper_layer != nullptr && layer.lower_layer != nullptr)
@@ -535,6 +577,9 @@ void share_hidden_infill(PrintObject &object)
     std::stable_sort(order.begin(), order.end(), [&volume](size_t a, size_t b) { return volume[a] > volume[b]; });
 
     std::vector<double> light(count);
+    std::vector<char>   clear(count, 0);
+    for (size_t r = 0; r < count; ++r)
+        clear[r] = see_through(config, object.printing_region(r));
     for (size_t r = 0; r < count; ++r)
         light[r] = only_filament(object.printing_region(r).config()) > 0 ? brightness(config, object.printing_region(r)) : 0.;
 
@@ -559,27 +604,42 @@ void share_hidden_infill(PrintObject &object)
             Layer &layer = *object.get_layer(int(k));
             if (std::count_if(layer.regions().begin(), layer.regions().end(), [](const LayerRegion *layerm) { return !layerm->slices.empty(); }) < 2)
                 continue;
+            std::vector<ExPolygons>               areas(count);
+            std::vector<std::vector<BoundingBox>> boxes(count);
+            for (size_t r = 0; r < count; ++r) {
+                areas[r] = to_expolygons(layer.get_region(int(r))->slices.surfaces);
+                for (const ExPolygon &area : areas[r])
+                    boxes[r].emplace_back(get_extents(area));
+            }
+            const auto on_island = [&](size_t r, const ExPolygons &here, const BoundingBox &box) {
+                ExPolygons near;
+                for (size_t i = 0; i < areas[r].size(); ++i)
+                    if (box.overlap(boxes[r][i]))
+                        near.emplace_back(areas[r][i]);
+                return !near.empty() && !intersection_ex(here, near).empty();
+            };
             for (SurfaceType type : { stInternal, stInternalSolid }) {
                 const ExPolygons zone = type == stInternal ? layer.lslices : buried(k);
                 for (const ExPolygon &island : zone) {
                     const ExPolygons    here{ island };
+                    const BoundingBox   box = get_extents(island);
                     std::vector<size_t> present;
                     size_t              into = count;
                     for (size_t r : order) {
                         const LayerRegion *layerm = layer.get_region(int(r));
-                        if (layerm->slices.empty() || intersection_ex(here, to_expolygons(layerm->slices.surfaces)).empty())
+                        if (layerm->slices.empty() || !on_island(r, here, box))
                             continue;
                         present.emplace_back(r);
                         if (!layerm->perimeters.entities.empty() && (into == count || light[r] > light[into] + 0.1))
                             into = r;
                     }
-                    if (into == count || present.size() < 2)
+                    if (into == count || present.size() < 2 || std::any_of(present.begin(), present.end(), [&clear](size_t r) { return clear[r]; }))
                         continue;
                     LayerRegion &whole = *layer.get_region(int(into));
                     ExPolygons   moved;
                     for (size_t r : present) {
                         LayerRegion &from = *layer.get_region(int(r));
-                        if (r == into || !can_share(config, whole.region(), from.region()))
+                        if (r == into || !can_share(*object.print(), whole.region(), from.region()))
                             continue;
                         ExPolygons mine;
                         for (const Surface &surface : from.fill_surfaces.surfaces)
