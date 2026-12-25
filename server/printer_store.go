@@ -643,7 +643,7 @@ func (s *Server) controlConnection(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Action string `json:"action"`
 	}
-	if raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<10)); err != nil || json.Unmarshal(raw, &body) != nil || body.Action != "stop" && body.Action != "pause" && body.Action != "resume" {
+	if raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<10)); err != nil || json.Unmarshal(raw, &body) != nil || body.Action != "stop" && body.Action != "pause" && body.Action != "resume" && (body.Action != "clear_error" || !p.capabilities().ams) && (body.Action != "restart_firmware" || p.Kind != "moonraker") {
 		fail(w, 400, "expected_action_stop_pause")
 		return
 	}

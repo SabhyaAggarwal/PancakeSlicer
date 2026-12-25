@@ -102,13 +102,17 @@ func apiOperations() []apiOperation {
 			Name string `json:"name"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/control", "controlPrinter", struct {
-			Action string `json:"action" doc:"pause, resume or stop"`
+			Action string `json:"action" doc:"pause, resume, stop, clear_error or restart_firmware"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/device", "deviceControl", struct {
-			Control  string `json:"control" doc:"nozzle, bed, chamber, fan, speed (1-4) or light (0/1)"`
+			Control  string `json:"control" doc:"nozzle, bed, chamber, fan, speed (1-4), speed_percent, flow_percent, z_offset (micrometres), light (0/1), ams_auto_refill, ams_read_insert, ams_read_startup or ams_remaining (0/1), or option (0/1)"`
 			Fan      string `json:"fan,omitempty"`
+			Option   string `json:"option,omitempty" doc:"Name from options in the printer status"`
 			Extruder *int   `json:"extruder,omitempty"`
 			Value    *int   `json:"value"`
+		}{}, object{}, ""},
+		{"post", "/printer-connections/{printer}/macro", "runMacro", struct {
+			Name string `json:"name" doc:"Name from macros in the printer status"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/skip", "skipObjects", struct {
 			Objects []string `json:"objects" doc:"IDs from the objects list in the printer status"`
@@ -129,6 +133,17 @@ func apiOperations() []apiOperation {
 			NozzleTempMax *int   `json:"nozzle_temp_max,omitempty"`
 		}{}, object{}, ""},
 		{"post", "/printer-connections/{printer}/unload", "unloadFilament", nil, object{}, ""},
+		{"post", "/printer-connections/{printer}/load", "loadFilament", struct {
+			Slot string `json:"slot"`
+		}{}, object{}, ""},
+		{"post", "/printer-connections/{printer}/tag", "readSpoolTag", struct {
+			Slot string `json:"slot"`
+		}{}, object{}, ""},
+		{"post", "/printer-connections/{printer}/dry", "dryFilament", struct {
+			Unit  int `json:"unit" doc:"AMS ID from ams_units in the printer status"`
+			Temp  int `json:"temp"`
+			Hours int `json:"hours" doc:"1-24, or 0 to stop"`
+		}{}, object{}, ""},
 		{"get", "/printer-slots", "listPrinterSlots", nil, object{}, ""},
 		{"get", "/printer-slots/{printer}", "printerSlots", nil, object{}, ""},
 		{"put", "/printer-slots/{printer}/{slot}", "chooseSlotFilament", struct {

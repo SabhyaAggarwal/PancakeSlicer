@@ -42,6 +42,7 @@ type printerCapabilities struct {
 	ifs         bool
 	cfs         bool
 	skipObjects bool
+	macros      bool
 	limited     func(*PrinterConfig) bool
 }
 

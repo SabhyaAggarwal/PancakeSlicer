@@ -50,7 +50,13 @@
 .device-fan > .orca-range { flex: 1; min-width: 0; }
 .device-row { --unit-w: 24px; }
 .device-row .number-box { flex: none; width: 96px; }
+.device-dry .number-box.number-box { width: 84px; }
 .device-row .dropdown { width: 160px; max-width: 100%; }
+.device-z-offset { flex-wrap: wrap; }
+.device-z-offset-value { min-width: 9ch; font-variant-numeric: tabular-nums; }
+.device-z-offset > .btn { min-width: 0; padding: 0 var(--s-2); font: var(--t-small); }
+.device-macros { display: flex; gap: var(--s-3); }
+.device-macros > .dropdown { flex: 1; min-width: 0; }
 .device-row > .device-control-error { grid-column: 2; padding-top: 0; }
 .device-card > h2 { margin-bottom: var(--s-2); }
 .device-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-4); }
@@ -100,7 +106,7 @@
 .skip-objects > .select-row > .control-check[data-state=checked]:disabled { background: var(--ink-3); border-color: var(--ink-3); color: var(--panel); }
 .skip-object-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skip-objects .status-text { flex: none; font: var(--t-small); }
-.device-messages > h2 { color: var(--status-warn); }
+.device-messages h2 { color: var(--status-warn); }
 .device-ams, .device-slot-map { container: device-slots / inline-size; }
 .device-slots-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); min-height: var(--h-compact); margin-bottom: var(--s-2); }
 .device-slots-head > h2 { flex: 1 0 auto; }
@@ -239,6 +245,7 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
   .device-printer-rows { flex-wrap: wrap; overflow: visible; flex: 1 1 100%; }
   .device-printer { flex: 1 1 calc(50% - var(--s-3)); max-width: none; min-width: 0; }
   .device-row { grid-template-columns: 80px minmax(0, 1fr); }
+  :is(.device-ams-settings, .device-options) .device-row { grid-template-columns: 112px minmax(0, 1fr); }
   .device-panel { padding: var(--s-4); }
   .device-job { grid-template-columns: 64px minmax(0,1fr); gap: var(--s-3) var(--s-4); }
   .device-job-art { width: 64px; height: 64px; align-self: start; }
