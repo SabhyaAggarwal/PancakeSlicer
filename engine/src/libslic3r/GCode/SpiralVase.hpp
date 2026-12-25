@@ -2,7 +2,7 @@
 #define slic3r_SpiralVase_hpp_
 
 #include "../GCodeReader.hpp"
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include <cstddef>
 #include <string>
 #include <vector>

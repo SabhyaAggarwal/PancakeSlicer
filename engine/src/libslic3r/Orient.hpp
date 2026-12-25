@@ -3,7 +3,7 @@
 
 #include "TriangleMesh.hpp"
 #include "Point.hpp"
-#include "PrintConfig.hpp"
+#include "DynamicPrintConfig.hpp"
 #include "Nonplanar/AutoOrient.hpp"
 #include <string>
 #include <functional>

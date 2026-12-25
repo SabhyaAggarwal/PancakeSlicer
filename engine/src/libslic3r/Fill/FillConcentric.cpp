@@ -1,4 +1,5 @@
 #include "../ClipperUtils.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "../ExPolygon.hpp"
 #include "../Surface.hpp"
 #include "../VariableWidth.hpp"
@@ -14,7 +15,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Polygon.hpp"
 #include <algorithm>
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include <cstddef>
 #include <cassert>
 #include <libslic3r/ShortestPath.hpp>

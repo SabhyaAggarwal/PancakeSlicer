@@ -8,7 +8,7 @@
 #include <vector>
 #include <string>
 #include "libslic3r/GCodeReader.hpp"
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/Nonplanar/WaveVase.hpp"

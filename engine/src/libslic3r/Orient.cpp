@@ -17,7 +17,7 @@
 #include "Model.hpp"
 #include "AABBMesh.hpp"
 #include "BoundingBox.hpp"
-#include "PrintConfig.hpp"
+#include "DynamicPrintConfig.hpp"
 #include <numeric>
 #include <boost/geometry/index/rtree.hpp>
 #include <boost/log/trivial.hpp>

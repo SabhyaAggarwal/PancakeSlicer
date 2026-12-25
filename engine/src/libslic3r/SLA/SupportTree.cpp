@@ -1,4 +1,5 @@
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/I18N.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/libslic3r.h"
 #include <algorithm>

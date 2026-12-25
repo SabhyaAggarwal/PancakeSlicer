@@ -11,6 +11,7 @@
 
 #include "opencv2/opencv.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/Point.hpp"
 class QuantKMeans
 {
 public:

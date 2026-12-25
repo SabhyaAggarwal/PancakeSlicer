@@ -16,13 +16,11 @@
 #include <iomanip>
 #include <ostream>
 #include <vector>
-
+#include "libslic3r/Model.hpp"
 
 namespace Slic3r {
 
 class TriangleMesh;
-class Model;
-class ModelObject;
 
 const int LOAD_STEP_STAGE_READ_FILE          = 0;
 const int LOAD_STEP_STAGE_GET_SOLID          = 1;
@@ -30,8 +28,6 @@ const int LOAD_STEP_STAGE_GET_MESH           = 2;
 const int LOAD_STEP_STAGE_NUM                = 3;
 const int LOAD_STEP_STAGE_UNIT_NUM           = 5;
 
-typedef std::function<void(int load_stage, int current, int total, bool& cancel)> ImportStepProgressFn;
-typedef std::function<void(bool isUtf8)> StepIsUtf8Fn;
 
 struct NamedSolid
 {

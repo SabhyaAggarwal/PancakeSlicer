@@ -12,11 +12,13 @@
 #include <vector>
 #include <utility>
 #include "../ClipperUtils.hpp"
+#include "libslic3r/SVG.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "../EdgeGrid.hpp"
 #include "../Geometry.hpp"
 #include "../Geometry/Circle.hpp"
 #include "../Point.hpp"
-#include "../PrintConfig.hpp"
+#include "../DynamicPrintConfig.hpp"
 #include "../Surface.hpp"
 #include "../libslic3r.h"
 #include "../VariableWidth.hpp"

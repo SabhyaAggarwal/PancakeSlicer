@@ -10,6 +10,7 @@
 #include <tbb/parallel_for.h>
 
 #include "SupportPointGenerator.hpp"
+#include "libslic3r/SVG.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "Concurrency.hpp"
 #include "ExPolygon.hpp"

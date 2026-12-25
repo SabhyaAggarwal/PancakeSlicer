@@ -1,4 +1,6 @@
 #include "ClipperUtils.hpp"
+#include "libslic3r/format.hpp"
+#include "libslic3r/SVG.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
