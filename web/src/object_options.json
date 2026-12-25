@@ -99,6 +99,7 @@
 "tree_support_auto_brim",
 "tree_support_brim_width",
 "detect_narrow_internal_solid_infill",
+"weigh_down_base",
 "support_bottom_interface_spacing",
 "wall_generator",
 "wall_transition_length",

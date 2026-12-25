@@ -137,6 +137,7 @@
 #include "HoleWashers.hpp"
 #include "SolidFeet.hpp"
 #include "TearOffBraces.hpp"
+#include "SteadyBase.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -702,6 +703,11 @@ void PrintObject::prepare_infill()
     m_print->throw_if_canceled();
 
     reinforce_holes(*this);
+    m_print->throw_if_canceled();
+
+    if (!weigh_down_base(*this))
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "base_too_small", warning_object(this->model_object()->name) },
+                                      this->model_object()->name + ": more weight in the base is not enough to make it stand.");
     m_print->throw_if_canceled();
 
     this->apply_wave_overhang_floor_layer_authority();
@@ -2343,6 +2349,7 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skin_infill_depth"
                    || opt_key == "reinforce_holes"
                    || opt_key == "reinforce_feet"
+                   || opt_key == "weigh_down_base"
                    || opt_key == "z_rivets"
                    || opt_key == "z_rivet_span") {
             steps.emplace_back(posPrepareInfill);

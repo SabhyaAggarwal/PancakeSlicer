@@ -30,6 +30,7 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   loop_pile_skipped: () => 'Loop pile skipped',
   brick_walls_skipped: () => 'Brick walls were skipped',
   brick_walls_limited: () => 'Brick walls stop below the curved tops',
+  base_too_small: () => 'This part will fall over even with a weighed down base',
   vase_waves_skipped: () => 'Rim waves skipped',
   vase_waves_limited: (p) => `Rim height lowered to ${p.height} mm`,
   atom_toolpath_note: () => 'Note from the imported toolpath',

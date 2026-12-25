@@ -106,6 +106,8 @@ set(lisbslic3r_sources
     HiddenColours.hpp
     HoveringFeet.cpp
     HoveringFeet.hpp
+    SteadyBase.cpp
+    SteadyBase.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

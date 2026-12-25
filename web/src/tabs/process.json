@@ -2176,7 +2176,8 @@
             "gap_fill_target",
             "filter_out_gap_fill",
             "separated_infills",
-            "infill_wall_overlap"
+            "infill_wall_overlap",
+            "weigh_down_base"
           ],
           "lines": [
             {
@@ -2510,6 +2511,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3062",
               "modes": {
                 "infill_wall_overlap": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "weigh_down_base"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "weigh_down_base": "Simple"
               }
             }
           ],
@@ -5363,6 +5373,7 @@
     "filter_out_gap_fill": "Advanced",
     "separated_infills": "Expert",
     "infill_wall_overlap": "Advanced",
+    "weigh_down_base": "Simple",
     "align_infill_direction_to_model": "Advanced",
     "extra_solid_infills": "Advanced",
     "bridge_angle": "Advanced",

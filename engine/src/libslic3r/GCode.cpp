@@ -7727,7 +7727,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "support_skip_small_gaps" || key == "grid_infill_turns" || key == "fine_detail_walls" || key == "seam_in_threads" ||
             key == "strong_seams" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" ||
             key == "brace_tall_parts" || key == "fewer_filament_changes" || key == "skip_hidden_colors" || key == "round_coarse_curves" ||
-            key == "extend_hovering_feet")
+            key == "extend_hovering_feet" || key == "weigh_down_base")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

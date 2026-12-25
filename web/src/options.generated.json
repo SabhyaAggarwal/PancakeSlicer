@@ -12324,6 +12324,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "weigh_down_base": {
+    "key": "weigh_down_base",
+    "type": "Bool",
+    "label": "Weigh down the base",
+    "full_label": "",
+    "tooltip": "Print the infill solid low down and on the side the part would tip away from, so figures and chess pieces are much harder to knock over. Uses up to 30% more plastic, or 50% for a part that would fall over by itself. Changes nothing on parts that already stand firmly.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",
