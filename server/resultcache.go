@@ -276,6 +276,12 @@ func copyResultFiles(src, dst string) error {
 			if !st.Mode().IsRegular() {
 				return errors.New("nonregular result file")
 			}
+			if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := os.Link(path, target); err == nil {
+				return nil
+			}
 			in, err := os.Open(path)
 			if err != nil {
 				return err
