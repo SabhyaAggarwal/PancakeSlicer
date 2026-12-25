@@ -238,7 +238,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   }
   return <>
     <ModalBody className="send-body">
-      <div className="send-group"><div className="send-job" title={exportFilename()}><strong>{jobTitle}</strong><span>{[`Plate ${plateIndex}`, stats.timeS != null && spacedTime(stats.timeS), stats.grams != null && `${stats.grams.toFixed(1)} g`].filter(Boolean).join(SEP)}</span></div>
+      <div className="send-group"><div className="send-job" title={exportFilename()}><strong>{jobTitle}</strong><span><span>Plate {plateIndex}</span>{stats.timeS != null && <span>{spacedTime(stats.timeS)}</span>}{stats.grams != null && <span>{stats.grams.toFixed(1)} g</span>}</span></div>
       {risks.length > 0 && <div className="send-risk">{risks.map((risk) => <div key={risk}>{risk}</div>)}{details.length > 0 && <button type="button" className="text-action" aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Details'}</button>}
         {showDetails && details.map((line) => <p key={line}>{line}</p>)}</div>}</div>
       {head}
