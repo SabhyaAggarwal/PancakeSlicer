@@ -452,10 +452,10 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .pk-option[aria-disabled=true] { color: var(--label); }
 :root.orca-parity :is(button, input, textarea, .btn, .dropdown):disabled, :root.orca-parity .orca-menu [data-disabled] { opacity: 1; color: var(--disabled-foreground); border-color: var(--line); }
 :root.orca-parity :is(.dropdown, .text, .btn:not(.btn-ghost, .slant)):disabled { background: var(--disabled-bg); }
-:root.orca-parity .slant:disabled:not(.slicing) { --slant-bg: transparent; font-weight: 400; }
+:root.orca-parity .slant:disabled:not(.slicing) { --slant-bg: transparent; color: var(--action-off); font-weight: 400; }
 :where(.orca-parity) .tabbar-actions .slant[data-text] { display: inline-grid; align-content: center; justify-items: center; row-gap: 0; }
 :where(.orca-parity) .tabbar-actions .slant[data-text]::after { content: attr(data-text); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
-:where(.orca-parity) .side-drop.is-quiet:not(:hover, [data-state=open]) { --slant-line: var(--line); --slant-bg: transparent; color: var(--disabled-foreground); }
+:where(.orca-parity) .side-drop.is-quiet:not(:hover, [data-state=open]) { --slant-line: var(--line); --slant-bg: transparent; color: var(--action-off); }
 :root.orca-parity :disabled .caret { color: inherit; }
 :root.orca-parity .control-number:has(> input:disabled)::before, :root.orca-parity .control-number:has(> input:read-only)::before { border-color: var(--line) !important; background: var(--disabled-bg); }
 :root.orca-parity .control-number > input:read-only { color: var(--disabled-foreground); }
