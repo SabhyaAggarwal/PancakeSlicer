@@ -5676,7 +5676,8 @@
       "concentric",
       "hilbertcurve",
       "archimedeanchords",
-      "octagramspiral"
+      "octagramspiral",
+      "fastgrid"
     ],
     "enum_labels": [
       "Rectilinear",
@@ -5704,7 +5705,8 @@
       "Concentric",
       "Hilbert Curve",
       "Archimedean Chords",
-      "Octagram Spiral"
+      "Octagram Spiral",
+      "Fast Grid"
     ],
     "min": -3.4028234663852886e+38,
     "max": 3.4028234663852886e+38,

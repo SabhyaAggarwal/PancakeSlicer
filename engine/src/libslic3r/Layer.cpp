@@ -443,6 +443,7 @@ coordf_t Layer::get_sparse_infill_max_void_area()
                 max_void_area = std::max(max_void_area, spacing * spacing);
                 break;
             case ipGrid:
+            case ipFastGrid:
             case ipLateralLattice:
             case ipHoneycomb:
             case ipLightning:

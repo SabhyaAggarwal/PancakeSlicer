@@ -1483,6 +1483,93 @@ static void keep_wall_joins_thin(ExtrusionEntityCollection &fill, double directi
     }
 }
 
+static float fast_grid_direction(const Layer &layer, double turn_height)
+{
+    const int turn = int(std::floor(layer.print_z / turn_height));
+    const int line = layer.id() % 2 == 1 ? turn / 2 * 2 + 1 : (turn + 1) / 2 * 2;
+    return float(line % 3 * M_PI / 3.);
+}
+
+static void split_fast_grid(const Layer &layer, std::vector<SurfaceFill> &fills)
+{
+    const size_t plain_fills = fills.size();
+    for (size_t i = 0; i < plain_fills; ++ i) {
+        if (fills[i].params.pattern != ipFastGrid || fills[i].expolygons.empty())
+            continue;
+        const LayerRegion       &layerm = *layer.regions()[fills[i].region_id];
+        const PrintRegionConfig &config = layerm.region().config();
+        const SurfaceFill        plain  = fills[i];
+        const double nozzle  = plain.params.flow.nozzle_diameter();
+        const double limit   = config.infill_combination_max_layer_height.get_abs_value(nozzle);
+        const double tallest = (limit > 0. ? std::min(limit, nozzle) : nozzle) + EPSILON;
+        const double usual   = layer.object()->config().layer_height.value;
+        const double line    = layerm.region().flow(*layer.object(), frInfill, 2. * usual < tallest ? 2. * usual : usual, false).spacing();
+        const double pitch   = 200. * line / plain.params.density;
+        const double turn    = std::max(4. * usual, 0.8 * pitch);
+        auto pairs_with = [&](const Layer *other) { return other != nullptr && other->height + layer.height < tallest; };
+        auto not_shared_with = [&](const Layer *other) {
+            if (! pairs_with(other))
+                return plain.expolygons;
+            ExPolygons sparse;
+            for (const LayerRegion *region : other->regions()) {
+                const PrintRegionConfig &same = region->region().config();
+                if (same.sparse_infill_pattern.value != config.sparse_infill_pattern.value || same.sparse_infill_density.value != config.sparse_infill_density.value ||
+                    same.infill_direction.value != config.infill_direction.value || same.sparse_infill_line_width != config.sparse_infill_line_width)
+                    continue;
+                for (const Surface &surface : region->fill_surfaces.surfaces)
+                    if (surface.surface_type == stInternal)
+                        sparse.emplace_back(surface.expolygon);
+            }
+            return opening_ex(diff_ex(plain.expolygons, sparse), float(plain.params.flow.scaled_width()));
+        };
+        auto add = [&](ExPolygons &&expolygons, float direction, const Flow &flow) {
+            if (expolygons.empty())
+                return;
+            fills.emplace_back(plain);
+            fills.back().params.angle   += direction;
+            fills.back().params.density  = float(100. * plain.params.spacing / pitch);
+            fills.back().params.flow     = flow;
+            fills.back().expolygons      = std::move(expolygons);
+        };
+        const ExPolygons first = not_shared_with(layer.lower_layer);
+        const ExPolygons last  = not_shared_with(layer.upper_layer);
+        const float      own   = fast_grid_direction(layer, turn);
+        const float      other = layer.lower_layer != nullptr ? fast_grid_direction(*layer.lower_layer, turn) : own + float(M_PI / 3.);
+        if (pairs_with(layer.lower_layer))
+            add(diff_ex(plain.expolygons, first), own, layerm.flow(frInfill, layer.height + layer.lower_layer->height));
+        add(ExPolygons(first), own, plain.params.flow);
+        add(ExPolygons(last), other, plain.params.flow);
+        fills[i].expolygons.clear();
+    }
+}
+
+static void lay_thin_wall_joins(ExtrusionEntityCollection &fill, double direction, const Flow &thin)
+{
+    const Vec2d along(std::cos(direction), std::sin(direction));
+    for (ExtrusionEntity *&entity : fill.entities) {
+        const auto *path = dynamic_cast<const ExtrusionPath *>(entity);
+        if (path == nullptr)
+            continue;
+        auto        split  = std::make_unique<ExtrusionMultiPath>();
+        const auto &points = path->polyline.points;
+        for (size_t i = 1; i < points.size(); ++ i) {
+            const Vec2d step = (points[i].to_point() - points[i - 1].to_point()).cast<double>();
+            const bool  join = std::abs(cross2(along, step)) > 0.01 * step.norm();
+            if (split->empty() || (split->paths.back().height != path->height) != join) {
+                split->paths.emplace_back(*path);
+                split->paths.back().polyline.points.assign(1, points[i - 1]);
+                if (join) {
+                    split->paths.back().mm3_per_mm = thin.mm3_per_mm();
+                    split->paths.back().height     = thin.height();
+                }
+            }
+            split->paths.back().polyline.points.emplace_back(points[i]);
+        }
+        delete entity;
+        entity = split.release();
+    }
+}
+
 void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator)
 {
 	for (LayerRegion *layerm : m_regions)
@@ -1494,6 +1581,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
     LockRegionParam lock_param;
     std::vector<SurfaceFill>     surface_fills = group_fills(*this, lock_param);
     take_turns_on_grid(*this, surface_fills);
+    split_fast_grid(*this, surface_fills);
 	const Slic3r::BoundingBox bbox 			= this->object()->bounding_box();
 	const auto                resolution 	= this->object()->print()->config().resolution.value;
 
@@ -1646,6 +1734,9 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             if (surface_fill.params.bridge && surface_fill.surface.is_bridge() && surface_fill.params.flow.height() > this->height + EPSILON)
                 for (size_t i = fills_begin; i < region_fills.size(); ++ i)
                     fit_supported_bridge_lines(*this, surface_fill.surface.expolygon, f->spacing / params.density, region_fills[i]);
+            if (surface_fill.params.pattern == ipFastGrid && surface_fill.params.flow.height() > this->height + EPSILON)
+                for (size_t i = fills_begin; i < region_fills.size(); ++ i)
+                    lay_thin_wall_joins(*static_cast<ExtrusionEntityCollection *>(region_fills[i]), f->angle, layerm->flow(frInfill, this->height));
             for (size_t i = fills_begin; i < region_fills.size(); ++ i)
                 mark_fill_provenance(region_fills[i], surface_fill.surface, this->id());
 		}
@@ -1673,6 +1764,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 {
     LockRegionParam skin_inner_param;
     std::vector<SurfaceFill> surface_fills = group_fills(*this, skin_inner_param);
+    split_fast_grid(*this, surface_fills);
 	const Slic3r::BoundingBox bbox = this->object()->bounding_box();
 	const auto                resolution = this->object()->print()->config().resolution.value;
 
@@ -1711,6 +1803,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipHilbertCurve:
         case ipArchimedeanChords:
         case ipOctagramSpiral:
+        case ipFastGrid:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;

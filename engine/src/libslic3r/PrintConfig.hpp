@@ -130,7 +130,7 @@ enum InfillPattern : int {
     ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic, ipLightning,
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
-    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral, ipFastGrid,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
@@ -162,6 +162,7 @@ inline bool is_separable_infill_pattern(InfillPattern pattern)
     case ipHilbertCurve:
     case ipArchimedeanChords:
     case ipOctagramSpiral:
+    case ipFastGrid:
         return true;
     default:
         return false;
@@ -181,6 +182,7 @@ inline bool is_smoothable_infill_pattern(InfillPattern pattern, int multiline = 
     case ip3DHoneycomb:
     case ipConcentric:
     case ipCrossHatch:
+    case ipFastGrid:
         return true;
     case ipGrid:
     case ipTriangles:

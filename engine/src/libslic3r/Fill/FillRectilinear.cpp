@@ -2968,6 +2968,16 @@ Polylines FillGrid::fill_surface(const Surface *surface, const FillParams &param
     return polylines_out;
 }
 
+Polylines FillFastGrid::fill_surface(const Surface *surface, const FillParams &params)
+{
+    Polylines polylines_out = FillRectilinear::fill_surface(surface, params);
+    smooth_polylines_corners(polylines_out, params.smooth_factor, scaled<double>(params.resolution), scale_(4.),
+                             [surface](const Vec2d &from, const Vec2d &to) {
+                                 return surface->expolygon.contains(Line(from.cast<coord_t>(), to.cast<coord_t>()));
+                             });
+    return polylines_out;
+}
+
 Polylines FillLateralLattice::fill_surface(const Surface *surface, const FillParams &params)
 {
     Polylines polylines_out;
