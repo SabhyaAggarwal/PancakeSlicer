@@ -226,10 +226,11 @@ export function PreviewView() {
       sceneRef.current?.setData(d);
       setData(d);
       ranges.current = computeRanges(d, ui.vis);
+      sceneRef.current?.setColors(colorCtx(d));
       bump();
     },
     chunk: (d) => {
-      if (!ranges.current || performance.now() - lastRanges.current > 500) recolor(d);
+      if (!ranges.current || (ui.view !== 'feature' && performance.now() - lastRanges.current > 500)) recolor(d);
       sceneRef.current?.sync();
       bumpLoad();
     },

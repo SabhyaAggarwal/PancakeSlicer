@@ -90,7 +90,7 @@ export const voxelCentre = (k: number): [number, number, number] => {
   const ix = k % 1000, iy = Math.floor(k / 1000) % 1000, iz = Math.floor(k / 1e6);
   return [(ix - 500 + 0.5) * VOXEL_MM, (iy - 500 + 0.5) * VOXEL_MM, (iz + 0.5) * VOXEL_MM];
 };
-export const vertexKey = (d: PreviewData, i: number) => key(d.pos[i * 4], d.pos[i * 4 + 1], d.pos[i * 4 + 2]);
+export const vertexKey = (d: PreviewData, i: number) => key(d.pos[i * 3], d.pos[i * 3 + 1], d.pos[i * 3 + 2]);
 
 export function occupy(d: PreviewData, occ: Occupancy, from: number, to: number) {
   for (let i = Math.max(1, from); i < to; ++i) {
