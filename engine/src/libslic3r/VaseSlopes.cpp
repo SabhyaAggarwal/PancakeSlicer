@@ -115,6 +115,18 @@ WallNeed wall_need(const PrintObject &object, size_t k, const Polygon &centre)
     return need;
 }
 
+LayerRegion *only_region(const Layer &layer)
+{
+    LayerRegion *found = nullptr;
+    for (LayerRegion *region : layer.regions())
+        if (!region->slices.empty()) {
+            if (found != nullptr)
+                return nullptr;
+            found = region;
+        }
+    return found;
+}
+
 ExtrusionLoop *outer_loop(LayerRegion &region)
 {
     ExtrusionLoop *found = nullptr;
@@ -256,8 +268,11 @@ void plan_vase_slopes(PrintObject &object)
         return;
     tbb::parallel_for(tbb::blocked_range<size_t>(0, object.layers().size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t k = range.begin(); k < range.end(); ++k) {
-            Layer       &layer  = *object.layers()[k];
-            LayerRegion &region = *layer.regions().front();
+            Layer       &layer = *object.layers()[k];
+            LayerRegion *only  = only_region(layer);
+            if (only == nullptr)
+                continue;
+            LayerRegion &region = *only;
             int          extra  = 0;
             if (k >= size_t(region.region().config().bottom_shell_layers.value) && !meets_curved_top(layer)) {
                 const double   width = bead_width(layer), limit = widest_bead(layer) + 0.25 * width;
@@ -287,10 +302,11 @@ void close_vase_slopes(PrintObject &object)
     const bool slopes = closes_slopes(object);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, object.layers().size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t k = range.begin(); k < range.end(); ++k) {
-            Layer       &layer  = *object.layers()[k];
-            LayerRegion &region = *layer.regions().front();
-            if (meets_curved_top(layer))
+            Layer       &layer = *object.layers()[k];
+            LayerRegion *only  = only_region(layer);
+            if (only == nullptr || meets_curved_top(layer))
                 continue;
+            LayerRegion &region = *only;
             if (slopes)
                 fill_overhangs(region.perimeters, region);
             const size_t floor = size_t(region.region().config().bottom_shell_layers.value);
@@ -318,7 +334,11 @@ VaseEnds vase_ends(const Layer &layer)
 {
     const size_t floor = layer.object()->layers().front()->id() + size_t(layer.regions().front()->region().config().bottom_shell_layers.value);
     auto spirals = [floor](const Layer *other) {
-        return other != nullptr && other->id() >= floor && other->regions().front()->perimeters.items_count() == 1;
+        size_t loops = 0;
+        if (other != nullptr && other->id() >= floor)
+            for (const LayerRegion *region : other->regions())
+                loops += region->perimeters.items_count();
+        return loops == 1;
     };
     if (!vase_slopes_enabled(*layer.object()) || layer.upper_layer == nullptr || meets_curved_top(layer) || spirals(layer.upper_layer))
         return VaseEnds::Open;

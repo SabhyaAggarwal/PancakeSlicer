@@ -1,3 +1,4 @@
+#include "../AABBTreeLines.hpp"
 #include "../Layer.hpp"
 #include "../GCode.hpp"
 #include "../EdgeGrid.hpp"
@@ -1205,10 +1206,14 @@ const Lines &AvoidCrossingPerimeters::gaps_between(size_t from, size_t to)
             return gaps;
     Lines  gaps;
     double narrowest = std::numeric_limits<double>::max();
+    const AABBTreeLines::LinesDistancer<Line> from_edges(to_lines(m_islands[from].rings)), to_edges(to_lines(m_islands[to].rings));
+    const auto on = [](const AABBTreeLines::LinesDistancer<Line> &edges, const Point &at) {
+        return Point(std::get<2>(edges.distance_from_lines_extra<false>(at)).cast<coord_t>());
+    };
     for (const Point &at : m_islands[from].rim)
-        gaps.emplace_back(at, nearest_on(m_islands[to].rings, at));
+        gaps.emplace_back(at, on(to_edges, at));
     for (const Point &at : m_islands[to].rim)
-        gaps.emplace_back(nearest_on(m_islands[from].rings, at), at);
+        gaps.emplace_back(on(from_edges, at), at);
     for (const Line &gap : gaps)
         narrowest = std::min(narrowest, gap.length());
     gaps.erase(std::remove_if(gaps.begin(), gaps.end(), [limit = narrowest + scale_(5.)](const Line &gap) { return gap.length() > limit; }), gaps.end());

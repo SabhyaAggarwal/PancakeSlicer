@@ -80,10 +80,7 @@ public:
         const PrintConfig  &print  = object.print()->config();
         const NonplanarMode mode   = object.config().nonplanar_mode.value;
         if ((mode != NonplanarMode::Off && !curved_tops_mode(mode)) || Nonplanar::wave_enabled(object) || config.zaa_enabled.value ||
-            print.spiral_mode.value || print.belt_printer.value ||
-            (object.print()->extruders().size() > 1 &&
-             (object.config().flush_into_infill.value || config.sparse_infill_filament_id.value != config.inner_wall_filament_id.value ||
-              config.sparse_infill_filament_id.value != config.outer_wall_filament_id.value)))
+            print.spiral_mode.value || print.belt_printer.value || object.print()->extruders().size() > 1)
             return;
         const double highest = double(families - 1) / families;
         const bool   bricks  = !config.is_infill_first.value && config.brick_walls.value == BrickWalls::HalfLayer && 1.75 * height < line_width;
@@ -91,8 +88,8 @@ public:
         m_step               = bricks ? 0.5 / (families - 1) : (config.nonplanar_sublayer_walls.value ? std::min(0.5, highest) : highest) / (families - 1);
         m_drop               = config.is_infill_first.value ? m_step * (families - 1) : 0.;
         const double ceiling = curved_ceiling(object);
-        m_own.set(&layer, thickness, line_width, ceiling, bricks);
-        m_below.set(step(&layer, -thickness), thickness, line_width, ceiling, bricks);
+        m_own.set(&layer, thickness, line_width, ceiling, bricks, m_drop > 0.);
+        m_below.set(step(&layer, -thickness), thickness, line_width, ceiling, bricks, m_drop > 0.);
         m_reach = 0.5 * m_step * (families - 1) * std::max(m_own.room, m_below.room) / RampSlope;
         if (const ExPolygons floor = not_shared(&layer, step(&layer, -thickness), thickness, line_width); !floor.empty())
             m_floor.emplace(floor);
@@ -111,13 +108,13 @@ private:
         double              open = 0., room = 0.;
         std::optional<Area> solid;
 
-        void set(const Layer *layer, int thickness, double line_width, double ceiling, bool steady)
+        void set(const Layer *layer, int thickness, double line_width, double ceiling, bool steady, bool sunk)
         {
             if (layer == nullptr || layer->lower_layer == nullptr || layer->print_z > ceiling)
                 return;
             const Layer *below = step(layer, -thickness), *above = step(layer, thickness);
             open               = layer->lower_layer->lower_layer == nullptr || (above != nullptr && above->print_z > ceiling) ? 0.5 : 1.;
-            room               = layer->upper_layer != nullptr ? layer->upper_layer->height : layer->height;
+            room               = layer->upper_layer != nullptr && !sunk ? layer->upper_layer->height : layer->height;
             if (steady)
                 return;
             ExPolygons near_solid = not_shared(layer, below, thickness, line_width);

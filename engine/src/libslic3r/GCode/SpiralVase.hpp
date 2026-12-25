@@ -33,6 +33,10 @@ public:
 
     void 		enable(bool en) {
    		m_transition_layer = en && ! m_enabled;
+        if (m_transition_layer) {
+            delete m_previous_layer;
+            m_previous_layer = nullptr;
+        }
     	m_enabled 		   = en;
     }
 

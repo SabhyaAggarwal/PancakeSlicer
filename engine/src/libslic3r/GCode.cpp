@@ -7841,7 +7841,9 @@ std::string GCode::change_layer(coordf_t print_z)
 {
     std::string gcode;
     m_nonplanar_printed_this_layer = false;
-    m_brick_tops.clear();
+    m_brick_tops.erase(std::remove_if(m_brick_tops.begin(), m_brick_tops.end(), [from = m_nominal_z, to = print_z + m_config.z_offset.value](const BrickTop &top) {
+        return to < from || top.z <= to + EPSILON;
+    }), m_brick_tops.end());
     m_last_native_curved = false;
     if (m_layer_count > 0)
         gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
@@ -12546,20 +12548,21 @@ void GCode::find_bed_sway(Print &print)
         print.throw_if_canceled();
         const int     filament = std::max(0, object->printing_region(0).config().outer_wall_filament_id.value - 1);
         BedSway       sway     = bed_sway(*object, stiffness_of_filament(print.config().filament_type.get_at(filament)), 1e-9 * print.config().filament_density.get_at(filament));
-        const double  outer    = object->config().outer_wall_acceleration.get_at(0);
-        const double  walls    = outer > 0. ? outer : object->config().default_acceleration.get_at(0);
+        const double  usual    = object->config().default_acceleration.get_at(0), outer = object->config().outer_wall_acceleration.get_at(0);
+        const bool    unset    = steady && usual <= 0.;
+        const double  walls    = unset ? print.config().machine_max_acceleration_extruding.get_at(0) : outer > 0. ? outer : usual;
         for (float &lean : sway.lean)
             if (lean * walls < felt_sway)
                 lean = 0.f;
         const auto felt = std::find_if(sway.lean.begin(), sway.lean.end(), [](float lean) { return lean > 0.f; });
-        if (felt != sway.lean.end() && (!steady || sway.turn != 0)) {
+        if (felt != sway.lean.end() && (!steady || unset || sway.turn != 0)) {
             const int         from = int(object->layers()[felt - sway.lean.begin()]->print_z);
             const std::string name = object->model_object()->name;
             print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                WarningCode{ "part_sways", warning_object(name), nlohmann::json{ { "height", from }, { "turn", sway.turn }, { "slowed", steady } }.dump() },
+                WarningCode{ "part_sways", warning_object(name), nlohmann::json{ { "height", from }, { "turn", sway.turn }, { "slowed", steady && !unset }, { "unset", unset } }.dump() },
                 Slic3r::format(_u8L("%1%: sways on the moving bed above %2% mm."), name, from));
         }
-        if (steady)
+        if (steady && !unset)
             m_bed_sway.emplace(object, sway.lean);
     }
 }
