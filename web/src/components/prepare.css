@@ -12,18 +12,21 @@
 :where(.orca-parity) .xf-unit { color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .xf-table { display: grid; grid-template-columns: 16px repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-3); align-items: center; }
 :where(.orca-parity) .xf-axis { color: var(--ink-2); font: var(--t-body); }
-:where(.orca-parity) .xf-col { padding-right: 9px; color: var(--ink-3); font: var(--t-small); text-align: right; }
-:root.orca-parity .xf-table .manip-num { width: 100%; max-width: none; padding: 0 8px; }
+:where(.orca-parity) .xf-field { position: relative; display: block; min-width: 0; }
+:where(.orca-parity) .xf-field > .xf-unit { position: absolute; right: 9px; top: 0; line-height: 28px; pointer-events: none; }
+:root.orca-parity .xf-table .manip-num { width: 100%; max-width: none; padding: 0 35px 0 8px; }
+:root.orca-parity .xf-table > .xf-field:nth-child(3n + 2) > .manip-num { padding-right: 25px; }
+:where(.orca-parity) .xf-actions.xf-even { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); }
 :where(.orca-parity) .xf-actions .xf-btn { background: none; }
 :where(.orca-parity) .xf-act .icon-btn { width: var(--h-compact); height: var(--h-compact); min-width: 0; min-height: 0; padding: 0; }
 
-:where(.orca-parity) .manip-num { height: var(--h-compact); min-width: 0; width: 100%; font: var(--t-num); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+:where(.orca-parity) .manip-num { height: var(--h-compact); min-width: 0; width: 100%; font: var(--t-num); text-align: right; font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .manip-num:disabled { background: var(--sunken); border-color: var(--line); color: var(--ink-3); }
 :where(.orca-parity) .manip-num:disabled::placeholder { color: var(--ink-3); opacity: 1; }
 
 :where(.orca-parity) .manip-panel { background: var(--panel); color: var(--ink); border: 1px solid var(--panel); border-radius: var(--r-3); box-shadow: none; }
 
-:where(.orca-parity) .object-info { display: flex; gap: var(--s-5); align-items: center; box-sizing: border-box; min-height: var(--h-compact); max-width: none; white-space: normal; padding: 0 var(--s-4);
+:where(.orca-parity) .object-info { display: flex; gap: var(--s-5); align-items: center; box-sizing: border-box; min-height: 40px; max-width: none; white-space: normal; padding: 0 var(--s-4);
   background: var(--panel); color: var(--ink); border: 1px solid var(--panel); border-radius: var(--r-3); font: var(--t-num); font-size: 12px; font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .object-info-error { white-space: normal; color: var(--danger); font: var(--t-small); }
 

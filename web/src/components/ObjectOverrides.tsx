@@ -104,7 +104,7 @@ export default function ObjectSettings() {
     {overrides.target.kind === 'range' && <RangeEditor objectId={overrides.target.object} range={overrides.target.range} />}
     {keys.map((k) => <Field key={k} optKey={k} type="process" value={overrides.config[k]} systemValue={overrides.baseline[k]} dirty
       onSet={overrides.set} onReset={overrides.reset} mixed={overrides.mixed[k]} resetTitle="Project"/>)}
-    <button type="button" className="ol-settings-add" aria-label={`Add settings to ${overrides.name}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}><Glyph name="plus" size={14}/>{`Add setting to ${overrides.target.kind === 'range' ? 'range' : overrides.target.kind === 'part' ? 'part' : overrides.name}`}</button>
+    <button type="button" className="ol-settings-add" aria-label={`Add settings to ${overrides.name}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}><Glyph name="plus" size={14}/>Add setting</button>
     {open && <ObjectSettingsPanel overrides={overrides} onClose={() => setOpen(false)}/>}
   </section>;
 }

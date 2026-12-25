@@ -74,7 +74,7 @@ function scalePicked(items: Picked[], factor: number) {
 }
 
 function ScaleActions({ pct, onScale, children }: { pct: number; onScale(p: number): void; children?: React.ReactNode }) {
-  return <div className="xf-actions">{children}{[50, 200].map((p) => <button key={p} type="button" className="btn" disabled={Math.abs(pct - p) < 1e-6} onClick={() => onScale(p)}>{p}%</button>)}
+  return <div className="xf-actions xf-even">{children}{[50, 200].map((p) => <button key={p} type="button" className="btn" disabled={Math.abs(pct - p) < 1e-6} onClick={() => onScale(p)}>{p}%</button>)}
     <button type="button" className="btn" disabled={Math.abs(pct - 100) < 1e-6} onClick={() => onScale(100)}>Reset</button></div>;
 }
 
@@ -172,11 +172,10 @@ export function TransformPanel() {
       const setAll = (p: number) => updateObject(o.id, { scale: o.scale.map((sc) => Math.sign(sc || 1) * p / 100) as [number, number, number] }, 'Scale');
       body = <>
         <div className="xf-table">
-          <span/><span className="xf-col">%</span><span className="xf-col">mm</span>
           {[0, 1, 2].map((a) => <Fragment key={a}><span className="xf-axis">{AX[a]}</span>
-            <Num label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} />
-            <Num label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)} check={aboveZero}
-              onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} /></Fragment>)}
+            <span className="xf-field"><Num label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} /><span className="xf-unit">%</span></span>
+            <span className="xf-field"><Num label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)} check={aboveZero}
+              onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} /><span className="xf-unit">mm</span></span></Fragment>)}
         </div>
         <label className="select-row"><Check checked={uniform} onCheckedChange={(next) => setState({ uniformScale: next === true })} />Keep proportions</label>
         <ScaleActions pct={even ? pct[0] : NaN} onScale={setAll}><button type="button" className="btn" onClick={() => void import('../plater/objectOps').then((m) => m.scaleToBuildVolume(o.id))}>Fit to bed</button></ScaleActions>

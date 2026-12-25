@@ -1,3 +1,4 @@
+import { slotFilaments } from '../profiles/slots';
 import { SlotPicker } from './SlotChip';
 import { Caret } from './Caret';
 import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -100,7 +101,7 @@ const ObjectRows = memo(function ObjectRows({ o, label, selected, linkedInstance
   const nSettings = expanded ? Object.keys(o.settings).length : overrideCount(o);
   const pickSettings = () => setState((st) => ({ 
     selected: objSelected && st.selected?.all ? st.selected : { object: o.id, instance: o.instances[0].id, allInstances: true } }));
-  const oneSlot = useStore((s) => new Set(s.objects.map((x) => x.extruder || 1)).size < 2);
+  const oneSlot = useStore((s) => slotFilaments(s).length < 2);
   const style = o.project || !Object.keys(o.settings).length ? plateStyle : styleOf({ ...global, ...o.settings });
   return (
     <div onFocusCapture={() => onFocus(o.id)} onBlurCapture={e => {if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onFocus(null);}}>
