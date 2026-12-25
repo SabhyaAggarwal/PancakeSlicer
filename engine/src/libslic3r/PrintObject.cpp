@@ -3839,6 +3839,10 @@ void PrintObject::discover_vertical_shells()
                     layerm->export_region_fill_surfaces_to_svg_debug("3_discover_vertical_shells-initial");
 #endif
 
+                    const Polygons polygonsInternal = to_polygons(layerm->fill_surfaces.filter_by_types({ stInternal, stInternalVoid, stInternalSolid, stInternalSolidNonplanar }));
+                    if (polygonsInternal.empty())
+                        continue;
+
                     Flow         solid_infill_flow   = layerm->flow(frSolidInfill);
                     coord_t      infill_line_spacing = solid_infill_flow.scaled_spacing();
                     Polygons shell;
@@ -3985,7 +3989,6 @@ void PrintObject::discover_vertical_shells()
                         svg.Close();
                     }
 #endif
-                    const Polygons polygonsInternal = to_polygons(layerm->fill_surfaces.filter_by_types({ stInternal, stInternalVoid, stInternalSolid, stInternalSolidNonplanar }));
                     const Polygons polygonsInternalNonplanar = to_polygons(layerm->fill_surfaces.filter_by_type(stInternalSolidNonplanar));
                     shell = intersection(shell, polygonsInternal, ApplySafetyOffset::Yes);
                     polygons_append(shell, diff(polygonsInternal, holes));
@@ -4007,26 +4010,25 @@ void PrintObject::discover_vertical_shells()
                             narrow_ensure_vertical_wall_thickness_region_radius + narrow_sparse_infill_region_radius, jtSquare),
                             narrow_sparse_infill_region_radius - tiny_overlap_radius, jtSquare);
 
-                        Polygons object_volume;
-                        Polygons internal_volume;
-                        {
-                            Polygons shrinked_bottom_slice = idx_layer > 0 ? to_polygons(m_layers[idx_layer - 1]->lslices) : Polygons{};
-                            Polygons shrinked_upper_slice  = (idx_layer + 1) < m_layers.size() ?
-                                                                 to_polygons(m_layers[idx_layer + 1]->lslices) :
-                                                                 Polygons{};
-                            object_volume = intersection(shrinked_bottom_slice, shrinked_upper_slice);
-                            internal_volume = closing(polygonsInternal, SCALED_EPSILON);
-                        }
+                        std::optional<Polygons> object_volume, internal_volume;
+                        const auto inside_object = [this, idx_layer, &object_volume](const ExPolygon &p) {
+                            if (! object_volume)
+                                object_volume = idx_layer > 0 && idx_layer + 1 < m_layers.size() ?
+                                    intersection(to_polygons(m_layers[idx_layer - 1]->lslices), to_polygons(m_layers[idx_layer + 1]->lslices)) :
+                                    Polygons{};
+                            return diff(to_polygons(p), *object_volume).empty();
+                        };
+                        const auto keeps_internal_parts = [&polygonsInternal, &internal_volume, min_perimeter_infill_spacing](const ExPolygon &p) {
+                            if (! internal_volume)
+                                internal_volume = closing(polygonsInternal, SCALED_EPSILON);
+                            return diff(*internal_volume, expand(to_polygons(p), min_perimeter_infill_spacing)).size() >= internal_volume->size();
+                        };
 
                         regularized_shell.erase(std::remove_if(regularized_shell.begin(), regularized_shell.end(),
-                                                               [&internal_volume, &min_perimeter_infill_spacing,
-                                                                &object_volume](const ExPolygon &p) {
+                                                               [&inside_object, &keeps_internal_parts, min_perimeter_infill_spacing](const ExPolygon &p) {
                                                                    return (p.area() < min_perimeter_infill_spacing * scaled(1.5) ||
-                                                                           (p.area() < min_perimeter_infill_spacing * scaled(8.0) &&
-                                                                            diff(to_polygons(p), object_volume).empty())) &&
-                                                                          diff(internal_volume,
-                                                                               expand(to_polygons(p), min_perimeter_infill_spacing))
-                                                                                  .size() >= internal_volume.size();
+                                                                           (p.area() < min_perimeter_infill_spacing * scaled(8.0) && inside_object(p))) &&
+                                                                          keeps_internal_parts(p);
                                                                }),
                                                 regularized_shell.end());
                     }
