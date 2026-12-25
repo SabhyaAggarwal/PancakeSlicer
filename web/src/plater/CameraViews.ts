@@ -307,6 +307,7 @@ export class CameraViews {
     this.axisView = view !== 'plate';
     this.axisDirection.copy(this.camera.position).sub(this.controls.target).normalize();
     this.projection(autoPerspective ? view === 'plate' : perspective);
+    if (view === 'plate') this.contain(new THREE.Box3(new THREE.Vector3(min.x, min.y, 0), new THREE.Vector3(max.x, max.y, 0)), 1.12);
     this.changed();
   }
 

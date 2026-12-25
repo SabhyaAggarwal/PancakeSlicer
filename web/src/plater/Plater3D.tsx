@@ -24,7 +24,7 @@ import { gridOrigin, plateOffset, PlateGrid } from './plateGrid';
 import { canAddPlate, moveToPlate, selectPlate } from './plates';
 import { filamentColor } from './filamentColor';
 import { hoverLink, setHoverLink, subscribeHoverLink } from './hoverLink';
-import { bedKey as bedCacheKey, buildBed, sceneColors, showBedFor, type Bed } from './Bed';
+import { bedKey as bedCacheKey, buildBed, sceneColors, showBedFor, type Bed, token } from './Bed';
 import { outOfReach } from './nozzleReach';
 import { subscribeTheme } from '../theme';
 import { pixelRatio, watchPixelRatio } from './pixelRatio';
@@ -370,9 +370,8 @@ export default function Plater3D() {
     const selectionBounds = new SelectionBounds();
     scene.add(selectionBounds.group);
     const selectionColours = () => {
-      const hex = (name: string, fallback: number) => { const v = parseInt(getComputedStyle(document.documentElement).getPropertyValue(name).trim().slice(1), 16); return Number.isNaN(v) ? fallback : v; };
-      const outline = hex('--bed-outline', SELECTION_COLOR);
-      selectionBounds.recolor(outline, hex('--line-strong', HOVER_COLOR));
+      const outline = token('--bed-outline', SELECTION_COLOR);
+      selectionBounds.recolor(outline, token('--line-strong', HOVER_COLOR));
       outlineLine.color.setHex(outline);
     };
     selectionColours();
@@ -710,7 +709,7 @@ void main() {
     renderer.domElement.addEventListener('pointerdown', onJointDown, { capture: true });
     let cutDrag = false;
 
-    const SLANT_COLOR = THREE.ColorManagement.colorSpaceToWorking(new THREE.Color('#7440B8'), THREE.SRGBColorSpace);
+    const SLANT_COLOR = THREE.ColorManagement.colorSpaceToWorking(new THREE.Color('#8250C8'), THREE.SRGBColorSpace);
     const SLANT_OVER = THREE.ColorManagement.colorSpaceToWorking(new THREE.Color('#FF7A1A'), THREE.SRGBColorSpace);
     const slantFill = new THREE.MeshBasicMaterial({ color: SLANT_COLOR, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
     const slantEdge = new THREE.LineBasicMaterial({ color: SLANT_COLOR, transparent: true, opacity: 0.95, depthTest: false });
@@ -1625,7 +1624,7 @@ void main() {
 
     const overlayRoot = new THREE.Group();
     scene.add(overlayRoot);
-    const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#7440B8';
+    const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#8250C8';
     const topMat = new THREE.MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     const ledgeMat = new THREE.LineBasicMaterial();
     const overlayColours = () => {
