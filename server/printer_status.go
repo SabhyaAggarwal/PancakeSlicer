@@ -173,7 +173,7 @@ func (h *statusHub) reconcile() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	conns := h.m.conns
-	watching := h.subs > 0 || h.idle != nil
+	watching := h.subs > 0 || h.idle != nil || h.m.keeps(func(c *Config) bool { return c.BackgroundPrinters })
 	want := map[string]*PrinterConfig{}
 	if watching {
 		for _, p := range conns {
@@ -201,6 +201,11 @@ func (h *statusHub) reconcile() {
 	}
 	close(h.wake)
 	h.wake = make(chan struct{})
+	var warm []*PrinterConfig
+	if h.m.keeps(func(c *Config) bool { return c.WarmCameras }) {
+		warm = conns
+	}
+	h.m.cameras.keepWarm(warm)
 }
 
 func (h *statusHub) set(from *monitor, st PrinterStatus) {
@@ -338,7 +343,7 @@ type statusSnapshot struct {
 
 func (s *Server) snapshot() statusSnapshot {
 	m := s.sends
-	snap := statusSnapshot{Enabled: m.store != nil, Connections: []ConnectionView{}, Status: []PrinterStatus{}, Transfers: m.activeTransfers()}
+	snap := statusSnapshot{Enabled: m.enabled(), Connections: []ConnectionView{}, Status: []PrinterStatus{}, Transfers: m.activeTransfers()}
 	for _, p := range m.connections() {
 		snap.Connections = append(snap.Connections, p.view())
 	}

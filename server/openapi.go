@@ -25,6 +25,14 @@ func apiOperations() []apiOperation {
 	return []apiOperation{
 		{"get", "/healthz", "health", nil, nil, ""},
 		{"get", "/about", "about", nil, nil, ""},
+		{"get", "/settings", "getSettings", nil, settingsView{}, ""},
+		{"patch", "/settings", "changeSettings", object{}, settingsView{}, ""},
+		{"get", "/storage", "getStorage", nil, storageView{}, ""},
+		{"delete", "/storage/caches", "clearCaches", nil, storageView{}, ""},
+		{"delete", "/storage/jobs", "clearFinishedJobs", nil, storageView{}, ""},
+		{"get", "/logs", "getLogs", nil, nil, "text/plain"},
+		{"get", "/backup", "exportBackup", nil, nil, "application/zip"},
+		{"post", "/backup", "importBackup", nil, backupReport{}, "application/zip"},
 		{"get", "/openapi.json", "openAPI", nil, nil, ""},
 		{"get", "/llms.txt", "llmsText", nil, nil, "text/plain"},
 		{"post", "/files", "uploadFile", nil, map[string]string{}, "application/octet-stream"},
@@ -189,7 +197,7 @@ var apiQueries = map[string][]string{
 	"getSlice": {"request", "full"}, "listSlices": {"full"}, "downloadSlice": {"piece"}, "getSliceMoves": {"extended"}, "compareSlices": {"to"},
 	"renderSlice": {"mode", "layer", "z", "bbox", "zoom", "color_by", "show_travels", "compare_to"}, "getGcodeLines": {"block"},
 	"sendPlan": {"printer"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
-	"sendFile": {"name", "start"}, "listProjects": {"archived"}, "getProject": {"archived"},
+	"sendFile": {"name", "start"}, "getLogs": {"lines", "download"}, "listProjects": {"archived"}, "getProject": {"archived"},
 }
 
 func (op apiOperation) scope() string {
@@ -247,7 +255,7 @@ func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
 			op["security"] = []any{}
 		}
 		status := "200"
-		if route.method == "delete" && route.id != "clearSlotFilament" || route.id == "signIn" || route.id == "releaseProjectLease" {
+		if route.method == "delete" && route.id != "clearSlotFilament" && route.output == nil || route.id == "signIn" || route.id == "releaseProjectLease" {
 			status = "204"
 		}
 		if route.id == "createToken" || route.id == "issueTicket" || route.id == "uploadFile" {

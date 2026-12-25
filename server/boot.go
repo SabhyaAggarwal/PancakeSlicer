@@ -95,7 +95,7 @@ func (s *Server) bootShape(project string) *bootShape {
 		Printer   string      `json:"orca.printer"`
 		RailWidth json.Number `json:"orca.web.railWidth"`
 	}
-	out := &bootShape{Network: s.sends.store != nil, Slots: []bootSlot{}}
+	out := &bootShape{Network: s.sends.enabled(), Slots: []bootSlot{}}
 	for _, p := range d.Projects {
 		if !p.Archived && p.Record != nil {
 			out.Projects++

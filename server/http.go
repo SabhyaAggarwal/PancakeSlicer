@@ -44,6 +44,7 @@ type Server struct {
 	filamentSlots *filamentSlotStore
 	bambuIDs      map[string]string
 	userHeadsMu   sync.Mutex
+	meter         storageMeter
 }
 
 func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handler {
@@ -81,7 +82,18 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		s.library.reportLoad()
 	}
 	s.live = newLiveFeed(s)
+	s.sends.cfg = &s.cfg
 	s.reconcileStoredConnections("startup")
+	c.Live.onChange(func(before, after *Config) {
+		s.sends.retune(before, after)
+		if before.PrinterNetwork != after.PrinterNetwork {
+			go s.reconcileStoredConnections("printer network change")
+		}
+		if before.UploadCacheMB != after.UploadCacheMB {
+			go s.blobs.evict()
+		}
+	})
+	s.sends.hub.changed()
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
 	mux := http.NewServeMux()
@@ -95,10 +107,11 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		}
 	}()
 	s.versionRoutes(mux)
-	s.blobs = &blobStore{root: filepath.Join(c.DataDir, "blobs"), limit: blobCacheBytes, assets: workspace}
+	s.blobs = &blobStore{root: filepath.Join(c.DataDir, "blobs"), limit: func() int64 { return int64(c.live().UploadCacheMB) << 20 }, assets: workspace}
 	workspace.blobs = s.blobs
-	s.blobs.register(mux, c.MaxUploadSize)
+	s.blobs.register(mux, func() int64 { return c.live().MaxUploadSize })
 	s.tokenRoutes(mux)
+	s.settingsRoutes(mux)
 	s.v1Routes(mux)
 	s.inspectRoutes(mux)
 	mux.Handle(compatPrefix, s.compatHandler())
@@ -117,7 +130,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		health["library_schema"] = schemas.Library
 		health["workspace_schema"] = schemas.Workspace
 		health["server_revision"] = buildAbout(c).Revision
-		health["max_concurrency"], health["max_queue"] = jobs.cfg.MaxJobs, jobs.cfg.MaxQueue
+		health["max_concurrency"], health["max_queue"] = c.live().MaxJobs, c.live().MaxQueue
 		health["result_cache"] = jobResultStats(jobs)
 		writeJSON(w, 200, health)
 	})

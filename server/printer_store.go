@@ -211,7 +211,7 @@ func (b *connectionEdit) secret() string {
 }
 
 func (s *Server) connectionBody(w http.ResponseWriter, r *http.Request) (*connectionEdit, bool) {
-	if s.sends.store == nil {
+	if !s.sends.enabled() {
 		fail(w, 403, "printer_network_connections_disabled")
 		return nil, false
 	}
@@ -249,7 +249,11 @@ func (s *Server) connectionBody(w http.ResponseWriter, r *http.Request) (*connec
 }
 
 func (s *Server) editConfig(ctx context.Context, body *connectionEdit, sp storedPrinter) (*PrinterConfig, error) {
-	st, driver := s.sends.store, printerDrivers[body.Kind]
+	hosts, driver := s.sends.hosts(), printerDrivers[body.Kind]
+	if hosts == nil {
+		return nil, errHostRefused
+	}
+	st := &printerStore{dir: s.sends.store.dir, resources: s.sends.store.resources, hosts: hosts}
 	sp.Kind, sp.Name = body.Kind, body.Name
 	if driver.capabilities().noWebUI {
 		sp.WebUI = ""
@@ -265,7 +269,7 @@ func (s *Server) editConfig(ctx context.Context, body *connectionEdit, sp stored
 		return nil, err
 	}
 	if u != nil {
-		if _, err := st.hosts.resolve(ctx, u); err != nil {
+		if _, err := hosts.resolve(ctx, u); err != nil {
 			var refused *hostRefusal
 			if errors.As(err, &refused) {
 				audit(map[string]any{"event": "printer_host_refused", "printer": body.Name, "reason": refused.reason})
@@ -282,7 +286,8 @@ func (s *Server) editConfig(ctx context.Context, body *connectionEdit, sp stored
 
 func (s *Server) listConnections(w http.ResponseWriter, r *http.Request) {
 	m := s.sends
-	if m.store == nil {
+	hosts := m.hosts()
+	if hosts == nil {
 		writeJSON(w, 200, map[string]any{"enabled": false, "kinds": connectionKinds(), "connections": []ConnectionView{}})
 		return
 	}
@@ -290,7 +295,7 @@ func (s *Server) listConnections(w http.ResponseWriter, r *http.Request) {
 	for _, p := range m.connections() {
 		list = append(list, p.view())
 	}
-	writeJSON(w, 200, map[string]any{"enabled": true, "kinds": connectionKinds(), "network": m.store.hosts.String(), "connections": list})
+	writeJSON(w, 200, map[string]any{"enabled": true, "kinds": connectionKinds(), "network": hosts.String(), "connections": list})
 }
 
 func (m *SendManager) connectionFor(key string) *PrinterConfig {
@@ -384,7 +389,7 @@ func (s *Server) putConnection(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteConnection(w http.ResponseWriter, r *http.Request) {
 	m := s.sends
-	if m.store == nil {
+	if !m.enabled() {
 		fail(w, 403, "printer_network_connections_disabled")
 		return
 	}
@@ -417,7 +422,7 @@ func (s *Server) deleteConnection(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adoptConnection(w http.ResponseWriter, r *http.Request) {
 	m := s.sends
-	if m.store == nil {
+	if !m.enabled() {
 		fail(w, 403, "printer_network_connections_disabled")
 		return
 	}
@@ -461,7 +466,7 @@ func (s *Server) adoptConnection(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) importLegacyConnection(w http.ResponseWriter, r *http.Request) {
 	m := s.sends
-	if m.store == nil {
+	if !m.enabled() {
 		fail(w, 403, "printer_network_connections_disabled")
 		return
 	}

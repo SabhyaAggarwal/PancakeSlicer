@@ -200,7 +200,7 @@ func (c *printerTLSConn) Close() error {
 func dialTLS(ctx context.Context, host string, port int, config *tls.Config) (*printerTLSConn, error) {
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	raw, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	raw, err := printerDialer().DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return nil, cause
@@ -393,7 +393,7 @@ func (c *ftpConn) upload(ctx context.Context, host string, config *tls.Config, u
 		return errHostRefused
 	}
 	step = "data connection"
-	raw, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	raw, err := printerDialer().DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		return err
 	}

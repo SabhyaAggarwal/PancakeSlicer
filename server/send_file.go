@@ -33,7 +33,7 @@ func (w *sendFileWriter) Write(b []byte) (int, error) {
 func (w *sendFileWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
-	if s.sends.store == nil {
+	if !s.sends.enabled() {
 		fail(w, 403, "printer_network_connections_disabled")
 		return
 	}
@@ -75,7 +75,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "couldnt_read_exported_print")
 		return
 	}
-	n, err := io.Copy(out, http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadSize))
+	n, err := io.Copy(out, http.MaxBytesReader(w, r.Body, s.cfg.live().MaxUploadSize))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
