@@ -63,17 +63,16 @@ public:
     void   append(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints, bool finished);
     Block &open(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints);
     void   close(Block &block, bool finished);
+    std::unique_ptr<Move[]>      take_moves() { return this->take_free(m_free_moves); }
+    std::unique_ptr<JointPose[]> take_joints() { return m_joints ? this->take_free(m_free_joints) : nullptr; }
     void   finish() { m_tasks.wait(); }
     template<class Moves, class Joints> void reclaim(Moves &moves, Joints &joints)
     {
-        const auto reuse = [](auto &chunks, auto &items) {
-            for (; !chunks.empty(); chunks.pop_back())
-                if (items.spare_chunks() < MaxSpares)
-                    items.add_spare_chunk(std::move(chunks.back()));
-        };
         std::lock_guard<std::mutex> lock(m_mutex);
-        reuse(m_free_moves, moves);
-        reuse(m_free_joints, joints);
+        for (; !m_free_moves.empty(); m_free_moves.pop_back())
+            moves.add_spare_chunk(std::move(m_free_moves.back()));
+        for (; !m_free_joints.empty(); m_free_joints.pop_back())
+            joints.add_spare_chunk(std::move(m_free_joints.back()));
     }
     void   renumber(LineMap lines) { m_lines = std::move(lines); }
     void   read(size_t block, Move *moves, JointPose *joints) const;
@@ -90,12 +89,23 @@ public:
     };
 
 private:
+    template<class Item> std::unique_ptr<Item[]> take_free(std::vector<std::unique_ptr<Item[]>> &chunks)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!chunks.empty()) {
+                std::unique_ptr<Item[]> chunk = std::move(chunks.back());
+                chunks.pop_back();
+                return chunk;
+            }
+        }
+        return std::unique_ptr<Item[]>(new Item[block_size]());
+    }
     void      pack(Block &block);
     void      seek(size_t offset) const;
     JointPose expected_joint(const Move &move, int single_precision_axes = 0) const;
 
-    static constexpr int    MaxPending = 8;
-    static constexpr size_t MaxSpares  = 16;
+    static constexpr int MaxPending = 8;
 
     std::vector<Vec3d>   m_offsets;
     bool                 m_joints;

@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -150,8 +151,6 @@ struct GCodeProcessor::Estimate
         std::array<std::vector<PlannedBlock>, 2> blocks;
         std::vector<std::pair<size_t, float>>    speeds;
         size_t                                   first_record{ 0 };
-
-        void resume(GCodeProcessor &processor) const;
     };
 
     struct LookBack
@@ -183,6 +182,21 @@ struct GCodeProcessor::Estimate
         bool                 timed : 1;
         bool                 arc_continuation : 1;
         bool                 stealth_arc_continuation : 1;
+    };
+
+    struct SharedChunk
+    {
+        std::atomic<size_t> missing{ 0 };
+        MoveArchive::Block *block{ nullptr };
+    };
+
+    struct Part
+    {
+        size_t                       count;
+        Move                        *moves;
+        JointPose                   *joints;
+        MoveArchive::Block          *block;
+        std::shared_ptr<SharedChunk> shared;
     };
 
     class Deltas
@@ -236,14 +250,12 @@ struct GCodeProcessor::Estimate
     size_t                                               finished_moves{ 0 };
 
     std::vector<unsigned int> state_ids;
-    size_t                    first_move{ 0 };
-    Move                     *previous_move{ nullptr };
-    std::vector<Move *>       move_chunks;
-    std::vector<JointPose *>  joint_chunks;
-
-    std::vector<MoveArchive::Block *> archived;
+    Move                      previous_move;
+    Vec3d                     previous_tip{ Vec3d::Zero() };
+    std::vector<Part>         parts;
 
     void            clear();
+    bool            holds_step(size_t id) const { return (records[id].step && !records[id].step_on_previous) || (id + 1 < records.end_id() && records[id + 1].step_on_previous); }
     static Move     vertex(const GCodeProcessor &processor, const Record &record, const Style &style, const AxisCoords &delta);
     static uint64_t temperature_key(unsigned int state, float temperature)
     {
@@ -297,7 +309,11 @@ struct GCodeProcessor::Estimator
 
     Estimate::Carried carried;
 
-    std::atomic<size_t> placed_moves{ 0 };
+    Estimate::Move                         last_move;
+    Vec3d                                  last_tip{ Vec3d::Zero() };
+    std::shared_ptr<Estimate::SharedChunk> open_chunk;
+
+    void resume_serial(GCodeProcessor &processor, const Estimate::Carried &carried) const;
 };
 
 template<class Block> void plan_block_speeds(Block *blocks, size_t count)

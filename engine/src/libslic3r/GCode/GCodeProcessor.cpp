@@ -3531,11 +3531,22 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
-void GCodeProcessor::archive_finished_moves(size_t end, bool is_final, Estimate* estimate)
+MoveArchive& GCodeProcessor::move_archive()
+{
+    if (!m_result.archive) {
+        std::vector<Vec3d> offsets;
+        for (const Vec3f& offset : m_extruder_offsets)
+            offsets.emplace_back(Vec3d(m_x_offset, m_y_offset, -m_z_offset) + offset.cast<double>());
+        m_result.archive = std::make_shared<MoveArchive>(std::move(offsets), !m_result.joints.empty(), m_move_file);
+    }
+    return *m_result.archive;
+}
+
+void GCodeProcessor::archive_finished_moves(bool is_final)
 {
     constexpr size_t block_size = MoveArchive::block_size;
     GCodeProcessorResult::Moves& moves = m_result.moves;
-    size_t open = end - 1;
+    size_t open = moves.size() - 1;
     if (const auto id = m_options_z_corrector.move_id())
         open = std::min(open, *id);
     for (const TimeMachine& machine : m_time_processor.machines)
@@ -3543,20 +3554,10 @@ void GCodeProcessor::archive_finished_moves(size_t end, bool is_final, Estimate*
             open = std::min<size_t>(open, std::max(machine.blocks.front().move_id, 1u) - 1);
     if (open < block_size)
         return;
-    if (!m_result.archive) {
-        std::vector<Vec3d> offsets;
-        for (const Vec3f& offset : m_extruder_offsets)
-            offsets.emplace_back(Vec3d(m_x_offset, m_y_offset, -m_z_offset) + offset.cast<double>());
-        m_result.archive = std::make_shared<MoveArchive>(std::move(offsets), !m_result.joints.empty(), m_move_file);
-    }
-    MoveArchive& archive = *m_result.archive;
+    MoveArchive& archive = move_archive();
     while ((archive.blocks() + 1) * block_size <= open) {
         const size_t block = archive.blocks();
-        auto joints = archive.has_joints() ? m_result.joints.take_chunk(block) : nullptr;
-        if (estimate != nullptr)
-            estimate->archived.push_back(&archive.open(moves.take_chunk(block), std::move(joints)));
-        else
-            archive.append(moves.take_chunk(block), std::move(joints), is_final);
+        archive.append(moves.take_chunk(block), archive.has_joints() ? m_result.joints.take_chunk(block) : nullptr, is_final);
     }
     archive.reclaim(moves, m_result.joints);
 }
@@ -6802,7 +6803,7 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
         }
     }
     if (m_compact)
-        archive_finished_moves(moves.size(), is_final);
+        archive_finished_moves(is_final);
 }
 
 void GCodeProcessor::simulate_st_synchronize(float additional_time, EMoveType target_move_type)

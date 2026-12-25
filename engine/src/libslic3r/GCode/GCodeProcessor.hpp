@@ -1456,8 +1456,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void settle(EstimatePtr estimate);
         void add_object_masses(const Estimate& estimate);
         static bool is_scanned(const Estimate& estimate);
+        bool is_compact() const { return m_compact; }
         template<typename TakeChunk> void take_spare_move_chunks(size_t count, TakeChunk take_chunk)
         {
+            if (m_compact)
+                return;
             GCodeProcessorResult::Moves::Chunk chunk;
             while (m_result.moves.spare_chunks() < count && take_chunk(chunk))
                 m_result.moves.add_spare_chunk(std::move(chunk));
@@ -1629,11 +1632,13 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type);
         void start_estimator();
         void stop_estimator();
+        void add_parts(Estimate& estimate);
         Vec3f last_move_position() const;
 
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
         unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state, bool scanned);
-        void archive_finished_moves(size_t end, bool is_final, Estimate* estimate = nullptr);
+        void archive_finished_moves(bool is_final);
+        MoveArchive& move_archive();
         bool keep_joints() const { return m_tool_kinematics != nullptr || m_keep_tips; }
         static bool has_object_mass(ExtrusionRole role, float volume);
         MassStyle mass_style(int filament_id, ExtrusionRole role, float height, size_t layer) const;

@@ -5122,9 +5122,9 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
     const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
     GCodeProcessor &processor = output_stream.processor();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
-               [spare_chunks, &recycled](std::string gcode) -> Parsed {
+               [spare_chunks, &recycled, &processor](std::string gcode) -> Parsed {
                    CNumericLocalesSetter locales_setter;
-                   while (spare_chunks->unsafe_size() < max_spare_chunks)
+                   while (!processor.is_compact() && spare_chunks->unsafe_size() < max_spare_chunks)
                        spare_chunks->push(Moves::make_chunk());
                    return GCodeReader::parse(std::move(gcode), recycled.lines());
                }) &
