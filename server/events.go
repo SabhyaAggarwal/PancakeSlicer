@@ -68,16 +68,27 @@ func (f *liveFeed) publish(kind, key string, transition bool, value any) {
 	data, _ := json.Marshal(value)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.latest[kind] = f.push(kind, key, transition, data)
+	f.full, _ = json.Marshal(f.published)
+}
+
+func (f *liveFeed) announce(kind, key string, value any) {
+	data, _ := json.Marshal(value)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.push(kind, key, false, data)
+}
+
+func (f *liveFeed) push(kind, key string, transition bool, data []byte) liveEvent {
 	f.head++
 	e := liveEvent{f.head, kind, key, transition, data}
 	if len(f.ring) == liveRing {
 		f.ring = slices.Delete(f.ring, 0, 1)
 	}
 	f.ring = append(f.ring, e)
-	f.latest[kind] = e
-	f.full, _ = json.Marshal(f.published)
 	close(f.changed)
 	f.changed = make(chan struct{})
+	return e
 }
 
 func sameJSON(a, b any) bool {
@@ -235,6 +246,7 @@ func (f *liveFeed) since(after uint64, resume, deltas bool) ([]liveEvent, uint64
 		if f.full != nil {
 			out = append(out, liveEvent{id: f.head, kind: "connections", data: f.full})
 		}
+		out = append(out, liveEvent{id: f.head, kind: "sync", data: []byte("{}")})
 		return out, f.head, f.changed
 	}
 	start, _ := slices.BinarySearchFunc(f.ring, after+1, func(e liveEvent, id uint64) int { return int(int64(e.id) - int64(id)) })

@@ -142,12 +142,6 @@ func leaseFailure(w http.ResponseWriter, l *projectLease, session string, revisi
 	writeJSON(w, 409, body)
 }
 
-func (st *workspaceStore) claimLease(id, session string) {
-	if now := time.Now(); validSession(session) && st.leaseTable()[id].state(now) != leaseHeld {
-		st.transition(id, leaseAcquire, session, "", now)
-	}
-}
-
 func (st *workspaceStore) leaseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/project-leases/{id}", func(w http.ResponseWriter, r *http.Request) {
 		st.locked(w, func(d *workspaceData) {
