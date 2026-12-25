@@ -1,4 +1,4 @@
-import { riskTexts } from '../engine-warning-text';
+import { detailTexts, riskTexts } from '../engine-warning-text';
 import { SEP } from '../separator';
 import { preprintMaterialChecks } from '../multinozzle/material-checks';
 import { useSlicedMapping } from '../multinozzle/sliced-mapping';
@@ -72,7 +72,7 @@ export default function SendDialog({ close: dismiss }: { close: () => void }) {
         ? <Dropdown className="combo" value={printer} aria-label="Printer" onValueChange={setTarget} options={choices.map((k) => ({ value: k, label: setupName(k) }))} />
         : <span className="send-target-name">{name}</span>}
       <span className="send-target-state status-text" data-tone={presence?.tone ?? 'offline'}>{presence?.label ?? 'Not connected'}</span>
-      {connection && <button type="button" className={editing ? 'btn send-action' : 'btn-ghost send-action'} onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
+      {connection && <button type="button" className={editing ? 'btn send-action' : 'text-action'} onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
     </div>
     {(!connection || editing) && <ConnectionEditor key={printer} printer={printer} name={name} onSaved={() => setEditing(false)} />}
   </>;
@@ -169,6 +169,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const materialNotes = listed.flatMap(({ f, i }) => { const tray = trays?.find((t) => t.id === shown[i]), note = tray && materialNote(tray.type, f.name || 'This filament', resolvedTypes[i]); return note ? [`Filament ${i + 1}: ${note}`] : []; });
   const warnings = bambu && record ? [...preprintWarnings(record, machineConfig, status, filaments, shown, trays ?? []), ...materials.filter((row) => !row.blocked).map((row) => row.message), ...materialNotes] : [];
   const materialBlocks = materials.filter((row) => row.blocked);
+  const details = useStore((s) => s.job.state === 'done' && !s.job.stale ? detailTexts(s.job.warnings, s.objects.map((o) => o.name)).join('\n') : '').split('\n').filter(Boolean), [showDetails, setShowDetails] = useState(false);
   const risks = useStore((s) => s.job.state === 'done' && !s.job.stale ? riskTexts(s.job.warnings, s.objects.map((o) => o.name)).join('\n') : '').split('\n').filter(Boolean);
   const send = async (start: boolean) => {
     if (!jobId) return;
@@ -236,6 +237,8 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   return <>
     <ModalBody className="send-body">
       <div className="send-job" title={exportFilename()}><strong>{jobTitle}</strong><span>{[`Plate ${plateIndex}`, stats.timeS != null && spacedTime(stats.timeS), stats.grams != null && `${stats.grams.toFixed(1)} g`].filter(Boolean).join(SEP)}</span></div>
+      {risks.length > 0 && <div className="send-risk">{risks.map((risk) => <div key={risk}>{risk}</div>)}{details.length > 0 && <button type="button" className="text-action" aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Details'}</button>}
+        {showDetails && details.map((line) => <p key={line}>{line}</p>)}</div>}
       {head}
       {nozzleNote && <div className={nozzleNote.error ? 'warning-text' : 'send-meta'} role={nozzleNote.error ? 'alert' : 'status'}>{nozzleNote.text}</div>}
       {blocked && <div className="warning-text">{blocked}</div>}
@@ -244,7 +247,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
           {plan ? <ul className="send-filaments">{listed.map(({ f, i }) => {
             const row = plan[i], t = trayOf(row);
             return <li key={i}><span className="send-map-cell"><SlotChip n={i + 1} colour={f.color} bare={listed.length < 2} /><span className="send-filament-name" title={f.name}>{f.name || f.type}</span></span>
-              {row?.used && row.tray && <button type="button" className="send-slot" aria-label={`Printer slot ${where(row)}, change`} onClick={() => { close(); openDevice(printer); }}>{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}<span>{where(row)}</span><span className="send-slot-change">Change</span></button>}</li>;
+              {row?.used && row.tray && <button type="button" className="send-slot" aria-label={`Printer slot ${where(row)}, change`} onClick={() => { close(); openDevice(printer); }}>{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}<span>{where(row)}</span><span className="text-action send-slot-change">Change</span></button>}</li>;
           })}</ul> : planError || amsError ? <p className="warning-text">{`Oops! Couldn't read your printer's slots: ${planError || amsError}`}</p>
             : <ul className="send-filaments" role="status" aria-busy="true" aria-label="Checking your printer's slots…">{listed.map(({ f, i }) => <li key={i}><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name">{f.name || f.type}</span><Skeleton width={96} height={12}/></li>)}</ul>}
           {unmapped.map((line) => <p key={line} className="warning-text">{line} <button type="button" className="link" onClick={() => { close(); openDevice(); }}>Change slots</button></p>)}
@@ -276,7 +279,6 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
       {materialBlocks.map((row) => <div key={row.message} className="warning-text" role="alert">{row.message}</div>)}
       {warnings.map((warning) => <div key={warning} className="warning-text">{warning}</div>)}
       {running && <p className="send-note" role="status">{connection.name} is {status!.state === 'paused' ? 'paused mid-print' : 'printing'}. You can start a new print once it finishes, or use Upload only right now.</p>}
-      {risks.map((risk) => <div key={risk} className="send-risk">{risk}</div>)}
       {error && <div role="alert" className="warning-text">{sentence(error)}</div>}
     </ModalBody>
     <ModalFooter>

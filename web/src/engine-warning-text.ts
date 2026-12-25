@@ -94,3 +94,5 @@ export function plainWarnings(warnings: EngineWarning[], objectNames: string[]):
 export const RISKS = new Set(['object_warning', 'clearance_hits', 'clearance_residual_hits']);
 export const riskTexts = (warnings: EngineWarning[] | undefined, objectNames: string[]) =>
   [...new Set(plainWarnings(warnings ?? [], objectNames).flatMap((w) => w.text && RISKS.has(w.code) ? [w.text] : []))];
+export const detailTexts = (warnings: EngineWarning[] | undefined, objectNames: string[]) =>
+  [...new Set(plainWarnings(warnings ?? [], objectNames).flatMap((w) => [...w.text && !RISKS.has(w.code) ? [w.text] : [], ...w.detail ? [w.detail] : []]))];
