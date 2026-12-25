@@ -7,6 +7,7 @@ import { project, startProjects } from './flow/project';
 import { lease, leaseWritable } from './flow/project-lease';
 import { versionView } from './flow/version-view';
 import { loadTab } from './options';
+import { bootTab } from './boot-shape';
 import { initialiseSavedPreferences } from './saved-preferences';
 import { preloadViews, whenIdle } from './preloadable';
 import { preloadCovers, preloadImages, printerCatalog } from './profiles/catalog-reads';
@@ -87,6 +88,8 @@ export function start() {
     }).catch(() => {}));
   }).catch(() => {});
 
+  const tab = bootTab();
+  if (tab === 'preview' || tab === 'device' || tab === 'library') setState({ tab });
   const render = () => createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />

@@ -183,6 +183,11 @@ function asPlate(s: State, index: number): State | null {
   return index === s.plateIndex ? at : { ...at, job: judgedJob(at) };
 }
 
+export const plateSignatureAt = (s: State, index: number) => {
+  const plate = listedPlates(s).some((p) => p.index === index) && (index === s.plateIndex ? s : asPlate(s, index));
+  return plate ? plateSignature(plate) : null;
+};
+
 const settled = (generation: number, index: number) => new Promise<void>((resolve) => {
   const check = () => { if (documentGeneration() !== generation || getState().plateIndex !== index || !busy(getState())) { stop(); resolve(); } };
   const stop = subscribeStore(check);

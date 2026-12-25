@@ -10,6 +10,7 @@ import { startSliceTracking } from './slice';
 import { loadSource } from './viewer';
 
 let adoptTracking = () => {};
+let resumed = false;
 let started = false, active: ReturnType<typeof followJob> | null = null;
 export async function retryTrackedJob() {
   try { adoptTracking(); await active?.retry(); } catch (e) { toast('job_retry_failed', { detail: e instanceof Error ? e.message : '' }); }
@@ -26,7 +27,7 @@ export async function startFlows() {
   const watch = (tracked: TrackedJob, seq = -1, restoring = false) => {
     const api = getState().api;
     if (!api || api.mock) return;
-    active?.stop(); seenId = tracked.id;
+    active?.stop(); seenId = tracked.id; resumed = restoring;
     let recovering = restoring;
     adoptTracking = () => { recovering = true; };
     const ownGeneration = documentGeneration(), ownProject = tracked.projectId;
@@ -80,7 +81,7 @@ export async function startFlows() {
   };
   subscribeStore(observe); observe();
   onLeaveDocument(() => {
-    if (active && !jobTerminal(job.get().value)) void active.cancel().catch(() => {});
+    if (active && !resumed && !jobTerminal(job.get().value)) void active.cancel().catch(() => {});
     active?.stop(); active = null; seenId = undefined;
     if (!jobTerminal(job.get().value)) job.send({ type: 'RESET' });
     rememberRecovery({ job: undefined, send: undefined });
