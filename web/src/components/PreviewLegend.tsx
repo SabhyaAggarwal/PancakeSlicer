@@ -243,7 +243,7 @@ export const Legend = memo(function Legend(props: {
       {props.summary ?? (
         <div className="lg-summary">
           <div className="lg-stat"><span className="lg-stat-v">{spacedTime(total)}</span><span className="lg-stat-k">Print time</span></div>
-          <div className="lg-stat"><span className="lg-stat-v">{spacedWeight(totalG)}</span><span className="lg-stat-k">Filament{totalMm > 0 && <><Sep/>{(totalMm / 1000).toFixed(2)} m</>}</span></div>
+          <div className="lg-stat"><span className="lg-stat-v">{spacedWeight(totalG)}</span><span className="lg-stat-k">Filament{totalMm > 0 && <span className="lg-stat-more">{(totalMm / 1000).toFixed(2)} m</span>}</span></div>
           {!!printStats?.total_toolchanges && <div className="lg-stat"><span className="lg-stat-v">{printStats.total_toolchanges}</span><span className="lg-stat-k">{manualSwap ? 'Pauses' : 'Filament changes'}</span></div>}
         </div>
       )}

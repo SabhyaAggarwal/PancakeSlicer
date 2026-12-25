@@ -3,6 +3,7 @@ import { pauseViewer, playViewer, scrubViewer } from '../flow/viewer';
 import { useStore } from '../state/store';
 import { Dropdown } from './Dropdown';
 import { Glyph } from './Glyph';
+import { ViewMenu } from './CanvasTools';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { PreviewData } from '../preview/data';
 import { layerOfMove } from '../preview/jump';
@@ -117,6 +118,7 @@ export function OrderBar({ data, at, onSeek, gcodeOpen, onGcode, oneLayer, onOne
       <span className="ob-time" aria-label="Elapsed time">{spacedTime((e[Math.min(at, e.length - 1)] ?? 0) * scale)}</span>
       <Dropdown className="ob-rate" aria-label="Playback speed" value={rate} onValueChange={(next) => playback.send({ type: 'RATE', rate: Number(next) })} options={[...RATES.map((r) => ({ value: r, label: <>{r}×</> }))]} />
       <span className="ob-seg">
+        <ViewMenu/>
         <button type="button" className="ob-btn ob-one" aria-label="Show one layer (L)" aria-pressed={oneLayer} onClick={onOneLayer}><Glyph name="layers" /><span className="ob-text">One layer</span></button>
         <button type="button" className="ob-btn ob-gcode" aria-label="G-code viewer (C)" aria-pressed={gcodeOpen} onClick={onGcode}><Glyph name="code" /><span className="ob-text">G-code</span></button>
       </span>

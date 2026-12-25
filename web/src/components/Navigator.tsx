@@ -32,6 +32,7 @@ export function Navigator() {
         b.fromArray(f.v).applyMatrix4(m);
         c.fromArray(f.n).applyMatrix4(m);
         t.copy(c).multiplyScalar(SIZE / 2);
+        el.toggleAttribute('data-active', c.z > 0.999);
         el.style.transform = `matrix3d(${a.x},${a.y},${a.z},0,${b.x},${b.y},${b.z},0,${c.x},${c.y},${c.z},0,${t.x},${t.y},${t.z},1)`;
         const name = names.current[k];
         if (!name) return;

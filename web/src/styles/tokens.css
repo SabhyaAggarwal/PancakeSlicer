@@ -51,7 +51,7 @@
   --r-1: 3px; --r-2: 4px; --r-3: 4px;
   --control-height: 28px; --control-radius: 3px; --section-radius: 4px; --row-h: 30px;
   --control-bg: #2E2E2E; --selector-bg: #2E2E2E; --segment-active: #4A4A4A;
-  --raised: #262626; --hover: #363636; --label: #CFCFCF; --border-control: #3E3E3E; --page: #1D1D1D; --cube-top: #3A3A3A; --cube-side: #2B2B2B; --disabled-bg: #242424; --frame: #353535; --rule: #353535; --muted: #A3A3A3;
+  --raised: #262626; --hover: #363636; --label: #CFCFCF; --border-control: #3E3E3E; --page: #1D1D1D; --cube-side: #2B2B2B; --disabled-bg: #242424; --frame: #353535; --rule: #353535; --muted: #A3A3A3;
   --shadow-pop: none;
   --icon-filter: grayscale(1) brightness(1.15);
   --space-section: var(--s-5); --space-head: var(--s-3); --space-row: var(--s-3); --space-group: var(--s-6); --control-pad-x: var(--s-4);
@@ -74,12 +74,12 @@
   --accent: #6B35B0; --accent-strong: #5C2A9C; --accent-pressed: #4D2185; --on-accent: #FFFFFF; --accent-text: #6B35B0; --accent-line: var(--accent); --selection-fill: #E4E4E4;
   --selected-foreground: #1A1A1A; --disabled-foreground: #6B6B6B; --focus: #666666; --swatch-ring: rgb(0 0 0 / 0.38); --status-warn: #9A5B00;
   --section-header: #FFFFFF; --control-bg: #FFFFFF; --selector-bg: #ffffff; --segment-active: #DADADA;
-  --raised: #FFFFFF; --hover: #EEEEEE; --label: #3A3A3A; --border-control: #CFCFCF; --page: #F7F7F7; --cube-top: #FFFFFF; --cube-side: #DADADA; --disabled-bg: #F1F1F1; --frame: #E0E0E0; --rule: #E0E0E0; --muted: #666666;
+  --raised: #FFFFFF; --hover: #EEEEEE; --label: #3A3A3A; --border-control: #CFCFCF; --page: #F7F7F7; --cube-side: #DADADA; --disabled-bg: #F1F1F1; --frame: #E0E0E0; --rule: #E0E0E0; --muted: #666666;
   --shadow-pop: none;
   --icon-filter: grayscale(1);
   --info: #6B35B0; --success: #1E7F4A; --changed: #B36F00; --overlay: #ffffff; --group-fill: #F7F7F7; --slant-fill-tab: #E8E8E8;
   --cover-bg: transparent; --cover-lift: none; --check-fill: #1A1A1A; --check-line: #8C8C8C; --range-fill: #7A7A7A; --range-thumb: #3A3A3A;
-  --bed-mark: #ffffff; --bed-plate: #f4f4f4; --bed-texture: #ececec; --bed-grid: #a8a8a8; --bed-outline: #9a9a9a;
+  --bed-mark: #ffffff; --bed-plate: #f4f4f4; --bed-texture: #e2e2e2; --bed-grid: #a8a8a8; --bed-outline: #9a9a9a;
 }
 :root.orca-parity[data-canvas='dark'] { --canvas: #2A2A2A; }
 @media (prefers-reduced-motion: reduce) { :root.orca-parity { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; } }
