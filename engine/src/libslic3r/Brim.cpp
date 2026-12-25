@@ -1,6 +1,7 @@
 #include "BoundingBox.hpp"
 #include "BrimEarsPoint.hpp"
 #include "ClipperUtils.hpp"
+#include "ClipperPrepared.hpp"
 #include "EdgeGrid.hpp"
 #include "ExPolygon.hpp"
 #include "Flow.hpp"
@@ -617,6 +618,7 @@ static ExPolygons outer_inner_brim_area(Print& print,
     }
 
     brim_area.clear();
+    const PreparedClip object_islands(objectIslands);
     for (const PrintObject* object : print.objects()) {
         for (auto map_it = brimAreaMap.begin(); map_it != brimAreaMap.end(); ++map_it) {
             if (map_it->first.object_id != object->id())
@@ -630,17 +632,23 @@ static ExPolygons outer_inner_brim_area(Print& print,
             auto tempArea = map_it->second;
             map_it->second.clear();
 
-            for (int ia = 0; ia != tempArea.size(); ++ia) {
+            const PreparedClip other_brims(otherExPolys);
+            std::vector<char>  touches(tempArea.size(), 0);
+            tbb::parallel_for(size_t(0), tempArea.size(), [&](size_t ia) {
+                const ExPolygons offsetedTa = offset_ex(tempArea[ia], print.brim_flow().scaled_spacing() * 2, jtRound, SCALED_RESOLUTION);
+                if (!intersection_ex(offsetedTa, object_islands).empty() || !intersection_ex(offsetedTa, other_brims).empty()) {
+                    touches[ia] = 1;
+                    return;
+                }
                 ExPolygons otherExPoly;
-                for (int iao = 0; iao != tempArea.size(); ++iao)
+                otherExPoly.reserve(tempArea.size() - 1);
+                for (size_t iao = 0; iao != tempArea.size(); ++iao)
                     if (iao != ia) otherExPoly.push_back(tempArea[iao]);
-
-                auto offsetedTa = offset_ex(tempArea[ia], print.brim_flow().scaled_spacing() * 2, jtRound, SCALED_RESOLUTION);
-                if (!intersection_ex(offsetedTa, objectIslands).empty() ||
-                    !intersection_ex(offsetedTa, otherExPoly).empty() ||
-                    !intersection_ex(offsetedTa, otherExPolys).empty())
-                    map_it->second.push_back(tempArea[ia]);
-            }
+                touches[ia] = !intersection_ex(offsetedTa, otherExPoly).empty();
+            });
+            for (size_t ia = 0; ia != tempArea.size(); ++ia)
+                if (touches[ia])
+                    map_it->second.push_back(std::move(tempArea[ia]));
             expolygons_append(brim_area, map_it->second);
         }
     }
