@@ -510,98 +510,80 @@ private:
 #endif
 };
 
-std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &raycasting_tree,
-                                      const indexed_triangle_set &triangles,
-                                      const TriangleSetSamples &samples,
-                                      size_t negative_volumes_start_index,
-                                      SeamPosition seam_position = spAligned) {
-  BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: raycast visibility of " << samples.positions.size() << " samples over " << triangles.indices.size()
-      << " triangles: end";
+class VisibilityTracer {
+public:
+  struct Scratch {
+    std::vector<igl::Hit<float>> hits;
+    FirstHitTree::View view;
+  };
 
-  float step_size = 1.0f / SeamPlacer::sqr_rays_per_sample_point;
-  std::vector<Vec3f> precomputed_sample_directions(
-      SeamPlacer::sqr_rays_per_sample_point * SeamPlacer::sqr_rays_per_sample_point);
-  for (size_t x_idx = 0; x_idx < SeamPlacer::sqr_rays_per_sample_point; ++x_idx) {
-    float sample_x = x_idx * step_size + step_size / 2.0;
-    for (size_t y_idx = 0; y_idx < SeamPlacer::sqr_rays_per_sample_point; ++y_idx) {
-      size_t dir_index = x_idx * SeamPlacer::sqr_rays_per_sample_point + y_idx;
-      float sample_y = y_idx * step_size + step_size / 2.0;
-      precomputed_sample_directions[dir_index] = sample_hemisphere_uniform( { sample_x, sample_y });
+  VisibilityTracer(const indexed_triangle_set &triangles, size_t negative_volumes_start_index, SeamPosition seam_position)
+      : m_triangles(triangles), m_negative_volumes_start_index(negative_volumes_start_index), m_seam_position(seam_position),
+        m_source(AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(m_triangles.vertices, m_triangles.indices)),
+        m_first_hit_tree(m_source, m_triangles) {
+    const float step_size = 1.0f / SeamPlacer::sqr_rays_per_sample_point;
+    for (size_t x_idx = 0; x_idx < SeamPlacer::sqr_rays_per_sample_point; ++x_idx) {
+      float sample_x = x_idx * step_size + step_size / 2.0;
+      for (size_t y_idx = 0; y_idx < SeamPlacer::sqr_rays_per_sample_point; ++y_idx) {
+        float sample_y = y_idx * step_size + step_size / 2.0;
+        m_directions.push_back(sample_hemisphere_uniform( { sample_x, sample_y }));
+      }
     }
   }
+  VisibilityTracer(const VisibilityTracer&) = delete;
+  VisibilityTracer& operator=(const VisibilityTracer&) = delete;
 
-  bool model_contains_negative_parts = negative_volumes_start_index < triangles.indices.size();
+  float trace(const Vec3f &center, const Vec3f &normal, size_t triangle_index, Scratch &scratch) const {
+    constexpr float decrease_step = 1.0f / (SeamPlacer::sqr_rays_per_sample_point * SeamPlacer::sqr_rays_per_sample_point);
+    const bool model_contains_negative_parts = m_negative_volumes_start_index < m_triangles.indices.size();
+    float result = 1.0f;
+    if (m_seam_position == spAlignedBack)
+      result += std::clamp((normal.dot(Vec3f(0.0f, -1.0f, 0.0f)) + 1.2f) * 0.5f, 0.0f, 1.0f);
 
-  const FirstHitTree first_hit_tree(raycasting_tree, triangles);
-  std::vector<float> result(samples.positions.size());
-  tbb::parallel_for(tbb::blocked_range<size_t>(0, result.size()),
-                    [&triangles, &first_hit_tree, &precomputed_sample_directions, model_contains_negative_parts, negative_volumes_start_index,
-                     &raycasting_tree, &result, &samples, seam_position](tbb::blocked_range<size_t> r) {
-                      std::vector<igl::Hit<float>> hits;
-                      FirstHitTree::View view;
-                      for (size_t s_idx = r.begin(); s_idx < r.end(); ++s_idx) {
-                        result[s_idx] = 1.0f;
-                        constexpr float decrease_step = 1.0f
-                                                        / (SeamPlacer::sqr_rays_per_sample_point * SeamPlacer::sqr_rays_per_sample_point);
+    Frame f;
+    f.set_from_z(normal);
+    if (!model_contains_negative_parts)
+      m_first_hit_tree.look_from(center + normal * 0.01f, normal, scratch.view);
 
-                        const Vec3f &center = samples.positions[s_idx];
-                        const Vec3f &normal = samples.normals[s_idx];
-                        if (seam_position == spAlignedBack) {
-                            const float front_adjustment = std::clamp((normal.dot(Vec3f(0.0f, -1.0f, 0.0f)) + 1.2f) * 0.5f, 0.0f, 1.0f);
-                            result[s_idx] += front_adjustment;
-                        }
+    for (const Vec3f &dir : m_directions) {
+      Vec3f final_ray_dir = (f.to_world(dir));
+      if (!model_contains_negative_parts) {
+        const int hit = m_first_hit_tree.first_hit(scratch.view, final_ray_dir);
+        if (hit >= 0 && its_face_normal(m_triangles, hit).dot(final_ray_dir) <= 0)
+          result -= decrease_step;
+      } else {
+        const bool casting_from_negative_volume = triangle_index >= m_negative_volumes_start_index;
+        Vec3d ray_origin_d = (center + normal * 0.01f).cast<double>();
+        if (casting_from_negative_volume) {
+          final_ray_dir = -1.0 * final_ray_dir;
+          ray_origin_d = (center - normal * 0.01f).cast<double>();
+        }
+        Vec3d final_ray_dir_d = final_ray_dir.cast<double>();
+        if (AABBTreeIndirect::intersect_ray_all_hits(m_triangles.vertices, m_triangles.indices, m_source, ray_origin_d, final_ray_dir_d, scratch.hits)) {
+          int counter = 0;
+          for (int hit_index = int(scratch.hits.size()) - 1; hit_index >= 0; --hit_index) {
+            Vec3f face_normal = its_face_normal(m_triangles, scratch.hits[hit_index].id);
+            if (scratch.hits[hit_index].id >= int(m_negative_volumes_start_index))
+              counter -= sgn(face_normal.dot(final_ray_dir));
+            else
+              counter += sgn(face_normal.dot(final_ray_dir));
+          }
+          if (counter == 0)
+            result -= decrease_step;
+        }
+      }
+    }
+    return result;
+  }
 
-                        Frame f;
-                        f.set_from_z(normal);
-                        if (!model_contains_negative_parts)
-                          first_hit_tree.look_from(center + normal * 0.01f, normal, view);
-
-                        for (const auto &dir : precomputed_sample_directions) {
-                          Vec3f final_ray_dir = (f.to_world(dir));
-                          if (!model_contains_negative_parts) {
-                            const int hit = first_hit_tree.first_hit(view, final_ray_dir);
-                            if (hit >= 0 && its_face_normal(triangles, hit).dot(final_ray_dir) <= 0) {
-                              result[s_idx] -= decrease_step;
-                            }
-                          } else {
-                            bool casting_from_negative_volume = samples.triangle_indices[s_idx]
-                                                                >= negative_volumes_start_index;
-
-                            Vec3d ray_origin_d = (center + normal * 0.01f).cast<double>();
-                            if (casting_from_negative_volume) {
-                              final_ray_dir = -1.0 * final_ray_dir;
-                              ray_origin_d = (center - normal * 0.01f).cast<double>();
-                            }
-                            Vec3d final_ray_dir_d = final_ray_dir.cast<double>();
-                            bool some_hit = AABBTreeIndirect::intersect_ray_all_hits(triangles.vertices,
-                                                                                     triangles.indices, raycasting_tree,
-                                                                                     ray_origin_d, final_ray_dir_d, hits);
-                            if (some_hit) {
-                              int counter = 0;
-                              for (int hit_index = int(hits.size()) - 1; hit_index >= 0; --hit_index) {
-                                Vec3f face_normal = its_face_normal(triangles, hits[hit_index].id);
-                                if (hits[hit_index].id >= int(negative_volumes_start_index)) {
-                                  counter -= sgn(face_normal.dot(final_ray_dir));
-                                } else {
-                                  counter += sgn(face_normal.dot(final_ray_dir));
-                                }
-                              }
-                              if (counter == 0) {
-                                result[s_idx] -= decrease_step;
-                              }
-                            }
-                          }
-                        }
-                      }
-                    });
-
-  BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: raycast visibility of " << samples.positions.size() << " samples over " << triangles.indices.size()
-      << " triangles: end";
-
-  return result;
-}
+private:
+  const indexed_triangle_set &m_triangles;
+  const size_t m_negative_volumes_start_index;
+  const SeamPosition m_seam_position;
+  const AABBTreeIndirect::Tree<3, float> m_source;
+  const FirstHitTree m_first_hit_tree;
+  std::vector<Vec3f> m_directions;
+};
 
 std::vector<float> calculate_polygon_angles_at_vertices(const Polygon &polygon, const std::vector<float> &lengths,
                                                         float min_arm_length) {
@@ -666,16 +648,29 @@ struct Occlusion {
   struct Sample {
     Vec3f position = Vec3f::Zero();
     Vec3f normal = Vec3f::Zero();
-    float visibility = 0.f;
+    unsigned triangle = 0;
     bool used = false;
   };
 
+  explicit Occlusion(size_t nodes) : tree(nodes), visibility(nodes) {
+    for (std::atomic<float> &known : visibility)
+      known.store(unknown, std::memory_order_relaxed);
+  }
+
+  static constexpr float unknown = -1.f;
+
   std::vector<Sample> tree;
   float radius = 0.f;
+  indexed_triangle_set triangles;
+  size_t negative_volumes_start_index = 0;
+  SeamPosition seam_position = spAligned;
+  mutable std::vector<std::atomic<float>> visibility;
 };
 
 struct GlobalModelInfo {
   std::shared_ptr<const Occlusion> occlusion;
+  mutable std::unique_ptr<const VisibilityTracer> tracer;
+  mutable std::once_flag tracer_built;
 
   indexed_triangle_set enforcers;
   indexed_triangle_set blockers;
@@ -715,6 +710,7 @@ struct GlobalModelInfo {
     };
     ankerl::unordered_dense::map<uint64_t, Cell> cells;
     std::vector<Block> blocks;
+    VisibilityTracer::Scratch scratch;
   };
 
   NearbySamples::Cell collect_nearby_samples(const Vec3f &center, float reach, std::vector<NearbySamples::Block> &blocks) const {
@@ -752,6 +748,19 @@ struct GlobalModelInfo {
         pending[top++] = { node * 2 + 1, next_axis };
     }
     return { begin, blocks.size() };
+  }
+
+  float sample_visibility(const Occlusion::Sample &sample, VisibilityTracer::Scratch &scratch) const {
+    std::atomic<float> &known = occlusion->visibility[&sample - occlusion->tree.data()];
+    float value = known.load(std::memory_order_relaxed);
+    if (value == Occlusion::unknown) {
+      std::call_once(tracer_built, [this]() {
+        tracer = std::make_unique<const VisibilityTracer>(occlusion->triangles, occlusion->negative_volumes_start_index, occlusion->seam_position);
+      });
+      value = tracer->trace(sample.position, sample.normal, sample.triangle, scratch);
+      known.store(value, std::memory_order_relaxed);
+    }
+    return value;
   }
 
   float calculate_point_visibility(const Vec3f &position, NearbySamples &nearby) const {
@@ -792,7 +801,7 @@ struct GlobalModelInfo {
           found = true;
           float weight = radius - std::abs(offset.dot(sample.normal));
           weight += (radius - offset.norm());
-          total_visibility += weight * sample.visibility;
+          total_visibility += weight * sample_visibility(sample, nearby.scratch);
           total_weight += weight;
         }
       }
@@ -844,7 +853,7 @@ struct GlobalModelInfo {
       for (const Occlusion::Sample &sample : occlusion->tree) {
         if (!sample.used)
           continue;
-        Vec3f color = value_to_rgbf(0.0f, 1.0f, sample.visibility);
+        Vec3f color = value_to_rgbf(0.0f, 1.0f, sample_visibility(sample, nearby.scratch));
         fprintf(fp, "v %f %f %f  %f %f %f\n",
                 sample.position(0), sample.position(1), sample.position(2),
                 color(0), color(1), color(2));
@@ -1222,7 +1231,6 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: Compute visibility sample points: start";
 
-  auto occlusion = std::make_shared<Occlusion>();
   const TriangleSetSamples mesh_samples = sample_its_uniform_parallel(SeamPlacer::raycasting_visibility_samples_count,
                                                                       triangle_set);
   if (mesh_samples.positions.empty())
@@ -1234,29 +1242,22 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
   float density = SeamPlacer::raycasting_visibility_samples_count / mesh_samples.total_area;
   float search_area = samples / (-logf(probability) * density);
   float search_radius = sqrt(search_area / PI);
-  occlusion->radius = search_radius;
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: Compute visiblity sample points: end";
   throw_if_canceled();
 
   BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: Mesh sample raidus: " << occlusion->radius;
+      << "SeamPlacer: Mesh sample raidus: " << search_radius;
 
-  BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: build AABB tree: start";
-  auto raycasting_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(triangle_set.vertices,
-                                                                                     triangle_set.indices);
-
-  throw_if_canceled();
-  BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: build AABB tree: end";
-  const std::vector<float> visibility = raycast_visibility(raycasting_tree, triangle_set, mesh_samples,
-                                                           negative_volumes_start_index, seam_position);
-  occlusion->tree.resize(samples_tree.nodes().size());
+  auto occlusion = std::make_shared<Occlusion>(samples_tree.nodes().size());
+  occlusion->radius = search_radius;
+  occlusion->triangles = std::move(triangle_set);
+  occlusion->negative_volumes_start_index = negative_volumes_start_index;
+  occlusion->seam_position = seam_position;
   for (size_t node = 0; node < occlusion->tree.size(); ++node)
     if (const size_t sample = samples_tree.nodes()[node]; sample != samples_tree.npos)
-      occlusion->tree[node] = { mesh_samples.positions[sample], mesh_samples.normals[sample], visibility[sample], true };
+      occlusion->tree[node] = { mesh_samples.positions[sample], mesh_samples.normals[sample], unsigned(mesh_samples.triangle_indices[sample]), true };
   throw_if_canceled();
   if (store_in_cache) {
     std::lock_guard<std::mutex> lock(occlusion_mutex);
@@ -1266,7 +1267,7 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
   }
   result.occlusion = std::move(occlusion);
 #ifdef DEBUG_FILES
-  result.debug_export(triangle_set);
+  result.debug_export(result.occlusion->triangles);
 #endif
 }
 
