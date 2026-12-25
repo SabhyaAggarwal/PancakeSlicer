@@ -2137,13 +2137,13 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
   if (print.releases_layers()) {
     std::vector<const PrintObject*> occluded;
     for (const PrintObject *po : objects) {
-      const SeamPosition pos = po->config().seam_position.value;
+      const SeamPosition pos = seam_order(*po);
       if (pos == spAligned || pos == spNearest || pos == spAlignedBack)
         occluded.push_back(po);
     }
     std::vector<OcclusionKey> keys(occluded.size());
     tbb::parallel_for(size_t(0), occluded.size(), [&](size_t i) {
-      keys[i] = make_occlusion_key(occluded[i], occluded[i]->config().seam_position.value);
+      keys[i] = make_occlusion_key(occluded[i], seam_order(*occluded[i]));
     });
     for (size_t i = 0; i < occluded.size(); ++i) {
       bool unique = true;
@@ -2234,7 +2234,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
     if (saves_memory(*po) && configured_seam_preference != spNearest) {
       std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
       for (PrintObjectSeamData::LayerSeams &layer_seams : layers) {
-        if (layer_seams.points.empty() || layer_seams.perimeters.size() > std::numeric_limits<uint32_t>::max())
+        if (layer_seams.points.empty() || layer_seams.perimeters.size() > (size_t(1) << 31))
           continue;
         std::vector<CompactSeamPoint> compact;
         compact.reserve(layer_seams.points.size());
@@ -2258,9 +2258,10 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
             perim.seam_next_pos = layer_seams.points[idx_next].position;
             perim.seam_unsupported_dist = sc.unsupported_dist;
             perim.seam_local_ccw_angle = sc.local_ccw_angle;
+            perim.seam_enforced = sc.type == EnforcedBlockedSeamPoint::Enforced;
           }
           for (size_t k = perim.start_index; k < perim.end_index; ++k)
-            compact.push_back({ layer_seams.points[k].position, pi });
+            compact.push_back({ layer_seams.points[k].position, pi, layer_seams.points[k].type == EnforcedBlockedSeamPoint::Blocked });
         }
         if (ok && compact.size() == layer_seams.points.size()) {
           layer_seams.compact_points = std::move(compact);
@@ -2444,7 +2445,9 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
   Vec3f prev_pos;
   Vec3f next_pos;
   float local_ccw_angle = 0.f;
+  bool enforced = false;
   if (use_compact) {
+    enforced = perimeter.seam_enforced;
     seam_position = perimeter.finalized ? perimeter.final_seam_position : perimeter.seam_candidate_pos;
     overhang = perimeter.seam_unsupported_dist;
     candidate_pos = perimeter.seam_candidate_pos;
@@ -2465,6 +2468,7 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       seam_position = layer_perimeters.points[seam_index].position;
     }
     const SeamCandidate &perimeter_point = layer_perimeters.points[seam_index];
+    enforced = perimeter_point.type == EnforcedBlockedSeamPoint::Enforced;
     overhang = perimeter_point.unsupported_dist;
     candidate_pos = perimeter_point.position;
     local_ccw_angle = perimeter_point.local_ccw_angle;
@@ -2523,12 +2527,14 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
   }
 
   const bool reinforced = std::any_of(layer->regions().begin(), layer->regions().end(), [](const LayerRegion *region) { return region->region().config().reinforce_holes.value; });
-  const bool in_thread = loop.role() == erExternalPerimeter && layer_perimeters.points[seam_index].perimeter.in_thread;
-  if (reinforced && !in_thread && layer_perimeters.points[seam_index].type != EnforcedBlockedSeamPoint::Enforced)
+  const bool in_thread = loop.role() == erExternalPerimeter && perimeter.in_thread;
+  if (reinforced && !in_thread && !enforced)
     if (const std::optional<Point> turned = turning_seam_around_hole(*layer, loop)) {
       const Point  beside  = loop.get_closest_path_and_point(*turned, false).foot_pt;
       const size_t closest = find_closest_point(*layer_perimeters.points_tree, to_3d(unscaled<float>(beside), float(unscaled_z)));
-      if (layer_perimeters.points[closest].type != EnforcedBlockedSeamPoint::Blocked)
+      const bool   blocked = use_compact ? bool(layer_perimeters.compact_points[closest].blocked) :
+                                           layer_perimeters.points[closest].type == EnforcedBlockedSeamPoint::Blocked;
+      if (!blocked)
         seam_point = beside;
     }
 

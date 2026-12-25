@@ -58,11 +58,13 @@ struct Perimeter {
   Vec3f seam_next_pos = Vec3f::Zero();
   float seam_unsupported_dist = 0.f;
   float seam_local_ccw_angle = 0.f;
+  bool seam_enforced = false;
 };
 
 struct CompactSeamPoint {
   Vec3f position;
-  uint32_t perimeter_idx;
+  uint32_t perimeter_idx : 31;
+  uint32_t blocked : 1;
 };
 
 struct SeamCandidate {
