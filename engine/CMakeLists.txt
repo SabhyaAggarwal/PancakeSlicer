@@ -213,6 +213,11 @@ if (NOT MSVC)
     add_compile_options(-fsigned-char)
 endif ()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_compile_options(-ffunction-sections -fdata-sections)
+    add_link_options(-Wl,--gc-sections)
+endif ()
+
 if ("${DEP_BUILD_DIR}" STREQUAL "")
     get_filename_component(BIN_DIR_NAME ${CMAKE_BINARY_DIR} NAME)
     if (APPLE AND BIN_DIR_NAME STREQUAL "${CMAKE_OSX_ARCHITECTURES}")
