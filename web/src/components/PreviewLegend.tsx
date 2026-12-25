@@ -157,6 +157,9 @@ export const Legend = memo(function Legend(props: {
   const focusRole = (r: number | null) => props.scene?.setFocus(r === null || ui.view !== 'feature' ? null : 1 << r);
   useEffect(() => () => props.scene?.setFocus(null), [props.scene, ui.view]);
 
+  const rest = total - d.roleTime.reduce((a, t) => a + t, 0);
+  const drawnMm = d.filamentMm.reduce((a, mm) => a + (mm ?? 0), 0), gramsPerMm = drawnMm > 0 ? filG / drawnMm : 0;
+
   const body = () => {
     if (EXTENDED_VIEWS.has(ui.view) && !d.header?.extended) return <div className="lg-row" role="status">Loading actual speed and clearance…</div>;
     switch (ui.view) {
@@ -166,9 +169,10 @@ export const Legend = memo(function Legend(props: {
             {ROLE_NAMES.map((name, r) => (d.roleTime[r] > 0 || d.roleFilament[r] > 0) && (
               <button key={r} type="button" className="lg-role-row" aria-pressed={!ui.vis.hiddenRoles.has(r)} onClick={() => toggleRole(r)}
                 onMouseEnter={() => focusRole(r)} onMouseLeave={() => focusRole(null)} onFocus={() => focusRole(r)} onBlur={() => focusRole(null)}>
-                <Swatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span>
+                <Swatch c={ROLE_COLORS[r]} /><span className="lg-role-name">{name}</span><span className="lg-role-time">{d.roleTime[r] > 0 ? spacedTime(d.roleTime[r]) : ''}</span><span className="lg-role-weight">{gramsPerMm > 0 && d.roleFilament[r] > 0 ? d.roleFilament[r] * gramsPerMm < 0.05 ? '<0.1 g' : spacedWeight(d.roleFilament[r] * gramsPerMm) : ''}</span>
               </button>
             ))}
+            {d.done && rest >= 1 && <div className="lg-role-row"><Swatch c={OPTION_COLORS.travel} /><span className="lg-role-name">Travel and other</span><span className="lg-role-time">{spacedTime(rest)}</span></div>}
           </div>
         );
       case 'height': return <RangeRows range={ranges?.height} decimals={2} />;
