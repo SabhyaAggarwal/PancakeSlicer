@@ -7597,7 +7597,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key.compare(0, 17, "nonplanar_curved_") == 0 && !curved_tops) return true;
         if (key.compare(0, 7, "z_rivet") == 0 && !z_rivets) return true;
         if (key.compare(0, 10, "brick_wall") == 0 && !brick_walls) return true;
-        if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes")
+        if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

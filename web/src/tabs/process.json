@@ -363,6 +363,7 @@
             "elefant_foot_compensation",
             "elefant_foot_layers_density",
             "elefant_foot_compensation_layers",
+            "widen_round_bottom",
             "precise_outer_wall",
             "precise_z_height",
             "adaptive_layer_height_error",
@@ -443,6 +444,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:2853",
               "modes": {
                 "elefant_foot_compensation_layers": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "widen_round_bottom"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "widen_round_bottom": "Simple"
               }
             },
             {
@@ -5001,6 +5011,7 @@
     "elefant_foot_compensation": "Advanced",
     "elefant_foot_layers_density": "Expert",
     "elefant_foot_compensation_layers": "Advanced",
+    "widen_round_bottom": "Simple",
     "precise_outer_wall": "Simple",
     "precise_z_height": "Advanced",
     "adaptive_layer_height_error": "Advanced",

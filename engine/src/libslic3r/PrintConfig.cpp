@@ -1162,6 +1162,15 @@ void PrintConfigDef::init_common_params()
     def->mode     = comExpert;
     def->set_default_value(new ConfigOptionPercent(100));
 
+    def = this->add("widen_round_bottom", coBool);
+    def->label = L("Wider first layer under round bottoms");
+    def->category = L("Quality");
+    def->tooltip = L("Where the bottom of the part is round or filleted, print the first layer as wide as the second one. More of the part "
+                     "holds on to the bed and the edge of the second layer is not printed in the air. The curve gets at most one layer "
+                     "thicker there. Chamfers of 45° or steeper, steps and engraved text stay as they are.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("layer_height", coFloat);
     def->label = L("Layer height");
     def->category = L("Quality");

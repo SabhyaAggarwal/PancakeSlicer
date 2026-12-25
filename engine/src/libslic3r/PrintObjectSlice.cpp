@@ -1429,6 +1429,34 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
 }
 
 
+static void widen_first_layer(std::vector<std::vector<ExPolygons>> &region_slices, const ExPolygons &halfway, double rise)
+{
+    Polygons first, second;
+    for (const std::vector<ExPolygons> &by_layer : region_slices) {
+        polygons_append(first, by_layer[0]);
+        polygons_append(second, by_layer[1]);
+    }
+    const ExPolygons foot = union_ex(first), above = union_ex(second);
+    const ExPolygons hanging = diff_ex(above, offset_ex(foot, float(scale_(1.2 * rise))));
+    if (foot.empty() || hanging.empty())
+        return;
+    ExPolygons slopes;
+    for (ExPolygon &edge : diff_ex(above, foot))
+        if (const double share = area(intersection_ex(ExPolygons{ edge }, halfway)) / edge.area(); share > 0.2 && share < 0.8)
+            slopes.emplace_back(std::move(edge));
+    for (const ExPolygon &island : foot)
+        for (Polygon hole : island.holes) {
+            hole.make_counter_clockwise();
+            if (diff_ex(ExPolygons{ ExPolygon(hole) }, above).empty())
+                slopes = diff_ex(slopes, ExPolygons{ ExPolygon(hole) });
+        }
+    slopes = offset_ex(intersection_ex(slopes, offset_ex(hanging, float(scale_(2. * rise)))), float(scale_(0.01)));
+    if (slopes.empty())
+        return;
+    for (std::vector<ExPolygons> &by_layer : region_slices)
+        by_layer[0] = union_ex(by_layer[0], intersection_ex(slopes, by_layer[1]));
+}
+
 void PrintObject::slice_volumes()
 {
     BOOST_LOG_TRIVIAL(info) << "Slicing volumes..." << log_memory_info();
@@ -1562,6 +1590,16 @@ void PrintObject::slice_volumes()
                         mid = union_ex(mid, offset_ex(wide, float(scale_(0.01))));
                 });
         }
+    }
+    if (m_config.widen_round_bottom.value && m_layers.size() > 1 && m_config.raft_layers.value == 0 && !print->config().belt_printer.value) {
+        const std::vector<float> halfway{ float(0.5 * (m_layers[0]->slice_z + m_layers[1]->slice_z)) };
+        ExPolygons               slice;
+        for (std::vector<ExPolygons> &by_layer : slices_to_regions(print->config(), *this, this->model_object()->volumes, *m_shared_regions, halfway,
+                 slice_volumes_inner(print->config(), this->config(), this->trafo_centered(), this->model_object()->volumes,
+                                     m_shared_regions->layer_ranges, halfway, throw_on_cancel_callback),
+                 PrintObject::clip_multipart_objects, throw_on_cancel_callback))
+            append(slice, std::move(by_layer.front()));
+        widen_first_layer(region_slices, union_ex(slice), m_layers[1]->slice_z - m_layers[0]->slice_z);
     }
     if (const std::vector<ExPolygons> *native = Nonplanar::NativeSliceOverride::find(this->model_object()->name);
         native != nullptr && region_slices.size() == 1)

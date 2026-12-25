@@ -234,6 +234,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:1179",
     "type_id": 4
   },
+  "widen_round_bottom": {
+    "key": "widen_round_bottom",
+    "type": "Bool",
+    "label": "Wider first layer under round bottoms",
+    "full_label": "",
+    "tooltip": "Where the bottom of the part is round or filleted, print the first layer as wide as the second one. More of the part holds on to the bed and the edge of the second layer is not printed in the air. The curve gets at most one layer thicker there. Chamfers of 45° or steeper, steps and engraved text stay as they are.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "layer_height": {
     "key": "layer_height",
     "type": "Float",

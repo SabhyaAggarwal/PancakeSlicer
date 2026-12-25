@@ -2131,6 +2131,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "interlocking_beam_layer_count"
             || opt_key == "interlocking_depth"
             || opt_key == "interlocking_boundary_avoidance"
+            || opt_key == "widen_round_bottom"
             || opt_key == "interlocking_beam_width") {
             steps.emplace_back(posSlice);
 		} else if (
