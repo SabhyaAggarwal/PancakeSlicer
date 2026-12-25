@@ -1075,9 +1075,14 @@ void GCodeProcessor::add_parts(Estimate& e)
         const bool starts = begin % chunk_size == 0, completes = part_end == (chunk + 1) * chunk_size;
         const bool packs_alone = m_compact && starts && completes;
         if (m_compact && starts) {
-            moves.add_spare_chunk(packs_alone ? nullptr : m_result.archive ? m_result.archive->take_moves() : GCodeProcessorResult::Moves::make_chunk());
-            if (with_joints)
+            if (moves.capacity() < part_end)
+                moves.add_spare_chunk(packs_alone ? nullptr : m_result.archive ? m_result.archive->take_moves() : GCodeProcessorResult::Moves::make_chunk());
+            else if (packs_alone)
+                moves.take_chunk(chunk);
+            if (with_joints && joints.capacity() < part_end)
                 joints.add_spare_chunk(packs_alone ? nullptr : m_result.archive ? m_result.archive->take_joints() : std::decay_t<decltype(joints)>::make_chunk());
+            else if (with_joints && packs_alone)
+                joints.take_chunk(chunk);
         }
         moves.resize(part_end);
         if (with_joints)
