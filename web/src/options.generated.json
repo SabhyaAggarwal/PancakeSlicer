@@ -12276,7 +12276,7 @@
     "type": "Bool",
     "label": "Reinforce screw holes",
     "full_label": "",
-    "tooltip": "Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so screws and heat-set inserts sit in plastic instead of air. Works for through holes, blind holes and round holes in the sides of a part, at any angle. Adds nothing where the walls are already that thick.",
+    "tooltip": "Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so screws and heat-set inserts sit in plastic instead of air. Works for through holes, blind holes and round holes in the sides of a part, at any angle. Adds nothing where the walls are already that thick. Wall joints around the holes also move from layer to layer, so they do not line up into one weak line down a boss.",
     "category": "Strength",
     "sidetext": "",
     "enum_values": [],

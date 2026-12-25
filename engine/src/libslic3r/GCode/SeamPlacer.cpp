@@ -1880,6 +1880,37 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
   }
 }
 
+static std::optional<Point> turning_seam_around_hole(const Layer &layer, const ExtrusionLoop &loop) {
+  const auto circle_of = [](const Polygon &outline) -> std::optional<Vec3d> {
+    const double area = std::abs(outline.area()), length = outline.length();
+    if (4. * PI * area < 0.9 * length * length)
+      return {};
+    const Vec2d center = outline.centroid().cast<double>();
+    return Vec3d(center.x(), center.y(), std::sqrt(area / PI));
+  };
+  const auto around = [](const Vec3d &a, const Vec3d &b) { return (a - b).head<2>().norm() < scale_(0.3); };
+  const std::optional<Vec3d> ring = circle_of(loop.polygon());
+  if (!ring || ring->z() > scale_(24.))
+    return {};
+  const Point center(coord_t(ring->x()), coord_t(ring->y()));
+  for (size_t i = 0; i < layer.lslices.size(); ++i) {
+    if (!layer.lslices_bboxes[i].contains(center))
+      continue;
+    for (const Polygon &opening : layer.lslices[i].holes) {
+      const std::optional<Vec3d> hole = circle_of(opening);
+      if (!hole || !around(*hole, *ring) || hole->z() < scale_(0.75) || hole->z() > scale_(6.))
+        continue;
+      const std::optional<Vec3d> boss = circle_of(layer.lslices[i].contour);
+      const bool on_outside = boss && around(*boss, *ring) && boss->z() - ring->z() < ring->z() - hole->z();
+      if (on_outside && (loop.role() == erExternalPerimeter || boss->z() > 4. * hole->z()))
+        return {};
+      const double angle = 2.39996 * layer.id();
+      return Point(coord_t(ring->x() + ring->z() * std::cos(angle)), coord_t(ring->y() + ring->z() * std::sin(angle)));
+    }
+  }
+  return {};
+}
+
 void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
                             const Point &last_pos, float& overhang) const {
   using namespace SeamPlacerImpl;
@@ -1988,6 +2019,11 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       seam_point = projected_point.foot_pt;
     }
   }
+
+  const bool reinforced = std::any_of(layer->regions().begin(), layer->regions().end(), [](const LayerRegion *region) { return region->region().config().reinforce_holes.value; });
+  if (reinforced && layer_perimeters.points[seam_index].type != EnforcedBlockedSeamPoint::Enforced)
+    if (const std::optional<Point> turned = turning_seam_around_hole(*layer, loop))
+      seam_point = loop.get_closest_path_and_point(*turned, false).foot_pt;
 
   if (!loop.split_at_vertex(seam_point, scaled<double>(0.0015))) {
     loop.split_at(seam_point, true);
