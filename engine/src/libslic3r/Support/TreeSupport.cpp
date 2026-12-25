@@ -696,7 +696,8 @@ static bool has_floating_region(const PrintObject &object, coord_t line_width)
                 if (starts[i] < 0.)
                     continue;
                 const double wide = area(opening_ex({ island }, 0.5 * line_width)) * SCALING_FACTOR * SCALING_FACTOR;
-                if (wide >= 2. || (wide >= 0.25 && layer->print_z - starts[i] >= 2.))
+                const double tall = layer->print_z - starts[i];
+                if ((wide >= 2. && tall > 1.5 * layer->height) || (wide >= 0.25 && tall >= 2.))
                     return true;
             }
         }
