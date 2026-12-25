@@ -1784,6 +1784,8 @@
           "options": [
             "wall_loops",
             "alternate_extra_wall",
+            "brick_walls",
+            "brick_wall_flow",
             "detect_thin_wall"
           ],
           "lines": [
@@ -1803,6 +1805,24 @@
               "source": "src/slic3r/GUI/Tab.cpp:3005",
               "modes": {
                 "alternate_extra_wall": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "brick_walls"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "brick_walls": "Simple"
+              }
+            },
+            {
+              "options": [
+                "brick_wall_flow"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "brick_wall_flow": "Advanced"
               }
             },
             {
@@ -5074,6 +5094,8 @@
     "overhang_reverse_threshold": "Advanced",
     "wall_loops": "Simple",
     "alternate_extra_wall": "Advanced",
+    "brick_walls": "Simple",
+    "brick_wall_flow": "Advanced",
     "detect_thin_wall": "Advanced",
     "top_shell_layers": "Simple",
     "top_shell_thickness": "Simple",
@@ -8956,6 +8978,15 @@
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp",
       "condition_source": "z_rivets"
+    },
+    {
+      "options": [
+        "brick_wall_flow"
+      ],
+      "condition": "(brick_walls != \"none\")",
+      "effect": "visible",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "brick_walls"
     }
   ],
   "source_counts": [

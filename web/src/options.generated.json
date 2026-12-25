@@ -12069,6 +12069,52 @@
     "source": "src/libslic3r/PrintConfig.cpp:7272",
     "type_id": 8
   },
+  "brick_walls": {
+    "key": "brick_walls",
+    "type": "Enum",
+    "label": "Brick walls",
+    "full_label": "",
+    "tooltip": "Stagger the inner walls like bricks so no layer line runs straight through the wall. Half layer raises every other inner wall by half a layer. Double height prints each inner wall every second layer at twice the height, with neighbouring walls taking turns, which also saves time on fine layers; two layers together must stay within 60% of the nozzle diameter. The outer wall stays on the normal layers. Works best with 3 or more walls.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [
+      "none",
+      "half_layer",
+      "double_height"
+    ],
+    "enum_labels": [
+      "None",
+      "Half layer",
+      "Double height"
+    ],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "none",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 9
+  },
+  "brick_wall_flow": {
+    "key": "brick_wall_flow",
+    "type": "Percent",
+    "label": "Brick wall flow",
+    "full_label": "",
+    "tooltip": "Flow for the staggered walls. A little extra fills the gaps between them.",
+    "category": "Strength",
+    "sidetext": "%",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": 90,
+    "max": 120,
+    "mode": "Advanced",
+    "default": "105%",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 4
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",
