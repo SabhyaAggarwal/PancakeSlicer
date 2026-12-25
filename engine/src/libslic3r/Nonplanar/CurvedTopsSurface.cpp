@@ -445,7 +445,7 @@ CurvedTopsStats curved_tops_stats(const PrintObject &object)
         if (const auto it = rejections_of.find(&object); it != rejections_of.end()) rejections = it->second;
     }
     if (rejections.head_unknown)
-        out.planar_limit = "head_unknown";
+        out.planar_limit = "head_unknown", out.planar_fallback_reason = "no print head is set for this printer";
     else if (out.kept == 0) {
         if (out.candidates > 0 || rejections.collision > 0)
             out.planar_limit = "access";

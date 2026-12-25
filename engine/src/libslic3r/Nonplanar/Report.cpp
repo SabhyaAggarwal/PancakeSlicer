@@ -342,9 +342,14 @@ NonplanarReport make_report(const Print &print, const GCodeProcessorResult &resu
                                                          "stay on one layer. Try a smaller layer height to print it "
                                                          "as one smooth surface!"),
                                                     out.name, int(std::round(out.stepped_top))) });
-        if (index == 0 && !head_warning.empty())
-            out.warnings.insert(out.warnings.begin(), CodedWarning{ { "head_profile_fallback", {}, nlohmann::json{ { "head", report.head } }.dump() }, head_warning });
     }
+    const bool head_mattered = result.nonplanar || std::any_of(report.objects.begin(), report.objects.end(), [](const ReportObject &object) {
+        const auto by_head = [](const std::string &limit) { return limit == "access" || limit == "hits"; };
+        return by_head(object.planar_limit) || by_head(object.curved_tops.planar_limit);
+    });
+    if (head_mattered && !head_warning.empty() && !report.objects.empty())
+        report.objects.front().warnings.insert(report.objects.front().warnings.begin(),
+            CodedWarning{ { "head_profile_fallback", {}, nlohmann::json{ { "head", report.head } }.dump() }, head_warning });
     if (report.empty())
         return report;
     const auto &report_clearance = result.clearance_report;

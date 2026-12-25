@@ -85,7 +85,7 @@ NonplanarClearanceModel NonplanarClearanceModel::for_object(const PrintObject &o
 {
     std::string warning;
     Nonplanar::resolve_head_envelope(object.print()->config(), &warning);
-    if (!warning.empty())
+    if (!warning.empty() && !object.nonplanar_surfaces().empty())
         throw Slic3r::SlicingError(object.model_object()->name + ": Curved tops needs this printer's print head model to plan head access. " + warning);
     return from_print(object.print()->config(), height);
 }
