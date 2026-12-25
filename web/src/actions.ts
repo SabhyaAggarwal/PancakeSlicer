@@ -35,7 +35,7 @@ import { loadPreviewView } from './components/preview-loader';
 import { slotFilaments } from './profiles/slots';
 import { filamentColor } from './plater/filamentColor';
 import { DEMO } from './demo/config';
-import { recordWarnings } from './engine-warnings';
+import { bareName, recordWarnings } from './engine-warnings';
 import { pickFiles } from './file-picker';
 import { calibrationRun, rememberCalibration } from './calibration-result';
 
@@ -444,13 +444,14 @@ export function outsideVolumeWarning(s = getState()): string | null {
   const objects = s.objects.filter((o) => !o.project?.placeholder);
   if (!objects.length) return null;
   const area = parsePoints(machine.config.printable_area), height = Number(machine.config.printable_height ?? 1e6);
-  const outside = outsideBed(objects, area, height), bed = bedBounds(area), xy = (v: { x: number; y: number }) => `[${v.x.toFixed(3)}, ${v.y.toFixed(3)}]`;
-  const lines = objects.flatMap((o) => o.instances.filter((i) => outside.has(i.id)).slice(0, 1).map((i) => {
-    const b = instanceBox(o, i);
-    return b.max.z > height + 1e-3 ? `${o.name} is ${b.max.z.toFixed(1)} mm tall; the printer prints up to ${height} mm.`
-      : `${o.name} sticks out past the edge of the plate (Model XY ${xy(b.min)}–${xy(b.max)}, printable area ${xy(bed.min)}–${xy(bed.max)}).`;
+  const outside = outsideBed(objects, area, height), bed = bedBounds(area);
+  const rows = objects.flatMap((o) => o.instances.filter((i) => outside.has(i.id)).slice(0, 1).map((i) => {
+    const b = instanceBox(o, i), tall = b.max.z > height + 1e-3, name = bareName(o.name);
+    if (tall) return { tall, line: `${name} is ${b.max.z.toFixed(1)} mm tall; the printer prints up to ${height} mm.` };
+    const past = Math.max(bed.min.x - b.min.x, b.max.x - bed.max.x, bed.min.y - b.min.y, b.max.y - bed.max.y);
+    return { tall, line: `${name} sticks out${past > 0.05 ? ` ${past.toFixed(1)} mm` : ''} past the edge of the plate.` };
   }));
-  return lines.length ? `${lines.join('\n')}\nMove ${lines.length > 1 ? 'them' : 'it'} fully onto the print bed, then slice again.` : null;
+  return rows.length ? rows.map((r) => r.line).join('\n') : null;
 }
 
 export interface JobSink {

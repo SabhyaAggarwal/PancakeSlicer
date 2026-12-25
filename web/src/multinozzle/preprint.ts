@@ -1,10 +1,10 @@
 import type { Config } from '../api/types';
-import type { PrinterStatus, Tray } from '../printers/connections';
+import type { PrinterStatus } from '../printers/connections';
 import type { PrinterRecord } from '../profiles/records';
 import { extruderLabel, installedVariant, valueAt } from './config';
 import type { SendFilament } from './ams';
 
-export function preprintWarnings(printer: PrinterRecord, machine: Config, status: PrinterStatus | undefined, filaments: SendFilament[], mapping: number[], trays: Tray[]): string[] {
+export function preprintWarnings(printer: PrinterRecord, machine: Config, status: PrinterStatus | undefined, filaments: SendFilament[]): string[] {
   const warnings: string[] = [], count = printer.nozzles.length;
   if (status?.online && status.nozzles?.length) for (let extruder = 0; extruder < count; extruder++) {
     if (filaments.length && filaments.every((f) => f.extruder !== undefined && f.extruder !== extruder)) continue;
@@ -24,9 +24,5 @@ export function preprintWarnings(printer: PrinterRecord, machine: Config, status
         warnings.push(`${label}: the reported nozzle material differs from the ${material.replaceAll('_', ' ')} selected for this slice.`);
     }
   }
-  filaments.forEach((f, i) => {
-    const tray = trays.find((t) => t.id === mapping[i]);
-    if (tray?.type && tray.type.toUpperCase() !== f.type.toUpperCase()) warnings.push(`Filament ${i + 1}: sliced for ${f.type}, mapped to ${tray.type}.`);
-  });
   return warnings;
 }

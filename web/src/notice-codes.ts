@@ -207,6 +207,7 @@ export const noticeText = <C extends NoticeCode>(code: C, params: NoticeParams<C
 const SLICE_FAILURES: Record<string, { title: string; step: string | null }> = {
   engine_line_width_invalid: { title: 'Oops! One of the line widths is too thin', step: 'Try increasing it under Process › Quality › Line width.' },
   engine_no_printable_layers: { title: 'Oops! Nothing on the plate produced any printable layers', step: 'Make sure your model is sitting flat on the bed and isn\'t microscopic, then slice again.' },
+  engine_empty_first_layer: { title: 'Oops! A model barely touches the bed', step: 'Lay it on a flat side or turn on supports, then slice again.' },
   engine_outside_print_volume: { title: 'Oops! Part of the print is outside the printer\'s build volume', step: 'Check the model\'s height and that everything, prime tower included, sits inside the bed, then slice again.' },
   engine_mesh_invalid: { title: 'Oops! This model has some broken mesh geometry', step: 'Right-click the model and choose Fix Model, then try slicing again.' },
   engine_out_of_memory: { title: 'Oops! The slicer ran out of memory', step: 'Try slicing fewer objects at once or simplifying complex meshes.' },

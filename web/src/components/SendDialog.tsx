@@ -160,15 +160,15 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     return () => { live = false; };
   }, [bambu, printer, !!liveTrays]);
 
-  const materials = bambu && record ? preprintMaterialChecks(record, status, filaments, shown, trays ?? []) : [];
-  const materialNotes = listed.flatMap(({ f, i }) => { const tray = trays?.find((t) => t.id === shown[i]), note = tray && materialNote(tray.type, f.name || 'This filament', resolvedTypes[i]); return note ? [`Filament ${i + 1}: ${note}`] : []; });
-  const warnings = bambu && record ? [...preprintWarnings(record, machineConfig, status, filaments, shown, trays ?? []), ...materials.filter((row) => !row.blocked).map((row) => row.message), ...materialNotes] : [];
+  const inUse = new Set(listed.map(({ i }) => i));
+  const materials = bambu && record ? preprintMaterialChecks(record, status, filaments, shown, trays ?? []).filter((row) => inUse.has(row.filament)) : [];
+  const mismatches = mismatched.map((row) => `Filament ${row.filament} (${where(row)}): ${row.reported!.type} loaded, print expects ${row.expected.type || 'another material'}.`);
+  const materialNotes = listed.filter(({ i }) => !mismatched.some((row) => row.filament === i + 1)).flatMap(({ f, i }) => { const tray = trays?.find((t) => t.id === shown[i]), note = tray && materialNote(tray.type, f.name || 'This filament', resolvedTypes[i]); return note ? [`Filament ${i + 1}: ${note}`] : []; });
+  const warnings = bambu && record ? [...preprintWarnings(record, machineConfig, status, listed.map(({ f }) => f)), ...mismatches, ...materials.filter((row) => !row.blocked).map((row) => row.message), ...materialNotes] : [];
   const materialBlocks = materials.filter((row) => row.blocked);
   const send = async (start: boolean) => {
     if (!jobId) return;
     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
-    if (start && mismatched.length && !await confirmDialog('Print from these trays?', mismatched.map((row) =>
-      `Filament ${row.filament} (${where(row)}): ${row.reported!.type} loaded, print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
     const options = flashforge ? { bed_leveling: leveling, ...(ad5x ? { flashforge_ifs: useIFS, ifs_slots: useIFS ? ifsSlots : {} } : {}) } : elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
       ...(start && mismatched.length ? { override: mismatched.map((row) => row.slot) } : {}) };
     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });

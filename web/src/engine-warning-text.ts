@@ -54,7 +54,6 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   imex_mode_fallback: () => 'Printing in Primary mode: the chosen tool mode has no tools assigned',
   temperature_lines_suspect: () => 'Heads up: some temperature commands in the G-code look off',
   outside_print_volume: (p) => p.part === 'prime_tower' ? 'The prime tower is partly outside the printable area' : 'Part of the print is taller than the printer can reach',
-  settings_warning: null,
   jerk_capped: (p) => capped(p, 'jerk'),
   acceleration_capped: (p) => capped(p, 'acceleration'),
   junction_deviation_capped: (p) => capped(p, 'junction deviation'),
@@ -65,15 +64,15 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   object_warning: null,
 };
 const WITH_DETAIL = new Set(['curved_top_flat_share', 'curved_shells_only', 'smooth_morph_limited', 'auto_printed_curved', 'auto_switched_flat',
-  'slant_flat', 'multiplanar_auto', 'rotary_planar', 'sublayer_walls_skipped', 'loop_pile_skipped', 'vase_waves_skipped', 'vase_waves_limited', 'atom_toolpath_note', 'may_need_support', 'settings_warning',
-  'precise_seam', 'imex_mode_fallback', 'settings_warning', 'clearance_hits', 'clearance_repair_summary', 'clearance_residual_hits', 'head_profile_fallback']);
+  'slant_flat', 'multiplanar_auto', 'rotary_planar', 'sublayer_walls_skipped', 'loop_pile_skipped', 'vase_waves_skipped', 'vase_waves_limited', 'atom_toolpath_note', 'may_need_support',
+  'precise_seam', 'imex_mode_fallback', 'clearance_hits', 'clearance_repair_summary', 'clearance_residual_hits', 'head_profile_fallback']);
 
 export function warningText(w: EngineWarning): string | null {
-  if (w.code === 'object_warning') return w.detail ?? null;
+  if (w.code === 'object_warning' || w.code === 'settings_warning') return w.detail ?? null;
   if (!(w.code in WARNING_TEXTS)) return `The slicer reported a warning (${w.code.replace(/_/g, ' ')})`;
   return WARNING_TEXTS[w.code]?.(w.params ?? {}) ?? null;
 }
-const keepsDetail = (w: EngineWarning) => !(w.code in WARNING_TEXTS) || WITH_DETAIL.has(w.code);
+const keepsDetail = (w: EngineWarning) => (!(w.code in WARNING_TEXTS) && w.code !== 'settings_warning') || WITH_DETAIL.has(w.code);
 export interface PlainWarning {
   object?: string;
   code: string;
@@ -83,7 +82,10 @@ export interface PlainWarning {
 
 export function plainWarnings(warnings: EngineWarning[], objectNames: string[]): PlainWarning[] {
   const names = new Set(objectNames.map(bareName).filter(Boolean));
-  return warnings.map((w) => {
+  const floating = new Set(warnings.filter((w) => w.code === 'floating_regions').map((w) => w.object));
+  return warnings.filter((w) => w.code !== 'empty_layers' || !floating.has(w.object)).map((w) => {
+    const named = !w.object && w.code === 'object_warning' ? /^(.+?): (.+)$/s.exec(w.detail ?? '') : null;
+    if (named && names.has(bareName(named[1]))) return { object: bareName(named[1]), code: w.code, text: named[2] };
     const object = w.object && names.has(bareName(w.object)) ? bareName(w.object) : w.object;
     return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
   });
