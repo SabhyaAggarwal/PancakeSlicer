@@ -12498,7 +12498,31 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         needs_retraction = this->needs_retraction(travel, role, lift_type);
     }
 
-    if (native_curved && m_nonplanar_ceiling > 0. &&
+    auto is_flat_planar_clear = [this, native_curved, target_z](const Polyline &path) {
+        if (!native_curved || path.size() < 2 || m_force_safe_travel || m_need_change_layer_lift_z ||
+            !m_writer.is_current_position_clear() ||
+            std::abs(target_z - m_writer.get_position().z()) > 0.0005 ||
+            m_writer.get_position().z() < m_nominal_z - 0.0005 || target_z < m_nominal_z - 0.0005)
+            return false;
+        const double base = std::max(m_writer.get_position().z(), target_z);
+        std::vector<Vec2d> xy;
+        xy.reserve(path.size());
+        for (const Point &p : path.points)
+            xy.emplace_back(this->point_to_gcode(p));
+        if (m_nonplanar_heights.travel_height(xy, m_nonplanar_clearance, base) >
+            base + m_nonplanar_clearance.safety_mm + EPSILON)
+            return false;
+        if (m_material_columns) {
+            const Nonplanar::HeadEnvelope &head = this->nonplanar_head();
+            for (size_t i = 1; i < xy.size(); ++i)
+                if (safe_travel_z(*m_material_columns, head, xy[i - 1], xy[i], 0.) > base + EPSILON)
+                    return false;
+        }
+        return true;
+    };
+    bool flat_planar_clear = is_flat_planar_clear(travel);
+
+    if (native_curved && m_nonplanar_ceiling > 0. && !flat_planar_clear &&
         travel.length() >= scale_(FILAMENT_CONFIG(retraction_minimum_travel)))
         needs_retraction = true;
 
@@ -12583,10 +12607,18 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             if (used_external_mp_once)
                 m_avoid_crossing_perimeters.reset_once_modifiers();
         }
+        if (flat_planar_clear && last_post_before_retract != this->last_pos()) {
+            Polyline updated = travel;
+            if (!updated.points.empty())
+                updated.points.front() = this->last_pos();
+            flat_planar_clear = is_flat_planar_clear(updated);
+        }
     } else {
         m_wipe.reset_path();
     }
 
+    if (flat_planar_clear)
+        nonplanar_lift = false;
 
     m_writer.add_object_change_labels(gcode);
 
@@ -12679,7 +12711,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
                 if (!needs_retraction && z != DBL_MAX && z < m_writer.get_position().z() - EPSILON &&
                     Nonplanar::requests_conformal_shells(*m_print))
                     gcode += m_writer.travel_to_xy(dest2d, comment);
-                gcode += native_curved ? m_writer.travel_to_xyz(dest3d, comment, true, this->conformal_max_speed_z(),
+                gcode += (native_curved && !flat_planar_clear) ? m_writer.travel_to_xyz(dest3d, comment, true, this->conformal_max_speed_z(),
                     native_travel_speed(dest3d, NOZZLE_CONFIG(travel_speed))) :
                     m_writer.travel_to_xyz(dest3d, comment, m_need_change_layer_lift_z);
                 m_need_change_layer_lift_z = false;
