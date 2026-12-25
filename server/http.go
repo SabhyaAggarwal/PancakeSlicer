@@ -190,6 +190,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	s.printerSlotRoutes(mux)
 	s.catalogRoutes(mux)
 	s.updateRoutes(mux)
+	s.mcpRoutes(mux)
 	s.libraryRoutes(mux)
 	s.libraryIORoutes(mux)
 	mux.HandleFunc("POST /api/resolve", s.postResolve)
