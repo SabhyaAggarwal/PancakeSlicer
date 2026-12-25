@@ -151,7 +151,7 @@ refresh    update an earlier install, or do nothing
 remove     take it off again
 force      replace a different program of that name`},
 		{name: "completion", args: "bash|zsh|fish", about: "print a shell completion script", min: 1, run: (*call).completion},
-		{name: "mcp", about: "MCP server for AI agents over stdio", run: (*call).mcp},
+		{name: "mcp", about: "MCP server for AI agents, as in: claude mcp add pancakeslicer -- pancake mcp", run: (*call).mcp},
 
 		{name: "fleet", about: "every printer's state, temperatures, progress, trays and the queue", run: (*call).fleet},
 		{name: "events", about: "follow live server events, one JSON line each", long: true, run: func(c *call) error { return c.stream("/api/v1/events") }},
