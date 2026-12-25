@@ -20,12 +20,14 @@
 .device-list-actions { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3); padding: 0 var(--s-3); }
 .device-action { min-height: var(--h-compact); font: var(--t-small); }
 .device-panel { min-width: 0; min-height: 0; overflow: auto; padding: var(--s-5) var(--s-6) var(--s-6); background: var(--panel); }
-.device-mode { display: flex; justify-content: flex-end; }
-.device-panel[data-mode=web] > .device-mode { margin-bottom: var(--s-4); }
+.device-head-row { display: flex; align-items: center; gap: var(--s-3); min-width: 0; min-height: var(--h-control); }
+.device-view .device-head-row > h1 { flex: 1; min-width: 0; overflow: hidden; font: var(--t-page); text-overflow: ellipsis; white-space: nowrap; }
+.device-link { flex: none; margin-right: calc(-1 * var(--s-3)); padding: 0 var(--s-3); }
+.device-link:not(:last-child) { margin-right: 0; }
+.device-panel[data-mode=web] > .device-head-row { margin-bottom: var(--s-4); }
 .device-job-left { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); font: var(--t-title); font-variant-numeric: tabular-nums; }
 .device-job-left > span { color: var(--ink-3); font: var(--t-body); }
 .device-panel[data-mode=web] { display: flex; flex-direction: column; overflow: hidden; }
-.device-panel[data-mode=web] > .device-mode { width: 100%; max-width: none; }
 .device-webui { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--s-3); }
 .device-webui-bar { display: flex; align-items: center; gap: var(--s-3); }
 .device-webui-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font: var(--t-small); }
@@ -44,6 +46,10 @@
 .device-card { min-width: 0; padding-top: var(--s-4); }
 .device-left > :is(.device-ams, .device-slot-map) { padding-top: 0; border-top: 0; }
 .device-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: var(--s-4); box-sizing: border-box; min-height: calc(var(--h-control) + 4px); padding-block: var(--s-1); }
+.device-nozzle-card .opt-line { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: var(--s-4); box-sizing: border-box; min-height: calc(var(--h-control) + 4px); padding: var(--s-1) 0; }
+.device-nozzle-card .opt-label { color: var(--label); font: var(--t-body); }
+.device-nozzle-card :is(.opt-field, .dropdown) { width: 100%; min-width: 0; }
+.device-nozzle-card .extruder-rows { gap: 0; padding: 0; }
 .device-row-label { color: var(--label); font: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-row-value { display: flex; align-items: center; gap: var(--s-3); min-width: 0; font: var(--t-body); }
 .device-stale .device-row-value { opacity: .55; }
@@ -93,7 +99,6 @@
 .device-view progress::-webkit-progress-bar { background: var(--sunken); border-radius: var(--r-3); }
 .device-view progress::-webkit-progress-value { background: var(--accent-line); border-radius: var(--r-3); }
 .device-view progress::-moz-progress-bar { background: var(--accent-line); border-radius: var(--r-3); }
-.device-job-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-4); font: var(--t-small); color: var(--ink-3); }
 .device-job-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: var(--s-3); }
 .device-job-actions .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
 .skip-objects { display: grid; gap: var(--s-2); }
@@ -132,22 +137,22 @@
 .device-strip { --cols: var(--wide, 6); display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--s-3) var(--s-2); }
 .device-strip-group { display: grid; grid-template-columns: subgrid; grid-column: span var(--n, 1); row-gap: var(--s-2); min-width: 0; }
 .device-strip-label { grid-column: 1 / -1; height: 16px; overflow: hidden; color: var(--ink-3); font: var(--t-small); text-overflow: ellipsis; white-space: nowrap; }
-.device-tile { position: relative; display: flex; flex-direction: column; justify-content: flex-start; box-sizing: border-box; min-width: 0; height: 70px; padding: var(--s-1); overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-1); background: none; color: var(--ink); font: var(--t-small); text-align: left; }
+.device-tile { position: relative; display: flex; flex-direction: column; justify-content: flex-start; box-sizing: border-box; min-width: 0; height: 68px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-1); background: none; color: var(--ink); font: var(--t-small); text-align: left; }
 button.device-tile { cursor: pointer; }
 button.device-tile:hover { border-color: var(--line-strong); }
 button.device-tile[aria-pressed=true] { border-color: var(--ink-3); background: var(--selection-fill); }
 button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .device-tile-row { display: flex; align-items: center; gap: var(--s-2); height: 16px; padding: 0 var(--s-2); white-space: nowrap; }
 .device-tile > .device-tile-row:first-child { flex-wrap: wrap; gap: 0 var(--s-2); height: auto; padding: 0; }
-.device-tile > .device-tile-row:first-child > .device-tile-swatch { flex: 1 0 100%; height: 22px; margin-bottom: var(--s-2); padding-left: 5px; line-height: 22px; text-align: left; }
-.device-tile > .device-tile-row:first-child > .device-tile-type { padding-left: var(--s-2); }
+.device-tile > .device-tile-row:first-child > .device-tile-swatch { flex: 1 0 100%; height: 22px; margin-bottom: var(--s-2); padding-left: var(--s-3); border-radius: 0; line-height: 22px; text-align: left; }
+.device-tile > .device-tile-row:first-child > .device-tile-type { padding-left: var(--s-3); }
 .device-tile-swatch { flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 1px dashed var(--line-strong); border-radius: 2px; color: var(--ink-3); font-weight: 600; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 .device-tile-swatch[data-ink] { border: 0; box-shadow: inset 0 0 0 1px var(--swatch-ring); color: #fff; line-height: 16px; }
 .device-tile-swatch[data-ink=dark] { color: #1a1a1a; }
-.device-tile-type { min-width: 0; overflow: hidden; font: 600 13px/16px var(--font-ui); text-overflow: ellipsis; }
+.device-tile-type { min-width: 0; overflow: hidden; font: 400 13px/16px var(--font-ui); text-overflow: ellipsis; }
 .device-tile-use { flex: none; margin-left: auto; color: var(--info); }
-.device-tile-name { display: block; height: 16px; margin: 1px 0; padding: 0 var(--s-2); overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
-.device-tile-foot { position: absolute; right: var(--s-1); top: 28px; overflow: hidden; }
+.device-tile-name { display: block; height: 16px; margin: 1px 0; padding: 0 var(--s-3); overflow: hidden; color: var(--ink-3); font: var(--t-small); text-overflow: ellipsis; white-space: nowrap; }
+.device-tile-foot { position: absolute; right: var(--s-1); top: 26px; overflow: hidden; }
 .device-tile-left { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 :is(.device-tile, .device-bar) [data-tone=warn] { color: var(--status-warn); }
 .device-tile [data-tone=off] { color: var(--ink-disabled); }
@@ -171,6 +176,8 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
 .device-bar-colour { display: inline-flex; flex: none; justify-content: center; min-width: 28px; }
 .device-bar-colour .color-trigger.color-trigger { width: 28px; height: 28px; font-size: 0; }
 .device-bar .btn { flex: none; }
+.device-bar .btn-ghost { flex: none; margin-right: calc(-1 * var(--s-3)); padding: 0 var(--s-3); }
+.device-bar .btn-ghost:not(:last-child) { margin-right: 0; }
 .device-bar .btn.primary { font-weight: 600; }
 @media (pointer: fine) and (hover: hover) and (min-width: 600px) {
   .device-nozzles { --field-h: 28px; }
@@ -252,7 +259,6 @@ button.device-tile:focus-visible { outline: 2px solid var(--focus); outline-offs
   .device-history[data-printers] li { grid-template-columns: minmax(0, 1fr) auto; }
   .device-history[data-printers] time { grid-row: 3; }
   .device-job-actions .btn { min-height: 36px; }
-  .device-job-meta { gap: var(--s-2) var(--s-3); }
   .device-camera-toolbar button { width: 36px; height: 36px; }
 }
 

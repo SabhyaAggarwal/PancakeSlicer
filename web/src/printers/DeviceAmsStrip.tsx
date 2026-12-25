@@ -11,7 +11,6 @@ import { trayFilament } from '../multinozzle/ams';
 import { getState, useStore } from '../state/store';
 import { setTrayFilament, unloadFilament, type Tray } from './connections';
 import { pickSlotFilament, reportedUnits, setupOf } from './device-slots';
-import { NozzleBar } from './DeviceSlots';
 import { feedOf } from './feeds';
 import { materialNote, mismatch, slotOf, trayLibraryFilament, useFilamentType, usePrinterSlots, type SlotReport } from './slots';
 
@@ -108,7 +107,7 @@ function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, id
         options={[{ value: '', label: 'None' }, ...choices.map((c) => ({ value: c.key, label: c.name, search: `${c.name} ${c.type}` }))]}
         onValueChange={(next) => next !== chosen && choose(next)} />
       {match && <button type="button" className="btn" disabled={busy} onClick={() => choose(match)}>Use loaded</button>}
-      <button type="button" className="btn" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit spool'}</button>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit spool'}</button>
       {tray.active && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
     </div>
   </div>;
@@ -130,7 +129,7 @@ export function AmsCard({ printer, model, trays, busy, idle, act }: { printer: s
   const choose = (t: Tray) => (filament: string) => { setChoosing(true); void act(() => pickSlotFilament(printer, slotOf(t), filament, reportedUnits(trays, stored?.nozzles.length ?? 1, feedOf(model)?.maxUnits ?? Infinity), !!reportOf(t)?.spool)).finally(() => setChoosing(false)); };
   const saveTray = (t: Tray) => (type: string, colour: string) => act(async () => { await setTrayFilament(printer, { slot: slotOf(t), type, colour }); });
   const unload = () => { void act(async () => { await unloadFilament(printer); }); };
-  return <section className="device-card device-ams"><div className="device-slots-head"><h2>Filament</h2><NozzleBar printer={printer}/></div>
+  return <section className="device-card device-ams"><div className="device-slots-head"><h2>Filament</h2></div>
     <Strip sizes={groups.map((g) => g.trays.length)}>{groups.map((g) => <div key={g.key} className="device-strip-group" role="group" aria-label={g.label} data-n={g.trays.length} style={{ '--n': Math.min(4, g.trays.length) } as CSSProperties}>
       {groups.length > 1 && <span className="device-strip-label">{g.label}</span>}
       {g.trays.map((tray) => <Tile key={tray.id} printer={printer} tray={tray} where={g.where(tray)} slot={slotAt(tray)} colour={colourOf(tray)} chosen={chosenOf(tray)} name={choices.find((c) => c.key === chosenOf(tray))?.name}
@@ -143,7 +142,7 @@ export function AmsSkeleton({ printer }: { printer: string }) {
   const setup = useStore((s) => setupOf(s, printer)), counts = new Map<string, number>();
   for (const slot of setup?.slots ?? []) { const key = slot.tray?.startsWith('ams') ? slot.tray.split('.')[0] : slot.tray; if (key) counts.set(key, (counts.get(key) ?? 0) + 1); }
   const sizes = counts.size ? [...counts.values()] : [4];
-  return <section className="device-card device-ams"><div className="device-slots-head"><h2>Filament</h2><NozzleBar printer={printer}/></div>
+  return <section className="device-card device-ams"><div className="device-slots-head"><h2>Filament</h2></div>
     <div role="status" aria-busy="true" aria-label="Checking the AMS…"><Strip sizes={sizes}>{sizes.map((n, g) => <div key={g} className="device-strip-group" data-n={n} style={{ '--n': Math.min(4, n) } as CSSProperties}>
       {sizes.length > 1 && <span className="device-strip-label"><Skeleton width={48} height={10} style={{ margin: '3px 0' }}/></span>}
       {Array.from({ length: n }, (_, i) => <span key={i} className="device-tile"><Skeleton width={40} height={10} style={{ margin: '3px 0 7px' }}/><Skeleton width="80%" height={10}/></span>)}</div>)}</Strip>

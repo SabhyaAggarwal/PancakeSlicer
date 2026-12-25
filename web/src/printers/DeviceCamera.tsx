@@ -143,7 +143,7 @@ export function DeviceCamera({ printer, cover, light, lightLabel, cameraLabel, b
   if (error || (!loading && !camera)) {
     const why = error.replace(/^Camera unavailable\.?\s*/i, '');
     return <section className="device-camera device-camera-off" aria-label="Camera"><PrinterStill cover={cover} />
-      {error && <div className="device-camera-why" role="status"><strong>Camera unavailable</strong>{why && <span>{why}</span>}
+      {error && <div className="device-camera-why" role="status" title={why ?? undefined}><strong>Camera unavailable</strong>
         <button type="button" className="btn" onClick={() => retry(attempt + 1)}>Reconnect</button></div>}</section>;
   }
   return <section ref={frame} className={`device-camera ${watching ? '' : 'camera-hidden'}`} aria-label="Camera">

@@ -135,7 +135,7 @@ export function statusLine(st: PrinterStatus | undefined): string {
   const parts = [word + (st.progress != null && (st.state === 'printing' || st.state === 'paused') ? ` ${Math.round(st.progress * 100)}%` : '')];
   if (st.remaining_s && st.state === 'printing') {
     const m = Math.round(st.remaining_s / 60);
-    parts.push(m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${m} min left`);
+    parts.push(m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`);
   }
   if ((st.state === 'error' || st.state === 'failed') && st.detail && st.detail.toLowerCase() !== st.state) parts.push(st.detail);
   return joinParts(parts);
