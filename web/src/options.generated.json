@@ -15337,6 +15337,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:8759",
     "type_id": 8
   },
+  "support_skip_small_gaps": {
+    "key": "support_skip_small_gaps",
+    "type": "Bool",
+    "label": "No supports in small holes",
+    "full_label": "",
+    "tooltip": "Leave out supports under roofs that close a gap less than 6 mm wide between two walls, such as sideways screw holes up to about 10 mm, small windows and engraved letters. They hold themselves up, and supports in there are hard to dig out. Painted supports are kept.",
+    "category": "Support",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "support_interface_cross": {
     "key": "support_interface_cross",
     "type": "Bool",

@@ -77,6 +77,8 @@ SupportGeneratorLayersPtr generate_raft_base(
 
 float angle_across_part_lines(const PrintObject &object, coordf_t print_z, const ExPolygon &island, float angle);
 
+std::vector<Polygons> self_supporting_hole_roofs(const PrintObject &object);
+
 void tree_supports_generate_paths(ExtrusionEntitiesPtr &dst, const Polygons &polygons, const Flow &flow, const SupportParameters &support_params);
 
 void fill_expolygons_with_sheath_generate_paths(

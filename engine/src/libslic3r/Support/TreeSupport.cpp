@@ -1030,6 +1030,13 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
             polygons_append(blockers[i], std::move(grounded[i]));
     }
 
+    if (m_object_config->support_skip_small_gaps.value && is_auto(stype)) {
+        std::vector<Polygons> roofs = self_supporting_hole_roofs(*m_object);
+        blockers.resize(std::max(blockers.size(), roofs.size()));
+        for (size_t i = 0; i < roofs.size(); ++i)
+            polygons_append(blockers[i], std::move(roofs[i]));
+    }
+
     if (is_auto(stype) && config_remove_small_overhangs) {
         for (auto& cluster : overhangClusters) {
             cluster.is_sharp_tail = false;

@@ -1207,6 +1207,13 @@ struct SupportAnnotations
         object.project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers_layers);
         object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
 
+        if (object.config().support_skip_small_gaps.value && is_auto(object.config().support_type.value)) {
+            std::vector<Polygons> roofs = self_supporting_hole_roofs(object);
+            blockers_layers.resize(std::max(blockers_layers.size(), roofs.size()));
+            for (size_t i = 0; i < roofs.size(); ++i)
+                polygons_append(blockers_layers[i], std::move(roofs[i]));
+        }
+
         for (auto& blocker : blockers_layers) {
             if (!blocker.empty())
                 blocker = expand(union_(blocker), float(1000. * SCALED_EPSILON));

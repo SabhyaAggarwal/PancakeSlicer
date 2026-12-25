@@ -8805,6 +8805,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("support_skip_small_gaps", coBool);
+    def->label = L("No supports in small holes");
+    def->category = L("Support");
+    def->tooltip = L("Leave out supports under roofs that close a gap less than 6 mm wide between two walls, such as sideways screw holes up to "
+                     "about 10 mm, small windows and engraved letters. They hold themselves up, and supports in there are hard to dig out. "
+                     "Painted supports are kept.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("support_interface_cross", coBool);
     def->label = L("Cross the part's lines");
     def->category = L("Support");

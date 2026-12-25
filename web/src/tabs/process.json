@@ -3132,7 +3132,8 @@
             "raft_first_layer_expansion",
             "support_on_build_plate_only",
             "support_critical_regions_only",
-            "support_remove_small_overhang"
+            "support_remove_small_overhang",
+            "support_skip_small_gaps"
           ],
           "lines": [
             {
@@ -3250,6 +3251,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3163",
               "modes": {
                 "support_remove_small_overhang": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "support_skip_small_gaps"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "support_skip_small_gaps": "Simple"
               }
             }
           ],
@@ -5299,6 +5309,7 @@
     "support_on_build_plate_only": "Simple",
     "support_critical_regions_only": "Advanced",
     "support_remove_small_overhang": "Advanced",
+    "support_skip_small_gaps": "Simple",
     "raft_layers": "Advanced",
     "raft_contact_distance": "Advanced",
     "support_filament": "Simple",
@@ -7040,6 +7051,15 @@
       "effect": "enabled",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:1046",
       "condition_source": "have_support_material"
+    },
+    {
+      "options": [
+        "support_skip_small_gaps"
+      ],
+      "condition": "enable_support && (support_type == \"tree(auto)\" || support_type == \"normal(auto)\")",
+      "effect": "enabled",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "have_support_material && is_auto(support_type)"
     },
     {
       "options": [

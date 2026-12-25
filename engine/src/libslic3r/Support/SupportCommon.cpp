@@ -522,6 +522,77 @@ float angle_across_part_lines(const PrintObject &object, coordf_t print_z, const
     return angle;
 }
 
+std::vector<Polygons> self_supporting_hole_roofs(const PrintObject &object)
+{
+    const PrintObjectConfig &config = object.config();
+    const float              angle  = float(Geometry::deg2rad(std::min(config.support_threshold_angle.value + 1., 89.)));
+    const float              near   = float(scale_(0.05));
+    std::vector<ExPolygons>  roofs(object.layer_count()), shallow(object.layer_count()), supported(object.layer_count());
+    tbb::parallel_for(tbb::blocked_range<size_t>(1, object.layer_count()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++i) {
+            const Layer      &layer = *object.layers()[i];
+            const ExPolygons &below = object.layers()[i - 1]->lslices;
+            if (layer.regions().empty())
+                continue;
+            const float      width = float(layer.regions().front()->flow(frExternalPerimeter).width());
+            const float      reach = config.support_threshold_angle.value > 0 ? float(layer.height) / std::tan(angle) :
+                                                                                width - float(config.support_threshold_overlap.get_abs_value(width));
+            ExPolygons overhangs = diff_ex(layer.lslices, below);
+            if (overhangs.empty())
+                continue;
+            const ExPolygons steep = diff_ex(layer.lslices, offset_ex(below, float(scale_(reach))));
+            if (steep.empty()) {
+                shallow[i] = std::move(overhangs);
+                continue;
+            }
+            const ExPolygons over_narrow_gaps = offset2_ex(below, float(scale_(2.85)), -float(scale_(2.6)));
+            const ExPolygons anchors          = offset_ex(intersection_ex(layer.lslices, below), near);
+            ExPolygons       ceilings;
+            for (ExPolygon &roof : overhangs) {
+                if (!overlaps(ExPolygons{ roof }, steep)) {
+                    shallow[i].emplace_back(std::move(roof));
+                    continue;
+                }
+                const Polylines edge = to_polylines(roof);
+                double          loose = 0.;
+                for (const Polyline &line : diff_pl(edge, anchors))
+                    loose += line.length();
+                Polygons held;
+                for (const Polyline &line : intersection_pl(edge, anchors))
+                    append(held, offset(line, float(scale_(loose < scale_(12.) ? 3. : 1.5))));
+                bool holds = !held.empty() && offset_ex(diff_ex(ExPolygons{ roof }, held), -float(scale_(0.2))).empty();
+                if (holds) {
+                    if (ceilings.empty()) {
+                        ExPolygons above;
+                        for (size_t j = i; j < object.layer_count() && object.layers()[j]->print_z < layer.print_z + 1.5; ++j)
+                            append(above, object.layers()[j]->lslices);
+                        ceilings = diff_ex(union_ex(above), below);
+                    }
+                    for (const ExPolygon &ceiling : ceilings)
+                        if (overlaps(ExPolygons{ ceiling }, ExPolygons{ roof }))
+                            holds &= offset_ex(diff_ex(ExPolygons{ ceiling }, over_narrow_gaps), -near).empty();
+                }
+                (holds ? roofs : supported)[i].emplace_back(std::move(roof));
+            }
+        }
+    });
+    std::vector<Polygons> out(object.layer_count());
+    for (size_t i = 1; i < roofs.size(); ++i) {
+        auto on_support = [&supported, near, i](const ExPolygon &roof) {
+            return !supported[i - 1].empty() && overlaps(offset_ex(roof, near), supported[i - 1]);
+        };
+        for (ExPolygon &roof : shallow[i])
+            if (on_support(roof))
+                supported[i].emplace_back(std::move(roof));
+        for (ExPolygon &roof : roofs[i])
+            if (on_support(roof))
+                supported[i].emplace_back(std::move(roof));
+            else
+                append(out[i], to_polygons(roof));
+    }
+    return out;
+}
+
 static Polylines draw_perimeters(const ExPolygon &expoly, double clip_length)
 {
     Polylines polylines;

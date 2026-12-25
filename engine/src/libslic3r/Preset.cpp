@@ -1192,6 +1192,7 @@ static std::vector<std::string> s_Preset_print_options{
     "support_interface_spacing",
     "support_interface_loop_pattern",
     "support_interface_cross",
+    "support_skip_small_gaps",
     "support_top_z_distance",
     "support_on_build_plate_only",
     "support_critical_regions_only",
