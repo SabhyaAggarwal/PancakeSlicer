@@ -1260,6 +1260,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
 
   let maxWarp = 0, warpX = 0, warpY = 0, collMoves = 0;
   const liftMean = new Float32Array(n), curlMean = new Float32Array(n);
+  const colM = new Int32Array(n).fill(-1);
   for (let j = 0; j < plateCells.length; ++j) {
     const c = plateCells[j], wv = wPlate[j] * 1000;
     if (plateContact[j] && wv > maxWarp) { maxWarp = wv; warpX = x0 + ((c % nx) + 0.5) * dx; warpY = y0 + (Math.floor(c / nx) + 0.5) * dx; }
@@ -1268,7 +1269,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     if ((type[i] & 0x7f) !== 10) continue;
     const ax = pos[i * 3 - 3], ay = pos[i * 3 - 2], bx = pos[i * 3], by = pos[i * 3 + 1];
     const segs = Math.max(1, Math.min(12, Math.ceil(Math.hypot(bx - ax, by - ay) / (3 * dx))));
-    let wMax = 0, wSum = 0, cMax = 0, cSum = 0, hit = 0;
+    let wMax = 0, wSum = 0, cMax = 0, cSum = 0, hit = 0, bW = -1, bC = -1;
     for (let q = 0; q < segs; ++q) {
       const u = (q + 0.5) / segs;
       const ix = Math.floor((ax + (bx - ax) * u - x0) / dx), iy = Math.floor((ay + (by - ay) * u - y0) / dx);
@@ -1281,9 +1282,11 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       if (o < 0) continue;
       const wv = Math.max(0, wPlate[o] * 1000);
       hit++;
+      if (wv > bW) { bW = wv; bC = plateCells[o]; }
       if (plateContact[o]) { wSum += wv; if (wv > wMax) wMax = wv; } else { cSum += wv; if (wv > cMax) cMax = wv; }
     }
     if (!hit) continue;
+    colM[i] = bC;
     warp[i] = wMax; liftMean[i] = wSum / hit;
     curl[i] += cMax; curlMean[i] = curl[i] - cMax + cSum / hit;
     const hz = inp.height[i] > 0 ? inp.height[i] : hL;
@@ -1454,20 +1457,8 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     else { disp[i * 3] = cx; disp[i * 3 + 1] = cy; disp[i * 3 + 2] = cz; }
   }
 
-  const tCum = new Float32Array(n), colM = new Int32Array(n).fill(-1);
-  for (let i = 1, acc = 0; i < n; ++i) {
-    acc += time[i];
-    tCum[i] = acc;
-    if ((type[i] & 0x7f) !== 10) continue;
-    const ix = Math.floor(((pos[i * 3] + pos[i * 3 - 3]) / 2 - x0) / dx), iy = Math.floor(((pos[i * 3 + 1] + pos[i * 3 - 2]) / 2 - y0) / dx);
-    if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) continue;
-    let c = plateMap[iy * nx + ix] >= 0 ? iy * nx + ix : -1;
-    for (let r = 1; c < 0 && r <= 2; ++r) for (let dy = -r; dy <= r && c < 0; ++dy) for (let dxx = -r; dxx <= r && c < 0; ++dxx) {
-      const jx = ix + dxx, jy = iy + dy;
-      if (jx >= 0 && jy >= 0 && jx < nx && jy < ny && plateMap[jy * nx + jx] >= 0) c = jy * nx + jx;
-    }
-    colM[i] = c;
-  }
+  const tCum = new Float32Array(n);
+  for (let i = 1, acc = 0; i < n; ++i) { acc += time[i]; tCum[i] = acc; }
   const ckW = new Float32Array(ckList.length * ncol), ckC = new Uint8Array(ckList.length * ncol);
   ckList.forEach((ck, k) => { ckW.set(ck.w, k * ncol); ckC.set(ck.c, k * ncol); });
   const timeline: Timeline = {
