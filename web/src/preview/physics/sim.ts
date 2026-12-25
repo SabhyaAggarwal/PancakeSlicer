@@ -727,7 +727,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       solveColumn(start, band, dt, fanBase, tNow);
     }
     steps++;
-    if (tNow >= nextCk) { ckNow = tNow; warpSolve(); nextCk += ckEvery; }
+    if (tNow >= nextCk && tNow < ttot) { ckNow = tNow; warpSolve(); nextCk += ckEvery; }
   };
 
   const ncol = nxy;
@@ -1247,7 +1247,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
   }
   if (curLayer >= 0) layerSolve(curLayer);
   for (let k = 0; k < 3; ++k) { step(nextStep); nextStep += stepDt; }
-  ckNow = MS[0];
+  ckNow = Math.max(MS[0], ckList.length ? ckList[ckList.length - 1].t : 0);
   warpSolve(true);
   captureFrame(MS[0]);
 

@@ -94,13 +94,16 @@ function live(r: SimResult, channel: Channel, cursor: number, out: Float32Array)
     }
     return;
   }
-  let k = -1;
-  while (k + 1 < tl.ckT.length && tl.ckT[k + 1] <= t) k++;
   const last = tl.ckT.length - 1, nc = tl.ncol;
+  let k = -1;
+  for (let j = 0; j <= last; ++j) if (tl.ckT[j] <= t) k = j;
+  const k1 = Math.min(last, k + 1), t0 = k >= 0 ? tl.ckT[k] : 0, t1 = tl.ckT[k1];
+  const u = k1 > k && t1 > t0 ? Math.min(1, Math.max(0, (t - t0) / (t1 - t0))) : 1;
   for (let i = 1; i < n; ++i) {
     const c = tl.colM[i];
     if (c < 0) { out[i] = channel === 'curl' ? r.curl[i] : 0; continue; }
-    const w = k >= 0 ? tl.ckW[k * nc + c] : 0, con = k >= 0 ? tl.ckC[k * nc + c] : 1;
+    const w0 = k >= 0 ? tl.ckW[k * nc + c] : 0, w1 = last >= 0 ? tl.ckW[k1 * nc + c] : 0;
+    const w = w0 + (w1 - w0) * u, con = last >= 0 ? tl.ckC[k1 * nc + c] : 1;
     if (channel === 'warp') out[i] = con ? w : 0;
     else {
       const fin = last >= 0 && !tl.ckC[last * nc + c] ? tl.ckW[last * nc + c] : 0;
