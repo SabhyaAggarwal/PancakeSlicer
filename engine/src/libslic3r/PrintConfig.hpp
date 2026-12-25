@@ -131,6 +131,7 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral, ipFastGrid,
+    ipAdaptiveTriangles,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };

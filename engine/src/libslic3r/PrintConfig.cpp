@@ -324,7 +324,8 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
     { "octagramspiral", ipOctagramSpiral },
-    { "fastgrid", ipFastGrid }
+    { "fastgrid", ipFastGrid },
+    { "adaptivetriangles", ipAdaptiveTriangles }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -3703,6 +3704,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("line");
     def->enum_values.push_back("grid");
     def->enum_values.push_back("triangles");
+    def->enum_values.push_back("adaptivetriangles");
     def->enum_values.push_back("tri-hexagon");
     def->enum_values.push_back("cubic");
     def->enum_values.push_back("adaptivecubic");
@@ -3730,6 +3732,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Line"));
     def->enum_labels.push_back(L("Grid"));
     def->enum_labels.push_back(L("Triangles"));
+    def->enum_labels.push_back(L("Adaptive Triangles"));
     def->enum_labels.push_back(L("Tri-hexagon"));
     def->enum_labels.push_back(L("Cubic"));
     def->enum_labels.push_back(L("Adaptive Cubic"));
@@ -9629,8 +9632,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                        "whole assembly. Parts that touch or overlap are treated as one body and share a center; separate parts "
                        "(or distinct 3D objects) each get their own.\n"
                        "Useful when an assembly groups several objects that should each keep a consistent, self-centered infill.\n"
-                       "Adaptive Cubic and Support Cubic always center each part on itself, and Lightning infill is generated for "
-                       "the whole object and is unaffected.");
+                       "Adaptive Cubic and Support Cubic always center each part on itself, and Lightning and Adaptive Triangles "
+                       "infill are generated for the whole object and are unaffected.");
     def->mode     = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 

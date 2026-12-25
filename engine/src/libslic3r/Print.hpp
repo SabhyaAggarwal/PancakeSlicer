@@ -11,6 +11,7 @@
 #include "CommonDefs.hpp"
 #include "PrintBase.hpp"
 #include "Fill/FillAdaptive.hpp"
+#include "Fill/FillAdaptiveTriangles.hpp"
 #include "Fill/FillLightning.hpp"
 #include "Fill/FillTpmsAdaptive.hpp"
 
@@ -352,6 +353,7 @@ public:
     double                      max_z() const         { return m_max_z; }
     const Point& 			     center_offset() const  { return m_center_offset; }
     const TpmsRadialField*       tpms_radial_field(TpmsAdaptiveMode mode) const { return m_tpms_radial_fields[size_t(mode)].get(); }
+    const FillAdaptiveTriangles::Field* adaptive_triangles_field(size_t region_id) const { return region_id < m_adaptive_triangles_fields.size() ? m_adaptive_triangles_fields[region_id].get() : nullptr; }
     TriangleMesh                 object_frame_mesh(double &ground_offset) const;
     const Nonplanar::ConformalResult& conformal() const;
     bool auto_z_contouring() const { return m_shared_object ? m_shared_object->auto_z_contouring() : m_auto_z_contouring; }
@@ -559,6 +561,7 @@ private:
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
     FillLightning::GeneratorPtr prepare_lightning_infill_data();
     TpmsRadialFields prepare_tpms_radial_fields() const;
+    FillAdaptiveTriangles::Fields prepare_adaptive_triangles_fields() const;
 
     SupportNecessaryType is_support_necessary();
 
@@ -644,6 +647,7 @@ private:
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
     TpmsRadialFields m_tpms_radial_fields;
+    FillAdaptiveTriangles::Fields m_adaptive_triangles_fields;
 
     std::vector < VolumeSlices >            firstLayerObjSliceByVolume;
     std::vector<groupedVolumeSlices>        firstLayerObjSliceByGroups;

@@ -1816,6 +1816,17 @@ TpmsRadialFields PrintObject::prepare_tpms_radial_fields() const
     return fields;
 }
 
+FillAdaptiveTriangles::Fields PrintObject::prepare_adaptive_triangles_fields() const
+{
+    FillAdaptiveTriangles::Fields fields(this->num_printing_regions());
+    if (!m_layers.empty())
+        for (size_t region_id = 0; region_id < fields.size(); ++region_id)
+            if (const PrintRegionConfig &config = this->printing_region(region_id).config();
+                config.sparse_infill_density > 0 && config.sparse_infill_density < 100 && config.sparse_infill_pattern == ipAdaptiveTriangles)
+                fields[region_id] = std::make_unique<FillAdaptiveTriangles::Field>(*this, region_id, [this]() { m_print->throw_if_canceled(); });
+    return fields;
+}
+
 void PrintObject::clear_layers()
 {
     m_nonplanar_region_cache->clear();
@@ -4290,6 +4301,7 @@ void PrintObject::bridge_over_infill()
 
         this->m_adaptive_fill_octrees = this->prepare_adaptive_infill_data(surfaces_w_layer);
         this->m_tpms_radial_fields    = this->prepare_tpms_radial_fields();
+        this->m_adaptive_triangles_fields = this->prepare_adaptive_triangles_fields();
 
         std::vector<size_t> layers_to_generate_infill;
         for (const auto &pair : surfaces_by_layer) {

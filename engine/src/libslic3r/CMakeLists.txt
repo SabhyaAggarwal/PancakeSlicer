@@ -210,6 +210,8 @@ set(lisbslic3r_sources
     Fill/Fill3DHoneycomb.hpp
     Fill/FillAdaptive.cpp
     Fill/FillAdaptive.hpp
+    Fill/FillAdaptiveTriangles.cpp
+    Fill/FillAdaptiveTriangles.hpp
     Fill/FillBase.cpp
     Fill/FillBase.hpp
     Fill/FillConcentric.cpp

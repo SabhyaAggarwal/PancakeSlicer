@@ -33,6 +33,7 @@
 #include "Fill.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
 #include "FillAdaptive.hpp"
+#include "FillAdaptiveTriangles.hpp"
 #include "FillRectilinear.hpp"
 #include "FillLightning.hpp"
 #include "FillConcentricInternal.hpp"
@@ -1552,6 +1553,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             fill_concentric->print_object_config = &this->object()->config();
         } else if (surface_fill.params.pattern == ipLightning)
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
+        else if (surface_fill.params.pattern == ipAdaptiveTriangles)
+            dynamic_cast<FillAdaptiveTriangles::Filler *>(f.get())->field = this->object()->adaptive_triangles_field(surface_fill.region_id);
         bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
         double link_max_length = 0.;
         if (! surface_fill.params.bridge) {
@@ -1732,6 +1735,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipArchimedeanChords:
         case ipOctagramSpiral:
         case ipFastGrid:
+        case ipAdaptiveTriangles:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;
@@ -1754,6 +1758,8 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 
         if (surface_fill.params.pattern == ipLightning)
             dynamic_cast<FillLightning::Filler *>(f.get())->generator = lightning_generator;
+        else if (surface_fill.params.pattern == ipAdaptiveTriangles)
+            dynamic_cast<FillAdaptiveTriangles::Filler *>(f.get())->field = this->object()->adaptive_triangles_field(surface_fill.region_id);
 
         double link_max_length = 0.;
         if (!surface_fill.params.bridge) {
