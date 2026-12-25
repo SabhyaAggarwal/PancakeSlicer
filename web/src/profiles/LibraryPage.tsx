@@ -572,9 +572,9 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
     const act=adding ? (selected.length > 1 ? ()=>dispatch({type:'ESCAPE'}) : ()=>showLibrary(false)) : drill && mobilePane!=='list' ? backToList : selected.length > 1 ? ()=>dispatch({type:'ESCAPE'}) : null;
     if(act){event.preventDefault();act();}}}>
     <header className="pf-workspace-title">
-      <h1>Library</h1>
+      <h1 className="field-label-hidden">Library</h1>
       <Segmented label="Profile type" value={type} options={TYPES.map(([id,label])=>({id,label}))} onChange={v=>void leave(()=>{setDrafts({});clearFilters();pickType(v as PresetType);})}/>
-      <SettingsDetail compact/>
+      {type !== 'process' && <SettingsDetail compact/>}
     </header>
     <ProfileLibraryNotice/>
     {!adding && <RemovedElsewhere type={type} onRestored={key=>dispatch({type:'CLICK',key})}/>}

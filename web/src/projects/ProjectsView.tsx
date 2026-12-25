@@ -396,7 +396,7 @@ function Projects() {
   const head=view==='list' && <div className="pj-head" role="row"><span role="columnheader" className="pj-lead"/><span role="columnheader">Name</span><span role="columnheader" className="pj-col-objects">Objects</span><span role="columnheader" className="pj-col-edited">Edited</span><span role="columnheader" className="pj-row-actions"/></div>;
   const railItem=(key:string,label:string,on:boolean,n:number|undefined,open:()=>void,target?:Target)=>
     <button key={key} type="button" className={`pj-filter${on?' on':''}`} aria-current={on?'page':undefined} onClick={open} {...(target?dropTarget(target):{})}>
-      <span>{label}</span>{n!==undefined && <span className="pj-n">{n}</span>}
+      <span>{label}</span>{!!n && <span className="pj-n">{n}</span>}
     </button>;
   const tileEditing=!inTrash && (place.kind==='home' || !!placeFolder || searching) && subfolders.some(f=>f.id===editing);
   const tree=folderTree(folders).filter(({folder})=>!folderPath(folders,folder.parentId ?? null).some(a=>collapsed.has(a.id)));

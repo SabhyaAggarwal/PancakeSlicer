@@ -1,7 +1,7 @@
 :where(.orca-parity) .projects { --pj-actions-w: 64px; flex: 1; min-width: 0; min-height: 0; display: flex; container-type: inline-size; background: var(--panel); color: var(--text); overflow: hidden; }
 :where(.orca-parity) .pj-layout { flex: 1; min-width: 0; min-height: 0; display: flex; }
 
-:where(.orca-parity) .pj-side { flex: none; width: 224px; display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-4) var(--s-3); border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+:where(.orca-parity) .pj-side { flex: none; width: 264px; display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-4) var(--s-3); border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
 :where(.orca-parity) .pj-filter { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: var(--h-control); padding: 0 var(--s-3); border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); font: var(--t-body); text-align: left; cursor: pointer; }
 :where(.orca-parity) .pj-filter:hover { background: var(--hover); color: var(--text); }
 :where(.orca-parity) .pj-filter.on { background: var(--selected); color: var(--text); font-weight: 600; }
