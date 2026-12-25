@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -25,9 +24,6 @@ template<class T> class CarriedVector
 public:
     void start(size_t first_id, size_t room, size_t expected)
     {
-        m_items.clear();
-        if (m_items.capacity() > 2 * (room + expected))
-            m_items = {};
         m_items.reserve(room + expected);
         m_items.resize(room);
         m_first    = room;
@@ -57,29 +53,6 @@ private:
     std::vector<T> m_items;
     size_t         m_first{ 0 };
     size_t         m_first_id{ 0 };
-};
-
-template<class Buffer> class SpareBuffers
-{
-public:
-    Buffer take()
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_buffers.empty())
-            return {};
-        Buffer buffer = std::move(m_buffers.back());
-        m_buffers.pop_back();
-        return buffer;
-    }
-    void give(Buffer buffer)
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_buffers.emplace_back(std::move(buffer));
-    }
-
-private:
-    std::mutex          m_mutex;
-    std::vector<Buffer> m_buffers;
 };
 
 struct GCodeProcessor::Estimate
@@ -113,12 +86,9 @@ struct GCodeProcessor::Estimate
         unsigned int remaining_internal_g1_lines;
         unsigned int style;
         EMoveType    type;
-        bool         step : 1;
-        bool         step_on_previous : 1;
-        bool         follows_block : 1;
-        bool         arc_continuation : 1;
-        bool         stealth_arc_continuation : 1;
-        bool         own_vertex : 1;
+        uint8_t      flags;
+
+        bool has(uint8_t flag) const { return (flags & flag) != 0; }
     };
 
     struct Jump
@@ -180,9 +150,9 @@ struct GCodeProcessor::Estimate
         unsigned int         remaining_internal_g1_lines;
         unsigned int         context;
         EMoveType            type;
-        bool                 timed : 1;
-        bool                 arc_continuation : 1;
-        bool                 stealth_arc_continuation : 1;
+        uint8_t              flags;
+
+        bool has(uint8_t flag) const { return (flags & flag) != 0; }
     };
 
     struct SharedChunk
@@ -255,8 +225,7 @@ struct GCodeProcessor::Estimate
     Vec3d                     previous_tip{ Vec3d::Zero() };
     std::vector<Part>         parts;
 
-    void            clear();
-    bool            holds_step(size_t id) const { return (records[id].step && !records[id].step_on_previous) || (id + 1 < records.end_id() && records[id + 1].step_on_previous); }
+    bool            holds_step(size_t id) const { return (records[id].flags & (StepFlags::Step | StepFlags::OnPrevious)) == StepFlags::Step || (id + 1 < records.end_id() && records[id + 1].has(StepFlags::OnPrevious)); }
     static Move     vertex(const GCodeProcessor &processor, const Record &record, const Style &style, const AxisCoords &delta);
     static uint64_t temperature_key(unsigned int state, float temperature)
     {
@@ -272,11 +241,6 @@ struct GCodeProcessor::Estimator
     static constexpr size_t       CarriedSteps   = TimeProcessor::Planner::refresh_threshold;
     static constexpr size_t       CarriedRecords = 2 * CarriedSteps;
     static constexpr unsigned int NoStyle        = static_cast<unsigned int>(-1);
-
-    SpareBuffers<EstimatePtr>                     spare_estimates;
-    SpareBuffers<CarriedVector<Estimate::Record>> spare_records;
-    SpareBuffers<CarriedVector<PlannedBlock>>     spare_blocks;
-    SpareBuffers<std::vector<Estimate::Result>>   spare_results;
 
     bool                         serial{ false };
     size_t                       next_step{ 0 };
@@ -327,7 +291,7 @@ inline void GCodeProcessor::add_record(EMoveType type, const AxisCoords &delta, 
     unsigned int &style = scan.styles[(type == EMoveType::Travel ? 0 : type == EMoveType::Retract || type == EMoveType::Unretract ? 5 : 10) + axes];
     if (style == Estimator::NoStyle)
         style = add_style(type, axes);
-    const bool own_delta = step != nullptr && (step->on_previous || step->delta[Z] != delta[Z]);
+    const bool own_delta = step != nullptr && ((step->flags & StepFlags::OnPrevious) != 0 || step->delta[Z] != delta[Z]);
     if (own_delta || (scan.start_stale && m_start_position != scan.last_end))
         e.jumps.push_back({ e.records.end_id(), m_start_position, step != nullptr ? step->delta : delta });
     scan.start_stale = false;
@@ -340,12 +304,7 @@ inline void GCodeProcessor::add_record(EMoveType type, const AxisCoords &delta, 
     record.remaining_internal_g1_lines = step != nullptr ? step->remaining_internal_g1_lines : 0;
     record.style                       = style;
     record.type                        = type;
-    record.step                        = step != nullptr;
-    record.step_on_previous            = step != nullptr && step->on_previous;
-    record.follows_block               = step != nullptr && step->follows_block;
-    record.arc_continuation            = step != nullptr && step->arc_continuation;
-    record.stealth_arc_continuation    = step != nullptr && step->stealth_arc_continuation;
-    record.own_vertex                  = false;
+    record.flags                       = step != nullptr ? step->flags : 0;
     scan.last_end                      = m_end_position;
     scan.last_style                    = style;
 }

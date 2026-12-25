@@ -4992,36 +4992,24 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
 class RecycledBuffers
 {
 public:
-    using Lines = std::vector<GCodeReader::ParsedBuffer::Line>;
-
-    std::string text() { return this->take(m_texts); }
-    void        give(std::string text)
+    std::string text()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_texts.empty())
+            return {};
+        std::string text = std::move(m_texts.back());
+        m_texts.pop_back();
+        return text;
+    }
+    void give(std::string text)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_texts.emplace_back(std::move(text));
     }
-    Lines       lines() { return this->take(m_lines); }
-    void        give(GCodeReader::ParsedBuffer buffer)
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_texts.emplace_back(std::move(buffer.text));
-        m_lines.emplace_back(std::move(buffer.lines));
-    }
 
 private:
-    template<class Buffer> Buffer take(std::vector<Buffer> &buffers)
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (buffers.empty())
-            return {};
-        Buffer buffer = std::move(buffers.back());
-        buffers.pop_back();
-        return buffer;
-    }
-
     std::mutex               m_mutex;
     std::vector<std::string> m_texts;
-    std::vector<Lines>       m_lines;
 };
 
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
@@ -5122,11 +5110,11 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
     const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
     GCodeProcessor &processor = output_stream.processor();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
-               [spare_chunks, &recycled, &processor](std::string gcode) -> Parsed {
+               [spare_chunks, &processor](std::string gcode) -> Parsed {
                    CNumericLocalesSetter locales_setter;
                    while (!processor.is_compact() && spare_chunks->unsafe_size() < max_spare_chunks)
                        spare_chunks->push(Moves::make_chunk());
-                   return GCodeReader::parse(std::move(gcode), recycled.lines());
+                   return GCodeReader::parse(std::move(gcode));
                }) &
            tbb::make_filter<Parsed, Parsed>(slic3r_tbb_filtermode::serial_in_order,
                [&output_stream](Parsed gcode) -> Parsed {
@@ -5136,7 +5124,7 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
            tbb::make_filter<Parsed, Estimate>(slic3r_tbb_filtermode::serial_in_order,
                [&processor, &recycled](Parsed gcode) -> Estimate {
                    Estimate estimate = processor.scan_layer(gcode);
-                   recycled.give(std::move(gcode));
+                   recycled.give(std::move(gcode.text));
                    return estimate;
                }) &
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
@@ -5173,7 +5161,7 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    return estimate;
                }) &
            tbb::make_filter<Estimate, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&processor](Estimate estimate) { processor.settle(std::move(estimate)); });
+               [&processor](Estimate estimate) { processor.settle(*estimate); });
 }
 
 static auto cooling_filters(CoolingBuffer &cooling_buffer)

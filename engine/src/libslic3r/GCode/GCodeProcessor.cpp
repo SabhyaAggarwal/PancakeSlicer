@@ -4941,9 +4941,13 @@ SLIC3R_ALWAYS_INLINE void GCodeProcessor::move_to(const MoveTarget& target, G1Di
     ScannedStep step{};
     if constexpr (Scanned) {
         const bool arc = origin == G1DiscretizationOrigin::G2G3;
-        step = { delta_pos, remaining_internal_g1_lines, false, m_estimator->open_blocks > 0, arc && !m_arc_first_block, arc };
-        if (arc)
+        step.delta = delta_pos;
+        step.remaining_internal_g1_lines = remaining_internal_g1_lines;
+        step.flags = m_estimator->open_blocks > 0 ? StepFlags::Step | StepFlags::FollowsBlock : StepFlags::Step;
+        if (arc) {
+            step.flags |= m_arc_first_block ? StepFlags::StealthArcContinuation : StepFlags::ArcContinuation | StepFlags::StealthArcContinuation;
             m_arc_first_block = false;
+        }
         ++m_scan->steps;
         if (++m_estimator->open_blocks > TimeProcessor::Planner::refresh_threshold)
             add_flush(TimeProcessor::Planner::queue_size, 0.0f, EMoveType::Noop);
@@ -5011,7 +5015,8 @@ SLIC3R_ALWAYS_INLINE void GCodeProcessor::move_to(const MoveTarget& target, G1Di
                 set_end_position(0.5f * (new_pos + *first_vertex) + m_z_offset * Vec3f::UnitZ());
                 store_move_vertex(EMoveType::Seam);
                 set_end_position(curr_pos);
-                step.on_previous = moved = true;
+                step.flags |= StepFlags::OnPrevious;
+                moved = true;
             }
 
             m_seams_detector.activate(false);
@@ -6245,7 +6250,7 @@ std::optional<MultiNozzleUtils::NozzleInfo> GCodeProcessor::resolve_target_nozzl
 void GCodeProcessor::add_tool_change_time(float extra_time)
 {
     if (m_scan) {
-        m_scan->records[m_scan->records.end_id() - 1].step = true;
+        m_scan->records[m_scan->records.end_id() - 1].flags |= StepFlags::Step;
         ++m_scan->steps;
         ++m_estimator->open_blocks;
     } else

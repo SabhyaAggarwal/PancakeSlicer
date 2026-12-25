@@ -1462,7 +1462,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void finish_moves(Estimate& estimate) const;
         void commit(Estimate& estimate);
         void place_moves(Estimate& estimate) const;
-        void settle(EstimatePtr estimate);
+        void settle(Estimate& estimate);
         void add_object_masses(const Estimate& estimate);
         static bool is_scanned(const Estimate& estimate);
         bool is_compact() const { return m_compact; }
@@ -1538,14 +1538,15 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 mask |= 1u << int(axis);
             }
         };
+        struct StepFlags
+        {
+            enum : unsigned char { Step = 1, OnPrevious = 2, FollowsBlock = 4, ArcContinuation = 8, StealthArcContinuation = 16, OwnVertex = 32, Timed = 64 };
+        };
         struct ScannedStep
         {
-            AxisCoords   delta;
-            unsigned int remaining_internal_g1_lines;
-            bool         on_previous;
-            bool         follows_block;
-            bool         arc_continuation;
-            bool         stealth_arc_continuation;
+            AxisCoords    delta;
+            unsigned int  remaining_internal_g1_lines;
+            unsigned char flags;
         };
         void process_G1(const MoveTarget& target, G1DiscretizationOrigin origin = G1DiscretizationOrigin::G1, unsigned int remaining_internal_g1_lines = 0);
         template<bool Scanned> void move_to(const MoveTarget& target, G1DiscretizationOrigin origin, unsigned int remaining_internal_g1_lines);
