@@ -7349,6 +7349,16 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(105));
 
+    def = this->add("fit_sideways_holes", coBool);
+    def->label    = L("Fit sideways holes");
+    def->category = L("Quality");
+    def->tooltip  = L("Round holes lying on their side come out tight and droop at the top, because the edges of the layers "
+                      "stick into them and the last few layers hang in the air. This keeps every layer outside the drawn circle "
+                      "and slopes the top of the hole so each layer rests on the one below. Works on level holes up to 25 mm "
+                      "across.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("reinforce_holes", coBool);
     def->label    = L("Reinforce screw holes");
     def->category = L("Strength");

@@ -55,6 +55,7 @@
 #include "PrintConfig.hpp"
 #include "PrintBase.hpp"
 #include "ShortestPath.hpp"
+#include "SidewaysHoles.hpp"
 #include "AABBMesh.hpp"
 #include "libslic3r.h"
 #include "TriangleMeshSlicer.hpp"
@@ -1659,6 +1660,10 @@ void PrintObject::slice_volumes()
     m_print->throw_if_canceled();
 
     this->apply_conical_overhang();
+
+    if (!m_multiplanar && !m_native_field && !m_field && !print->config().belt_printer.value)
+        fit_sideways_holes(*this);
+    m_print->throw_if_canceled();
 
     if (const auto& volumes = this->model_object()->volumes;
         m_print->config().filament_diameter.size() > 1 &&

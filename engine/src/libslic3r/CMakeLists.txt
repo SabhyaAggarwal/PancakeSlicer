@@ -86,6 +86,8 @@ set(lisbslic3r_sources
     BrickWalls.hpp
     HoleWashers.cpp
     HoleWashers.hpp
+    SidewaysHoles.cpp
+    SidewaysHoles.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

@@ -12172,6 +12172,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 4
   },
+  "fit_sideways_holes": {
+    "key": "fit_sideways_holes",
+    "type": "Bool",
+    "label": "Fit sideways holes",
+    "full_label": "",
+    "tooltip": "Round holes lying on their side come out tight and droop at the top, because the edges of the layers stick into them and the last few layers hang in the air. This keeps every layer outside the drawn circle and slopes the top of the hole so each layer rests on the one below. Works on level holes up to 25 mm across.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "reinforce_holes": {
     "key": "reinforce_holes",
     "type": "Bool",
