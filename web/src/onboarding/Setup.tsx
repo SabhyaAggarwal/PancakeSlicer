@@ -117,8 +117,7 @@ function Printer() {
   }, [models]);
   const toggle = (n: number) => setNozzles((list) => list.includes(n) ? list.filter((x) => x !== n) : [...list, n].sort((a, b) => a - b));
   const next = () => { if (model) { choices = { ...choices, model, nozzles }; send({ type: 'NEXT' }); } };
-  return <Frame step="printer" foot={<>{model && model.nozzles.length > 0 && <div className="setup-row"><strong className="setup-picked">{model.model}</strong><div className="setup-chips" role="group" aria-label="Nozzle"><span className="setup-k">Nozzles</span>{model.nozzles.map((n) =>
-      <label key={n} className="modal-check"><Check checked={nozzles.includes(n)} onCheckedChange={() => toggle(n)} />{n} mm</label>)}</div></div>}<span className="setup-grow" />{failed && <span className="setup-test bad">{failed}</span>}
+  return <Frame step="printer" foot={<><span className="setup-grow" />{failed && <span className="setup-test bad">{failed}</span>}
     <Next disabled={!model || !nozzles.length} onClick={next} /></>}>
     <input className="text setup-search" type="search" placeholder="Search printers" aria-label="Search printers" value={search} onChange={(e) => setSearch(e.target.value)} />
     <div className="setup-printer">
@@ -131,6 +130,8 @@ function Printer() {
         </button>
       ))}</div>
     </div>
+    {model && model.nozzles.length > 0 && <div className="setup-nozzles" role="group" aria-label="Nozzle"><strong className="setup-picked">{model.model} nozzle</strong>{model.nozzles.map((n) =>
+      <label key={n} className="modal-check"><Check checked={nozzles.includes(n)} onCheckedChange={() => toggle(n)} />{n} mm</label>)}</div>}
   </Frame>;
 }
 
