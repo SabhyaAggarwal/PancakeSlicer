@@ -7,7 +7,7 @@ import { Caret } from './Caret';
 import { MenuButton } from './Menu';
 import { CAMERA_FACES, useViewItems } from './view-menu';
 
-const SIZE = 56, DEPTH = 640;
+const SIZE = 56;
 
 export function Navigator() {
   const { navigator } = useViewOptions(), items = useViewItems();
@@ -33,10 +33,10 @@ export function Navigator() {
         c.fromArray(f.n).applyMatrix4(m);
         t.copy(c).multiplyScalar(SIZE / 2);
         el.style.transform = `matrix3d(${a.x},${a.y},${a.z},0,${b.x},${b.y},${b.z},0,${c.x},${c.y},${c.z},0,${t.x},${t.y},${t.z},1)`;
-        const name = names.current[k], near = DEPTH / (DEPTH - t.z);
+        const name = names.current[k];
         if (!name) return;
         name.style.visibility = c.z > 0.3 ? 'visible' : 'hidden';
-        name.style.transform = `translate(-50%, -50%) translate(${Math.round(t.x * near)}px, ${Math.round(t.y * near)}px)`;
+        name.style.transform = `translate(-50%, -50%) translate(${Math.round(t.x)}px, ${Math.round(t.y)}px)`;
       });
       if(cube.current)cube.current.style.visibility='visible';
     };

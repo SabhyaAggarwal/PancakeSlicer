@@ -42,9 +42,9 @@ function Frame({ step, children, foot, title }: { step: string; children: ReactN
         <header className="setup-head">
           {at >= 0 ? <strong className="setup-name">Setup</strong> : <img src={appUrl('/logo.svg')} width={24} height={24} alt="" />}
           {title && <h1 className="setup-title">{title}</h1>}
-          {at >= 0 && <ol className="page-bar setup-steps" aria-label={`Step ${at + 1} of ${STEPS.length}`}>{STEPS.map((s, i) => <li key={s} className={`page-tab${i < at ? ' done' : ''}`} data-state={i === at ? 'active' : undefined} aria-current={i === at ? 'step' : undefined}>{i + 1}. {STEP_NAMES[s]}</li>)}</ol>}
           <button type="button" className="icon-btn setup-close" aria-label="Close setup" onClick={() => send({ type: 'CLOSE' })}><Glyph name="close" /></button>
         </header>
+        {at >= 0 && <ol className="page-bar setup-steps" aria-label={`Step ${at + 1} of ${STEPS.length}`}>{STEPS.map((s, i) => <li key={s} className={`page-tab${i < at ? ' done' : ''}`} data-state={i === at ? 'active' : undefined} aria-current={i === at ? 'step' : undefined}>{i + 1}. {STEP_NAMES[s]}</li>)}</ol>}
         <div className="setup-body">{children}</div>
         {foot && <footer className="setup-foot">{foot}</footer>}
       </div>

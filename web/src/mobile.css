@@ -10,8 +10,10 @@
   :where(.orca-parity) .compact-topbar { height: 48px; min-height: 48px; gap: 4px; padding: env(safe-area-inset-top) max(var(--bar-pad, 12px),env(safe-area-inset-right)) 0 max(4px,env(safe-area-inset-left)); }
   :where(.orca-parity) .topbar-project-context { flex: none; }
   :where(.orca-parity) .compact-topbar .menu-title, :where(.orca-parity) .mock-badge { display: none; }
-  :root.orca-parity .view-switch > .projects-button { display: none; }
-  :root.orca-parity .view-switch > .projects-button + .view-tab::before { border-left-width: 1px; border-top-left-radius: var(--slant-radius); border-bottom-left-radius: var(--slant-radius); }
+  @media (max-width: 599px) {
+    :root.orca-parity .view-switch > .projects-button { display: none; }
+    :root.orca-parity .view-switch > .projects-button + .view-tab::before { border-left-width: 1px; border-top-left-radius: var(--slant-radius); border-bottom-left-radius: var(--slant-radius); }
+  }
   :where(.orca-parity) .app-menu-button { min-width: 44px; height: 44px; padding: 0 4px; }
   :where(.orca-parity) .app-menu-button > .app-menu-caret { display: inline-flex; }
   :where(.orca-parity) .compact-topbar .tabbar { height: 48px; gap: 4px; }
@@ -277,10 +279,10 @@
   :where(.orca-parity) .workspace-rail[data-phone=true] .workspace-settings-body > .sidebar { padding-bottom: env(safe-area-inset-bottom); }
 }
 @media (min-width: 600px) and (max-width: 899px) {
-  :root.orca-parity .workspace-rail:not([data-phone=true]) > .workspace-sheet-heading { position: absolute; top: 8px; left: calc(100% + 8px); z-index: 4; min-height: 0; padding: 0; border: 0; background: var(--panel); border-radius: var(--r-3); }
-  :root.orca-parity .workspace-rail:not([data-phone=true]) > .workspace-sheet-heading > .workspace-sheet-handle { display: none; }
-  :root.orca-parity .workspace-sheet-done.icon-btn { width: 36px; height: 36px; }
-  :root.orca-parity .canvas-area[data-viewport=preview] .notifications { right: 52px; }
+  :root.orca-parity .workspace-rail:not([data-phone=true]) .workspace-sheet-heading { min-height: 45px; padding: 0 8px 0 4px; }
+  :root.orca-parity .workspace-rail:not([data-phone=true]) .workspace-sheet-heading strong { font: var(--t-page); }
+  :root.orca-parity .canvas-area[data-viewport=preview] .notifications { top: 52px; bottom: auto; right: 184px; }
+  :root.orca-parity .objects-panel:not([data-open]) { width: auto; }
   :root.orca-parity .preview > .legend.closed { top: 8px; left: calc(8px + var(--launch-w) + 4px + var(--view-w) + 4px); width: auto; }
   :root.orca-parity .legend.closed .lg-summary { display: flex; align-items: center; gap: var(--s-5); height: 34px; padding: 0 44px 0 var(--s-4); }
   :root.orca-parity .legend.closed .lg-stat-v { font: var(--t-title); }

@@ -202,7 +202,7 @@ export function TransformPanel() {
       onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()}
       onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => { e.stopPropagation(); close(); }}>
       <div className="xf-head"><span className="xf-label">{title}</span><button type="button" className="xf-fold" aria-label="Close transform" onClick={close}><Glyph name="close" size={14} /></button></div>
-      <div className="xf-selection">{plainName(v?.name ?? o.name)}</div>
+      {(v || objects.length > 1) && <div className="xf-selection">{plainName(v?.name ?? o.name)}</div>}
       {v ? <div className="xf-grid">{body}</div> : body}
     </Popover.Content></InLayer>
   </Popover.Root>;

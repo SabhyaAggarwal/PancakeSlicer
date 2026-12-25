@@ -220,7 +220,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
         widest = Math.max(widest, text(shown) + (def.nullable ? box : 0));
       });
     }
-    flow.style.setProperty('--label-w', `${Math.min(240, Math.ceil(widest) + 4)}px`);
+    flow.style.setProperty('--label-w', `${Math.min(240, Math.max(184, Math.ceil(widest) + 4))}px`);
   }, [!!editor, rowKeys, auxiliaryOn, pageIdx, !!env.silent_mode]);
   useEffect(() => {
     if (!focus || !desc) return;

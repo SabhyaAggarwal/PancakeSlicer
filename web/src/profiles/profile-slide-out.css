@@ -4,7 +4,7 @@
 @keyframes pso-open { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes pso-close { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 100% 0 0); } }
 @keyframes pso-fade { from { opacity: 0; } to { opacity: 1; } }
-:where(.orca-parity) .pso-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--s-4) var(--s-4) 0; overflow: hidden; animation: pso-fade 120ms ease-out 120ms both; }
+:where(.orca-parity) .pso-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; --pane: var(--s-3); --pf-head: 56px; padding: var(--s-4) var(--s-3) 0; overflow: hidden; animation: pso-fade 120ms ease-out 120ms both; }
 :where(.orca-parity) .pso-content > * { flex: 1; min-height: 0; }
 :where(.orca-parity) .pso-missing { padding: var(--s-5); color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { :where(.orca-parity) :is(.profile-slide-out, .profile-slide-out[data-state=closing], .pso-content) { animation: none; } }

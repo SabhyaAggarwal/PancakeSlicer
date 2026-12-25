@@ -79,7 +79,6 @@ export function TopBar() {
   const tab = useStore((st) => st.tab);
   const exportName = name;
   const kind = useStore(outputKind);
-  const exportLabel = kind === 'gcode.3mf' ? 'Export sliced file' : 'Export G-code';
   const exportTip = kind === 'gcode.3mf' ? 'Export current sliced file' : 'Export current plate as G-code';
   const hasPrinters = useStore((s) => s.printerConnections.enabled);
   const fileItems: MenuItem[] = [
@@ -93,8 +92,8 @@ export function TopBar() {
           { label: 'Add from ZIP…', action: () => void import('./ArchiveDialog').then((m) => m.importZipArchive(setArchive)), tip: 'Load models contained within a ZIP archive' },
           { label: 'Open G-code…', action: () => openGcode(), tip: 'Open a G-code file' },
           'sep',
-          { label: exportLabel, shortcut: `${MOD}+G`, action: () => void download(), disabled: !exportEnabled, tip: stale ? STALE_RESULT_TIP : exportTip },
-          ...(kind === 'gcode.3mf' ? [{ label: 'Export plain G-code (.gcode)', output: true, action: () => void download('gcode'), disabled: !exportEnabled, tip: stale ? STALE_RESULT_TIP : 'Export current plate as plain G-code' }] : []),
+          { label: kind === 'gcode.3mf' ? 'Export sliced file (.gcode.3mf)' : 'Export G-code (.gcode)', shortcut: `${MOD}+G`, action: () => void download(), disabled: !exportEnabled, tip: stale ? STALE_RESULT_TIP : exportTip },
+          ...(kind === 'gcode.3mf' ? [{ label: 'Export G-code (.gcode)', output: true, action: () => void download('gcode'), disabled: !exportEnabled, tip: stale ? STALE_RESULT_TIP : 'Export current plate as plain G-code' }] : []),
           ...(plates ? [{ label: 'Export sliced files for all plates', output: true, action: () => void exportAll(), disabled: !exportAllEnabled, tip: 'Export sliced files for all plates' }] : []),
           ...(hasPrinters ? [{ label: 'Send to printer…', output: true, action: () => setState({ appDialog: 'send' }), disabled: !exportEnabled || undecided, tip: undecided ? OFFER_UNDECIDED : 'Upload the sliced file to a printer' }] : []),
           'sep',
@@ -258,7 +257,7 @@ export function TabBar() {
           <span>Preview</span>
         </button>
         <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" onClick={() => setState({ tab: 'device' })}>
-          <span>Device</span><PrintingLabel/>
+          {tab === 'device' ? <span className="view-tab-wide"><span>Device</span><span aria-hidden>Device<PrintingLabel/></span></span> : <><span>Device</span><PrintingLabel/></>}
         </button>
         <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>

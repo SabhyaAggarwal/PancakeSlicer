@@ -17,7 +17,7 @@ import { MenuButton } from '../components/Menu';
 import { NozzleSize } from './NozzleSize';
 import { BuildPlateField } from './SetupRows';
 import { acknowledgeProfileSave, type ProfileSave } from './project-draft';
-import { requestPreset } from '../components/PresetCombo';
+import { PresetCombo, requestPreset } from '../components/PresetCombo';
 import { sameValue } from '../state/value-equality';
 import { Glyph } from '../components/Glyph';
 import { useMachine } from '../flow/fsm';
@@ -320,10 +320,10 @@ export function ProfileEditor({type, name, draft, initialAux, update: writeDraft
   </DetailPane>;
   if (!resolved.record || resolved.error) return <section className="pf-full-editor"><div className="pf-editor-error" role="alert"><strong>{resolved.record?.name ?? 'Profile unavailable'}</strong><p>{resolved.error ?? 'Oops! We couldn\'t load that profile.'}</p><button type="button" className="btn" onClick={() => void (async () => {try {const {loadCatalog}=await import('../actions');await loadCatalog();const s=getState();if(s.profileLibraryLoad.state==='failed')throw new Error(s.profileLibraryLoad.error);if(!findProfile(s,type,name))throw new Error('That profile is still unavailable.');} catch(e) {setError(e instanceof Error ? e.message : String(e));}})()}>Retry</button>{error && <p>{error}</p>}</div><button type="button" className="btn-ghost" onClick={onBack}>Close profiles</button></section>;
   return <DetailPane label={`Edit ${profileName}`} error={error ?? problem}
-    identity={<>{onClose && <button type="button" className="btn-ghost pf-leave" aria-label="Back to Prepare" onClick={onClose}><Glyph name="back"/>Prepare</button>}{naming !== null ? <input ref={nameInput} autoFocus onFocus={e => e.currentTarget.select()} className="pf-name-input" aria-label="Profile name" aria-invalid={!!nameError} aria-describedby={nameError ? `${key}-name-error` : undefined} value={naming} autoComplete="off" spellCheck={false}
+    identity={<>{onClose && <button type="button" className="btn-ghost pf-leave" aria-label="Back to Prepare" onClick={onClose}><Glyph name="back"/>Prepare</button>}{onClose && type === 'process' && naming === null ? <><span className="pf-editor-name"><strong>Print settings</strong></span><PresetCombo type="process" className="pf-editor-preset"/></> : naming !== null ? <input ref={nameInput} autoFocus onFocus={e => e.currentTarget.select()} className="pf-name-input" aria-label="Profile name" aria-invalid={!!nameError} aria-describedby={nameError ? `${key}-name-error` : undefined} value={naming} autoComplete="off" spellCheck={false}
         readOnly={snap.value === 'renaming'} onChange={e => m.send({type: 'TYPE', value: e.target.value})} onBlur={() => void commitName()}
         onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault(); void commitName();} else if (e.key === 'Escape' && snap.value === 'naming') {e.preventDefault(); e.stopPropagation(); m.send({type: 'CANCEL'});}}}/>
-        : <span className="pf-editor-name"><strong onClick={renamable ? startRename : undefined} data-renamable={renamable || undefined}>{onClose && type === 'process' ? profileName.replace(HEIGHT_PREFIX, '') : profileName}</strong>{dynamic && <DynamicBadge/>}{renamable && <button type="button" className="reset-icon pf-rename" aria-label="Rename" disabled={saving} onClick={startRename}><Glyph name="edit" size={14}/></button>}</span>}</>}
+        : <span className="pf-editor-name"><strong onClick={renamable ? startRename : undefined} data-renamable={renamable || undefined}>{profileName}</strong>{dynamic && <DynamicBadge/>}{renamable && <button type="button" className="reset-icon pf-rename" aria-label="Rename" disabled={saving} onClick={startRename}><Glyph name="edit" size={14}/></button>}</span>}</>}
     summary={nameError ? <div className="pf-editor-summary pf-name-error" id={`${key}-name-error`} role="alert">{nameError}</div> : <div className="pf-editor-summary">{type === 'process' ? autoPreferences(source) : type === 'machine' ? editorModel(profileName, values) : profileSummary(type, values)}{draft?.staged && <><Sep/>Includes project changes</>}</div>}
     controls={<>{(dirty || saving) && (newName !== null ? <span className="pf-save-as"><input className="text" autoFocus aria-label="New profile name" value={newName} disabled={saving}
           onChange={e => {setNewName(e.target.value); setError(null);}} onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault(); void save(newName);} else if (e.key === 'Escape') {e.preventDefault(); e.stopPropagation(); setNewName(null);}}}/>
@@ -348,7 +348,6 @@ export function ProfileEditor({type, name, draft, initialAux, update: writeDraft
   </DetailPane>;
 }
 
-const HEIGHT_PREFIX = /^\d+(\.\d+)?\s?mm\s+(?=\S)/;
 const editorModel = (name: string, values: Config) => { const model = String(valueAt(values.printer_model, 0) ?? ''); return name.includes(model) ? '' : model; };
 export function DetailPane({label, identity, summary, controls, error, children}: {label: string; identity: ReactNode; summary: ReactNode; controls: ReactNode; error?: string | null; children: ReactNode}) {
   return <section className="pf-full-editor" aria-label={label}>
