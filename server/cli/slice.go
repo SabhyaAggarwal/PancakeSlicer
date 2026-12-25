@@ -437,6 +437,33 @@ func (c *call) sendAny() error {
 
 func (c *call) preflight(id, printer string) error {
 	c.dry, c.DryRun = false, nil
+	if id != "" {
+		var report json.RawMessage
+		_, err := c.Do("GET", "/api/v1/slices/"+esc(id)+"/preflight?printer="+url.QueryEscape(printer), nil, nil, &report)
+		if err == nil {
+			var verdict struct {
+				Ready  bool `json:"ready"`
+				Checks []struct{ Status, Message string }
+			}
+			if err := json.Unmarshal(report, &verdict); err != nil {
+				return err
+			}
+			c.view(report, "|job")
+			if verdict.Ready {
+				return nil
+			}
+			reasons := []string{}
+			for _, check := range verdict.Checks {
+				if check.Status == "fail" {
+					reasons = append(reasons, check.Message)
+				}
+			}
+			return &Error{Exit: ExitRefused, Code: "not_ready", Message: "not ready to print: " + strings.Join(reasons, " ")}
+		}
+		if e, ok := c.missing(err, "").(*Error); !ok || e.Code != "server_too_old" {
+			return err
+		}
+	}
 	var status, matches json.RawMessage
 	var statusErr, matchErr error
 	var wg sync.WaitGroup
@@ -783,6 +810,15 @@ func (c *call) reprints() error {
 		}
 		q.Set("printer", conn.Printer)
 	}
+	var archive json.RawMessage
+	q.Set("reprintable", "1")
+	if _, err := c.Do("GET", "/api/v1/prints?"+q.Encode(), nil, nil, &archive); err == nil {
+		c.view(archive, "prints|id|id filename model created")
+		return nil
+	} else if e, ok := c.missing(err, "").(*Error); !ok || e.Code != "server_too_old" {
+		return err
+	}
+	q.Del("reprintable")
 	var list struct {
 		Sends []json.RawMessage `json:"sends"`
 	}

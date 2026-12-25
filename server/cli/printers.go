@@ -158,7 +158,7 @@ func (c *call) fleet() error {
 	_, err := c.Do("GET", "/api/v1/fleet/summary", nil, nil, &raw)
 	var e *Error
 	if err == nil {
-		c.view(raw, "printers|printer|name state progress remaining_s nozzle.actual bed.actual file")
+		c.view(raw, "printers|printer|name state progress_pct remaining_s nozzle.actual bed.actual file")
 		return nil
 	}
 	if !errors.As(err, &e) || e.Status != 404 {
@@ -421,6 +421,19 @@ func (c *call) whoami() error {
 		return &Error{Exit: ExitUnauthorized, Status: 401, Code: "unauthorized", Message: message}
 	}
 	scopes := []string{"read", "slice", "print", "admin"}
+	var self map[string]any
+	if _, err := c.Do("GET", "/api/v1/sessions", nil, nil, &self); err == nil && self["scopes"] != nil {
+		for key, value := range self {
+			if out[key] == nil || key == "token" {
+				out[key] = value
+			}
+		}
+		raw, err := json.Marshal(out)
+		if err == nil {
+			c.view(raw, "|url")
+		}
+		return err
+	}
 	if health.AccessTokens {
 		probes := []struct {
 			scope, method, path string

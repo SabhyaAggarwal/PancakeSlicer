@@ -170,8 +170,16 @@ start                   start after uploading (files don't by default)
 name=NAME               file name on the printer` + sendFlags},
 		{name: "inspect", args: "SLICE", about: "check a slice: time, flow, hotspots, curved layers, warnings", min: 1, flags: `
 search=TEXT  also return G-code lines with this text
-layer=N      also return G-code of this layer`, run: func(c *call) error {
-			return c.get("/slices/" + esc(c.args[0]) + "/inspect" + query(map[string]string{"search": c.str("search"), "layer": c.str("layer")}))
+layer=N      also return G-code of this layer
+line=N       also return G-code from this line
+context=N    lines around each match
+offset=N     matches to skip
+limit=N      most lines to return`, run: func(c *call) error {
+			q := map[string]string{}
+			for _, key := range []string{"search", "layer", "line", "context", "offset", "limit"} {
+				q[key] = c.str(key)
+			}
+			return c.get("/slices/" + esc(c.args[0]) + "/inspect" + query(q))
 		}},
 		{name: "compare", args: "SLICE SLICE", about: "what differs between two slices", min: 2, run: get("/slices/{0}/compare?to={1}")},
 		{name: "preview", args: "SLICE", about: "draw a slice as a PNG (also: render)", min: 1, run: (*call).render, flags: `
@@ -235,6 +243,7 @@ process=P    process, for orient and arrange` + outFlag},
 		}},
 
 		{name: "queue list", about: "the print queue", run: get("/print-queue"), view: "items|id|id filename printer added error"},
+		{name: "queue get", args: "ID", about: "one queued print", min: 1, run: func(c *call) error { return c.missing(get("/print-queue/{0}")(c), "reading one queue item") }},
 		{name: "queue add", args: "SLICE|PRINT", about: "queue a slice, or an earlier print", min: 1, acts: true, view: "|id", flags: "printer=SAVED  only on this printer" + strings.Replace(sendFlags, "\nno-wait                 return once the upload starts\nwait                    wait for the upload to finish (default)", "", 1), run: func(c *call) error {
 			options, err := c.options()
 			if err != nil {
@@ -273,6 +282,9 @@ process=P    process, for orient and arrange` + outFlag},
 		{name: "reprints start", args: "PRINT", about: "print one again; --dry-run checks the match", min: 1, long: true, acts: true, flags: startFlags, run: func(c *call) error {
 			return c.startPrint("/api/v1/prints/" + esc(c.args[0]) + "/start")
 		}},
+		{name: "reprints get", args: "PRINT", about: "one print, and when it was sent", min: 1, run: func(c *call) error { return c.missing(get("/prints/{0}")(c), "reading one print") }},
+		{name: "reprints download", args: "PRINT", about: "save its G-code", min: 1, flags: outFlag, run: func(c *call) error { return c.missing(fetch("/prints/{0}/gcode", ".gcode")(c), "downloading a print") }},
+		{name: "reprints delete", args: "PRINT", about: "forget a print", min: 1, acts: true, run: func(c *call) error { return c.missing(send("DELETE", "/prints/{0}")(c), "forgetting a print") }},
 		{name: "reprints printers", args: "PRINT", about: "which printers can take it", min: 1, run: get("/prints/{0}/printers"), view: "printers|printer|name state idle compatible"},
 		{name: "reprints thumbnail", args: "PRINT", about: "save its picture", min: 1, flags: outFlag, run: fetch("/prints/{0}/thumbnail", ".png")},
 
@@ -409,7 +421,7 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 		}},
 		{name: "folders delete", args: "FOLDER", about: "delete a folder and keep its projects", min: 1, acts: true, run: func(c *call) error { return c.folder("/{id}/delete", map[string]any{}) }},
 
-		{name: "library get", about: "every saved profile", run: get("/library")},
+		{name: "library get", args: "[KIND [PROFILE]]", about: "saved profiles: all, one kind or one profile", max: 2, run: (*call).getLibrary},
 		{name: "library import", args: "FILE...", about: "read profile files; --save keeps them", min: 1, max: -1, flags: "save  save what was read", run: (*call).importLibrary},
 		{name: "library export", about: "export profiles", flags: dataFlag + outFlag, run: func(c *call) error {
 			raw, err := c.data(`{"kind":"filament","ids":["ID"]}`)
@@ -427,6 +439,7 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 			return err
 		}},
 		{name: "library put", args: "KIND", about: "add a printer, process or filament, or change the fields given", min: 1, acts: true, flags: dataFlag, run: (*call).putLibrary},
+		{name: "library delete", args: "KIND PROFILE", about: "delete one that nothing uses", min: 2, acts: true, run: (*call).deleteLibrary},
 		{name: "library archive", args: "KIND PROFILE", about: "archive one, or bring it back", min: 2, acts: true, flags: "restore  bring it back", run: (*call).archiveLibrary},
 
 		{name: "profiles printers", about: "library and bundled printers", flags: searchFlags, view: "library+catalog|id|id name", run: func(c *call) error { return c.catalog("/printers") }},
@@ -459,6 +472,7 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 			}
 			return c.show("DELETE", "/api/v1/storage/"+c.args[0], nil)
 		}},
+		{name: "settings diagnostics", about: "engine, disk, queue and printer health in one answer", run: func(c *call) error { return c.missing(c.get("/diagnostics"), "diagnostics") }},
 		{name: "settings logs", about: "the server log", flags: "lines=N  last lines only" + outFlag, run: func(c *call) error {
 			return c.save("GET", "/api/v1/logs"+query(map[string]string{"lines": c.str("lines")}), nil, cmp.Or(c.str("o"), "-"))
 		}},

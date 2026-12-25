@@ -270,6 +270,43 @@ func (c *call) records(kind string) ([]map[string]any, error) {
 	return table(library.Document[libraryKinds[kind]], ""), err
 }
 
+func (c *call) getLibrary() error {
+	if len(c.args) == 0 {
+		return c.get("/library")
+	}
+	rows, err := c.records(c.args[0])
+	if err != nil {
+		return err
+	}
+	var out any = map[string]any{"items": rows}
+	if len(c.args) > 1 {
+		at := slices.IndexFunc(rows, func(row map[string]any) bool { return row["id"] == c.args[1] || row["name"] == c.args[1] })
+		if at < 0 {
+			return &Error{Exit: ExitNotFound, Code: "profile_missing", Message: fmt.Sprintf("there's no %s called %q in the library", c.args[0], c.args[1])}
+		}
+		out = rows[at]
+	}
+	raw, err := json.Marshal(out)
+	if err == nil {
+		c.view(raw, map[bool]string{true: "items|id|id name", false: "|id"}[len(c.args) == 1])
+	}
+	return err
+}
+
+func (c *call) deleteLibrary() error {
+	rows, err := c.records(c.args[0])
+	if err != nil {
+		return err
+	}
+	id := c.args[1]
+	for _, row := range rows {
+		if row["name"] == id {
+			id = fmt.Sprint(row["id"])
+		}
+	}
+	return c.missing(c.show("DELETE", "/api/v1/library/"+libraryKinds[c.args[0]]+"/"+esc(id), nil), "deleting one profile")
+}
+
 func (c *call) putLibrary() error {
 	raw, err := c.data(`{"name":"My PLA",...}`)
 	if err != nil {
