@@ -1676,6 +1676,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void start_estimator();
         void stop_estimator();
         void add_parts(Estimate& estimate);
+        void process_serially(Estimate& estimate);
         Vec3f last_move_position() const;
 
         void store_move_vertex(EMoveType type);

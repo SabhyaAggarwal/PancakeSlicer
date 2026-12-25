@@ -243,6 +243,9 @@ struct GCodeProcessor::Estimator
     static constexpr unsigned int NoStyle        = static_cast<unsigned int>(-1);
 
     bool                         serial{ false };
+    bool                         waits{ true };
+    size_t                       handed_layers{ 0 };
+    std::atomic<size_t>          settled_layers{ 0 };
     size_t                       next_step{ 0 };
     size_t                       next_record{ 0 };
     size_t                       open_blocks{ 0 };
@@ -267,6 +270,7 @@ struct GCodeProcessor::Estimator
     std::shared_ptr<Estimate::SharedChunk> open_chunk;
 
     void resume_serial(GCodeProcessor &processor, const Estimate::Carried &open) const;
+    bool settles();
 };
 
 inline size_t moved_axes(const std::array<double, 4> &delta)

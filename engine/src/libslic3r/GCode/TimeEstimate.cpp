@@ -4,10 +4,14 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <thread>
 #include <type_traits>
+
+#include <tbb/task_arena.h>
 
 namespace Slic3r {
 
@@ -713,11 +717,29 @@ void GCodeProcessor::Estimator::resume_serial(GCodeProcessor& processor, const E
         result.moves[result.moves.size() + id - open.first_record - open.records.size()].actual_feedrate = feedrate;
 }
 
+bool GCodeProcessor::Estimator::settles()
+{
+    const auto settled = [this]() { return settled_layers.load(std::memory_order_acquire) == handed_layers; };
+    if (settled())
+        return true;
+    if (!waits || tbb::this_task_arena::max_concurrency() < 2)
+        return false;
+    for (const auto give_up = std::chrono::steady_clock::now() + std::chrono::milliseconds(100); std::chrono::steady_clock::now() < give_up;) {
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+        if (settled())
+            return true;
+    }
+    return waits = false;
+}
+
 GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer& buffer)
 {
+    if (m_estimator && m_estimator->serial && !m_tool_kinematics && m_estimator->settles())
+        stop_estimator();
     if (!m_estimator)
         start_estimator();
     Estimator& scan = *m_estimator;
+    ++scan.handed_layers;
     EstimatePtr estimate = std::make_shared<Estimate>();
     Estimate& e = *estimate;
     e.scanned = !scan.serial;
@@ -1187,11 +1209,15 @@ void GCodeProcessor::place_moves(Estimate& e) const
 
 void GCodeProcessor::settle(Estimate& e)
 {
-    if (e.scanned && e.serial_from != size_t(-1))
-        m_estimator->resume_serial(*this, e.tail);
-    if (e.serial_from == size_t(-1))
-        return;
+    if (e.serial_from != size_t(-1))
+        process_serially(e);
+    m_estimator->settled_layers.fetch_add(1, std::memory_order_release);
+}
 
+void GCodeProcessor::process_serially(Estimate& e)
+{
+    if (e.scanned)
+        m_estimator->resume_serial(*this, e.tail);
     settings_changed();
     size_t line_id = 0;
     GCodeReader::replay(e.buffer,
