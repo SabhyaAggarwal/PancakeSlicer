@@ -606,13 +606,17 @@ export function nearestFreeSpot(objects: PlateObject[], size: THREE.Vector2, fro
   return best;
 }
 
+function edgeDistance(a: THREE.Vector2, b: THREE.Vector2, x: number, y: number): number {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+}
+
 function inPolygon(poly: THREE.Vector2[], x: number, y: number): boolean {
   let c = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i], b = poly[j];
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
-    if (Math.hypot(x - a.x - t * dx, y - a.y - t * dy) <= 1e-3) return true;
+    if (edgeDistance(a, b, x, y) <= 1e-3) return true;
     if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c;
   }
   return c;

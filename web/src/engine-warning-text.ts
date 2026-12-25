@@ -27,8 +27,18 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   slant_flat: () => 'Slant printed it with flat layers',
   multiplanar_auto: () => 'Auto printed it in several planes',
   rotary_planar: () => 'Printed with flat layers on the rotary axis',
+  filament_changes_not_reduced: () => 'Fewer filament changes had no effect',
   sublayer_walls_skipped: () => 'Half-height walls were skipped',
   loop_pile_skipped: () => 'Loop pile skipped',
+  brick_walls_skipped: () => 'Brick walls were skipped',
+  purge_inside_skipped: () => 'Purge inside the part had no effect—it needs one nozzle, all parts printed together and no flushing into objects',
+  brick_walls_limited: () => 'Brick walls stop below the curved tops',
+  base_too_small: () => 'This part will fall over even with a weighed down base',
+  brace_no_room: () => 'No room for tear-off braces beside this part',
+  insert_pauses_no_command: () => 'This printer has no pause command, so nut and magnet pockets close without stopping. Add one under Machine G-code.',
+  insert_pauses_skipped: () => 'No pauses for nuts and magnets, they only work when printing by layer',
+  part_sways: (p) => p.slowed ? `Slowed above ${n(p.height)} mm because it sways on the moving bed—turned ${n(p.turn)}° it would not`
+    : `Sways on the moving bed above ${n(p.height)} mm—${p.turn ? `turn it ${n(p.turn)}° or ` : ''}${p.unset ? 'set a normal printing acceleration so it can be slowed' : 'turn on Steady tall parts'}`,
   vase_waves_skipped: () => 'Rim waves skipped',
   vase_waves_limited: (p) => `Rim height lowered to ${p.height} mm`,
   atom_toolpath_note: () => 'Note from the imported toolpath',
@@ -65,7 +75,7 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   object_warning: null,
 };
 const WITH_DETAIL = new Set(['curved_top_flat_share', 'curved_shells_only', 'smooth_morph_limited', 'auto_printed_curved', 'auto_switched_flat',
-  'slant_flat', 'multiplanar_auto', 'rotary_planar', 'sublayer_walls_skipped', 'loop_pile_skipped', 'vase_waves_skipped', 'vase_waves_limited', 'atom_toolpath_note', 'may_need_support',
+  'slant_flat', 'multiplanar_auto', 'rotary_planar', 'filament_changes_not_reduced', 'sublayer_walls_skipped', 'loop_pile_skipped', 'brick_walls_skipped', 'brick_walls_limited', 'vase_waves_skipped', 'vase_waves_limited', 'atom_toolpath_note', 'may_need_support',
   'precise_seam', 'imex_mode_fallback', 'clearance_hits', 'clearance_repair_summary', 'clearance_residual_hits', 'head_profile_fallback']);
 
 export function warningText(w: EngineWarning): string | null {
@@ -79,6 +89,7 @@ export interface PlainWarning {
   code: string;
   text: string | null;
   detail?: string;
+  setting?: string;
 }
 
 export function plainWarnings(warnings: EngineWarning[], objectNames: string[]): PlainWarning[] {
@@ -88,7 +99,7 @@ export function plainWarnings(warnings: EngineWarning[], objectNames: string[]):
     const named = !w.object && w.code === 'object_warning' ? /^(.+?): (.+)$/s.exec(w.detail ?? '') : null;
     if (named && names.has(bareName(named[1]))) return { object: bareName(named[1]), code: w.code, text: named[2] };
     const object = w.object && names.has(bareName(w.object)) ? bareName(w.object) : w.object;
-    return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
+    return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(w.code === 'part_sways' && !w.params?.slowed ? { setting: w.params?.unset ? 'default_acceleration' : 'steady_tall_parts' } : {}), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
   });
 }
 

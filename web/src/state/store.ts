@@ -13,6 +13,7 @@ import type { ProjectPlate } from '../plater/threemf';
 import { OPTIONS, type OptionMode } from '../options';
 import { undo, undoable } from './history';
 import type { PaintKind, Painting } from '../plater/paint';
+import type { Spot } from '../plater/testPiece';
 import type { EngineWarning } from '../engine-warnings';
 import { NOTICES, noticeText, type NoticeCode, type NoticeKind, type NoticeParams } from '../notice-codes';
 import { type ProjectProfileReferences, type ProfileRecovery } from '../profiles/ownership';
@@ -227,14 +228,15 @@ export interface State {
   selected: Selected | null;
   gizmo: Gizmo;
   uniformScale: boolean;
-  contextMenu: { x: number; y: number; object?: number; instance?: number; volume?: number } | null;
+  keepHoles: boolean;
+  contextMenu: { x: number; y: number; object?: number; instance?: number; volume?: number; spot?: Spot & { instance: number } } | null;
   renaming: number | null;
   meshErrors: Record<number, number>;
   clipboard: PlateObject[];
   processVariant: { layerHeight: number } | null;
   projectMaterials: { colours: string[]; matrix: number[] | null; multiplier: number | null; builds?: { object: number; instance: number }[] } | null;
   flushDialog: boolean;
-  appDialog: 'about' | 'shortcuts' | 'send' | 'setup' | 'plate' | 'clone' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' | 'what' | null;
+  appDialog: 'about' | 'shortcuts' | 'send' | 'setup' | 'plate' | 'clone' | 'stack' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' | 'what' | null;
   calibDialog: CalibMenu | `save:${import('../calibration-result').CalibrationTest}` | null;
   printerConnections: PrinterConnections;
   events: LayerEvent[];
@@ -327,6 +329,7 @@ let state: State = {
   selected: null,
   gizmo: 'none',
   uniformScale: true,
+  keepHoles: false,
   contextMenu: null,
   renaming: null,
   meshErrors: {},

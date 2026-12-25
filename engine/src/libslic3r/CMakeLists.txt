@@ -84,6 +84,62 @@ set(lisbslic3r_sources
     BlacklistedLibraryCheck.hpp
     BoundingBox.cpp
     BoundingBox.hpp
+    FlatFaces.cpp
+    FlatFaces.hpp
+    RoundCurves.cpp
+    RoundCurves.hpp
+    BridgeEnds.cpp
+    BridgeEnds.hpp
+    BandLines.cpp
+    BandLines.hpp
+    BrickWalls.cpp
+    BrickWalls.hpp
+    ColourBands.cpp
+    ColourBands.hpp
+    HangingHoles.cpp
+    HangingHoles.hpp
+    GripRibs.cpp
+    GripRibs.hpp
+    HoleWashers.cpp
+    HoleWashers.hpp
+    SidewaysHoles.cpp
+    SidewaysHoles.hpp
+    SolidFeet.cpp
+    SolidFeet.hpp
+    InsertPauses.cpp
+    InsertPauses.hpp
+    TearOffBraces.cpp
+    TearOffBraces.hpp
+    HiddenColours.cpp
+    HiddenColours.hpp
+    HoveringFeet.cpp
+    HoveringFeet.hpp
+    SteadyBase.cpp
+    SteadyBase.hpp
+    RoundHoles.cpp
+    RoundHoles.hpp
+    JoinWalls.cpp
+    JoinWalls.hpp
+    SolidTeeth.cpp
+    SolidTeeth.hpp
+    JointGaps.cpp
+    JointGaps.hpp
+    VaseRibs.cpp
+    VaseRibs.hpp
+    InterfaceSwaps.cpp
+    InterfaceSwaps.hpp
+    BedSway.cpp
+    BedSway.hpp
+    VaseSlopes.cpp
+    VaseSlopes.hpp
+    FloorEdges.cpp
+    FloorEdges.hpp
+    Stiffness.cpp
+    Stiffness.hpp
+    LineDirections.cpp
+    LineDirections.hpp
+    HiddenPurge.cpp
+    HiddenPurge.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp
@@ -174,12 +230,16 @@ set(lisbslic3r_sources
     Fill/Fill3DHoneycomb.hpp
     Fill/FillAdaptive.cpp
     Fill/FillAdaptive.hpp
+    Fill/FillAdaptiveTriangles.cpp
+    Fill/FillAdaptiveTriangles.hpp
     Fill/FillBase.cpp
     Fill/FillBase.hpp
     Fill/FillConcentric.cpp
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillStaggered.cpp
+    Fill/FillStaggered.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -196,6 +256,10 @@ set(lisbslic3r_sources
     Fill/FillLightning.hpp
     Fill/FillLine.cpp
     Fill/FillLine.hpp
+    Fill/FillOneStroke.cpp
+    Fill/FillOneStroke.hpp
+    Fill/FillOpenFlow.cpp
+    Fill/FillOpenFlow.hpp
     Fill/FillPlanePath.cpp
     Fill/FillPlanePath.hpp
     Fill/FillRectilinear.cpp
@@ -275,6 +339,10 @@ set(lisbslic3r_sources
     GCode/ConflictChecker.hpp
     GCode/CoolingBuffer.cpp
     GCode/CoolingBuffer.hpp
+    GCode/CoolingShare.cpp
+    GCode/CoolingShare.hpp
+    GCode/GentleMoves.cpp
+    GCode/GentleMoves.hpp
     GCode/TimelapsePosPicker.cpp
     GCode/TimelapsePosPicker.hpp
     GCode.cpp
@@ -297,6 +365,8 @@ set(lisbslic3r_sources
     GCode/RetractWhenCrossingPerimeters.hpp
     GCode/SeamPlacer.cpp
     GCode/SeamPlacer.hpp
+    GCode/ThreadSeams.cpp
+    GCode/ThreadSeams.hpp
     GCode/SeamOcclusion.hpp
     GCode/PreciseSeam.cpp
     GCode/PreciseSeam.hpp
@@ -359,6 +429,10 @@ set(lisbslic3r_sources
     KDTreeIndirect.hpp
     Layer.cpp
     Layer.hpp
+    LayerGaps.cpp
+    LayerGaps.hpp
+    LiftingEdges.cpp
+    LiftingEdges.hpp
     LayerRegion.cpp
     ZRivets.cpp
     ZRivets.hpp
@@ -462,6 +536,8 @@ set(lisbslic3r_sources
     Shape/TextShape.hpp
     ShortEdgeCollapse.cpp
     ShortEdgeCollapse.hpp
+    SharedWalls.cpp
+    SharedWalls.hpp
     ShortestPath.cpp
     ShortestPath.hpp
     SLA/AGGRaster.hpp
@@ -518,6 +594,8 @@ set(lisbslic3r_sources
     Support/SupportParameters.hpp
     Support/SupportSpotsGenerator.cpp
     Support/SupportSpotsGenerator.hpp
+    Support/SupportStrips.cpp
+    Support/SupportStrips.hpp
     Support/TreeModelVolumes.cpp
     Support/TreeModelVolumes.hpp
     Support/TreeSupport3D.cpp

@@ -6,6 +6,7 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include <utility>
 #include <vector>
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 
@@ -27,6 +28,7 @@ public:
     void        reset_once_modifiers()  { m_use_external_mp_once = false; m_disabled_once = false; }
 
     void        init_layer(const Layer &layer);
+    void        keep_strings_short(bool keep) { m_short_strings = keep; }
 
     Polyline    travel_to(const GCode& gcodegen, const Point& point)
     {
@@ -50,6 +52,27 @@ public:
     };
 
 private:
+    struct Island
+    {
+        ExPolygon                              shape;
+        BoundingBox                            box;
+        Polygons                               rings;
+        Points                                 rim;
+        ExPolygons                             rooms;
+        Boundary                               walk;
+        std::vector<std::pair<size_t, Lines>>  gaps;
+    };
+
+    void        init_islands(const Layer &layer, const Point &origin);
+    const Lines &gaps_between(size_t from, size_t to);
+    Polyline    short_string_travel(const Layer &layer, const Point &start, const Point &end);
+
+    std::vector<Island> m_islands;
+    Polygons            m_tops;
+    double              m_islands_z { -1. };
+    Point               m_islands_origin { 0, 0 };
+    bool                m_short_strings { false };
+
     bool           m_use_external_mp { false };
     bool           m_use_external_mp_once { false };
     bool           m_disabled_once { true };

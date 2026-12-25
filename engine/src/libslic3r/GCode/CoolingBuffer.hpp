@@ -2,6 +2,7 @@
 #define slic3r_CoolingBuffer_hpp_
 
 #include "../Point.hpp"
+#include "GentleMoves.hpp"
 #include <cstddef>
 #include <map>
 #include <string>
@@ -19,6 +20,7 @@ struct PerExtruderAdjustments;
 class CoolingBuffer {
     struct SpareLines;
 public:
+    static constexpr const char *CoolingShareTag = ";_COOLING_SHARE:";
     static constexpr const char *ZaaMaxFeedTag = ";_ZAA_MAX_FEED:";
     CoolingBuffer(GCode &gcodegen);
     void        reset(const Vec3d &position);
@@ -28,6 +30,7 @@ public:
 private:
 	CoolingBuffer& operator=(const CoolingBuffer&) = delete;
     std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time);
+    float       take_cooling_share();
     float       calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     float       apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
@@ -53,6 +56,7 @@ private:
     unsigned int                m_current_nozzle;
     int                         m_current_fan_speed;
     bool                        m_belt_band_active = false;
+    GentleMoves                 m_gentle_moves;
 };
 
 }

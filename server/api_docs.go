@@ -159,6 +159,7 @@ var apiGroups = []apiGroup{
 		{"listVersions", "A project's saved versions and when each was printed"},
 		{"getVersion", "A project as it was in one version"},
 		{"versionSummary", "Profiles and picture of one version"},
+		{"versionLayers", "Layer heights of the slice kept with a version"},
 		{"sealVersion", "Keep the latest version from being replaced"},
 		{"attachVersionSlice", "Keep a slice with a version"},
 		{"openVersionSlice", "Bring back a slice kept with a version"},

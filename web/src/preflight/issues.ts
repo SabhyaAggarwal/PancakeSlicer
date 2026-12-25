@@ -1,6 +1,6 @@
 import { objectValues } from '../profiles/view';
 import * as THREE from 'three';
-import { arrangeAll, bedArea } from '../actions';
+import { arrangeAll, bedArea, turnOntoBed, turnsToFit } from '../actions';
 import type { Config } from '../api/types';
 import { instanceBox, objectMatrix, outsideBed } from '../plater/geometry';
 import { nozzleLabel, outOfReach } from '../plater/nozzleReach';
@@ -123,6 +123,7 @@ async function check(s: State) {
   const machine = printer.values;
   const area = bedArea(), height = num(machine.printable_height, 0);
   const out = area.length ? outsideBed(s.objects, area, height) : new Set<number>();
+  const turns = out.size ? turnsToFit(s) : null;
   const reach = outOfReach(s);
   const next: Issue[] = [];
   for (const o of s.objects) {
@@ -136,7 +137,7 @@ async function check(s: State) {
       const b = instanceBox(o, off), size = b.getSize(new THREE.Vector3());
       const xs = area.map((p) => p.x), ys = area.map((p) => p.y);
       const fits = size.x <= Math.max(...xs) - Math.min(...xs) && size.y <= Math.max(...ys) - Math.min(...ys) && size.z <= height;
-      push('bed', new Uint32Array(), fits ? { label: 'Arrange', run: () => arrangeAll(false) } : { label: 'Scale to fit', run: () => scaleToBuildVolume(o.id) });
+      push('bed', new Uint32Array(), turns?.has(o.id) ? { label: 'Turn to fit', run: turnOntoBed } : fits ? { label: 'Arrange', run: () => arrangeAll(false) } : { label: 'Scale to fit', run: () => scaleToBuildVolume(o.id) });
     } else {
       const missed = o.instances.flatMap((i) => { const r = reach.get(i.id); return r ? [{ id: i.id, ...r }] : []; });
       if (missed.length) {

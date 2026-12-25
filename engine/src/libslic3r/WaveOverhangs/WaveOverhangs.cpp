@@ -20,6 +20,7 @@
 #include "Polyline.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
+#include "Support/SupportStrips.hpp"
 #include "libslic3r.h"
 
 #include <oneapi/tbb/parallel_for.h>
@@ -30,7 +31,7 @@ bool enabled(const PrintRegionConfig &region, const PrintObject &object)
 {
     const NonplanarMode mode = object.requested_nonplanar_mode();
     const NonplanarMode resolved = object.config().nonplanar_mode.value;
-    return region.wave_overhangs.value && mode != NonplanarMode::SmoothMorph && resolved != NonplanarMode::SmoothMorph &&
+    return region.wave_overhangs.value && support_span(object.config()) == 0. && mode != NonplanarMode::SmoothMorph && resolved != NonplanarMode::SmoothMorph &&
            object.print()->calib_mode() == CalibMode::Calib_None;
 }
 

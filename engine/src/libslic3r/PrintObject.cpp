@@ -68,6 +68,7 @@
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
+#include "SharedWalls.hpp"
 #include "Slicing.hpp"
 #include "Tesselate.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -133,6 +134,17 @@
 #include "BeltBrim.hpp"
 #include "libslic3r/WaveOverhangs/WaveOverhangs.hpp"
 #include "ZRivets.hpp"
+#include "BrickWalls.hpp"
+#include "LineDirections.hpp"
+#include "HoleWashers.hpp"
+#include "SolidFeet.hpp"
+#include "TearOffBraces.hpp"
+#include "SteadyBase.hpp"
+#include "SolidTeeth.hpp"
+#include "VaseRibs.hpp"
+#include "InterfaceSwaps.hpp"
+#include "VaseSlopes.hpp"
+#include "FloorEdges.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -440,6 +452,8 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
                         if (!layerm->fills.entities.empty() && do_infill_filament_detect) {
                             if (!fill_expolys) {
                                 fill_expolys = layerm->fill_expolygons;
+                                if (this->config().one_piece_colors)
+                                    append(*fill_expolys, to_expolygons(layerm->fill_surfaces.surfaces));
                                 fill_bbox = get_extents(*fill_expolys);
                             }
                             if (fill_bbox.overlap(unprintable_area_bbox[idx]) &&
@@ -470,6 +484,8 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
                             if (!wall_expolys) {
                                 if (!fill_expolys) {
                                     fill_expolys = layerm->fill_expolygons;
+                                    if (this->config().one_piece_colors)
+                                        append(*fill_expolys, to_expolygons(layerm->fill_surfaces.surfaces));
                                     fill_bbox = get_extents(*fill_expolys);
                                 }
                                 wall_expolys = diff_ex(layerm->raw_slices, *fill_expolys);
@@ -503,6 +519,7 @@ void PrintObject::make_perimeters()
     if (! this->set_started(posPerimeters))
         return;
 
+    m_brick_walls_laid = false;
     m_print->set_status(15, L("Generating walls"));
     BOOST_LOG_TRIVIAL(info) << "Generating walls..." << log_memory_info();
 
@@ -563,6 +580,13 @@ void PrintObject::make_perimeters()
         BOOST_LOG_TRIVIAL(debug) << "Generating extra perimeters for region " << region_id << " in parallel - end";
     }
 
+    for (Layer *layer : m_layers)
+        for (LayerRegion *region : layer->m_regions)
+            for (Surface &surface : region->slices.surfaces)
+                surface.extra_perimeters = 0;
+    plan_vase_slopes(*this);
+    seal_floor_edges(*this);
+
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, m_layers.size()),
@@ -575,6 +599,16 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
+
+    if (m_config.brace_tall_parts.value && !m_print->config().spiral_mode.value && !add_tear_off_braces(*this))
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "brace_no_room", warning_object(this->model_object()->name) },
+            Slic3r::format(_u8L("%1%: no room for a brace next to some of its thin parts. Leave more space around it."), this->model_object()->name));
+
+    close_vase_slopes(*this);
+    m_print->throw_if_canceled();
+    if (vase_ribs_enabled(*this))
+        add_vase_ribs(*this);
+    m_print->throw_if_canceled();
 
     this->set_done(posPerimeters);
 }
@@ -686,7 +720,21 @@ void PrintObject::prepare_infill()
         }
     }
 
+    reinforce_feet(*this);
+    m_print->throw_if_canceled();
+
     this->bridge_over_infill();
+    m_print->throw_if_canceled();
+
+    reinforce_holes(*this, !m_multiplanar && !m_field && !m_native_field && !m_print->config().belt_printer.value);
+    m_print->throw_if_canceled();
+
+    reinforce_teeth(*this);
+    m_print->throw_if_canceled();
+
+    if (!weigh_down_base(*this))
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "base_too_small", warning_object(this->model_object()->name) },
+                                      this->model_object()->name + ": more weight in the base is not enough to make it stand.");
     m_print->throw_if_canceled();
 
     this->apply_wave_overhang_floor_layer_authority();
@@ -696,6 +744,9 @@ void PrintObject::prepare_infill()
     m_print->throw_if_canceled();
 
     this->tag_wave_overhang_perimeters();
+    m_print->throw_if_canceled();
+
+    share_hidden_infill(*this);
     m_print->throw_if_canceled();
 
     this->combine_infill();
@@ -1059,7 +1110,7 @@ static bool contours_paths(const PrintObject &object, const Print &print)
 
 bool PrintObject::need_z_contouring() const
 {
-    if (contours_paths(*this, *m_print) || Nonplanar::has_top_texture(*this) || Nonplanar::loop_pile_enabled(*this))
+    if (contours_paths(*this, *m_print) || Nonplanar::has_top_texture(*this) || Nonplanar::loop_pile_enabled(*this) || brick_walls_enabled(*this))
         return true;
     const NonplanarMode mode = m_config.nonplanar_mode.value;
     if (mode == NonplanarMode::Off || curved_tops_mode(mode))
@@ -1108,6 +1159,10 @@ void PrintObject::contour_z()
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "sublayer_walls_skipped", warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
     if (const std::string why = Nonplanar::add_loop_pile(*this); !why.empty())
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "loop_pile_skipped", warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
+    const BrickReport bricks = lay_brick_walls(*this);
+    for (const auto &[code, why] : { std::make_pair("brick_walls_skipped", bricks.skipped), std::make_pair("brick_walls_limited", bricks.limited) })
+        if (!why.empty())
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ code, warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
     BOOST_LOG_TRIVIAL(debug) << "Contouring in parallel - end";
 
     this->set_done(posContouring);
@@ -1323,6 +1378,12 @@ void PrintObject::generate_support_material(bool with_belt_brim, const SupportNe
 #endif
         }
 
+        FlatInterface               flat = flat_interface(*this);
+        if (flat == FlatInterface::Fill && has_thin_slot(*this))
+            flat = FlatInterface::Off;
+        std::optional<PlainSupport> plain;
+        if (flat == FlatInterface::Fill)
+            plain.emplace(m_config, m_slicing_params);
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
@@ -1403,6 +1464,9 @@ void PrintObject::generate_support_material(bool with_belt_brim, const SupportNe
             }
             m_print->throw_if_canceled();
         }
+        plain.reset();
+        if (flat != FlatInterface::Off)
+            lay_flat_interface(*this, flat);
         m_auto_band_demoted = false;
         m_auto_kept_warning.clear();
         if (!m_auto_floating_planar && !m_auto_planar_exact && (m_config.nonplanar_mode.value == NonplanarMode::Auto || m_auto_planar) &&
@@ -1559,6 +1623,7 @@ void PrintObject::release_sliced()
 {
     tbb::parallel_for(size_t(0), m_layers.size(), [this](size_t i) { m_layers[i]->release_sliced(); });
     m_adaptive_fill_octrees = {};
+    m_adaptive_triangles_fields.clear();
     m_lightning_generator.reset();
     std::vector<VolumeSlices>().swap(firstLayerObjSliceByVolume);
 }
@@ -1810,6 +1875,17 @@ TpmsRadialFields PrintObject::prepare_tpms_radial_fields() const
     return fields;
 }
 
+FillAdaptiveTriangles::Fields PrintObject::prepare_adaptive_triangles_fields() const
+{
+    FillAdaptiveTriangles::Fields fields(this->num_printing_regions());
+    if (!m_layers.empty())
+        for (size_t region_id = 0; region_id < fields.size(); ++region_id)
+            if (const PrintRegionConfig &config = this->printing_region(region_id).config();
+                config.sparse_infill_density > 0 && config.sparse_infill_density < 100 && config.sparse_infill_pattern == ipAdaptiveTriangles)
+                fields[region_id] = std::make_unique<FillAdaptiveTriangles::Field>(*this, region_id, [this]() { m_print->throw_if_canceled(); });
+    return fields;
+}
+
 void PrintObject::clear_layers()
 {
     m_nonplanar_region_cache->clear();
@@ -1935,7 +2011,9 @@ SupportLayerPtrs::iterator PrintObject::insert_support_layer(SupportLayerPtrs::i
 const std::unordered_set<std::string> &PrintObject::gcode_only_options()
 {
     static const std::unordered_set<std::string> keys = {
+        "steady_tall_parts",
         "seam_slope_type",
+        "first_layer_holes_last",
         "seam_slope_conditional",
         "scarf_angle_threshold",
         "scarf_overhang_threshold",
@@ -1945,6 +2023,7 @@ const std::unordered_set<std::string> &PrintObject::gcode_only_options()
         "seam_slope_min_length",
         "seam_slope_steps",
         "seam_slope_inner_walls",
+        "prime_on_landing",
         "support_interface_speed",
         "overhang_1_4_speed",
         "overhang_2_4_speed",
@@ -2030,6 +2109,14 @@ bool PrintObject::invalidate_state_by_config_options(
         m_auto_planar = false;
         steps.emplace_back(posSlice);
     }
+    if (std::find(opt_keys.begin(), opt_keys.end(), "support_interface_flat_only") != opt_keys.end() ||
+        (m_config.support_interface_flat_only.value && std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) { return key.compare(0, 8, "support_") == 0; })))
+        steps.emplace_back(posPrepareInfill);
+    if (m_config.support_strips.value && std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) {
+            return key == "enable_support" || key == "support_type" || key == "support_style" || key == "support_on_build_plate_only" ||
+                   key == "support_critical_regions_only";
+        }))
+        steps.emplace_back(posSlice);
     static const std::set<std::string> low_plane_keys = { "nonplanar_top_shells", "nonplanar_fallback", "nonplanar_shell_layer_height",
                                                           "wall_loops", "inner_wall_line_width", "top_surface_line_width" };
     static const std::set<std::string> deform_keys = {
@@ -2048,6 +2135,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "leading_brim_length"
             || opt_key == "extra_brim_width"
             || opt_key == "brim_object_gap"
+            || opt_key == "brim_perforated"
             || opt_key == "brim_use_efc_outline"
             || opt_key == "brim_type"
             || opt_key == "brim_ears_max_angle"
@@ -2075,6 +2163,12 @@ bool PrintObject::invalidate_state_by_config_options(
         } else if (
                opt_key == "wall_loops"
             || opt_key == "alternate_extra_wall"
+            || opt_key == "one_piece_colors"
+            || opt_key == "seal_floor_edges"
+            || opt_key == "vase_close_slopes"
+            || opt_key == "brick_walls"
+            || opt_key == "brick_wall_flow"
+            || opt_key == "brace_tall_parts"
             || opt_key == "top_one_wall_type"
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"
@@ -2131,22 +2225,27 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "raft_layers"
             || opt_key == "raft_contact_distance"
             || opt_key == "slice_closing_radius"
+            || opt_key == "keep_joint_gaps"
             || opt_key == "slicing_mode"
             || opt_key == "slowdown_for_curled_perimeters"
             || opt_key == "make_overhang_printable"
             || opt_key == "make_overhang_printable_angle"
             || opt_key == "make_overhang_printable_hole_size"
+            || opt_key == "colors_as_line_directions"
             || opt_key == "interlocking_beam"
+            || opt_key == "skip_hidden_colors"
             || opt_key == "interlocking_orientation"
             || opt_key == "interlocking_beam_layer_count"
             || opt_key == "interlocking_depth"
             || opt_key == "interlocking_boundary_avoidance"
+            || opt_key == "widen_round_bottom"
             || opt_key == "interlocking_beam_width") {
             steps.emplace_back(posSlice);
 		} else if (
                opt_key == "elefant_foot_compensation"
             || opt_key == "elefant_foot_compensation_layers"
             || opt_key == "elefant_foot_layers_density"
+            || opt_key == "extend_hovering_feet"
             || opt_key == "support_top_z_distance"
             || opt_key == "support_bottom_z_distance"
             || opt_key == "xy_hole_compensation"
@@ -2154,10 +2253,14 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_type"
             || opt_key == "bridge_no_support"
             || opt_key == "max_bridge_length"
+            || opt_key == "support_strips"
             || opt_key == "support_interface_top_layers"
             || opt_key == "support_critical_regions_only"
             || opt_key == "nonplanar_auto_support"
+            || opt_key == "round_coarse_curves"
             || opt_key == "hole_to_polyhole"
+            || opt_key == "fit_sideways_holes"
+            || opt_key == "grip_ribs"
             || opt_key == "hole_to_polyhole_threshold"
             || opt_key == "hole_to_polyhole_twisted"
             || opt_key == "hole_to_polyhole_max_edges"
@@ -2189,6 +2292,7 @@ bool PrintObject::invalidate_state_by_config_options(
         	   opt_key == "support_type"
             || opt_key == "support_angle"
             || opt_key == "support_on_build_plate_only"
+            || opt_key == "pause_for_inserts"
             || opt_key == "support_critical_regions_only"
             || opt_key == "support_remove_small_overhang"
             || opt_key == "enforce_support_layers"
@@ -2198,8 +2302,11 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_interface_bottom_layers"
             || opt_key == "support_interface_pattern"
             || opt_key == "support_interface_loop_pattern"
+            || opt_key == "support_interface_cross"
+            || opt_key == "support_skip_small_gaps"
             || opt_key == "support_interface_filament"
             || opt_key == "support_interface_not_for_body"
+            || opt_key == "support_interface_flat_only"
             || opt_key == "support_interface_spacing"
             || opt_key == "support_bottom_interface_spacing"
             || opt_key == "support_base_pattern"
@@ -2222,6 +2329,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "raft_first_layer_expansion"
             || opt_key == "bridge_no_support"
             || opt_key == "max_bridge_length"
+            || opt_key == "support_strips"
             || opt_key == "initial_layer_line_width"
             || opt_key == "tree_support_auto_brim"
             || opt_key == "tree_support_brim_width"
@@ -2329,6 +2437,11 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skin_infill_density"
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth"
+                   || opt_key == "reinforce_holes"
+                   || opt_key == "reinforce_feet"
+                   || opt_key == "weigh_down_base"
+                   || opt_key == "reinforce_teeth"
+                   || opt_key == "lines_follow_bands"
                    || opt_key == "z_rivets"
                    || opt_key == "z_rivet_span") {
             steps.emplace_back(posPrepareInfill);
@@ -2378,6 +2491,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "wall_direction"
             || opt_key == "enable_overhang_speed"
             || opt_key == "detect_thin_wall"
+            || opt_key == "fine_detail_walls"
             || opt_key == "precise_outer_wall") {
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posSupportMaterial);
@@ -2441,12 +2555,13 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "min_bead_width") {
             steps.emplace_back(posSlice);
         } else if (gcode_only_options().count(opt_key) != 0
-            || opt_key == "seam_position" || opt_key == "bridge_speed") {
+            || opt_key == "seam_position" || opt_key == "bridge_speed" || opt_key == "join_hole_walls") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (
                opt_key == "flush_into_infill"
             || opt_key == "flush_into_objects"
             || opt_key == "flush_into_support"
+            || opt_key == "purge_inside_part"
             || opt_key == "belt_purge_tower_object") {
             invalidated |= m_print->invalidate_step(psWipeTower);
             invalidated |= m_print->invalidate_step(psGCodeExport);
@@ -2510,7 +2625,8 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         m_slicing_params.valid = false;
     }
 
-    if (step >= posPerimeters && step <= posNonplanar && (this->has_conformal_support() || Nonplanar::support_free(m_config)))
+    if (step >= posPerimeters && step <= posNonplanar && (this->has_conformal_support() || Nonplanar::support_free(m_config) ||
+                                                           ((m_config.support_interface_cross.value || m_config.support_strips.value) && this->has_support_material())))
         invalidated |= this->invalidate_step(posSupportMaterial);
     else if (step >= posPerimeters && step <= posNonplanar)
         for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)
@@ -2571,6 +2687,7 @@ void PrintObject::detect_surfaces_type()
                     bottom_is_fully_supported &= (m_config.support_interface_top_layers.value > 0 && m_config.max_bridge_length.value == 0 && m_config.support_critical_regions_only.value==false);
                 }
                 SurfaceType surface_type_bottom_other = bottom_is_fully_supported ? stBottom : stBottomBridge;
+                const bool  only_flat_is_held = bottom_is_fully_supported && flat_interface(*this) == FlatInterface::Fill;
                 for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
                     m_print->throw_if_canceled();
                     Layer       *layer  = m_layers[idx_layer];
@@ -2631,6 +2748,10 @@ void PrintObject::detect_surfaces_type()
                                             nonplanar_surfaces, ApplySafetyOffset::Yes),
                                 offset),
                             surface_type_bottom_other);
+                        if (only_flat_is_held)
+                            for (Surface &surface : bottom)
+                                if (!takes_flat_interface(surface.expolygon))
+                                    surface.surface_type = stBottomBridge;
                         if (interface_shells) {
                             surfaces_append(
                                 bottom,
@@ -2883,7 +3004,10 @@ void PrintObject::detect_surfaces_type()
                             }
                             for (int k = 1; k <= shadow_down; ++k) {
                                 if (idx_layer + k >= m_layers.size()) break;
-                                append(shadow, m_layers[idx_layer + k]->wave_overhang_floor_polygons);
+                                Polygons cast = m_layers[idx_layer + k]->wave_overhang_floor_polygons;
+                                for (int between = k - 1; between > 0 && !cast.empty(); --between)
+                                    cast = intersection(m_layers[idx_layer + between]->lslices, cast);
+                                append(shadow, std::move(cast));
                             }
                             if (!shadow.empty())
                                 shadow = union_(shadow);
@@ -3713,9 +3837,9 @@ void PrintObject::discover_vertical_shells()
                             if (!cache.top_surfaces.empty())
                                 cache.top_surfaces    = diff(cache.top_surfaces,    layer.wave_overhang_shadow_polygons);
                         }
-                        unsigned int perimeters = 0;
+                        int perimeters = 0;
                         for (Surface &s : layerm.slices.surfaces)
-                            perimeters = std::max<unsigned int>(perimeters, s.extra_perimeters);
+                            perimeters = std::max<int>(perimeters, short(s.extra_perimeters));
                         perimeters += layerm.region().config().wall_loops.value;
                         if (perimeters > 0) {
                             Flow extflow = layerm.flow(frExternalPerimeter);
@@ -4259,6 +4383,7 @@ void PrintObject::bridge_over_infill()
 
         this->m_adaptive_fill_octrees = this->prepare_adaptive_infill_data(surfaces_w_layer);
         this->m_tpms_radial_fields    = this->prepare_tpms_radial_fields();
+        this->m_adaptive_triangles_fields = this->prepare_adaptive_triangles_fields();
 
         std::vector<size_t> layers_to_generate_infill;
         for (const auto &pair : surfaces_by_layer) {
@@ -5358,15 +5483,17 @@ std::vector<unsigned int> PrintObject::object_extruders() const
     std::vector<unsigned int> extruders;
     extruders.reserve(this->all_regions().size() * 3);
 
+    const std::vector<size_t> becomes = regions_printed_as(*this);
     for (const PrintRegion &region : this->all_regions())
-        region.collect_object_printing_extruders(*this->print(), extruders);
+        if (becomes[region.print_object_region_id()] == size_t(region.print_object_region_id()))
+            region.collect_object_printing_extruders(*this->print(), extruders);
 
     const ModelObject* mo = this->model_object();
     for (const ModelVolume* mv : mo->volumes) {
         std::vector<int> volume_extruders = mv->get_extruders();
         for (int extruder : volume_extruders) {
             assert(extruder > 0);
-            extruders.push_back(extruder - 1);
+            extruders.push_back(printed_filament(*this, extruder) - 1);
         }
     }
     sort_remove_duplicates(extruders);
@@ -5630,7 +5757,9 @@ void PrintObject::discover_horizontal_shells()
 }
 void PrintObject::combine_infill()
 {
-    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+    for (size_t pass = 0; pass < 2 * this->num_printing_regions(); ++ pass) {
+        const size_t       region_id    = pass / 2;
+        const bool         hidden_solid = pass % 2 == 1;
         const PrintRegion &region = this->printing_region(region_id);
         const bool enable_combine_infill = region.config().infill_combination.value ||
                                            (this->config().nonplanar_mode.value == NonplanarMode::Auto &&
@@ -5642,15 +5771,22 @@ void PrintObject::combine_infill()
             continue;
 
         const bool          use_solid_infill = fabs(region.config().sparse_infill_density.value - 100.) < EPSILON;
-        const SurfaceType   surface_type     = use_solid_infill ? stInternalSolid : stInternal;
+        if (hidden_solid && (use_solid_infill || ! region.config().infill_combination.value ||
+                             m_config.nonplanar_mode.value != NonplanarMode::Off || m_config.nonplanar_wave.value != NonplanarWave::Off))
+            continue;
+        const SurfaceType   surface_type     = use_solid_infill || hidden_solid ? stInternalSolid : stInternal;
         const InfillPattern infill_pattern   = use_solid_infill ? region.config().internal_solid_infill_pattern :
                                                                   region.config().sparse_infill_pattern;
+        if (infill_pattern == ipFastGrid)
+            continue;
 
         double nozzle_diameter = std::min(
             nozzle_diameter_for_filament(this->print()->config(), region.config().sparse_infill_filament_id.value, this->print()->is_BBL_printer()),
             nozzle_diameter_for_filament(this->print()->config(), region.config().internal_solid_filament_id.value, this->print()->is_BBL_printer()));
         
         const double infill_combination_max_layer_height = region.config().infill_combination_max_layer_height.get_abs_value(nozzle_diameter);
+        if (hidden_solid)
+            nozzle_diameter *= 0.65;
         nozzle_diameter = infill_combination_max_layer_height > 0 ? std::min(infill_combination_max_layer_height, nozzle_diameter) : nozzle_diameter;
         
         std::vector<size_t> combine(m_layers.size(), 0);
@@ -5695,7 +5831,7 @@ void PrintObject::combine_infill()
                 continue;
             Polygons intersection_with_clearance;
             intersection_with_clearance.reserve(intersection.size());
-            float clearance_offset =
+            float clearance_offset = hidden_solid ? 0.f :
                 0.5f * layerms.back()->flow(frPerimeter).scaled_width() +
                 ((infill_pattern == ipRectilinear   ||
                   infill_pattern == ipMonotonic     ||

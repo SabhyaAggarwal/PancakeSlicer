@@ -40,9 +40,13 @@
 #include "FillLine.hpp"
 #include "FillRectilinear.hpp"
 #include "FillAdaptive.hpp"
+#include "FillAdaptiveTriangles.hpp"
 #include "FillLightning.hpp"
 #include "FillConcentricInternal.hpp"
 #include "FillCrossHatch.hpp"
+#include "FillOneStroke.hpp"
+#include "FillOpenFlow.hpp"
+#include "FillStaggered.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/ShortestPath.hpp"
 #include "libslic3r/Line.hpp"
@@ -72,6 +76,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
     case ipMonotonic:           return new FillMonotonic();
     case ipLine:                return new FillLine();
     case ipGrid:                return new FillGrid();
+    case ipFastGrid:            return new FillFastGrid();
     case ipLateralLattice:           return new FillLateralLattice();
     case ipTriangles:           return new FillTriangles();
     case ipStars:               return new FillStars();
@@ -80,8 +85,12 @@ Fill* Fill::new_from_type(const InfillPattern type)
     case ipArchimedeanChords:   return new FillArchimedeanChords();
     case ipHilbertCurve:        return new FillHilbertCurve();
     case ipOctagramSpiral:      return new FillOctagramSpiral();
+    case ipOneStroke:           return new FillOneStroke();
+    case ipOpenFlow:            return new FillOpenFlow();
+    case ipStaggeredTriangles:  return new FillStaggered();
     case ipAdaptiveCubic:       return new FillAdaptive::Filler();
     case ipSupportCubic:        return new FillAdaptive::Filler();
+    case ipAdaptiveTriangles:   return new FillAdaptiveTriangles::Filler();
     case ipSupportBase:         return new FillSupportBase();
     case ipLightning:           return new FillLightning::Filler();
     case ipConcentricInternal:  return new FillConcentricInternal();

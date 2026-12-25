@@ -418,6 +418,10 @@ type versionRecord struct {
 	Doc  json.RawMessage `json:"doc" doc:"The project as it was"`
 }
 
+type versionLayers struct {
+	Tops []float64 `json:"tops" doc:"Top of each layer in mm, empty when layers print out of order"`
+}
+
 type versionSummary struct {
 	Meta struct {
 		Thumbnail json.RawMessage `json:"thumbnail"`

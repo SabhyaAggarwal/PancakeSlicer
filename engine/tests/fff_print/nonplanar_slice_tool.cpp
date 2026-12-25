@@ -6,6 +6,7 @@
 #include "admesh/stl.h"
 #include <Eigen/Geometry>
 #include <boost/filesystem/directory.hpp>
+#include "libslic3r/Stiffness.hpp"
 #include "libslic3r/Nonplanar/Research.hpp"
 #include "libslic3r/Nonplanar/Report.hpp"
 #include "libslic3r/Nonplanar/Rests.hpp"
@@ -244,6 +245,7 @@ struct Args
     bool        arrange_rotation = true;
     bool        arrange_multi_materials = true;
     bool        surface_grid    = false;
+    bool        stiffness       = false;
     size_t      surface_grid_max_cells = 40000;
     std::string patch_preview;
     double      preview_budget        = 2.;
@@ -599,6 +601,7 @@ Args parse_args(int argc, char **argv)
         else if (arg == "--force-planar") a.force_planar = true;
         else if (arg == "--allow-mixed-temperatures") a.allow_mixed_temperatures = true;
         else if (arg == "--surface-grid") a.surface_grid = true;
+        else if (arg == "--stiffness") a.stiffness = true;
         else if (arg == "--surface-grid-max-cells") {
             const long n = std::atol(next().c_str());
             if (n < 1) usage("--surface-grid-max-cells expects a positive number");
@@ -4086,7 +4089,7 @@ int main(int argc, char **argv)
         Print *const print_until_exit = new Print;
         Print &print = *print_until_exit;
         if (!args.verify && !args.floating && !calib_plate)
-            print.set_memory_use(args.low_memory ? Print::MemoryUse::Low : Print::MemoryUse::Release);
+            print.set_memory_use(args.stiffness ? Print::MemoryUse::Keep : args.low_memory ? Print::MemoryUse::Low : Print::MemoryUse::Release);
         if (classic_params)
             print.set_calib_params(*classic_params);
         print.is_BBL_printer() = config.opt_string("printer_model").rfind("Bambu Lab", 0) == 0;
@@ -4194,6 +4197,21 @@ int main(int argc, char **argv)
         if (!args.json.empty() || !args.moves_out.empty()) {
             const auto statistics = print_statistics_json(print, result);
             if (!args.json.empty()) record["statistics"] = statistics;
+            if (args.stiffness && !args.json.empty())
+                try {
+                    const auto     until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                    nlohmann::json shares;
+                    for (const PrintObject *object : print.objects())
+                        if (const std::optional<double> share = stiffness_against_solid(*object, [until] {
+                                if (std::chrono::steady_clock::now() > until)
+                                    throw std::runtime_error("out of time");
+                            }))
+                            shares.push_back({ { "object", object->model_object()->name }, { "share", *share } });
+                    if (!shares.is_null())
+                        record["stiffness"] = std::move(shares);
+                } catch (const std::exception &error) {
+                    std::cout << "stiffness not known: " << error.what() << "\n";
+                }
             if (!args.moves_out.empty() && !args.moves_extended)
                 write_moves(args.moves_out, result, args.filaments, statistics, false);
         }

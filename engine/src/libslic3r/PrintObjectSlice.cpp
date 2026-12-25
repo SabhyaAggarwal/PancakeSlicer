@@ -17,15 +17,25 @@
 #include <vector>
 #include <utility>
 
+#include "HiddenColours.hpp"
+#include "HoveringFeet.hpp"
+#include "HangingHoles.hpp"
+#include "JointGaps.hpp"
+#include "LineDirections.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
+#include "FlatFaces.hpp"
+#include "RoundCurves.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
+#include "GripRibs.hpp"
 #include "ElephantFootCompensation.hpp"
 #include "ExPolygon.hpp"
 #include "Exception.hpp"
 #include "Flow.hpp"
 #include "I18N.hpp"
+#include "InsertPauses.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "Model.hpp"
 #include "GCode/ClearanceRepair.hpp"
 #include "Nonplanar/HeadEnvelope.hpp"
@@ -55,6 +65,7 @@
 #include "PrintConfig.hpp"
 #include "PrintBase.hpp"
 #include "ShortestPath.hpp"
+#include "SidewaysHoles.hpp"
 #include "AABBMesh.hpp"
 #include "libslic3r.h"
 #include "TriangleMeshSlicer.hpp"
@@ -270,6 +281,11 @@ static std::vector<VolumeSlices> slice_volumes_inner(
             if (! out.empty() && out.back().slices.empty())
                 out.pop_back();
         }
+
+    if (print_object_config.round_coarse_curves.value && !is_mm_painted &&
+        std::none_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_fuzzy_skin_painted(); }))
+        for (VolumeSlices &volume : out)
+            tbb::parallel_for(size_t(0), volume.slices.size(), [&volume](size_t i) { round_coarse_curves(volume.slices[i]); });
 
     return out;
 }
@@ -690,6 +706,8 @@ void reGroupingLayerPolygons(std::vector<groupedVolumeSlices>& gvss, ExPolygons 
                         epsIndex[ie] = iv;
                     }
                 }
+                if (epsIndex[ie] < 0 && !gvssc.empty())
+                    epsIndex[ie] = 0;
             }
         });
 
@@ -900,10 +918,15 @@ void PrintObject::slice()
     m_belt_min_z              = 0.;
     m_belt_global_z_offset    = 0.;
     this->clear_layers();
-    const auto object_layers = generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value);
+    const auto object_layers = generate_object_layers(*this, m_slicing_params, layer_height_profile);
     m_auto_z_contouring = Nonplanar::auto_z_contouring(*this, object_layers);
     m_layers = new_layers(this, object_layers);
+    settle_flat_faces(*this);
+    keep_layer_gaps_open(*this, m_layers);
     this->slice_volumes();
+    m_print->throw_if_canceled();
+    extend_hovering_feet(*this);
+    keep_joint_gaps(*this);
     m_print->throw_if_canceled();
     if (const RepairedMeshErrors repaired = this->model_object()->get_object_stl_stats().repaired_errors;
         repaired.edges_fixed > 0 || repaired.facets_reversed > 0 || repaired.backwards_edges > 0 || repaired.duplicate_facets > 0 ||
@@ -928,6 +951,8 @@ void PrintObject::slice()
 #endif
 
     this->_transform_hole_to_polyholes();
+    step_hanging_holes(*this);
+    add_grip_ribs(*this);
 
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
 
@@ -1431,6 +1456,45 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
 }
 
 
+static void widen_first_layer(std::vector<std::vector<ExPolygons>> &region_slices, const ExPolygons &halfway, double rise)
+{
+    Polygons first, second;
+    for (const std::vector<ExPolygons> &by_layer : region_slices) {
+        polygons_append(first, by_layer[0]);
+        polygons_append(second, by_layer[1]);
+    }
+    const ExPolygons foot = union_ex(first), above = union_ex(second);
+    const ExPolygons hanging = diff_ex(above, offset_ex(foot, float(scale_(1.2 * rise))));
+    if (foot.empty() || hanging.empty())
+        return;
+    const auto width = [](const ExPolygons &band) {
+        double around = 0.;
+        for (const Polygon &loop : to_polygons(band))
+            around += loop.length();
+        return 2. * area(band) / std::max(around, 1.);
+    };
+    ExPolygons slopes;
+    for (const ExPolygon &edge : diff_ex(above, foot)) {
+        const ExPolygons inner = intersection_ex(ExPolygons{ edge }, halfway), outer = diff_ex(ExPolygons{ edge }, halfway);
+        if (inner.empty() || outer.empty())
+            continue;
+        append(slopes, intersection_ex(inner, offset_ex(outer, float(1.6 * width(outer)))));
+        append(slopes, intersection_ex(outer, offset_ex(inner, float(1.6 * width(inner)))));
+    }
+    slopes = closing_ex(slopes, float(scale_(0.01)));
+    for (const ExPolygon &island : foot)
+        for (Polygon hole : island.holes) {
+            hole.make_counter_clockwise();
+            if (diff_ex(ExPolygons{ ExPolygon(hole) }, above).empty())
+                slopes = diff_ex(slopes, ExPolygons{ ExPolygon(hole) });
+        }
+    slopes = offset_ex(intersection_ex(slopes, offset_ex(hanging, float(scale_(2. * rise)))), float(scale_(0.01)));
+    if (slopes.empty())
+        return;
+    for (std::vector<ExPolygons> &by_layer : region_slices)
+        by_layer[0] = union_ex(by_layer[0], intersection_ex(slopes, by_layer[1]));
+}
+
 void PrintObject::slice_volumes()
 {
     BOOST_LOG_TRIVIAL(info) << "Slicing volumes..." << log_memory_info();
@@ -1572,6 +1636,16 @@ void PrintObject::slice_volumes()
                 });
         }
     }
+    if (m_config.widen_round_bottom.value && m_layers.size() > 1 && m_config.raft_layers.value == 0 && !print->config().belt_printer.value) {
+        const std::vector<float> halfway{ float(0.5 * (m_layers[0]->slice_z + m_layers[1]->slice_z)) };
+        ExPolygons               slice;
+        for (std::vector<ExPolygons> &by_layer : slices_to_regions(print->config(), *this, this->model_object()->volumes, *m_shared_regions, halfway,
+                 slice_volumes_inner(print->config(), this->config(), this->trafo_centered(), this->model_object()->volumes,
+                                     m_shared_regions->layer_ranges, halfway, throw_on_cancel_callback),
+                 PrintObject::clip_multipart_objects, throw_on_cancel_callback))
+            append(slice, std::move(by_layer.front()));
+        widen_first_layer(region_slices, union_ex(slice), m_layers[1]->slice_z - m_layers[0]->slice_z);
+    }
     if (const std::vector<ExPolygons> *native = Nonplanar::NativeSliceOverride::find(this->model_object()->name);
         native != nullptr && region_slices.size() == 1)
         for (size_t layer_id = 0; layer_id < region_slices.front().size(); ++layer_id)
@@ -1631,6 +1705,10 @@ void PrintObject::slice_volumes()
 
     this->apply_conical_overhang();
 
+    if (!m_multiplanar && !m_native_field && !m_field && !print->config().belt_printer.value)
+        fit_sideways_holes(*this);
+    m_print->throw_if_canceled();
+
     if (const auto& volumes = this->model_object()->volumes;
         m_print->config().filament_diameter.size() > 1 &&
         std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return !v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
@@ -1659,6 +1737,12 @@ void PrintObject::slice_volumes()
         BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
         apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
+
+    merge_hidden_colours(*this);
+    m_print->throw_if_canceled();
+
+    turn_colours_into_line_directions(*this);
+    m_print->throw_if_canceled();
 
     InterlockingGenerator::generate_interlocking_structure(this, [print]() { print->throw_if_canceled(); });
     m_print->throw_if_canceled();
@@ -1965,6 +2049,12 @@ std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType m
                         *to_merge[i] = union_(*to_merge[i]);
             });
         }
+    }
+    if (model_volume_type == ModelVolumeType::SUPPORT_BLOCKER && m_config.pause_for_inserts.value) {
+        slices.resize(this->layer_count());
+        for (const InsertPocket &pocket : insert_pockets(*this))
+            for (size_t k = pocket.bottom; k <= pocket.roof; ++k)
+                append(slices[k], offset(pocket.outline, float(scale_(1.))));
     }
     return slices;
 }

@@ -420,6 +420,34 @@ func (s *Server) versionRoutes(mux router) {
 			writeJSON(w, 200, map[string]any{"meta": map[string]json.RawMessage{"thumbnail": rec.Meta.Thumbnail}, "doc": doc})
 		})
 	})
+	mux.HandleFunc("GET /api/versions/{id}/{v}/layers", func(w http.ResponseWriter, r *http.Request) {
+		dir := ""
+		version(w, r, func(_ *workspaceData, id string, _ *versionIndex, v *projectVersion) {
+			if v.Slice == nil {
+				workspaceFailure(w, 404, "slice_missing", "This version hasn't been sliced yet!", "slice_again", 0)
+				return
+			}
+			dir = filepath.Join(st.versionDir(id), "slices", v.Slice.Key)
+		})
+		if dir == "" {
+			return
+		}
+		moves, err := readMoveStream(movesFile(&Job{Dir: dir}))
+		if err != nil {
+			workspaceFailure(w, 503, "slice_unavailable", "Oops! Couldn't open the saved slice.", "slice_again", 0)
+			return
+		}
+		tops := []float64{}
+		for _, l := range moves.layers {
+			z := r2(float64(l.z))
+			if len(tops) > 0 && z < tops[len(tops)-1] {
+				tops = []float64{}
+				break
+			}
+			tops = append(tops, z)
+		}
+		writeJSON(w, 200, versionLayers{Tops: tops})
+	})
 	mux.HandleFunc("POST /api/versions/{id}/seal", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Revision uint64 `json:"revision"`

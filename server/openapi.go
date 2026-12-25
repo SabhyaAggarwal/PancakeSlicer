@@ -210,6 +210,7 @@ func apiOperations() []apiOperation {
 		{"get", "/versions/{id}", "listVersions", nil, versionList{}, ""},
 		{"get", "/versions/{id}/{v}", "getVersion", nil, versionRecord{}, ""},
 		{"get", "/versions/{id}/{v}/summary", "versionSummary", nil, versionSummary{}, ""},
+		{"get", "/versions/{id}/{v}/layers", "versionLayers", nil, versionLayers{}, ""},
 		{"post", "/versions/{id}/seal", "sealVersion", revisionBody{}, projectVersion{}, ""},
 		{"post", "/versions/{id}/{v}/slice", "attachVersionSlice", struct {
 			Revision uint64 `json:"revision"`

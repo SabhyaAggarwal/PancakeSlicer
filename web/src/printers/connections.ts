@@ -17,7 +17,7 @@ export interface PrinterConnection {
 export interface Camera { id: string; name: string; format: 'mjpeg' | 'mp4'; url: string }
 export interface Temp { actual: number; target: number }
 export interface NozzleStatus { id: number; extruder: number; diameter: number; type?: string; flow?: string; rack?: boolean; abnormal?: boolean; legacy?: boolean }
-export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; active?: boolean }
+export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; grams_left?: number; active?: boolean }
 export interface AmsUnit { id: number; kind?: string; humidity?: number; temp?: number; drying?: boolean; dry_left_min?: number; dryer?: { min: number; max: number; temp: number; hours: number } }
 export interface AmsSettings { auto_refill?: boolean; read_insert?: boolean; read_startup?: boolean; remaining?: boolean }
 export interface TuningRange { min: number; max: number; choices?: number[] }

@@ -34,10 +34,12 @@
 #include "Fill/FillBase.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "MinimumSpanningTree.hpp"
 #include "Print.hpp"
 #include "ShortestPath.hpp"
 #include "SupportCommon.hpp"
+#include "SupportStrips.hpp"
 #include "TreeSupportCommon.hpp"
 #include "TreeSupport.hpp"
 #include "TreeSupport3D.hpp"
@@ -674,12 +676,14 @@ bool TreeSupport::belt_polygon_landed(const ExPolygon &poly, double print_z) con
 
 static bool has_floating_region(const PrintObject &object, coord_t line_width)
 {
-    std::vector<double> below;
+    std::vector<double> below, below_gap;
     for (size_t layer_nr = 0; layer_nr < object.layer_count(); ++layer_nr) {
         const Layer *layer = object.get_layer(int(layer_nr));
         std::vector<double> starts(layer->lslices.size(), -1.);
         if (layer_nr > 0) {
-            const Layer *lower = object.get_layer(int(layer_nr) - 1);
+            const Layer *lower = layer_rested_on(*layer);
+            if (lower != layer->lower_layer)
+                below = std::move(below_gap);
             for (size_t i = 0; i < layer->lslices.size(); ++i) {
                 const ExPolygon &island = layer->lslices[i];
                 const auto start_of = [&](const ExPolygons &pieces) {
@@ -701,7 +705,7 @@ static bool has_floating_region(const PrintObject &object, coord_t line_width)
                     return true;
             }
         }
-        below = std::move(starts);
+        below_gap = std::exchange(below, std::move(starts));
     }
     return false;
 }
@@ -910,11 +914,11 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                     continue;
                 }
 
-                Layer* lower_layer = layer->lower_layer;
+                const Layer* lower_layer = layer_rested_on(*layer);
                 coordf_t lower_layer_offset = layer_nr < enforce_support_layers ? -0.15 * extrusion_width : (float)lower_layer->height / tan(threshold_rad);
                 coordf_t support_offset_scaled = scale_(lower_layer_offset);
                 ExPolygons& curr_polys = layer->lslices_extrudable;
-                ExPolygons& lower_polys = lower_layer->lslices_extrudable;
+                const ExPolygons& lower_polys = lower_layer->lslices_extrudable;
 
                 ExPolygons shifted_lower;
                 if (belt_ovh_active || has_tilt) {
@@ -1108,6 +1112,13 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
             polygons_append(blockers[i], std::move(grounded[i]));
     }
 
+    if (m_object_config->support_skip_small_gaps.value && is_auto(stype)) {
+        std::vector<Polygons> roofs = self_supporting_hole_roofs(*m_object);
+        blockers.resize(std::max(blockers.size(), roofs.size()));
+        for (size_t i = 0; i < roofs.size(); ++i)
+            polygons_append(blockers[i], std::move(roofs[i]));
+    }
+
     if (is_auto(stype) && config_remove_small_overhangs) {
         for (auto& cluster : overhangClusters) {
             cluster.is_sharp_tail = false;
@@ -1208,6 +1219,12 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                 layer->cantilevers  = diff_ex(layer->cantilevers,  layer->wave_overhang_covered_polygons);
             }
         }
+
+        if (const double span = support_span(config); span > 0.)
+            if (const Polygons gaps = gaps_between_strips(*layer, span); !gaps.empty()) {
+                layer->loverhangs = diff_ex(layer->loverhangs, gaps);
+                has_strips = true;
+            }
 
 		int nDetected = layer->loverhangs.size();
         if (layer_nr < enforcers.size() && lower_layer) {
@@ -1633,6 +1650,8 @@ void TreeSupport::generate_toolpaths()
                         fill_params.density = interface_density;
                         filler_Roof1stLayer->spacing = interface_flow.spacing();
                         filler_Roof1stLayer->angle = m_support_params.support_interface_angle(area_group.interface_id);
+                        if (m_support_params.cross_part_lines)
+                            filler_Roof1stLayer->angle = angle_across_part_lines(*m_object, ts_layer->print_z, poly, filler_Roof1stLayer->angle);
                         fill_params.dont_sort = true;
                         filler_Roof1stLayer->fixed_angle = (m_object_config->support_interface_pattern == smipRectilinearInterlaced ||
                                                             m_object_config->support_interface_pattern == smipRectilinear);
@@ -1663,6 +1682,8 @@ void TreeSupport::generate_toolpaths()
                             filler_interface.get(), fill_params, interface_role, interface_base_flow);
                     } else if (area_group.type == SupportLayer::RoofType) {
                         bool interface_as_base = area_group.interface_as_base;
+                        if (m_support_params.cross_part_lines)
+                            filler_interface->angle = angle_across_part_lines(*m_object, ts_layer->print_z, poly, filler_interface->angle);
                         fill_params.density       = interface_density;
                         filler_interface->spacing = interface_flow.spacing();
 

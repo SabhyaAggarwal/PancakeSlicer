@@ -28,6 +28,7 @@ interface LocalPlane {
   normal: V;
   tris: number[];
   features: LocalFeature[];
+  loops: V[][];
   origin: V;
 }
 
@@ -161,6 +162,24 @@ function borderFeatures(border: V[], normal: V, toPlane: THREE.Quaternion, out: 
   for (const [a, b] of edges) out.push({ type: 'edge', a, b });
 }
 
+export function facesAround(g: THREE.BufferGeometry, seed: number, joins: (next: V, from: V) => boolean): number[] {
+  const t = topology(g), p = g.attributes.position.array, index = g.index!.array;
+  const seen = new Set([seed]), queue = [seed], from = new THREE.Vector3(), next = new THREE.Vector3();
+  for (const f of queue) {
+    faceNormal(p, index, f, from);
+    for (let j = 0; j < 3; j++) {
+      const h = neighbour(t, index, f, index[3 * f + j], index[3 * f + (j + 1) % 3]);
+      if (h >= 0 && !seen.has(h) && joins(faceNormal(p, index, h, next), from)) {
+        seen.add(h);
+        queue.push(h);
+      }
+    }
+  }
+  return queue;
+}
+
+export const flatOutlines = (g: THREE.BufferGeometry, tri: number): V[][] => planeOf(g, tri).loops;
+
 function planeOf(g: THREE.BufferGeometry, seed: number): LocalPlane {
   const t = topology(g);
   if (t.plane[seed] >= 0) return t.planes[t.plane[seed]];
@@ -195,7 +214,7 @@ function planeOf(g: THREE.BufferGeometry, seed: number): LocalPlane {
     }
   const vec = (v: number) => new THREE.Vector3(p[3 * v], p[3 * v + 1], p[3 * v + 2]);
   const toPlane = new THREE.Quaternion().setFromUnitVectors(normal, new THREE.Vector3(0, 0, 1));
-  const features: LocalFeature[] = [];
+  const features: LocalFeature[] = [], loops: V[][] = [];
   const origin = new THREE.Vector3();
   let count = 0;
   while (next.size) {
@@ -209,9 +228,10 @@ function planeOf(g: THREE.BufferGeometry, seed: number): LocalPlane {
     }
     loop.forEach((q) => origin.add(q));
     count += loop.length;
+    loops.push(loop);
     borderFeatures(loop, normal, toPlane, features);
   }
-  const plane = { normal, tris, features, origin: count ? origin.divideScalar(count) : vec(index[3 * seed]) };
+  const plane = { normal, tris, features, loops, origin: count ? origin.divideScalar(count) : vec(index[3 * seed]) };
   t.planes.push(plane);
   return plane;
 }

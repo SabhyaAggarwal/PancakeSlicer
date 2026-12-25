@@ -10,6 +10,7 @@
 #include "Flow.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
+#include "SharedWalls.hpp"
 #include "ShortestPath.hpp"
 #include "SVG.hpp"
 #include "BoundingBox.hpp"
@@ -272,6 +273,7 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 		&& config.opt_serialize("inner_wall_line_width") == other_config.opt_serialize("inner_wall_line_width")
 		&& config.opt_serialize("outer_wall_line_width") == other_config.opt_serialize("outer_wall_line_width")
 		&& config.detect_thin_wall                  == other_config.detect_thin_wall
+		&& config.fine_detail_walls                 == other_config.fine_detail_walls
 		&& config.infill_wall_overlap              == other_config.infill_wall_overlap
         && config.top_bottom_infill_wall_overlap              == other_config.top_bottom_infill_wall_overlap
         && config.only_one_wall_first_layer == other_config.only_one_wall_first_layer
@@ -290,6 +292,30 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls;
 }
 
+SurfaceCollection reach_neighbours(const Layer &layer, const LayerRegionPtrs &group, const SurfaceCollection &slices)
+{
+    Polygons neighbours;
+    for (const LayerRegion *other : layer.regions())
+        if (std::find(group.begin(), group.end(), other) == group.end())
+            polygons_append(neighbours, to_polygons(other->slices.surfaces));
+    if (neighbours.empty())
+        return slices;
+    const Flow        flow  = group.front()->flow(frExternalPerimeter);
+    const float       reach = 0.5f * float(flow.scaled_width() - flow.scaled_spacing());
+    SurfaceCollection out;
+    for (const Surface &surface : slices.surfaces) {
+        const Polygons nearby = ClipperUtils::clip_clipper_polygons_with_subject_bbox(neighbours, get_extents(surface.expolygon).inflated(scale_(1.)));
+        Polygons       grown  = intersection(offset(surface.expolygon, reach), nearby);
+        if (surface.is_nonplanar() || grown.empty()) {
+            out.surfaces.emplace_back(surface);
+            continue;
+        }
+        append(grown, to_polygons(surface.expolygon));
+        out.append(union_safety_offset_ex(grown), surface);
+    }
+    return out;
+}
+
 void Layer::make_perimeters()
 {
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
@@ -301,6 +327,7 @@ void Layer::make_perimeters()
     };
 
     std::vector<unsigned char> done(m_regions.size(), false);
+    share_walls(*this, done);
 
     for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm)
     	if ((*layerm)->slices.empty()) {
@@ -333,7 +360,7 @@ void Layer::make_perimeters()
 
 	        if (layerms.size() == 1) {
 	            (*layerm)->fill_surfaces.surfaces.clear();
-                (*layerm)->make_perimeters((*layerm)->slices, {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
+                (*layerm)->make_perimeters(reach_neighbours(*this, {*layerm}, (*layerm)->slices), {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
 	            (*layerm)->fill_expolygons = to_expolygons((*layerm)->fill_surfaces.surfaces);
 	        } else {
 	            clear_generated_extrusions(*layerm);
@@ -354,7 +381,7 @@ void Layer::make_perimeters()
 
 	            SurfaceCollection fill_surfaces;
                 ExPolygons fill_no_overlap;
-	            layerm_config->make_perimeters(new_slices, layerms, &fill_surfaces, &fill_no_overlap);
+	            layerm_config->make_perimeters(reach_neighbours(*this, layerms, new_slices), layerms, &fill_surfaces, &fill_no_overlap);
 
 	            if (!fill_surfaces.surfaces.empty()) {
 	                for (LayerRegionPtrs::iterator l = layerms.begin(); l != layerms.end(); ++l) {
@@ -524,16 +551,21 @@ coordf_t Layer::get_sparse_infill_max_void_area()
                 max_void_area = std::max(max_void_area, spacing * spacing);
                 break;
             case ipGrid:
+            case ipFastGrid:
             case ipLateralLattice:
             case ipHoneycomb:
             case ipLightning:
+            case ipOpenFlow:
                 max_void_area = std::max(max_void_area, 4.0 * spacing * spacing);
                 break;
             case ipCubic:
             case ipAdaptiveCubic:
             case ipTriangles:
+            case ipAdaptiveTriangles:
+            case ipStaggeredTriangles:
             case ipStars:
             case ipSupportCubic:
+            case ipOneStroke:
                 max_void_area = std::max(max_void_area, 4.5 * spacing * spacing);
                 break;
             default:

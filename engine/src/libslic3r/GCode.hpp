@@ -216,6 +216,7 @@ struct LayerResult {
     bool        nop_layer_result { false };
     std::shared_ptr<const Nonplanar::WaveVase> wave_vase {};
     SpiralVase::WaveLimits wave_limits {};
+    bool        spiral_vase_ends { false };
 
     static LayerResult make_nop_layer_result() { return {"", std::numeric_limits<size_t>::max(), false, false, true}; }
 };
@@ -284,6 +285,8 @@ public:
     void            set_layer_count(unsigned int value) { m_layer_count = value; }
     void            apply_print_config(const PrintConfig &print_config);
 
+    template <class Points_> unsigned int gentle_bed_acceleration(unsigned int acceleration, const Points_ &points) const;
+    void            find_bed_sway(Print &print);
     std::string     travel_to(const Point& point, ExtrusionRole role, std::string comment, double z = DBL_MAX, const ExtrusionPath *native_target = nullptr);
     bool            needs_zmove(const Polyline &travel, double target_z);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
@@ -361,7 +364,18 @@ public:
         }
     };
 
+    struct BandStep
+    {
+        LayerTools tools;
+        size_t     layer_index;
+        bool       new_layer;
+        double     below;
+    };
+
 protected:
+    static std::vector<BandStep> split_colour_bands(const Print &print, const ToolOrdering &ordering,
+                                                    std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> &layers);
+
     class GCodeOutputStream {
     public:
         GCodeOutputStream(FILE *f, GCodeProcessor &processor) : f(f), m_processor(processor) {}
@@ -447,6 +461,7 @@ protected:
         const ToolOrdering                                                  &tool_ordering,
         const std::vector<const PrintInstance*>                             &print_object_instances_ordering,
         const std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>>   &layers_to_print,
+        const std::vector<BandStep>                                         &band_steps,
         GCodeOutputStream                                                   &output_stream);
     void process_layers(
         const Print                             &print,
@@ -541,6 +556,8 @@ protected:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
+    enum class StaggeredPass { Sunk, UnderBricks, Raised };
+    std::string     extrude_staggered_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, StaggeredPass pass);
     void            extrude_perimeters(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
     void            extrude_infill(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_z_rivet_plug(const ZRivetPlugPath &plug);
@@ -685,6 +702,7 @@ protected:
 
     bool                                m_enable_loop_clipping;
     bool                                m_resonance_avoidance; 
+    std::map<const PrintObject*, std::vector<float>> m_bed_sway;
     bool                                m_enable_cooling_markers;
     
     bool m_enable_exclude_object;
@@ -707,6 +725,9 @@ protected:
     float                               m_last_height{ 0.0f };
     float                               m_last_layer_z{ 0.0f };
     float                               m_max_layer_z{ 0.0f };
+    bool                                m_colour_bands{ false };
+    bool                                m_catching_up{ false };
+    bool                                m_leaving_part{ false };
     double                              m_nonplanar_ceiling{ 0. };
     std::unique_ptr<MaterialColumns>      m_material_columns;
     std::unique_ptr<TableGuard>           m_table_guard;
@@ -754,6 +775,14 @@ protected:
 
     Point3                              m_last_pos;
     bool                                m_last_pos_defined;
+
+    struct BrickTop {
+        BoundingBox box;
+        Lines       lines;
+        double      z;
+    };
+    std::vector<BrickTop>               m_brick_tops;
+    double brick_top_z(const Point &to) const;
 
     NonplanarHeightMap                  m_nonplanar_heights;
     bool                                m_emitting_deferred{ false };
@@ -811,6 +840,7 @@ protected:
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
     bool                                m_brim_done;
     bool                                m_second_layer_things_done;
+    int                                 m_hot_filament = -1;
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
     int m_timelapse_warning_code = 0;

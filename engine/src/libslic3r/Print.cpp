@@ -2,6 +2,7 @@
 #include <Windows.h>
 #endif
 
+#include "LineDirections.hpp"
 #include "PrintBase.hpp"
 #include <utility>
 #include <string>
@@ -28,6 +29,7 @@
 #include <ostream>
 #include "ExPolygon.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "FilamentGroup.hpp"
 #include <memory>
 #include "FilamentGroupUtils.hpp"
@@ -58,9 +60,11 @@
 #include "Print.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
+#include "ColourBands.hpp"
 #include "ClipperUtils.hpp"
 #include "Extruder.hpp"
 #include "FilamentMixer.hpp"
+#include "HiddenPurge.hpp"
 #include "Flow.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "I18N.hpp"
@@ -187,6 +191,7 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "additional_cooling_fan_speed",
         "reduce_crossing_wall",
         "max_travel_detour_distance",
+        "short_strings",
         "printable_area",
         "bed_exclude_area",
         "thumbnail_size",
@@ -271,6 +276,9 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "retraction_speed",
         "use_firmware_retraction",
         "slow_down_layer_time",
+        "cool_by_thickness",
+        "layer_time_by_height",
+        "gentle_slow_layers",
         "standby_temperature_delta",
         "preheat_time",
         "preheat_steps",
@@ -301,6 +309,7 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "wipe_inward",
         "wipe_inward_distance",
         "gcode_comments",
+        "hot_layer_after_pause",
         "gcode_label_objects", 
         "exclude_object",
         "support_material_interface_fan_speed",
@@ -347,8 +356,20 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
     const bool layer_rules = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
         return object->config().adaptive_layer_height_error.value > 0. || object->config().overhang_layer_contact.value > 0.;
     });
+    const bool hidden_colours = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().skip_hidden_colors.value; });
+    const bool one_piece = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().one_piece_colors.value; });
+    const bool hides_purge = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().purge_inside_part.value; });
     for (const t_config_option_key &opt_key : opt_keys) {
+        if (one_piece && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
+            osteps.emplace_back(posPerimeters);
+        if (hides_purge && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "flush_multiplier" || opt_key == "nozzle_volume" || opt_key == "filament_prime_volume" ||
+                            opt_key == "long_retractions_when_cut" || opt_key == "retraction_distances_when_cut" || opt_key == "change_filament_gcode"))
+            steps.emplace_back(psWipeTower);
         if (layer_rules && (opt_key == "enable_prime_tower" || opt_key == "filament_diameter"))
+            osteps.emplace_back(posSlice);
+        if (hidden_colours && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
+            osteps.emplace_back(posSlice);
+        if ((opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble") && std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return shows_colours_by_lines(*object); }))
             osteps.emplace_back(posSlice);
         if (steps_gcode.find(opt_key) != steps_gcode.end()) {
             steps.emplace_back(psGCodeExport);
@@ -423,6 +444,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             || opt_key == "hot_plate_temp"
             || opt_key == "textured_plate_temp"
             || opt_key == "enable_prime_tower"
+            || opt_key == "fewer_filament_changes"
             || opt_key == "enable_belt_purge_tower"
             || opt_key == "enable_wrapping_detection"
             || opt_key == "prime_tower_enable_framework"
@@ -458,6 +480,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             || opt_key == "prime_volume"
             || opt_key == "flush_into_infill"
             || opt_key == "flush_into_support"
+            || opt_key == "purge_inside_part"
             || opt_key == "belt_purge_tower_width"
             || opt_key == "initial_layer_infill_speed"
             || opt_key == "travel_speed"
@@ -500,7 +523,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             || opt_key == "max_layer_height"
             || opt_key == "enable_arc_fitting"
             || opt_key == "print_order"
-            || opt_key == "wall_sequence") {
+            || opt_key == "wall_sequence"
+            || opt_key == "spiral_ribs") {
             osteps.emplace_back(posPerimeters);
             osteps.emplace_back(posEstimateCurledExtrusions);
             osteps.emplace_back(posInfill);
@@ -602,9 +626,12 @@ std::vector<unsigned int> Print::object_extruders() const
     std::vector<unsigned int> extruders;
     extruders.reserve(m_print_regions.size() * m_objects.size() * 3);
 
-    for (const PrintObject *object : m_objects)
-		for (const PrintRegion &region : object->all_regions())
-        	region.collect_object_printing_extruders(*this, extruders);
+    for (const PrintObject *object : m_objects) {
+        const std::vector<size_t> becomes = regions_printed_as(*object);
+        for (const PrintRegion &region : object->all_regions())
+            if (becomes[region.print_object_region_id()] == size_t(region.print_object_region_id()))
+                region.collect_object_printing_extruders(*this, extruders);
+    }
 
     for (const PrintObject* object : m_objects) {
         const ModelObject* mo = object->model_object();
@@ -612,7 +639,7 @@ std::vector<unsigned int> Print::object_extruders() const
             std::vector<int> volume_extruders = mv->get_extruders();
             for (int extruder : volume_extruders) {
                 assert(extruder > 0);
-                extruders.push_back(extruder - 1);
+                extruders.push_back(printed_filament(*object, extruder) - 1);
             }
         }
 
@@ -620,7 +647,7 @@ std::vector<unsigned int> Print::object_extruders() const
             if (layer_range.second.has("extruder")) {
                 auto value = layer_range.second.option("extruder")->getInt();
                 if (value > 0)
-                    extruders.push_back(value - 1);
+                    extruders.push_back(printed_filament(*object, value) - 1);
             }
         }
     }
@@ -1903,8 +1930,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                          "brim_type", object->model_object());
             }
 
-            if (ocfg.brim_type == btAutoBrim || ocfg.brim_type == btEar || ocfg.brim_type == btPainted)
-                warn(L("Belt printers support outer and inner brim only. Auto, Mouse ear and Painted "
+            if (ocfg.brim_type == btAutoBrim || ocfg.brim_type == btEar || ocfg.brim_type == btPainted || ocfg.brim_type == btLiftingEdges)
+                warn(L("Belt printers support outer and inner brim only. Auto, Mouse ear, Painted and Lifting edges "
                        "brim are printed as Outer brim only, using Brim width."),
                      "brim_type", object->model_object());
 
@@ -2075,7 +2102,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             effective_max_z = raw_z;
             have_height     = raw_z > 0;
         } else {
-            auto layers = generate_object_layers(print_object.slicing_parameters(), layer_height_profile(print_object_idx), print_object.config().precise_z_height.value);
+            auto layers = generate_object_layers(print_object, print_object.slicing_parameters(), layer_height_profile(print_object_idx));
             if (!layers.empty()) {
                 effective_max_z      = layers.back();
                 last_layer_below_max = layers.size() >= 2 &&
@@ -2834,7 +2861,7 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
 bool Print::releases_layers() const
 {
     return m_memory_use != MemoryUse::Keep && !m_pipeline_plugin_active && !m_config.belt_printer.value && !m_config.enable_pre_heating.value &&
-           !m_config.spiral_mode.value &&
+           !m_config.spiral_mode.value && !m_config.fewer_filament_changes.value &&
            m_config.nonplanar_kinematics.value == RotaryLayout::None &&
            std::all_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
                return object->config().nonplanar_mode.value == NonplanarMode::Off && object->config().nonplanar_wave.value == NonplanarWave::Off &&
@@ -2845,7 +2872,8 @@ bool Print::releases_layers() const
 bool Print::packs_layers() const
 {
     return this->releases_layers() && m_config.nozzle_diameter.size() == 1 && !this->has_wipe_tower() &&
-           m_config.print_sequence.value != PrintSequence::ByObject;
+           m_config.print_sequence.value != PrintSequence::ByObject &&
+           std::none_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().purge_inside_part.value; });
 }
 
 void Print::process(long long *time_cost_with_cache, bool use_cache)
@@ -3348,6 +3376,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
+        forget_hidden_purges(*this);
         if (this->has_belt_purge_tower() && this->config().print_sequence != PrintSequence::ByObject) {
             this->_plan_belt_purge();
         }
@@ -3356,10 +3385,23 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         else if (this->config().print_sequence != PrintSequence::ByObject) {
             m_tool_ordering = ToolOrdering(*this, -1, false);
+            gather_colour_bands(*this, m_tool_ordering, {});
             m_tool_ordering.sort_and_build_data(*this, -1, false);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.", "no_printable_layers");
-
+            plan_hidden_purges(*this, m_tool_ordering);
+        }
+        if (this->extruders().size() > 1 && !hidden_purge_enabled(*this) &&
+            std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().purge_inside_part.value; }))
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "purge_inside_skipped" },
+                                          L("Purge inside the part had no effect. It needs a printer with one nozzle, all parts printed together, flat layers or curved tops, and no flushing into objects."));
+        if (m_config.fewer_filament_changes && this->extruders().size() > 1) {
+            std::string reason = colour_bands_blocked_by(*this);
+            if (reason.empty() && !prints_colour_bands(*this))
+                reason = L("the parts are too close together, or a part uses several filaments on every layer");
+            if (!reason.empty())
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "filament_changes_not_reduced" },
+                                              L("Filament is changed on every layer as usual, because") + " " + reason + ".");
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
@@ -4799,6 +4841,8 @@ bool Print::enable_timelapse_print() const
 
 void Print::_make_wipe_tower()
 {
+    Polygon tower_to_clear;
+plan_again:
     m_wipe_tower_data.clear();
 
     const unsigned int number_of_extruders = (unsigned int)(m_config.filament_colour.values.size());
@@ -4812,6 +4856,7 @@ void Print::_make_wipe_tower()
     }
     const bool is_wipe_tower_type2 = this->wipe_tower_type() == WipeTowerType::Type2;
     m_wipe_tower_data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, is_wipe_tower_type2);
+    const bool colour_bands = gather_colour_bands(*this, m_wipe_tower_data.tool_ordering, tower_to_clear);
     m_wipe_tower_data.tool_ordering.sort_and_build_data(*this, (unsigned int)-1, is_wipe_tower_type2);
 
     if (sequential_shells)
@@ -5141,6 +5186,12 @@ void Print::_make_wipe_tower()
         }
         if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())
             throw Slic3r::SlicingError(L("Prime Tower") + L(" is too close to an exclusion area, and collisions will be caused.\n"));
+        footprint.translate(Point(scale_(m_origin.x()), scale_(m_origin.y())));
+        if (colour_bands && !diff(Polygons{footprint}, offset(tower_to_clear, float(scale_(0.2)))).empty()) {
+            append(footprint.points, tower_to_clear.points);
+            tower_to_clear = Geometry::convex_hull(std::move(footprint.points));
+            goto plan_again;
+        }
     }
 }
 

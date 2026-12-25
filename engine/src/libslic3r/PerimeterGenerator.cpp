@@ -1340,6 +1340,88 @@ static ExtrusionEntityCollection clip_inner_perimeters_in_zone(const ExtrusionEn
 }
 
 
+static Polylines wall_runs_inside(const Polyline &wall, const Polygons &zone)
+{
+    Polylines runs = intersection_pl(wall, zone);
+    if (runs.size() < 2 || wall.first_point() != wall.last_point())
+        return runs;
+    auto at_start = [&wall](const Polyline &run) { return run.first_point() == wall.first_point() || run.last_point() == wall.first_point(); };
+    auto head = std::find_if(runs.begin(), runs.end(), at_start);
+    auto tail = head == runs.end() ? head : std::find_if(head + 1, runs.end(), at_start);
+    if (tail != runs.end()) {
+        if (head->first_point() == wall.first_point())
+            head->reverse();
+        if (tail->last_point() == wall.first_point())
+            tail->reverse();
+        head->append(std::move(*tail));
+        runs.erase(tail);
+    }
+    return runs;
+}
+
+ExPolygons PerimeterGenerator::open_walls_for_bridges(const ExPolygon &island)
+{
+    m_bridged_gaps.clear();
+    if (m_spiral_vase || this->lower_slices == nullptr || !has_bottom_shell_layers(*this->config) || this->config->wall_loops < 2 || this->config->wave_overhangs_instead_of_bridges ||
+        (this->wave_overhangs && this->object_config->enable_support) || this->loops->entities.size() <= m_island_loops_begin)
+        return {};
+
+    const float      width = float(this->perimeter_flow.scaled_width());
+    const Polygons   lower = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->lower_slices, get_extents(island).inflated(SCALED_EPSILON));
+    const ExPolygons gaps  = opening_ex(diff_ex(ExPolygons{ island }, lower), width);
+    if (gaps.empty())
+        return {};
+
+    ExtrusionEntityCollection &walls = *static_cast<ExtrusionEntityCollection *>(this->loops->entities.back());
+    Polylines inner_walls;
+    for (const ExtrusionEntity *wall : walls.flatten().entities)
+        if (wall->inset_idx > 0)
+            inner_walls.emplace_back(wall->as_polyline());
+
+    const Polygons room = offset(island, -float(this->ext_perimeter_flow.scaled_spacing()));
+    Polygons       opened;
+    for (const ExPolygon &gap : gaps) {
+        const Polygons around   = offset(gap, width);
+        const Polygons anchors  = intersection(intersection(around, lower), room);
+        const Polygon  hull     = Geometry::convex_hull(anchors);
+        const bool     unheld_hole = std::any_of(gap.holes.begin(), gap.holes.end(), [&anchors, width](Polygon hole) {
+            hole.make_counter_clockwise();
+            return intersection(offset(hole, 0.1f * width), anchors).empty();
+        });
+        auto [direction, floating] = detect_bridging_direction(to_polygons(gap), lower);
+        if (const double angle = Geometry::deg2rad(this->config->bridge_angle.value); angle > 0.)
+            direction = this->config->relative_bridge_angle ? Vec2d(Eigen::Rotation2Dd(angle) * direction) : Vec2d(std::cos(angle), std::sin(angle));
+        if (unheld_hole || floating > 0.2 * total_length(to_polygons(gap)) || area(diff(to_polygons(gap), Polygons{ hull })) > 0.2 * gap.area())
+            continue;
+
+        Polylines blocking;
+        for (const Polyline &wall : inner_walls)
+            for (Polyline &run : wall_runs_inside(wall, around)) {
+                double across = 0.;
+                for (const Line &line : run.lines())
+                    across += std::abs(cross2(direction, (line.b - line.a).cast<double>().eval()));
+                if (run.length() > 8. * width && across > 0.2 * run.length())
+                    blocking.emplace_back(std::move(run));
+            }
+        if (blocking.empty())
+            continue;
+        append(opened, offset(blocking, 0.5f * float(this->perimeter_flow.scaled_spacing()) + float(SCALED_EPSILON)));
+        append(m_bridged_gaps, around);
+    }
+    if (opened.empty())
+        return {};
+
+    opened = union_(opened);
+    ExtrusionEntityCollection kept = clip_inner_perimeters_in_zone(walls, opened, 1);
+    walls.swap(kept);
+    if (this->gap_fill != nullptr && !this->gap_fill->entities.empty()) {
+        append(opened, intersection(this->gap_fill->polygons_covered_by_width(10.f), m_bridged_gaps));
+        ExtrusionEntityCollection kept_gap_fill = clip_inner_perimeters_in_zone(*this->gap_fill, m_bridged_gaps, 0);
+        this->gap_fill->swap(kept_gap_fill);
+    }
+    return closing_ex(opened, float(scale_(0.1)));
+}
+
 void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const ExPolygon &island_region)
 {
     const bool use_wave_overhangs = this->wave_overhangs;
@@ -1361,14 +1443,18 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 ? offset_ex(ExPolygons{island_region}, -inset)
                 : ExPolygons{island_region};
         }
-
-        auto [extra_perimeters, filled_area] = use_wave_overhangs
-            ? generate_wave_overhang_paths(wave_infill, this->lower_slices_polygons(),
-                                           std::max(1, this->config->wall_loops - effective_outer), *this->config,
-                                           this->overhang_flow, this->m_scaled_resolution)
-            : generate_extra_perimeters_over_overhangs(infill_area, this->lower_slices_polygons(),
-                                                        this->config->wall_loops, this->overhang_flow,
-                                                        this->m_scaled_resolution, *this->object_config, *this->print_config);
+        const auto generate = [&](const ExPolygons &area) {
+            return use_wave_overhangs
+                ? generate_wave_overhang_paths(area, this->lower_slices_polygons(),
+                                               std::max(1, this->config->wall_loops - effective_outer), *this->config,
+                                               this->overhang_flow, this->m_scaled_resolution)
+                : generate_extra_perimeters_over_overhangs(area, this->lower_slices_polygons(),
+                                                            this->config->wall_loops, this->overhang_flow,
+                                                            this->m_scaled_resolution, *this->object_config, *this->print_config);
+        };
+        auto [extra_perimeters, filled_area] = generate(wave_infill);
+        if (!m_bridged_gaps.empty() && !intersection(filled_area, m_bridged_gaps).empty())
+            std::tie(extra_perimeters, filled_area) = generate(diff_ex(wave_infill, m_bridged_gaps));
 
         if (use_wave_overhangs) {
             const double flow_mm3_per_mm = this->config->wave_overhang_flow_mm3_per_mm.value;
@@ -1391,7 +1477,9 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 const Polygons lower_raw    = to_polygons(*this->lower_slices);
                 const Polygons overhang_zone = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, coord_t(this->overhang_flow.scaled_width() / 2));
                 const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
-                const Polygons clip_region = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), filled_area);
+                Polygons clip_region = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), filled_area);
+                if (!m_bridged_gaps.empty())
+                    clip_region = diff(clip_region, m_bridged_gaps);
                 ExtrusionEntityCollection clipped =
                     clip_inner_perimeters_in_zone(*this_islands_perimeters, clip_region, wave_outer);
                 new_perimeters.append(std::move(clipped.entities));
@@ -1415,6 +1503,9 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                     fill_carve = union_(fill_carve, expand(filled_area, coord_t(this->overhang_flow.scaled_width() / 2), jtRound, 0.));
                 }
             }
+
+            if (!m_bridged_gaps.empty())
+                fill_carve = diff(fill_carve, m_bridged_gaps);
 
             SurfaceCollection orig_surfaces = *this->fill_surfaces;
             this->fill_surfaces->clear();
@@ -1519,6 +1610,30 @@ static void defer_unsupported_loops(const PerimeterGenerator &perimeter_generato
             loop->print_after_infill = true;
 }
 
+static Flow smaller_outer_wall_flow(const Flow &flow)
+{
+    return flow.with_width(SCALING_FACTOR * (flow.scaled_width() - 0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE * flow.scaled_spacing()));
+}
+
+static void append_outer_wall_centers(const ExPolygon &island, const Flow &flow, ExPolygons &centers, ExPolygons &smaller_centers)
+{
+    const coord_t width       = flow.scaled_width();
+    const coord_t min_spacing = coord_t(flow.scaled_spacing() * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
+    if (island.area() < (double)(width + min_spacing) * scale_(narrow_loop_length_threshold) &&
+        offset2_ex(ExPolygons{ island }, -float(width / 2. + min_spacing / 2.), +float(min_spacing / 2.)).empty())
+        append(smaller_centers, offset_ex(island, -float(smaller_outer_wall_flow(flow).scaled_width() / 2.)));
+    else
+        append(centers, offset_ex(island, -float(width / 2.)));
+}
+
+static ExPolygons outer_wall_centers(const ExPolygons &islands, const Flow &flow)
+{
+    ExPolygons centers;
+    for (const ExPolygon &island : islands)
+        append_outer_wall_centers(island, flow, centers, centers);
+    return centers;
+}
+
 void PerimeterGenerator::process_classic()
 {
     group_region_by_fuzzify(*this);
@@ -1551,10 +1666,7 @@ void PerimeterGenerator::process_classic()
     bool    has_gap_fill 		= this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
     const double gap_fill_min_width = 0.2 * std::min(perimeter_width, ext_perimeter_width) * (1 - INSET_OVERLAP_TOLERANCE);
 
-    coord_t ext_min_spacing_smaller = coord_t(ext_perimeter_spacing * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
-    this->smaller_ext_perimeter_flow = this->ext_perimeter_flow;
-    this->smaller_ext_perimeter_flow = this->smaller_ext_perimeter_flow.with_width(SCALING_FACTOR *
-        (ext_perimeter_width - 0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE * ext_perimeter_spacing));
+    this->smaller_ext_perimeter_flow = smaller_outer_wall_flow(this->ext_perimeter_flow);
     m_ext_mm3_per_mm_smaller_width = this->smaller_ext_perimeter_flow.mm3_per_mm();
 
     m_lower_polygons_series = generate_lower_polygons_series(this->perimeter_flow.width());
@@ -1574,10 +1686,19 @@ void PerimeterGenerator::process_classic()
     std::vector<size_t> surface_order = chain_expolygons(surface_exp);
     const bool only_one_wall_top         = this->config->only_one_wall_top && has_top_shell_layers(*this->config);
     const bool only_one_wall_first_layer = this->config->only_one_wall_first_layer && has_bottom_shell_layers(*this->config);
+    ExPolygons part_above, walls_above;
+    if (this->upper_ext_perimeter_flow && !this->config->detect_thin_wall && this->upper_slices_same_region != nullptr) {
+        const Flow &flow = *this->upper_ext_perimeter_flow;
+        const float grow = std::max(float(scale_(0.05)), 0.5f * float(ext_perimeter_width - flow.scaled_width()) + float(scale_(0.03)));
+        part_above  = to_expolygons(this->upper_slices_same_region->surfaces);
+        walls_above = diff_ex(outer_wall_centers(part_above, flow.with_width(flow.width() - 0.02f)),
+                              offset_ex(outer_wall_centers(part_above, this->ext_perimeter_flow), float(ext_perimeter_width / 2. + scale_(0.05))));
+        part_above  = walls_above.empty() ? ExPolygons() : offset_ex(part_above, grow);
+    }
     for (size_t order_idx = 0; order_idx < surface_order.size(); order_idx++) {
         const Surface &surface = all_surfaces[surface_order[order_idx]];
         m_island_loops_begin = this->loops->entities.size();
-        int loop_number = this->config->wall_loops + surface.extra_perimeters - 1;
+        int loop_number = this->config->wall_loops + short(surface.extra_perimeters) - 1;
         int sparse_infill_density = this->config->sparse_infill_density.value;
         if (this->config->alternate_extra_wall && this->layer_id % 2 == 1 && !m_spiral_vase && sparse_infill_density > 0)
             loop_number++;
@@ -1587,6 +1708,14 @@ void PerimeterGenerator::process_classic()
             loop_number = 0;
 
         ExPolygons last        = union_ex(surface.expolygon.simplify_p(surface_simplify_resolution));
+        if (!walls_above.empty()) {
+            ExPolygons missing = intersection_ex(diff_ex(walls_above, offset_ex(outer_wall_centers(last, this->ext_perimeter_flow), float(ext_perimeter_width / 2. + scale_(0.05)))), last);
+            missing.erase(std::remove_if(missing.begin(), missing.end(), [ext_perimeter_width](const ExPolygon &wall) {
+                return get_extents(wall).size().maxCoeff() < ext_perimeter_width;
+            }), missing.end());
+            if (!missing.empty())
+                last = union_ex(last, intersection_ex(offset_ex(missing, float(ext_perimeter_width / 2. + scale_(0.01))), part_above));
+        }
         ExPolygons gaps;
         ExPolygons top_fills;
         ExPolygons fill_clip;
@@ -1613,23 +1742,8 @@ void PerimeterGenerator::process_classic()
                         for (ExPolygon &ex : expp)
                             ex.medial_axis(min_width, ext_perimeter_width + ext_perimeter_spacing2, &thin_walls);
                     } else {
-                        coord_t ext_perimeter_smaller_width = this->smaller_ext_perimeter_flow.scaled_width();
-                        for (const ExPolygon& expolygon : last) {
-                            ExPolygons expolys;
-                            expolys.push_back(expolygon);
-                            ExPolygons offset_result = offset2_ex(expolys,
-                                -float(ext_perimeter_width / 2. + ext_min_spacing_smaller / 2.),
-                                +float(ext_min_spacing_smaller / 2.));
-                            if (offset_result.empty() &&
-                                expolygon.area() < (double)(ext_perimeter_width + ext_min_spacing_smaller) * scale_(narrow_loop_length_threshold)) {
-                                ExPolygons temp_result = offset_ex(expolygon, -float(ext_perimeter_smaller_width / 2.));
-                                offsets_with_smaller_width.insert(offsets_with_smaller_width.end(), temp_result.begin(), temp_result.end());
-                            }
-                            else {
-                                ExPolygons temp_result = offset_ex(expolygon, -float(ext_perimeter_width / 2.));
-                                offsets.insert(offsets.end(), temp_result.begin(), temp_result.end());
-                            }
-                        }
+                        for (const ExPolygon& expolygon : last)
+                            append_outer_wall_centers(expolygon, this->ext_perimeter_flow, offsets, offsets_with_smaller_width);
                     }
                     if (m_spiral_vase && (offsets.size() > 1 || offsets_with_smaller_width.size() > 1)) {
                         keep_largest_contour_only(offsets);
@@ -1983,6 +2097,9 @@ void PerimeterGenerator::process_classic()
         }
         if (!one_wall_top_reclaimed.empty())
             infill_exp = union_ex(infill_exp, one_wall_top_reclaimed);
+        const ExPolygons opened = this->open_walls_for_bridges(surface.expolygon);
+        if (!opened.empty())
+            infill_exp = union_ex(infill_exp, offset_ex(opened, double(infill_peri_overlap)));
         this->fill_surfaces->append(infill_exp, stInternal);
 
         apply_extra_perimeters(infill_exp, surface.expolygon);
@@ -2002,6 +2119,8 @@ void PerimeterGenerator::process_classic()
                 polyWithoutOverlap = union_ex(polyWithoutOverlap, top_infill_exp);
             if (!one_wall_top_reclaimed.empty())
                 polyWithoutOverlap = union_ex(polyWithoutOverlap, one_wall_top_reclaimed);
+            if (!opened.empty())
+                polyWithoutOverlap = union_ex(polyWithoutOverlap, opened);
             this->fill_no_overlap->insert(this->fill_no_overlap->end(), polyWithoutOverlap.begin(), polyWithoutOverlap.end());
         }
 
@@ -2039,7 +2158,7 @@ void PerimeterGenerator::add_infill_contour_for_arachne( ExPolygons        infil
 void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perimeter_spacing, coord_t ext_perimeter_width)
 {
 
-    if (this->config->counterbore_hole_bridging == chbNone)
+    if (this->config->counterbore_hole_bridging == chbNone || this->config->counterbore_hole_bridging == chbStepped)
         return;
     if (this->lower_slices != NULL && !this->lower_slices->empty()) {
         const coordf_t bridged_infill_margin = scale_(BRIDGE_INFILL_MARGIN);
@@ -2451,7 +2570,7 @@ void PerimeterGenerator::process_arachne()
     for (const Surface& surface : all_surfaces) {
         coord_t bead_width_0 = ext_perimeter_spacing;
         m_island_loops_begin = this->loops->entities.size();
-        int loop_number = this->config->wall_loops + surface.extra_perimeters - 1;
+        int loop_number = this->config->wall_loops + short(surface.extra_perimeters) - 1;
         int sparse_infill_density = this->config->sparse_infill_density.value;
         if (this->config->alternate_extra_wall && this->layer_id % 2 == 1 && !m_spiral_vase && sparse_infill_density > 0)
             loop_number++;
@@ -2817,6 +2936,9 @@ void PerimeterGenerator::process_arachne()
         if (!top_expolygons.empty()) {
             infill_exp = union_ex(infill_exp, offset_ex(top_expolygons, double(top_inset)));
         }
+        const ExPolygons opened = this->open_walls_for_bridges(surface.expolygon);
+        if (!opened.empty())
+            infill_exp = union_ex(infill_exp, offset_ex(opened, double(inset)));
         this->fill_surfaces->append(infill_exp, stInternal);
 
         apply_extra_perimeters(infill_exp, surface.expolygon);
@@ -2829,6 +2951,8 @@ void PerimeterGenerator::process_arachne()
                 float(+min_perimeter_infill_spacing / 2.));
             if (!top_expolygons.empty())
                 polyWithoutOverlap = union_ex(polyWithoutOverlap, top_expolygons);
+            if (!opened.empty())
+                polyWithoutOverlap = union_ex(polyWithoutOverlap, opened);
             this->fill_no_overlap->insert(this->fill_no_overlap->end(), polyWithoutOverlap.begin(), polyWithoutOverlap.end());
         }
     }

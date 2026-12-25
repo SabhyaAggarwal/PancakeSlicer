@@ -3,6 +3,7 @@
 #include "ClearanceRepair.hpp"
 #include "libslic3r/Nonplanar/ConformalLayers.hpp"
 #include "libslic3r/Nonplanar/StageCache.hpp"
+#include "libslic3r/ColourBands.hpp"
 #include "Point.hpp"
 #include <cstddef>
 #include <memory>
@@ -467,6 +468,8 @@ void ClearanceRepair::check_export(Print &print, GCodeProcessorResult &result)
     mark_clearance_override(print, result);
     if (self->m_pass == 0 && hits == 0)
         return;
+    if (hits > 0)
+        refuse_colour_bands(print, self->summary(hits));
     if (params.contact_bar && hits > 0 && self->contact_guard(result, hits))
         return;
     std::string message = self->summary(hits);

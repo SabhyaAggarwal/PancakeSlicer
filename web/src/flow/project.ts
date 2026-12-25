@@ -572,6 +572,8 @@ export const viewProjectVersion = async (id: string, record: { meta: ProjectMeta
     versionView.send({ type: 'SHOWN', request });
     return true;
   });
+export const copyProjectVersion = async (id: string, record: { doc: import('../persist/backend').StoredDocBase }, name: string) =>
+  (await recoveryActions()).copyProjectVersion(recoveryRuntime, id, record, name);
 async function resumeUnsaved(id: string) {
   routing = true;
   try {

@@ -4,7 +4,7 @@ import { latestCalibration } from '../calibration-result';
 import { addInstance, arrangeAll, canBoolean, canExport, cancelSlice, download, fillBed, openFileDialog, outputKind,
   openPreview, removeInstance, setInstanceCount, slice, sliceAndSend, STALE_RESULT_TIP, toggleBoolean, toggleSvg, toggleText, toolbarOperation, outsideVolumeWarning } from '../actions';
 import { canDrop, canPaste, centreSelection, copySelection, cutSelection, dropSelection, mirrorSelection, pasteClipboard, selectAll, startRename } from '../edit';
-import { canScaleTogether, deleteAll, getState, removeSelected, setState, togglePrintable, type Gizmo, type State } from '../state/store';
+import { canScaleTogether, deleteAll, getState, removeSelected, selectedObjectIds, setState, togglePrintable, type Gizmo, type State } from '../state/store';
 import { redo, redoName, undo, undoName } from '../state/history';
 import { CAMERA_VIEWS, VIEW_DIRECTIONS, cameraCommand } from '../camera';
 import { toggleViewOption, viewOptions, type ViewOptions } from '../plater/viewOptions';
@@ -80,6 +80,7 @@ export const CORE: Command[] = [
   { id: 'edit.deleteall', title: 'Delete all', group: 'Edit', keys: 'Mod+D / Mod+Del', keywords: 'clear remove', enabled: objects, run: deleteAll },
   { id: 'edit.clone', title: 'Clone selected…', group: 'Edit', keys: 'Mod+K', keywords: 'duplicate copies', enabled: noProject(selection), run: app('clone') },
   { id: 'edit.rename', title: 'Rename', group: 'Edit', keys: 'F2', enabled: selection, run: () => startRename() },
+  { id: 'edit.namebelow', title: 'Write name underneath', group: 'Edit', keywords: 'label text bottom engrave mark identify part number', enabled: selection, run: () => void import('../plater/nameBelow').then((m) => m.writeNames(selectedObjectIds(s()))) },
   { id: 'edit.prefs', title: 'Settings', group: 'Edit', keys: 'Mod+P', keywords: 'preferences options server desktop app', run: () => openSettings(), boost: 40 },
 
   { id: 'obj.arrange', title: 'Arrange all', group: 'Object', keys: 'A', keywords: 'layout pack', enabled: objects, run: () => arrangeAll(true), boost: 30 },
@@ -90,6 +91,7 @@ export const CORE: Command[] = [
   { id: 'obj.remove', title: 'Remove instance', group: 'Object', keys: '-', enabled: noProject(editable), run: removeInstance },
   { id: 'obj.count', title: 'Set number of instances…', group: 'Object', enabled: noProject(editable), run: () => void setInstanceCount() },
   { id: 'obj.fill', title: 'Fill bed with instances', group: 'Object', enabled: noProject(editable), run: fillBed },
+  { id: 'obj.stack', title: 'Stack copies…', group: 'Object', keywords: 'pile tower on top of each other batch', enabled: noProject(editable), run: () => void import('../plater/stack').then((m) => m.openStack(s().selected!.object)) },
   { id: 'obj.split', title: 'Split to objects', group: 'Object', enabled: noProject(editable), run: () => toolbarOperation('split') },
   { id: 'obj.splitparts', title: 'Split to parts', group: 'Object', enabled: noProject(editable), run: () => toolbarOperation('split-parts') },
   { id: 'obj.printable', title: 'Printable on / off', group: 'Object', keys: 'V', enabled: selection, run: () => { const sel = s().selected; if (sel) togglePrintable(sel.object, sel.allInstances ? undefined : sel.instance); } },

@@ -2318,6 +2318,11 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
     if (params.full_infill() && !params.dont_adjust) {
         line_spacing = this->_adjust_solid_spacing(bounding_box_src.size().x(), line_spacing);
         this->spacing = unscale<double>(line_spacing);
+    } else if (const coord_t between = bounding_box_src.size().x() - line_spacing - 2 * SCALED_EPSILON;
+               params.full_infill() && params.extrusion_role == erBridgeInfill && !this->has_consistent_pattern() && between > line_spacing / 2) {
+        const coord_t pitch = between / ((between + line_spacing / 2) / line_spacing);
+        bounding_box.min.x() += (line_spacing - pitch + coord_t(SCALED_EPSILON)) / 2;
+        line_spacing = pitch;
     } else {
         Point refpt = rotate_vector.second.rotated(- rotate_vector.first);
         coord_t pattern_shift_scaled = coord_t(scale_(pattern_shift)) % line_spacing;
@@ -2950,6 +2955,16 @@ Polylines FillGrid::fill_surface(const Surface *surface, const FillParams &param
            for (int i = 0; i < polylines_out.size(); i++)
                std::reverse(polylines_out[i].begin(), polylines_out[i].end());
     }
+    return polylines_out;
+}
+
+Polylines FillFastGrid::fill_surface(const Surface *surface, const FillParams &params)
+{
+    Polylines polylines_out = FillRectilinear::fill_surface(surface, params);
+    smooth_polylines_corners(polylines_out, params.smooth_factor, scaled<double>(params.resolution), scale_(4.),
+                             [surface](const Vec2d &from, const Vec2d &to) {
+                                 return surface->expolygon.contains(Line(from.cast<coord_t>(), to.cast<coord_t>()));
+                             });
     return polylines_out;
 }
 

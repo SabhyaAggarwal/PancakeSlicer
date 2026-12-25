@@ -39,13 +39,15 @@ export function selectPlate(index: number) {
   undoable('Select plate', () => setState((st) => showPlate(st, index)));
 }
 
-export function addPlate() {
+export const addPlate = () => addPlateWith([], 'Add Plate');
+
+export function addPlateWith(objects: PlateObject[], action: string) {
   const s = getState();
   if (!canAddPlate(s) || busy(s)) return;
-  undoable('Add Plate', () => setState((st) => {
+  undoable(action, () => setState((st) => {
     const plates = listedPlates(st);
     const index = Math.max(...plates.map((p) => p.index)) + 1;
-    return showPlate({ ...st, projectPlates: [...plates, { index, name: '', origin: [0, 0], settings: {}, objects: [], events: [] }] }, index);
+    return showPlate({ ...st, projectPlates: [...plates, { index, name: '', origin: [0, 0], settings: {}, objects, events: [] }] }, index);
   }));
 }
 

@@ -188,7 +188,7 @@ export function gcodeToStream(text: string): ArrayBuffer {
     const arc = word === 'G2' || word === 'G3';
     const moved = nx !== x || ny !== y || nz !== z || rotated || arc && ((arg('I') ?? 0) !== 0 || (arg('J') ?? 0) !== 0);
     const seconds = inverse && word !== 'G0' && f > 0 ? 60 / f : undefined;
-    const type = !moved ? (de < 0 ? T.Retract : de > 0 ? T.Unretract : -1) : wipe ? T.Wipe : de > 0 ? T.Extrude : T.Travel;
+    const type = !moved ? (de < 0 ? T.Retract : de > 0 ? T.Unretract : -1) : wipe ? T.Wipe : de > 0 && (nx !== x || ny !== y || arc || rotated) ? T.Extrude : T.Travel;
     if (type < 0) continue;
     if ((word === 'G2' || word === 'G3') && moved) {
       const cx = x + (arg('I') ?? 0), cy = y + (arg('J') ?? 0), r = Math.hypot(x - cx, y - cy);

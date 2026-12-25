@@ -6,6 +6,7 @@ import { Popover } from 'radix-ui';
 import * as THREE from 'three';
 import { isSelected, setState, updateInstance, updateObject, useStore, type PlateObject, type Instance, type Selected } from '../state/store';
 import { instanceBox } from '../plater/geometry';
+import type { Plain } from '../plater/stretch';
 import { undoable } from '../state/history';
 import { Num, type NumIssue } from './Num';
 import { Check } from './Check';
@@ -101,6 +102,15 @@ export function TransformPanel() {
   const sel = useStore((s) => s.selected);
   const o = useStore((s) => (s.selected && !s.selected.all ? s.objects.find((ob) => ob.id === s.selected!.object) : undefined));
   const uniform = useStore((s) => s.uniformScale);
+  const keep = useStore((s) => s.keepHoles);
+  const [spans, setSpans] = useState<(Plain | null)[] | null>(null);
+  const measure = gizmo === 'scale' && keep;
+  useEffect(() => {
+    let live = true;
+    setSpans(null);
+    if (measure && o) void import('../plater/stretch').then((m) => live && setSpans([0, 1, 2].map((a) => m.plainSpans(o, a))));
+    return () => { live = false; };
+  }, [measure, o?.geometry, o?.volumes, o?.scale]);
   const inst = o?.instances.find((i) => i.id === sel?.instance);
   const [coordinates, setCoordinates] = useState(moveCoordinates), [more, setMore] = useState(moveCoordinates === 'object');
   const project = useStore((s) => !!s.project);
@@ -167,6 +177,10 @@ export function TransformPanel() {
       const rescale = (axis: number, factor: number) => updateObject(o.id, {
         scale: o.scale.map((sc, k) => (uniform || k === axis ? sc * factor : sc)) as [number, number, number],
       });
+      const tooSmall = (axis: number, val: number): NumIssue | undefined => {
+        const s = spans?.[axis], least = s ? Math.abs(o.scale[axis]) * (mesh.getComponent(axis) - s.room) : 0;
+        return !s ? { inline: 'Would change its shape', detail: 'would change its shape' } : val < least ? { inline: `At least ${least.toFixed(1)}`, detail: `needs to be at least ${least.toFixed(1)}` } : undefined;
+      };
       const pct = o.scale.map((sc) => Math.abs(sc) * 100);
       const even = pct.every((x) => Math.abs(x - pct[0]) < 1e-6);
       const setAll = (p: number) => updateObject(o.id, { scale: o.scale.map((sc) => Math.sign(sc || 1) * p / 100) as [number, number, number] }, 'Scale');
@@ -174,10 +188,12 @@ export function TransformPanel() {
         <div className="xf-table">
           {[0, 1, 2].map((a) => <Fragment key={a}><span className="xf-axis">{AX[a]}</span>
             <span className="xf-field"><Num label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} /><span className="xf-unit">%</span></span>
-            <span className="xf-field"><Num label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)} check={aboveZero}
-              onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} /><span className="xf-unit">mm</span></span></Fragment>)}
+            <span className="xf-field"><Num label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)} check={keep ? (val) => tooSmall(a, val) : aboveZero}
+              onCommit={(val) => (keep ? void import('../plater/stretch').then((m) => spans?.[a] && m.stretch(o.id, a, val / Math.abs(o.scale[a]) - mesh.getComponent(a), spans[a]))
+                : rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a))))} /><span className="xf-unit">mm</span></span></Fragment>)}
         </div>
-        <label className="select-row"><Check checked={uniform} onCheckedChange={(next) => setState({ uniformScale: next === true })} />Keep proportions</label>
+        <label className="select-row"><Check checked={uniform && !keep} disabled={keep} onCheckedChange={(next) => setState({ uniformScale: next === true })} />Keep proportions</label>
+        <label className="select-row"><Check checked={keep} onCheckedChange={(next) => setState({ keepHoles: next === true })} />Keep holes and ends the same size</label>
         <ScaleActions pct={even ? pct[0] : NaN} onScale={setAll}><button type="button" className="btn" onClick={() => void import('../plater/objectOps').then((m) => m.scaleToBuildVolume(o.id))}>Fit to bed</button></ScaleActions>
       </>;
     }

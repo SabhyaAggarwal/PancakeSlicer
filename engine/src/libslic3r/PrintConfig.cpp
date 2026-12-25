@@ -323,7 +323,12 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "spiralinset", ipSpiralInset },
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
-    { "octagramspiral", ipOctagramSpiral }
+    { "octagramspiral", ipOctagramSpiral },
+    { "fastgrid", ipFastGrid },
+    { "adaptivetriangles", ipAdaptiveTriangles },
+    { "onestroke", ipOneStroke },
+    { "openflow", ipOpenFlow },
+    { "staggered-triangles", ipStaggeredTriangles }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -472,7 +477,8 @@ static t_config_enum_values s_keys_map_SeamPosition {
     { "aligned",        spAligned },
     { "aligned_back",   spAlignedBack },
     { "back",           spRear },
-    { "random",         spRandom }
+    { "random",         spRandom },
+    { "strongest",      spStrongest }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SeamPosition)
 
@@ -541,6 +547,7 @@ static const t_config_enum_values s_keys_map_BrimType = {
     {"brim_ears", btEar},
     {"painted", btPainted},
     {"leading_edge_only", btLeadingEdgeOnly},
+    {"lifting_edges", btLiftingEdges},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimType)
 
@@ -680,6 +687,7 @@ static const t_config_enum_values s_keys_map_CounterboreHoleBridgingOption{
     { "none", chbNone },
     { "partiallybridge", chbBridges },
     { "sacrificiallayer", chbFilled },
+    { "stepped", chbStepped },
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(CounterboreHoleBridgingOption)
 
@@ -778,6 +786,13 @@ static const t_config_enum_values s_keys_map_TopTexture = {
     { "knurl", int(TopTexture::Knurl) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TopTexture)
+
+static const t_config_enum_values s_keys_map_BrickWalls = {
+    { "none",          int(BrickWalls::None)         },
+    { "half_layer",    int(BrickWalls::HalfLayer)    },
+    { "double_height", int(BrickWalls::DoubleHeight) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrickWalls)
 
 static const t_config_enum_values s_keys_map_NonplanarCollisionCheck = {
     { "off",   int(NonplanarCollisionCheck::Off)   },
@@ -1155,6 +1170,25 @@ void PrintConfigDef::init_common_params()
     def->mode     = comExpert;
     def->set_default_value(new ConfigOptionPercent(100));
 
+    def = this->add("widen_round_bottom", coBool);
+    def->label = L("Wider first layer under round bottoms");
+    def->category = L("Quality");
+    def->tooltip = L("Where the bottom of the part is round or filleted, print the first layer as wide as the second one. More of the part "
+                     "holds on to the bed and the edge of the second layer is not printed in the air. The curve gets at most one layer "
+                     "thicker there. Chamfers of 45° or steeper, steps and engraved text stay as they are.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("extend_hovering_feet", coBool);
+    def->label = L("Extend hovering feet to the bed");
+    def->category = L("Quality");
+    def->tooltip = L("Paws, toes or folds of a figure that end up to 1 mm above the bed start in the air. This continues them straight "
+                     "down to the bed, so more of the part stands on it. Bits under 2 mm² and gaps inside the part, such as moving "
+                     "joints, stay as they are. Raised details in a recessed bottom also reach the bed. Has no effect with a raft or "
+                     "in vase mode.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("layer_height", coFloat);
     def->label = L("Layer height");
     def->category = L("Quality");
@@ -1342,6 +1376,14 @@ void PrintConfigDef::init_fff_params()
     def->max_literal = 1000;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    def = this->add("short_strings", coBool);
+    def->label    = L("Keep strings short");
+    def->category = L("Quality");
+    def->tooltip  = L("Travel over the part itself and cross open gaps at their narrowest spot, hopping from one piece of the part to the "
+                      "next. Soft and stringy filament then leaves fewer and shorter strings, for a little more travel time.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("supertack_plate_temp", coInts);
     def->label = L("Other layers");
@@ -1899,15 +1941,19 @@ void PrintConfigDef::init_fff_params()
         "This option creates bridges for counterbore holes, allowing them to be printed without support. Available modes include:\n"
          "1. None: No bridge is created\n"
          "2. Partially Bridged: Only a part of the unsupported area will be bridged\n"
-         "3. Sacrificial Layer: A full sacrificial bridge layer is created");
+         "3. Sacrificial Layer: A full sacrificial bridge layer is created\n"
+         "4. Slot, square, round: The opening starts as a slot and becomes square, then eight-sided, then round, one layer each. Every "
+         "line over the recess is straight and held at both ends, and there is nothing to cut out afterwards. Webs thinner than four layers are left as they are");
     def->mode = comAdvanced;
     def->enum_keys_map = &ConfigOptionEnum<CounterboreHoleBridgingOption>::get_enum_values();
     def->enum_values.emplace_back("none");
     def->enum_values.emplace_back("partiallybridge");
     def->enum_values.emplace_back("sacrificiallayer");
+    def->enum_values.emplace_back("stepped");
     def->enum_labels.emplace_back(L("None"));
     def->enum_labels.emplace_back(L("Partially bridged"));
     def->enum_labels.emplace_back(L("Sacrificial layer"));
+    def->enum_labels.emplace_back(L("Slot, square, round"));
     def->set_default_value(new ConfigOptionEnum<CounterboreHoleBridgingOption>(chbNone));
 
     def = this->add("overhang_reverse_threshold", coFloatOrPercent);
@@ -2078,7 +2124,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Brim type");
     def->category = L("Support");
     def->tooltip = L("This controls the generation of the brim at outer and/or inner side of models. "
-                     "Auto means the brim width is analyzed and calculated automatically.");
+                     "Auto means the brim width is analyzed and calculated automatically. "
+                     "Lifting edges works out where the part pulls up off the bed as it cools and adds brim only there, or none if it stays down.");
     def->enum_keys_map = &ConfigOptionEnum<BrimType>::get_enum_values();
     def->enum_values.emplace_back("auto_brim");
     def->enum_values.emplace_back("brim_ears");
@@ -2088,6 +2135,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.emplace_back("outer_and_inner");
     def->enum_values.emplace_back("no_brim");
     def->enum_values.emplace_back("leading_edge_only");
+    def->enum_values.emplace_back("lifting_edges");
     def->enum_labels.emplace_back(L("Auto"));
     def->enum_labels.emplace_back(L("Mouse ear"));
     def->enum_labels.emplace_back(L("Painted"));
@@ -2096,6 +2144,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Outer and inner brim"));
     def->enum_labels.emplace_back(L("No-brim"));
     def->enum_labels.emplace_back(L("Leading edge only"));
+    def->enum_labels.emplace_back(L("Lifting edges"));
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<BrimType>(btAutoBrim));
 
@@ -2108,6 +2157,14 @@ void PrintConfigDef::init_fff_params()
     def->max = 2;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_perforated", coBool);
+    def->label = L("Perforated brim");
+    def->category = L("Support");
+    def->tooltip = L("Attach the brim only at small tabs, at sharp corners and about every 8 mm between them, with a clear gap everywhere else. "
+                     "It holds the part down and tears off like a stamp.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("brim_flow_ratio", coFloat);
     def->label = L("Brim flow ratio");
@@ -2457,6 +2514,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10));
 
+    def = this->add("support_strips", coBool);
+    def->label = L("Support strips");
+    def->category = L("Support");
+    def->tooltip = L("Hold flat overhangs only in narrow strips across the printed lines, as far apart as Max bridge length, "
+                     "and under every line end and rim. The lines span the gaps. Under wide flat overhangs this uses less plastic and touches the part in fewer places. "
+                     "Flat overhangs then print as bridges, not as wave overhangs. The underside may sag a little between strips.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("machine_end_gcode", coString);
     def->label = L("End G-code");
     def->tooltip = L("Add end G-Code when finishing the entire print.");
@@ -2733,6 +2799,15 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool{false});
+
+    def = this->add("first_layer_holes_last", coBool);
+    def->label = L("Small first-layer holes last");
+    def->category = L("Quality");
+    def->tooltip = L("On the first layer, print the rings around holes smaller than 20 mm after the outline and the infill. Tiny rings laid "
+                     "on the bare bed are the first thing to peel up. Printed last, they stick to the plastic around them. Does not help "
+                     "when the outer wall is printed before the inner wall.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("wall_direction", coEnum);
     def->label = L("Wall loop direction");
@@ -3653,6 +3728,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("line");
     def->enum_values.push_back("grid");
     def->enum_values.push_back("triangles");
+    def->enum_values.push_back("adaptivetriangles");
     def->enum_values.push_back("tri-hexagon");
     def->enum_values.push_back("cubic");
     def->enum_values.push_back("adaptivecubic");
@@ -3671,6 +3747,10 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
     def->enum_values.push_back("octagramspiral");
+    def->enum_values.push_back("fastgrid");
+    def->enum_values.push_back("onestroke");
+    def->enum_values.push_back("openflow");
+    def->enum_values.push_back("staggered-triangles");
     def->enum_labels.push_back(L("Rectilinear"));
     def->enum_labels.push_back(L("Aligned Rectilinear"));
     def->enum_labels.push_back(L("Zig Zag"));
@@ -3679,6 +3759,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Line"));
     def->enum_labels.push_back(L("Grid"));
     def->enum_labels.push_back(L("Triangles"));
+    def->enum_labels.push_back(L("Adaptive Triangles"));
     def->enum_labels.push_back(L("Tri-hexagon"));
     def->enum_labels.push_back(L("Cubic"));
     def->enum_labels.push_back(L("Adaptive Cubic"));
@@ -3697,6 +3778,10 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
     def->enum_labels.push_back(L("Octagram Spiral"));
+    def->enum_labels.push_back(L("Fast Grid"));
+    def->enum_labels.push_back(L("One Stroke"));
+    def->enum_labels.push_back(L("Open Flow"));
+    def->enum_labels.push_back(L("Staggered Triangles"));
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipCrossHatch));
 
     def = this->add("sparse_infill_smooth_factor", coPercent);
@@ -4014,7 +4099,8 @@ void PrintConfigDef::init_fff_params()
     
     def = this->add("internal_bridge_fan_speed", coInts);
     def->label = L("Internal bridges fan speed");
-    def->tooltip = L("The part cooling fan speed used for all internal bridges. Set to -1 to use the overhang fan speed settings instead.\n\n"
+    def->tooltip = L("The part cooling fan speed used for all internal bridges. Set to -1 to use the overhang fan speed settings instead, "
+                     "or the normal fan speed for plastics that need a warm chamber, such as ABS, ASA, PC and nylon, when the infill is at least 10%.\n\n"
                      "Reducing the internal bridges fan speed, compared to your regular fan speed, can help reduce part warping due to excessive "
                      "cooling applied over a large surface for a prolonged period of time.");
     def->sidetext = "%";
@@ -4322,6 +4408,14 @@ void PrintConfigDef::init_fff_params()
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(0));
 
+    def           = this->add("keep_joint_gaps", coBool);
+    def->label    = L("Keep joint gaps open");
+    def->category = L("Quality");
+    def->tooltip  = L("A flat gap between parts printed together, like a wheel under the head of its axle, is rounded to whole layers, so a 0.3 mm gap can shrink to a single 0.2 mm layer and fuse. "
+                      "This leaves out one more layer wherever the gap would come out thinner than it was drawn.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def          = this->add("adaptive_layer_height_error", coFloat);
     def->label = L("Adaptive layer height");
     def->category = L("Quality");
@@ -4598,7 +4692,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("infill_combination", coBool);
     def->label = L("Infill combination");
     def->category = L("Strength");
-    def->tooltip = L("Automatically combine sparse infill of several layers to print together in order to reduce time. Walls are still printed with original layer height.");
+    def->tooltip = L("Prints the sparse infill of several thin layers together to save time. With flat layers, hidden solid layers are printed together too. Walls and visible faces keep the original layer height. "
+                     "Does nothing with Fast Grid, which already prints lines two layers tall.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -4953,6 +5048,15 @@ void PrintConfigDef::init_fff_params()
                   "support material.");
     def->category = L("Quality");
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def           = this->add("one_piece_colors", coBool);
+    def->label    = L("Print colors as one piece");
+    def->tooltip  = L("Where colors meet, keep the walls whole and only change filament along the line, with one infill behind them, instead of "
+                      "building each color as its own piece with walls all around. No groove at the color border and less plastic. Borders you "
+                      "can see on top and bottom faces keep their outline. Only for filaments of the same type.");
+    def->category = L("Advanced");
+    def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def           = this->add("mmu_segmented_region_max_width", coFloat);
@@ -7288,6 +7392,124 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->tooltip = L("Adds an extra inner wall on every other layer so infill locks vertically between the walls for a tougher part. Turn off Ensure vertical shell thickness when using this, and skip it with Lightning infill (which doesn't give the extra wall enough to grab onto).");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("brick_walls", coEnum);
+    def->label    = L("Brick walls");
+    def->category = L("Strength");
+    def->tooltip  = L("Stagger the inner walls like bricks so no layer line runs straight through the wall. Half layer raises every "
+                      "other inner wall by half a layer. Double height prints each inner wall every second layer at twice the height, "
+                      "with neighbouring walls taking turns, which also saves time on fine layers; two layers together must stay within "
+                      "60% of the nozzle diameter. The outer wall stays on the normal layers. Works best with 3 or more walls.");
+    def->enum_keys_map = &ConfigOptionEnum<BrickWalls>::get_enum_values();
+    def->enum_values.push_back("none");
+    def->enum_values.push_back("half_layer");
+    def->enum_values.push_back("double_height");
+    def->enum_labels.push_back(L("None"));
+    def->enum_labels.push_back(L("Half layer"));
+    def->enum_labels.push_back(L("Double height"));
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionEnum<BrickWalls>(BrickWalls::None));
+
+    def = this->add("brick_wall_flow", coPercent);
+    def->label    = L("Brick wall flow");
+    def->category = L("Strength");
+    def->tooltip  = L("Flow for the staggered walls. A little extra fills the gaps between them.");
+    def->sidetext = "%";
+    def->min      = 90;
+    def->max      = 120;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(105));
+
+    def = this->add("fit_sideways_holes", coBool);
+    def->label    = L("Fit sideways holes");
+    def->category = L("Quality");
+    def->tooltip  = L("Round holes lying on their side come out tight and droop at the top, because the edges of the layers "
+                      "stick into them and the last few layers hang in the air. This keeps every layer outside the drawn circle "
+                      "and slopes the top of the hole so each layer rests on the one below. Works on level holes up to 25 mm "
+                      "across.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("steady_tall_parts", coBool);
+    def->label    = L("Steady tall parts");
+    def->category = L("Speed");
+    def->tooltip  = L("For printers that move the bed. Works out from the shape and the filament how far a tall thin part sways when "
+                      "the bed changes direction, and accelerates more gently from the height where it would leave waves in the walls. "
+                      "Parts that stand firm print as before.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("seal_floor_edges", coBool);
+    def->label    = L("Seal floor edges");
+    def->category = L("Strength");
+    def->tooltip  = L("Pots and boxes often leak where the floor meets the wall, because that joint sits in the same place on every "
+                      "floor layer. This moves it by one wall line on every second floor layer, so the floor and the wall lock into "
+                      "each other. In spiral vases the first loops above the floor are also wider, to cover the joint.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("reinforce_holes", coBool);
+    def->label    = L("Reinforce screw holes");
+    def->category = L("Strength");
+    def->tooltip  = L("Print the infill solid around holes up to 12 mm across, about as wide as a matching washer, so screws and "
+                      "heat-set inserts sit in plastic instead of air. Works for through holes, blind holes and round holes in the "
+                      "sides of a part, at any angle. Adds nothing where the walls are already that thick. Wall joints around the "
+                      "holes also move from layer to layer, so they do not line up into one weak line down a boss.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("reinforce_feet", coBool);
+    def->label    = L("Reinforce the base of pins and ribs");
+    def->category = L("Strength");
+    def->tooltip  = L("Pins, bosses, ribs and uprights snap off where they meet the rest of the part, because the infill inside them is mostly "
+                      "air there. This prints the infill solid there, from 1 mm below the step to 2 mm above it. For anything up to 16 mm thick that is taller than it is thick.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("weigh_down_base", coBool);
+    def->label    = L("Weigh down the base");
+    def->category = L("Strength");
+    def->tooltip  = L("Print the infill solid low down and on the side the part would tip away from, so figures and chess pieces are "
+                      "much harder to knock over. Uses up to 30% more plastic, or 50% for a part that would fall over by itself. Changes "
+                      "nothing on parts that already stand firmly.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("join_hole_walls", coBool);
+    def->label    = L("Join hole walls");
+    def->category = L("Strength");
+    def->tooltip  = L("In honeycombs, grilles and strainers, print the walls of neighbouring holes as one line instead of stopping and hopping for "
+                      "every hole. Saves time and strings, but the thin bars between holes get a little weaker. Changes nothing unless the walls "
+                      "of three or more holes touch.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("reinforce_teeth", coBool);
+    def->label    = L("Reinforce gear teeth and clips");
+    def->category = L("Strength");
+    def->tooltip  = L("Gear teeth, clips, hooks and other narrow bits that stick out of a wider part are partly hollow and snap off at the root. "
+                      "This prints the infill solid inside anything that sticks out and is up to 8 mm wide, and a little way into the part behind it.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("grip_ribs", coBool);
+    def->label    = L("Grip ribs in pockets");
+    def->category = L("Strength");
+    def->tooltip  = L("Print pockets for magnets, bearings and nuts a little wider and with small ribs, so the part presses in and "
+                      "stays put even if the hole comes out slightly tight or loose. Draw round pockets the size of the part or up "
+                      "to half a millimeter wider. Works up to 36 mm across. Through holes, closed pockets and holes with something "
+                      "already printed inside are left alone.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("lines_follow_bands", coBool);
+    def->label    = L("Lines along straps and rings");
+    def->category = L("Strength");
+    def->tooltip  = L("Print the solid layers of straps, belts, gaskets, rings and other long narrow parts up to 30 mm wide with lines "
+                      "that follow their shape instead of crossing it at 45 degrees. A strap is then pulled along its lines, and a gasket "
+                      "gets unbroken rings between inside and outside. Wider parts print as usual.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");
@@ -7770,18 +7992,22 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def = this->add("seam_position", coEnum);
     def->label = L("Seam position");
     def->category = L("Quality");
-    def->tooltip = L("This is the starting position for each part of the outer wall.");
+    def->tooltip = L("This is the starting position for each part of the outer wall. Strongest starts and stops each wall where the part carries the "
+                     "least load, at outside corners or else where the most plastic lies behind the wall, because the inside corners that hide a seam "
+                     "are where parts crack first.");
     def->enum_keys_map = &ConfigOptionEnum<SeamPosition>::get_enum_values();
     def->enum_values.push_back("nearest");
     def->enum_values.push_back("aligned");
     def->enum_values.push_back("aligned_back");
     def->enum_values.push_back("back");
     def->enum_values.push_back("random");
+    def->enum_values.push_back("strongest");
     def->enum_labels.push_back(L("Nearest"));
     def->enum_labels.push_back(L("Aligned"));
     def->enum_labels.push_back(L("Aligned back"));
     def->enum_labels.push_back(L("Back"));
     def->enum_labels.push_back(L("Random"));
+    def->enum_labels.push_back(L("Strongest"));
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<SeamPosition>(spAligned));
 
@@ -7791,7 +8017,7 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->tooltip = L("This option causes the inner seams to be shifted backwards based on their depth, forming a zigzag pattern.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
-    
+
     def = this->add("seam_gap", coFloatOrPercent);
     def->label = L("Seam gap");
     def->category = L("Quality");
@@ -7968,6 +8194,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("prime_on_landing", coBool);
+    def->label = L("Prime while landing");
+    def->category = L("Quality");
+    def->tooltip = L("After a travel, push the retracted filament back while the nozzle comes down from its Z hop. Without this the nozzle "
+                     "lands first and then waits on the print while it primes, at the start of every line. Has no effect without a Z hop.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("wipe_speed", coFloatOrPercent);
     def->label = L("Wipe speed");
     def->category = L("Speed");
@@ -8079,6 +8313,32 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloats { 5.0f });
 
+    def = this->add("cool_by_thickness", coBool);
+    def->label    = L("Shorter cooling time for thin walls");
+    def->category = L("Speed");
+    def->tooltip  = L("Small layers are printed slower so they can cool. Thin walls cool faster than solid blocks, so with this on "
+                      "they only wait as long as they need, down to about half the filament's layer time. Overhangs, bridges and "
+                      "very small parts keep the full time.");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("gentle_slow_layers", coBool);
+    def->label    = L("Gentle moves on slow layers");
+    def->category = L("Speed");
+    def->tooltip  = L("When a layer is slowed down so it can cool, spend part of that time on softer acceleration too. The layer "
+                      "takes just as long, but small and tall thin parts shake much less.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("layer_time_by_height", coBool);
+    def->label    = L("Layer time follows layer height");
+    def->category = L("Speed");
+    def->tooltip  = L("The layer time in the filament settings is meant for 0.2 mm layers. Give thinner layers less time and "
+                      "thicker layers more, so small parts grow at the same speed and stay equally warm at any layer height. Small "
+                      "parts with fine layers print much faster.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("minimum_sparse_infill_area", coFloat);
     def->label = L("Minimum sparse infill threshold");
     def->category = L("Strength");
@@ -8150,6 +8410,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("spiral_ribs", coBool);
+    def->label = L("Ribs inside the wall");
+    def->tooltip = L("Adds thin slanted ribs inside the wall, drawn by the same single line, so there is still no seam. The wall "
+                     "gets several times stiffer for about a third more plastic. Where opposite walls are close together the ribs "
+                     "join them. Faint slanted lines can show on the outside. Turns off half-height outer walls. Does nothing with rim "
+                     "waves, with fuzzy skin, or on round vases narrower than about 24 mm.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("spiral_mode_max_xy_smoothing", coFloatOrPercent);
     def->label = L("Max XY Smoothing");
     // xgettext:no-c-format, no-boost-format
@@ -8210,6 +8479,43 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->max = 3600;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("pause_for_inserts", coBool);
+    def->label = L("Pause for nuts and magnets");
+    def->category = L("Others");
+    def->tooltip = L("Find the closed pockets with a flat roof in the part and pause the print right before each one is covered, so a nut, magnet or bearing can be dropped in. "
+                     "Pockets that stay open to a side or to the bottom do not cause a pause, and supports are kept out of the pockets. "
+                     "Needs printing by layer.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("hot_layer_after_pause", coBool);
+    def->label = L("Hotter layer after a pause");
+    def->category = L("Others");
+    def->tooltip = L("Print the first layer after a pause or a manual color change up to 20 degrees hotter, within the range of the filament, so it melts into the "
+                     "layer that went cold while the printer was waiting. "
+                     "The nozzle heats up after you resume, and goes back to its normal temperature on the next layer. "
+                     "It never goes above 300 degrees on Bambu printers, 240 on Klipper printers and 250 on others, and does nothing when the layer starts with another filament.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("brace_tall_parts", coBool);
+    def->label = L("Brace tall thin parts");
+    def->category = L("Support");
+    def->tooltip = L("Print thin V-shaped braces next to towers, legs, pins and walls that are too slim to stand still under the nozzle. "
+                     "They touch the part only at small tabs every 4 mm and tear off afterwards. Parts that are sturdy enough get none.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("vase_close_slopes", coBool);
+    def->label    = L("Close gaps on slopes");
+    def->category = L("Others");
+    def->tooltip  = L("On a shallow slope each loop of a spiral vase can miss the loop below it, which leaves gaps and a wall that "
+                      "pulls apart. This makes the line wider towards the inside there, up to twice the nozzle size, so half of a "
+                      "normal line always rests on the loop below. Where that is not enough, such as a round bottom or a flat "
+                      "shoulder, it adds loops instead. Steep walls stay as they are.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("timelapse_type", coEnum);
     def->label = L("Timelapse");
@@ -8699,6 +9005,16 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("support_interface_flat_only", coBool);
+    def->label    = L("Interface filament only under flat areas");
+    def->category = L("Support");
+    def->tooltip = L("On a slope every layer needs only a sliver of interface, and each sliver costs two filament changes. "
+                     "With this on, slopes get ordinary support with a gap of one layer, "
+                     "and the interface filament is used only on layers where a flat underside rests on the support. "
+                     "Does nothing when the top gap is between a quarter and three quarters of a layer.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("support_line_width", coFloatOrPercent);
     def->label = L("Support");
     def->category = L("Quality");
@@ -8716,6 +9032,23 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->category = L("Support");
     def->tooltip = L("This covers the top contact layer of the supports with loops. It is disabled by default.");
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("support_skip_small_gaps", coBool);
+    def->label = L("No supports in small holes");
+    def->category = L("Support");
+    def->tooltip = L("Leave out supports under roofs that close a gap less than 6 mm wide between two walls, such as sideways screw holes up to "
+                     "about 10 mm, small windows and engraved letters. They hold themselves up, and supports in there are hard to dig out. "
+                     "Painted supports are kept.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("support_interface_cross", coBool);
+    def->label = L("Cross the part's lines");
+    def->category = L("Support");
+    def->tooltip = L("Turn the top support layer so its lines cross the lines of the part printed on it. Otherwise both can run the same way, "
+                     "and whole lines of the part sag into the gaps between the support lines.");
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("support_interface_filament", coInt);
@@ -9330,6 +9663,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("fine_detail_walls", coBool);
+    def->label = L("Fine detail walls");
+    def->category = L("Quality");
+    def->tooltip = L("Print small letters, thin ribs and other parts thinner than two lines with walls that change width to fit. Classic "
+                     "walls run down both sides of them, which puts in more plastic than fits, and skip anything thinner than one line. "
+                     "Outlines without such details keep their normal walls.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("change_filament_gcode", coString);
     def->label = L("Change filament G-code");
     def->tooltip = L("This G-code is inserted when filament is changed, including T commands to trigger tool change.");
@@ -9404,8 +9746,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                        "whole assembly. Parts that touch or overlap are treated as one body and share a center; separate parts "
                        "(or distinct 3D objects) each get their own.\n"
                        "Useful when an assembly groups several objects that should each keep a consistent, self-centered infill.\n"
-                       "Adaptive Cubic and Support Cubic always center each part on itself, and Lightning infill is generated for "
-                       "the whole object and is unaffected.");
+                       "Adaptive Cubic and Support Cubic always center each part on itself, and Lightning and Adaptive Triangles "
+                       "infill are generated for the whole object and are unaffected.");
     def->mode     = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -9680,12 +10022,48 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->tooltip = L("Purging after filament change will be done inside objects\' support. This may lower the amount of waste and decrease the print time. It will not take effect unless a prime tower is enabled.");
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("purge_inside_part", coBool);
+    def->category = L("Flush options");
+    def->label = L("Purge inside the part");
+    def->tooltip = L("After a filament change, print the mixed color where nobody can see it: deep infill and supports. What does not fit is purged as usual. "
+                     "Colors you can see are flushed as much as with a prime tower, so you can turn the tower off and save time. "
+                     "Saves plastic when one of the colors is dark. Many small parts in several colors can use a little more. Only for filaments of the same type.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("flush_into_objects", coBool);
     def->category = L("Flush options");
     def->label = L("Flush into this object");
     def->tooltip = L("This object will be used to purge the nozzle after a filament change to save filament and decrease the print time. "
         "Colors of the objects will be mixed as a result. "
         "It will not take effect unless the prime tower is enabled.");
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("fewer_filament_changes", coBool);
+    def->category = L("Flush options");
+    def->label = L("Fewer filament changes");
+    def->tooltip = L("When the parts on a plate use different filaments, print a few layers with one filament before changing to the next, "
+                     "as far as the nozzle can safely go below its neighbors. Saves filament changes, purged plastic and time. Works on the "
+                     "Prusa MK4, CORE One and MINI, which are known to clear the whole print when they pause. The parts need a gap of about "
+                     "5 mm, and purging into infill or supports is skipped on these layers.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("skip_hidden_colors", coBool);
+    def->category = L("Flush options");
+    def->label = L("Skip hidden colors");
+    def->tooltip = L("Where a color is buried inside a part, at least 1 mm deep or 2.5 mm next to a darker one, print it in the filament "
+                     "around it, so no filament change is spent on something nobody can see. Only for filaments of the same type. Leave it off for clear filament.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("colors_as_line_directions", coBool);
+    def->category = L("Flush options");
+    def->label = L("Show colors by line direction");
+    def->tooltip = L("Print the whole part in one filament. Where another color is painted or set, top and bottom faces get an outline and lines in another direction, "
+                     "so logos and letters show by the way they catch the light. Best with silk, glossy or dark filament, faint on white. "
+                     "Nothing shows on side walls. No filament changes and no purging.");
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("belt_purge_tower_object", coBool);
@@ -9745,6 +10123,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->sidetext = L("mm");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("round_coarse_curves", coBool);
+    def->label = L("Round off coarse curves");
+    def->category = L("Quality");
+    def->tooltip = L("Models saved with few segments print round holes, pins and rounded corners as visible flats, and the holes come out too tight. "
+                     "This puts the true curve back. Shapes with 12 sides or fewer, such as hexagon pockets, stay as drawn. "
+                     "Does nothing on objects with painted colors or painted fuzzy skin.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("hole_to_polyhole", coBool);
     def->label = L("Convert holes to polyholes");

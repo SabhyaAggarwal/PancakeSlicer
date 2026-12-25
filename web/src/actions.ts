@@ -22,17 +22,19 @@ import { validateProfileSubmission } from './profiles/submission';
 import { shortTime } from './preview/format';
 import { exportKind } from './export-format';
 import { calibProject, firstLayer, hasPrintableObjects, jobFields, outputKind, plateSignature } from './slice-input';
-import { arrange, bakeStl, bedBounds, fillWith, freeSpots, instanceBox, loadMesh, loadProject, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
-import { plainName } from './plater/object-names';
+import { arrange, bakeStl, bedBounds, fillWith, freeSpots, instanceBox, loadMesh, loadProject, nearestFreeSpot, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
+import { copiesIn, plainName } from './plater/object-names';
 import { arrangeSettings } from './plater/arrangeSettings';
 import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
+import type { DiskLink } from './plater/reimport';
+import { turnToFit } from './plater/turnToFit';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
 import { savedStepOptions, stepImportDialog, type StepImportOptions } from './components/StepImportDialog';
 import {
   IDLE_JOB, PRESET_META, effectiveConfig, getState, newId, presetEdits, printerPreset, resolvePreset, selectPrinter, setState, toast, type JobView, type PlateObject, type State, type Volume,
 } from './state/store';
-import { documentGeneration, leaveDocument, newDocument, undoable } from './state/history';
+import { captureUndo, documentGeneration, leaveDocument, newDocument, undoable } from './state/history';
 import { clearPlateJobs, currentPlates, packing } from './plater/plates';
 import { nativeSupportCapable } from './settings-env';
 import { preferredHeight } from './profiles/context';
@@ -136,6 +138,8 @@ export function bedArea() {
   return parsePoints(printerPreset(getState())?.config.printable_area);
 }
 
+const bedBlocked = () => parsePoints(printerPreset(getState())?.config.bed_exclude_area);
+
 export async function printerBed(): Promise<THREE.Vector2[]> {
   const answer = await (await import('./flow/resolved')).selectionAnswer();
   const area = parsePoints(answer.printer.values.printable_area);
@@ -143,11 +147,13 @@ export async function printerBed(): Promise<THREE.Vector2[]> {
   return area;
 }
 
-export async function importFiles(files: FileList | File[], opts: { sourceUrl?: string; canImport?: () => boolean; direct?: boolean } = {}): Promise<number> {
+export async function importFiles(files: FileList | File[], opts: { sourceUrl?: string; canImport?: () => boolean; direct?: boolean; entries?: (FileSystemEntry | null)[]; link?: DiskLink } = {}): Promise<number> {
   let list = [...files];
+  const reimport = await import('./plater/reimport');
+  opts.entries?.forEach((entry, i) => { if (entry?.isFile && list[i]) reimport.follow(list[i], entry as FileSystemFileEntry); });
   const canImport = opts.canImport ?? (() => true);
   if (!list.length || !canImport()) return 0;
-  setState({ tab: 'prepare' });
+  if (!opts.link) setState({ tab: 'prepare' });
   const generation = documentGeneration();
   let imported = 0;
   for (const file of list.filter((f) => /\.3mf$/i.test(f.name))) {
@@ -166,8 +172,8 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   list = list.filter((f) => /\.(stl|obj|3mf|drc)$/i.test(f.name) || step.test(f.name) ||
     (toast('isnt_supported_3d_model', { name: f.name, value: ', STEP' }), false));
   const steps = list.filter((f) => step.test(f.name)), api = getState().api;
-  let options: StepImportOptions | null = null;
-  if (steps.length && api && !api.mock && !DEMO) {
+  let options: StepImportOptions | null = opts.link?.step ?? null;
+  if (!opts.link && steps.length && api && !api.mock && !DEMO) {
     options = opts.direct ? savedStepOptions() : await stepImportDialog(steps.length === 1 ? `Import ${steps[0].name}` : `Import ${steps.length} STEP files`);
     if (generation !== documentGeneration() || !canImport()) return imported;
     if (!options) list = list.filter((f) => !step.test(f.name));
@@ -182,6 +188,7 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
       const { geometry, source, volumes, z }: LoadedStep = step.test(f.name) ? await loadStep(f, options, task.signal)
         : { geometry: await loadMesh(f, (pct) => { if (task.current()) { task.progress(pct, 'meshing'); const label = `Loading ${f.name} ${Math.round(pct)}%`; if (busy) busy.relabel(label); else busy = beginBusy(label, task.signal); } }, true), source: f };
       if (!task.current()) { geometry.dispose(); volumes?.forEach((v) => v.geometry.dispose()); break; }
+      if (source !== f) reimport.followAs(f, source, options);
       added.push({
         id: newId(), name: source.name, geometry, simplification: geometry.userData.simplification, rotX: 0, rotY: 0, scale: [1, 1, 1], extruder: 1, source, settings: {}, ...(volumes?.length ? { volumes } : {}), ...(opts.sourceUrl ? { sourceUrl: opts.sourceUrl } : {}),
         instances: [{ id: newId(), x: 0, y: 0, rotZ: 0, ...(z ? { z } : {}) }],
@@ -204,16 +211,47 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
     return imported;
   }
   if (!task.current() || !canImport()) { added.forEach(dispose); task.done(); return imported; }
+  const versions = await reimport.newVersions(added, opts.link);
+  if (!task.current() || !canImport()) { added.forEach(dispose); task.done(); return imported; }
+  if (opts.link && !versions.size) { added.forEach(dispose); task.done(); return imported; }
+  const height = Number(printerPreset(getState())?.config.printable_height ?? 0) || Infinity;
+  const fresh = added.filter((o) => !versions.has(o)).map((o) => {
+    const first = o.instances[0], turn = outsideBed([arrange([o], area)[0]], area, height).size ? turnToFit(o, area, height, bedBlocked()) : null;
+    return { ...o, instances: Array.from({ length: copiesIn(o.name) }, (_, i) => ({ ...first, id: i ? newId() : first.id, rotZ: turn ?? first.rotZ })) };
+  });
   const simplified = added.flatMap((o) => o.simplification ? [o.simplification] : []);
   if (simplified.length) void import('./simplify/ui').then((m) => m.noteSimplified(simplified));
-  undoable(added.length > 1 ? 'Add objects' : 'Add object', () => setState((s) => {
-    const objects = project ? added.reduce((list, o) => {
-      const spot = nextFreeSpot(list, o, area) ?? bedBounds(area).center;
-      return [...list, { ...o, instances: [{ ...o.instances[0], x: spot.x, y: spot.y }] }];
-    }, s.objects) : arrange([...s.objects, ...added], area, packing(s));
-    const last = added[added.length - 1];
+  const place = (list: PlateObject[]) => list.length && undoable(list.length > 1 ? 'Add objects' : 'Add object', () => setState((s) => {
+    const bed = bedBounds(area);
+    const objects = !project && !s.objects.length ? arrange(list, area, packing(s, list)) : list.reduce((all, o) => {
+      const done = { ...o, instances: [] as PlateObject['instances'] };
+      for (const at of o.instances) {
+        const one = { ...o, instances: [at] }, placed = done.instances.length ? [...all, done] : all;
+        const box = instanceBox(o, at), size = box.getSize(new T3.Vector3()).addScalar(10), c = box.getCenter(new T3.Vector3());
+        const near = project ? undefined : nearestFreeSpot(placed, new T3.Vector2(size.x, size.y), bed.center, area);
+        let spot = near ? { x: near.x + at.x - c.x, y: near.y + at.y - c.y } : nextFreeSpot(placed, one, area) ?? (project ? bed.center : undefined);
+        if (!spot) {
+          const packed = arrange([...all, o], area, packing(s, [...all, o]));
+          if (!outsideBed(packed, area, Infinity).size) return packed;
+          const right = Math.max(bed.max.x, ...placed.flatMap((x) => x.instances.map((i) => instanceBox(x, i).max.x)));
+          spot = { x: right + size.x / 2 + at.x - c.x, y: bed.center.y + at.y - c.y };
+        }
+        done.instances = [...done.instances, { ...at, x: spot.x, y: spot.y }];
+      }
+      return [...all, done];
+    }, s.objects);
+    const last = list[list.length - 1];
     return { objects, selected: { object: last.id, instance: last.instances[0].id, allInstances: true } };
   }));
+  const news = [...versions.keys()], copies = fresh.filter((o) => o.instances.length > 1);
+  const dated = [...getState().objects, ...getState().projectPlates.flatMap((p) => p.objects)].filter((o) => [...versions.values()].some((old) => old.has(o.source)));
+  if (news.length) undoable('Update from file', () => { setState((s) => reimport.putVersions(s, versions, area)); place(fresh); });
+  else place(fresh);
+  const back = captureUndo();
+  if (news.length) toast('object_updated', { name: news.length > 1 ? `${news.length} parts` : dated[0].name },
+    { action: opts.link ? { label: 'Undo', run: back } : { label: 'Keep both', run: () => { if (back()) place([...news, ...fresh]); } } });
+  else if (copies.length) toast('copies_from_name', { n: copies.reduce((n, o) => n + o.instances.length, 0), value: copies.length > 1 ? 's' : '' },
+    { action: { label: copies.length > 1 ? 'One of each' : 'Only one', run: () => { if (back()) place(fresh.map((o) => ({ ...o, instances: [o.instances[0]] }))); } } });
   task.done();
   return imported + added.length;
 }
@@ -443,6 +481,19 @@ export function outsideVolumeWarning(s = getState()): string | null {
     return `${name} sticks out${past > 0.05 ? ` ${past.toFixed(1)} mm` : ''} past the edge of the plate.`;
   }));
   return lines.length ? lines.join('\n') : null;
+}
+
+export function turnsToFit(s = getState()): Map<number, number> {
+  const area = bedArea(), height = Number(printerPreset(s)?.config.printable_height ?? 0) || Infinity, outside = outsideBed(s.objects, area, height);
+  return new Map(s.objects.flatMap((o) => {
+    const turn = !o.project && o.instances.some((i) => outside.has(i.id)) ? turnToFit(o, area, height, bedBlocked()) : null;
+    return turn === null ? [] : [[o.id, o.instances[0].rotZ + turn] as const];
+  }));
+}
+
+export function turnOntoBed() {
+  const turns = turnsToFit();
+  undoable('Turn to fit', () => setState((s) => ({ objects: arrange(s.objects.map((o) => turns.has(o.id) ? { ...o, instances: o.instances.map((i) => ({ ...i, rotZ: turns.get(o.id)! })) } : o), bedArea(), packing(s)) })));
 }
 
 export interface JobSink {

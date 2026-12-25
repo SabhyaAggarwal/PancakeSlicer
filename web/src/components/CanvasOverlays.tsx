@@ -41,6 +41,7 @@ import { Num } from './Num';
 import { setAssembly, useAssembly } from '../plater/assembly';
 import { Sep } from '../separator';
 import { slotFilaments } from '../profiles/slots';
+import { focusSetting } from '../profiles/settings-focus';
 import { PagePortal, usePageLeave } from './PageLayer';
 
 const PAINT_GIZMOS: [PaintKind, string, string, string][] = [
@@ -197,11 +198,17 @@ function TrySmoothest({ f }: { f: CurveFailure }) {
   return <button type="button" className="notif-link" onClick={() => trySmoothest(f)}>Try Curved tops (plan: {Math.max(1, Math.round(share * 100))}% curved)</button>;
 }
 
+const showSetting = (key: string) => {
+  setState({ tab: 'prepare' });
+  focusSetting('process', key);
+};
+
 function WarningLines({ warnings, open, onToggle }: { warnings: PlainWarning[]; open: boolean; onToggle(): void }) {
   const lines = [...new Set(warnings.flatMap((w) => (w.text ? [w.text] : [])))];
-  const unknown = warnings.filter((w) => w.detail);
+  const unknown = warnings.filter((w) => w.detail), setting = warnings.find((w) => w.setting)?.setting;
   return <>
     {lines.map((l) => <div key={l} className="notif-body">{l}</div>)}
+    {setting && <div className="notif-body notif-actions"><button type="button" className="notif-link" onClick={() => showSetting(setting)}>Show setting</button></div>}
     {unknown.length > 0 && <div className="notif-body notif-actions"><button type="button" className="notif-link" aria-expanded={open} onClick={onToggle}>Details</button></div>}
     {open && unknown.map((w) => <div key={`${w.code}|${w.detail}`} className="notif-body notif-detail">{w.detail}</div>)}
   </>;
@@ -307,7 +314,7 @@ export function SliceNotification() {
             <Glyph name="close" size={14} />
           </button>
           <div className="notif-title">{bareName(o.name)}</div>
-          <div className="notif-body">Tip: Stand this part upright to use less support<Sep/><button type="button" className="notif-link" onClick={() => void import('../plater/orientPrompt').then((m) => m.confirmOrientPrompt(o.id))}>Apply</button></div>
+          <div className="notif-body">Tip: Turn this part to use less support<Sep/><button type="button" className="notif-link" onClick={() => void import('../plater/orientPrompt').then((m) => m.confirmOrientPrompt(o.id))}>Apply</button></div>
         </div>
       );
     }),

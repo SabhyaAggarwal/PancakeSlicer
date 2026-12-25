@@ -244,7 +244,7 @@ Point shell_seam(const ExPolygons &area, const HeightField &surface, SeamPositio
                                return a.concave < b.concave;
                            })->concave;
     constexpr double Corner = 0.52;
-    if (deepest >= Corner) {
+    if (seam != spStrongest && deepest >= Corner) {
         std::vector<Candidate> corners;
         for (const Candidate &c : cands)
             if (c.concave >= 0.8 * deepest)

@@ -289,6 +289,7 @@ type Transfer struct {
 	Running   bool             `json:"running,omitempty"`
 	JobErrors []PrinterMessage `json:"job_errors,omitempty"`
 	Print     string           `json:"print,omitempty"`
+	Layer     int              `json:"layer,omitempty"`
 	Project   string           `json:"project,omitempty"`
 	Version   uint64           `json:"version,omitempty"`
 	Started   time.Time        `json:"started"`
@@ -381,7 +382,9 @@ func (m *SendManager) hosts() *hostPolicy {
 
 func (m *SendManager) enabled() bool { return m.hosts() != nil }
 
-func (m *SendManager) keeps(option func(*Config) bool) bool { return m.cfg != nil && option(m.cfg.live()) }
+func (m *SendManager) keeps(option func(*Config) bool) bool {
+	return m.cfg != nil && option(m.cfg.live())
+}
 
 func (m *SendManager) retune(before, after *Config) {
 	if before.PrinterNetwork != after.PrinterNetwork {

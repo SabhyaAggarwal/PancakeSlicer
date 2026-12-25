@@ -22,7 +22,7 @@ struct Attributes
     double   overhang_degree{ 0 }, mm3_per_mm{ 0 }, smooth_speed{ 0 };
     uint64_t source_layer_id{ 0 }, source_path_id{ 0 };
     float    width{ 0 }, height{ 0 }, contour_base{ 0 }, distance_to_top{ 0 };
-    int32_t  curve_degree{ 0 }, source_surface_id{ 0 }, inset_idx{ 0 };
+    int32_t  infill_rank{ 0 }, source_surface_id{ 0 }, inset_idx{ 0 };
     int8_t   wave_overhang_floor_distance{ 0 };
     uint8_t  role{ 0 };
     uint16_t flags{ 0 };
@@ -210,6 +210,8 @@ private:
             out.signed_number(entity.inset_idx);
             out.raw(loop.loop_role());
             out.raw(loop.print_after_infill);
+            out.raw(loop.brick);
+            out.raw(loop.brick_raise);
             this->paths(loop.paths);
             const bool measures = std::exchange(measures_box, false);
             this->paths(loop.raised);
@@ -242,7 +244,7 @@ private:
         attributes.height                       = path.height;
         attributes.contour_base                 = path.contour_base;
         attributes.distance_to_top              = path.distance_to_top;
-        attributes.curve_degree                 = path.curve_degree;
+        attributes.infill_rank                  = path.infill_rank;
         attributes.source_surface_id            = path.source_surface_id;
         attributes.inset_idx                    = path.inset_idx;
         attributes.wave_overhang_floor_distance = path.wave_overhang_floor_distance;
@@ -370,6 +372,8 @@ private:
             auto *out      = new ExtrusionLoop(role);
             out->inset_idx = inset_idx;
             m_in.raw(out->print_after_infill);
+            m_in.raw(out->brick);
+            m_in.raw(out->brick_raise);
             this->paths(out->paths);
             this->paths(out->raised);
             this->paths(out->pile);
@@ -402,7 +406,7 @@ private:
         path.height                        = attributes.height;
         path.contour_base                  = attributes.contour_base;
         path.distance_to_top               = attributes.distance_to_top;
-        path.curve_degree                  = attributes.curve_degree;
+        path.infill_rank                   = attributes.infill_rank;
         path.source_surface_id             = attributes.source_surface_id;
         path.inset_idx                     = attributes.inset_idx;
         path.wave_overhang_floor_distance  = attributes.wave_overhang_floor_distance;

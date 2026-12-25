@@ -8,6 +8,7 @@
 #include "ToolKinematics.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ChunkedVector.hpp"
+#include "libslic3r/ColourBands.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/I18N.hpp"
@@ -2480,8 +2481,11 @@ void check_export_clearance(Print &print, GCodeProcessorResult &result)
     const auto mode = Nonplanar::effective_collision_check(print);
     const bool contoured_auto = std::any_of(print.objects().begin(), print.objects().end(),
         [](const PrintObject *object) { return object->auto_z_contouring(); });
-    if ((!result.nonplanar && !contoured_auto) || mode == NonplanarCollisionCheck::Off) return;
-    const ClearanceParams params = clearance_params(print.config(), print_clearance_mode(print), false);
+    const bool colour_bands = prints_colour_bands(print);
+    if (!colour_bands && ((!result.nonplanar && !contoured_auto) || mode == NonplanarCollisionCheck::Off)) return;
+    ClearanceParams params = clearance_params(print.config(), print_clearance_mode(print), false);
+    if (colour_bands)
+        params.head = Nonplanar::resolve_full_head_envelope(print.config());
     auto kinematics = make_tool_kinematics(print.config());
     result.clearance_report = verify_clearance(result, params, *kinematics, [&print] { if (print.canceled()) throw CanceledException(); });
     result.clearance = result.clearance_report.per_move;
@@ -2492,6 +2496,7 @@ void check_export_clearance(Print &print, GCodeProcessorResult &result)
                                                result.clearance_report.hit_moves, hit.penetration, Nonplanar::head_box_label(hit.component),
                                                hit.layer + 1, hit.gcode_line);
     print.active_step_add_warning(PrintStateBase::WarningLevel::CRITICAL, WarningCode{ "clearance_hits", {}, nlohmann::json{ { "moves", result.clearance_report.hit_moves } }.dump() }, message);
+    refuse_colour_bands(print, message);
     if (mode == NonplanarCollisionCheck::Block)
         throw RuntimeError(message + " " + _u8L("Export blocked by the head clearance check. Review the path or set the check to Warn to export it."));
 }

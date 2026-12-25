@@ -2855,6 +2855,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
 
         SupportParameters            support_params(print_object);
         support_params.with_sheath = true;
+        support_params.strips = tree_support->has_strips;
 
 
         SupportGeneratorLayerStorage layer_storage;

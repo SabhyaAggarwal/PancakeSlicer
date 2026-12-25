@@ -6,6 +6,7 @@ import { Modal, ModalTitle } from './Modal';
 const About = preloadable(() => import('./About'));
 const PlateSettings = preloadable(() => import('./PlateSettings'));
 const CloneDialog = preloadable(() => import('./CloneDialog'));
+const StackDialog = preloadable(() => import('./StackDialog'));
 const SimplifyDialog = preloadable(() => import('./SimplifyDialog'));
 const ObjectTable = preloadable(() => import('./ObjectTable'));
 const CreatePrinter = preloadable(() => import('./CreatePrinter'));
@@ -90,11 +91,12 @@ function Shortcuts() {
   );
 }
 
-export default function AppDialog({ which }: { which: 'about' | 'shortcuts' | 'send' | 'setup' | 'what' | 'plate' | 'clone' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' }) {
+export default function AppDialog({ which }: { which: 'about' | 'shortcuts' | 'send' | 'setup' | 'what' | 'plate' | 'clone' | 'stack' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' }) {
   if (which === 'mixed') return <Suspense fallback={null}><MixedFilaments close={close} /></Suspense>;
   if (which === 'createPrinter') return <Suspense fallback={null}><CreatePrinter close={close} /></Suspense>;
   if (which === 'objectTable') return <Suspense fallback={null}><ObjectTable close={close} /></Suspense>;
   if (which === 'simplify') return <Suspense fallback={null}><SimplifyDialog close={close} /></Suspense>;
+  if (which === 'stack') return <Suspense fallback={null}><StackDialog close={close} /></Suspense>;
   if (which === 'clone') return <Suspense fallback={null}><CloneDialog close={close} /></Suspense>;
   if (which === 'plate') return <Suspense fallback={null}><PlateSettings close={close} /></Suspense>;
   if (which === 'what') return <Suspense fallback={null}><WhatYouCanDo close={close} /></Suspense>;

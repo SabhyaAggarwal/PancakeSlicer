@@ -28,6 +28,7 @@ import './device.css';
 import { SlotsCard } from './DeviceSlots';
 import { SkipObjects } from './SkipObjects';
 import { MacrosCard, PercentRow, ZOffsetRow } from './Tuning';
+import { canPrintRest, printRest } from './print-rest';
 import { AmsCard, AmsSkeleton } from './DeviceAmsStrip';
 import { AmsSettingsCard } from './AmsSettings';
 import { PrintOptionsCard } from './PrintOptions';
@@ -98,7 +99,7 @@ function HistoryRow({ job, running, printer, reprint }: { job: History; running:
     <PrintThumb summary={summary} />
     <div className="print-what"><strong title={job.filename}>{jobName(job.filename)}</strong><PrintFacts summary={summary} /></div>{printer && <span className="device-history-printer" title={name}>{name}</span>}<time dateTime={job.started}>{when(job.started)}</time>
     <span className="status-text" data-tone={outcomeTone(job, running)} title={reason || undefined}>{outcomeLabel(job, running)}</span>
-    <span className="device-history-again">{summary?.reprintable && <button type="button" className="link" onClick={() => reprint({ summary })}>Reprint</button>}</span>
+    <span className="device-history-again">{canPrintRest(job) && <button type="button" className="link" onClick={() => void printRest(job)}>Print the rest</button>}{summary?.reprintable && <button type="button" className="link" onClick={() => reprint({ summary })}>Reprint</button>}</span>
     {(job.error || reason) && <p className="device-error">{reason || [job.error, job.recovery].filter(Boolean).join('. ')}</p>}
   </li>;
 }

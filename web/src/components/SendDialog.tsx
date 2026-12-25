@@ -4,7 +4,7 @@ import { detailTexts, riskTexts } from '../engine-warning-text';
 import { SEP } from '../separator';
 import { preprintMaterialChecks } from '../multinozzle/material-checks';
 import { useSlicedMapping } from '../multinozzle/sliced-mapping';
-import { preprintWarnings } from '../multinozzle/preprint';
+import { preprintWarnings, spoolWarnings } from '../multinozzle/preprint';
 import type { SendFilament } from '../multinozzle/ams';
 import { valueAt } from '../multinozzle/config';
 import { nozzleCount } from '../profiles/view';
@@ -24,16 +24,18 @@ import { lineRead, loadedLine, tuningFor } from '../catalog/read';
 import { ConnectionEditor } from '../printers/ConnectionEditor';
 import { slotOf } from '../printers/slots';
 import { setupOf } from '../printers/device-slots';
-import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readTrays, type Tray } from '../printers/connections';
+import { DeviceCamera } from '../printers/DeviceCamera';
+import { connectionOf, connectionOutput, controlDevice, KIND_LABEL, presenceStatus, readTrays, type Tray } from '../printers/connections';
 import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
 import { FilamentMap, PrinterTargets, TargetSkeleton } from '../printers/PrintTargets';
 import { ANY_PRINTER, blocked as blockedMatch, canQueue, materialText, noticeQueued, queuePrint, ready, useMatches, type PrintMatch, type TrayPicks } from '../printers/print-queue';
 import '../printers/printers.css';
+import '../printers/device.css';
 import { slotFilaments } from '../profiles/slots';
 import { summarize } from '../flow/slice';
 import { plainName } from '../plater/object-names';
-import { spacedTime } from '../preview/format';
+import { readStatistics, spacedTime } from '../preview/format';
 import { preferenceJson, savePreferences } from '../saved-preferences';
 
 const OPTIONS_KEY = 'orca.web.sendOptions';
@@ -191,8 +193,10 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
   const inUse = new Set(listed.map(({ i }) => i));
   const materials = bambu && record ? preprintMaterialChecks(record, status, filaments, shown, trays ?? []).filter((row) => inUse.has(row.filament)) : [];
   const problems = match?.problems.filter((p) => p.code !== 'file' && !(p.code === 'material' && ad5x && !useIFS)) ?? [];
+  const grams: number[] = [];
+  for (const f of readStatistics(sent.status?.record?.statistics)?.per_extruder ?? []) grams[f.extruder_id] = f.used_filament_g;
   const warnings = [...problems.filter((p) => !p.block).map((p) => p.text),
-    ...(bambu && record ? [...preprintWarnings(record, machineConfig, status, listed.map(({ f }) => f)), ...materials.filter((row) => !row.blocked).map((row) => row.message)] : [])];
+    ...(bambu && record ? [...preprintWarnings(record, machineConfig, status, listed.map(({ f }) => f)), ...spoolWarnings(shown, trays ?? [], grams), ...materials.filter((row) => !row.blocked).map((row) => row.message)] : [])];
   const materialBlocks = [...problems.filter((p) => p.block).map((p) => p.text), ...materials.filter((row) => row.blocked).map((row) => row.message)];
   const details = useStore((s) => s.job.state === 'done' && !s.job.stale ? detailTexts(s.job.warnings?.filter((w) => !stockSetting(s, w)), s.objects.map((o) => o.name)).join('\n') : '').split('\n').filter(Boolean), [showDetails, setShowDetails] = useState(false);
   const risks = useStore((s) => s.job.state === 'done' && !s.job.stale ? riskTexts(s.job.warnings?.filter((w) => !stockSetting(s, w)), s.objects.map((o) => o.name)).join('\n') : '').split('\n').filter(Boolean);
@@ -269,6 +273,11 @@ function SendView({ close, printer, head, edit, match, matchError, pick }: { clo
       {risks.length > 0 && <div className="send-risk">{risks.map((risk) => <div key={risk}>{risk}</div>)}{details.length > 0 && <button type="button" className="text-action" aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Details'}</button>}
         {showDetails && details.map((line) => <p key={line}>{line}</p>)}</div>}</div>
       {head}
+      {(status?.state === 'finished' || status?.state === 'failed') && <>
+        <p className="send-note">The last print may still be on the plate.</p>
+        <DeviceCamera printer={printer} light={status.light} lightLabel="Light" cameraLabel={capabilities.cameraLabel} busy={!status.online}
+          onLight={() => void controlDevice(printer, { control: 'light', value: status.light ? 0 : 1 }).catch((e) => toast('senddialog_failed', { detail: errorText(e) }))} />
+      </>}
       {nozzleNote && <div className={nozzleNote.error ? 'warning-text' : 'send-meta'} role={nozzleNote.error ? 'alert' : 'status'}>{nozzleNote.text}</div>}
       {blocked && <div className="warning-text">{blocked}</div>}
       {bambu && fits && <div className="send-options" role="group" aria-label="Print options"><h3>Print options</h3>

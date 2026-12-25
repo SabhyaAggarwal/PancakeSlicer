@@ -214,6 +214,17 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         mark_nonplanar_provenance(entity, planar_template, this->layer()->id());
 }
 
+static bool has_fine_details(const ExPolygon &island, float line)
+{
+    const ExPolygons thin = opening_ex(diff_ex(ExPolygons{ island }, opening_ex(ExPolygons{ island }, line)), 0.13f * line);
+    return std::any_of(thin.begin(), thin.end(), [line](const ExPolygon &piece) { return piece.contour.length() > 8. * line; });
+}
+
+static bool is_enclosed(const ExPolygon &island, const ExPolygons &layer_outline)
+{
+    return diff_ex(offset_ex(island, float(scale_(0.05))), layer_outline).empty();
+}
+
 void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
                                             const PrintRegionConfig *config_override, bool planar_neighbours)
 {
@@ -270,6 +281,8 @@ void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, con
         object_config.layer_height.value > 0.)
         g.top_width_scale = std::min(1., this->layer()->height / object_config.layer_height.value);
     g.ext_perimeter_flow    = this->flow(frExternalPerimeter);
+    if (g.layer_id == 0 && g.upper_slices != nullptr)
+        g.upper_ext_perimeter_flow = this->layer()->upper_layer->get_region(region_id)->flow(frExternalPerimeter);
     g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges);
     g.solid_infill_flow     = this->flow(frSolidInfill);
 
@@ -279,9 +292,20 @@ void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, con
         g.lower_slices = &lower_slices;
     }
 
-    if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
+    const bool arachne = this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode;
+    SurfaceCollection bulk, details;
+    if (!arachne && !spiral_mode && planar_neighbours && (region_config.fine_detail_walls.value || this->layer()->regions().size() > 1))
+        for (const Surface &surface : slices.surfaces)
+            (has_fine_details(surface.expolygon, float(g.ext_perimeter_flow.scaled_spacing())) &&
+                     (region_config.fine_detail_walls.value || is_enclosed(surface.expolygon, this->layer()->lslices)) ? details : bulk).surfaces.push_back(surface);
+    if (arachne)
         g.process_arachne();
-    else
+    else if (!details.empty()) {
+        g.slices = &bulk;
+        g.process_classic();
+        g.slices = &details;
+        g.process_arachne();
+    } else
         g.process_classic();
 
     if (! g.out_wave_overhang_floor_polygons.empty())

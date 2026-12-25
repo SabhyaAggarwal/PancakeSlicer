@@ -259,6 +259,7 @@ public:
     float nodes_angle = 0;
     bool  has_sharp_tails = false;
     bool  has_cantilever = false;
+    bool  has_strips = false;
     double max_cantilever_dist = 0;
     SupportType support_type;
 

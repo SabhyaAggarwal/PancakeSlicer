@@ -3,6 +3,7 @@
 #include "../Surface.hpp"
 #include "../VariableWidth.hpp"
 #include "Arachne/WallToolPaths.hpp"
+#include "../BandLines.hpp"
 
 #include "FillConcentric.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
@@ -152,6 +153,9 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
             thick_polylines_out.emplace_back(std::move(thick_polyline));
             last_pos = thick_polylines_out.back().last_point();
         }
+
+        if (this->spread_starts)
+            spread_ring_starts(thick_polylines_out, firts_poly_idx, this->layer_id);
 
         size_t j = firts_poly_idx;
         for (size_t i = firts_poly_idx; i < thick_polylines_out.size(); ++i) {

@@ -11,6 +11,7 @@
 #include "CommonDefs.hpp"
 #include "PrintBase.hpp"
 #include "Fill/FillAdaptive.hpp"
+#include "Fill/FillAdaptiveTriangles.hpp"
 #include "Fill/FillLightning.hpp"
 #include "Fill/FillTpmsAdaptive.hpp"
 
@@ -352,11 +353,14 @@ public:
     double                      max_z() const         { return m_max_z; }
     const Point& 			     center_offset() const  { return m_center_offset; }
     const TpmsRadialField*       tpms_radial_field(TpmsAdaptiveMode mode) const { return m_tpms_radial_fields[size_t(mode)].get(); }
+    const FillAdaptiveTriangles::Field* adaptive_triangles_field(size_t region_id) const { return region_id < m_adaptive_triangles_fields.size() ? m_adaptive_triangles_fields[region_id].get() : nullptr; }
     TriangleMesh                 object_frame_mesh(double &ground_offset) const;
     const Nonplanar::ConformalResult& conformal() const;
     bool auto_z_contouring() const { return m_shared_object ? m_shared_object->auto_z_contouring() : m_auto_z_contouring; }
     bool sublayer_walls_active() const { return m_sublayer_walls_active; }
     void set_sublayer_walls_active(bool active) { m_sublayer_walls_active = active; }
+    bool brick_walls_laid() const { return m_brick_walls_laid; }
+    void set_brick_walls_laid(bool laid) { m_brick_walls_laid = laid; }
     bool curved_fallback_zaa() const { return m_curved_fallback_zaa; }
     bool auto_planar_pass() const { return m_auto_planar_pass; }
     bool auto_floating_demoted() const { return m_auto_floating_demoted; }
@@ -393,7 +397,7 @@ public:
     std::vector<groupedVolumeSlices>& firstLayerObjGroupsMod() { return firstLayerObjSliceByGroups; }
 
     bool                         has_brim() const       {
-        return ((this->config().brim_type != btNoBrim && this->config().brim_width.value > 0.) || this->config().brim_type == btAutoBrim
+        return ((this->config().brim_type != btNoBrim && this->config().brim_width.value > 0.) || this->config().brim_type == btAutoBrim || this->config().brim_type == btLiftingEdges
             || (this->config().brim_type == btPainted && !this->model_object()->brim_points.empty()))
             && ! this->has_raft();
     }
@@ -559,6 +563,7 @@ private:
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
     FillLightning::GeneratorPtr prepare_lightning_infill_data();
     TpmsRadialFields prepare_tpms_radial_fields() const;
+    FillAdaptiveTriangles::Fields prepare_adaptive_triangles_fields() const;
 
     SupportNecessaryType is_support_necessary();
 
@@ -632,6 +637,7 @@ private:
     std::vector<CurvedSurfaceDrop>         m_curved_dropped;
     void                                   drop_curved_planar_surfaces();
     bool                                   m_sublayer_walls_active = false;
+    bool                                   m_brick_walls_laid = false;
     bool                                   m_curved_fallback_zaa = false;
     bool                                   m_curved_fallback_off = false;
     size_t                                 m_curved_candidates = 0;
@@ -643,6 +649,7 @@ private:
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
     TpmsRadialFields m_tpms_radial_fields;
+    FillAdaptiveTriangles::Fields m_adaptive_triangles_fields;
 
     std::vector < VolumeSlices >            firstLayerObjSliceByVolume;
     std::vector<groupedVolumeSlices>        firstLayerObjSliceByGroups;

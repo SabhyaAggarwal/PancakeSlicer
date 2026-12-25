@@ -817,20 +817,22 @@ type AMSTray struct {
 	FilamentID string `json:"filament_id,omitempty"`
 	Spool      string `json:"spool,omitempty"`
 	Remaining  *int   `json:"remaining,omitempty"`
+	GramsLeft  *int   `json:"grams_left,omitempty"`
 	Active     bool   `json:"active,omitempty"`
 
 	low, high int
 }
 
 type bambuExternalTray struct {
-	ID        string `json:"id"`
-	Type      string `json:"tray_type"`
-	Color     string `json:"tray_color"`
-	Idx       string `json:"tray_info_idx"`
-	UUID      string `json:"tray_uuid"`
-	Remaining *int   `json:"remain"`
-	Low       int    `json:"nozzle_temp_min"`
-	High      int    `json:"nozzle_temp_max"`
+	ID        string          `json:"id"`
+	Type      string          `json:"tray_type"`
+	Color     string          `json:"tray_color"`
+	Idx       string          `json:"tray_info_idx"`
+	UUID      string          `json:"tray_uuid"`
+	Remaining *int            `json:"remain"`
+	Low       int             `json:"nozzle_temp_min"`
+	High      int             `json:"nozzle_temp_max"`
+	Weight    json.RawMessage `json:"tray_weight"`
 }
 
 func spoolID(uuid string) string {
@@ -838,6 +840,14 @@ func spoolID(uuid string) string {
 		return ""
 	}
 	return uuid
+}
+
+func gramsLeft(uuid string, weight json.RawMessage, remaining *int) *int {
+	full := bambuNumber(weight)
+	if full == nil || *full <= 0 || remaining == nil || *remaining < 0 || spoolID(uuid) == "" {
+		return nil
+	}
+	return ptr(int(*full) * *remaining / 100)
 }
 
 type bambuReport struct {
@@ -890,15 +900,16 @@ type bambuReport struct {
 			Temp        json.RawMessage `json:"temp"`
 			DryTime     json.RawMessage `json:"dry_time"`
 			Tray        []struct {
-				Remaining *int   `json:"remain"`
-				ID        string `json:"id"`
-				Type      string `json:"tray_type"`
-				Color     string `json:"tray_color"`
-				Name      string `json:"tray_sub_brands"`
-				Idx       string `json:"tray_info_idx"`
-				UUID      string `json:"tray_uuid"`
-				Low       int    `json:"nozzle_temp_min"`
-				High      int    `json:"nozzle_temp_max"`
+				Remaining *int            `json:"remain"`
+				Weight    json.RawMessage `json:"tray_weight"`
+				ID        string          `json:"id"`
+				Type      string          `json:"tray_type"`
+				Color     string          `json:"tray_color"`
+				Name      string          `json:"tray_sub_brands"`
+				Idx       string          `json:"tray_info_idx"`
+				UUID      string          `json:"tray_uuid"`
+				Low       int             `json:"nozzle_temp_min"`
+				High      int             `json:"nozzle_temp_max"`
 			} `json:"tray"`
 		} `json:"ams"`
 	} `json:"ams"`
@@ -963,7 +974,7 @@ func (b *bambuReport) trays() []AMSTray {
 				if kind == "ams-lite-mixed" {
 					id = 24 + slot
 				}
-				trays = append(trays, AMSTray{ID: id, AMS: a, Slot: slot, Kind: kind, Extruder: extruder, Remaining: t.Remaining, Active: b.activeTray(a, slot, false), Type: t.Type, Color: color(t.Color), Name: t.Name, FilamentID: t.Idx, Spool: spoolID(t.UUID), low: t.Low, high: t.High})
+				trays = append(trays, AMSTray{ID: id, AMS: a, Slot: slot, Kind: kind, Extruder: extruder, Remaining: t.Remaining, GramsLeft: gramsLeft(t.UUID, t.Weight, t.Remaining), Active: b.activeTray(a, slot, false), Type: t.Type, Color: color(t.Color), Name: t.Name, FilamentID: t.Idx, Spool: spoolID(t.UUID), low: t.Low, high: t.High})
 			}
 		}
 	}
@@ -980,7 +991,7 @@ func (b *bambuReport) trays() []AMSTray {
 		if len(externals) > 1 {
 			extruder = ptr(1 - (255 - id))
 		}
-		trays = append(trays, AMSTray{ID: id, AMS: id, Slot: 0, Kind: "external", Active: b.activeTray(id, 0, true), Extruder: extruder, Remaining: e.Remaining, Type: e.Type, Color: color(e.Color), FilamentID: e.Idx, Spool: spoolID(e.UUID), low: e.Low, high: e.High})
+		trays = append(trays, AMSTray{ID: id, AMS: id, Slot: 0, Kind: "external", Active: b.activeTray(id, 0, true), Extruder: extruder, Remaining: e.Remaining, GramsLeft: gramsLeft(e.UUID, e.Weight, e.Remaining), Type: e.Type, Color: color(e.Color), FilamentID: e.Idx, Spool: spoolID(e.UUID), low: e.Low, high: e.High})
 	}
 	return trays
 }
