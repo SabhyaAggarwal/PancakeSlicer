@@ -1443,10 +1443,21 @@ static void widen_first_layer(std::vector<std::vector<ExPolygons>> &region_slice
     const ExPolygons hanging = diff_ex(above, offset_ex(foot, float(scale_(1.2 * rise))));
     if (foot.empty() || hanging.empty())
         return;
+    const auto width = [](const ExPolygons &band) {
+        double around = 0.;
+        for (const Polygon &loop : to_polygons(band))
+            around += loop.length();
+        return 2. * area(band) / std::max(around, 1.);
+    };
     ExPolygons slopes;
-    for (ExPolygon &edge : diff_ex(above, foot))
-        if (const double share = area(intersection_ex(ExPolygons{ edge }, halfway)) / edge.area(); share > 0.2 && share < 0.8)
-            slopes.emplace_back(std::move(edge));
+    for (const ExPolygon &edge : diff_ex(above, foot)) {
+        const ExPolygons inner = intersection_ex(ExPolygons{ edge }, halfway), outer = diff_ex(ExPolygons{ edge }, halfway);
+        if (inner.empty() || outer.empty())
+            continue;
+        append(slopes, intersection_ex(inner, offset_ex(outer, float(1.6 * width(outer)))));
+        append(slopes, intersection_ex(outer, offset_ex(inner, float(1.6 * width(inner)))));
+    }
+    slopes = closing_ex(slopes, float(scale_(0.01)));
     for (const ExPolygon &island : foot)
         for (Polygon hole : island.holes) {
             hole.make_counter_clockwise();

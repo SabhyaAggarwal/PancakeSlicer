@@ -112,6 +112,12 @@ void fit_sideways_holes(PrintObject &object)
             find_sideways_holes(*volume, object.trafo_centered(), holes);
     if (holes.empty())
         return;
+    const auto strip = [](const SidewaysHole &hole, double from, double to) {
+        const Vec2d near = from * hole.across, far = to * hole.across;
+        Polygon     out{ Point::new_scale(hole.from + near), Point::new_scale(hole.from + far), Point::new_scale(hole.to + far), Point::new_scale(hole.to + near) };
+        out.make_counter_clockwise();
+        return out;
+    };
     std::vector<Polygons> cuts(layers.size());
     tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
         const Layer &layer  = *layers[i];
@@ -123,14 +129,21 @@ void fit_sideways_holes(PrintObject &object)
             const double up    = layer.slice_z - hole.z;
             const double reach = hole.radius + 0.5 * h;
             const double steep = std::sqrt(1. + slope * slope);
-            double       half  = std::abs(up) < reach ? std::sqrt(reach * reach - up * up) - 0.5 * h : 0.;
+            const double plain = std::abs(up) < reach ? std::sqrt(reach * reach - up * up) - 0.5 * h : 0.;
+            double       half  = plain;
             if (up * steep > reach * slope && up - 0.5 * h < hole.radius + sag)
                 half = reach * steep - slope * up - 0.5 * h;
+            if (half > plain + EPSILON) {
+                const Polygons wall{ strip(hole, half, half + width), strip(hole, -half - width, -half) };
+                ExPolygons     left;
+                for (const LayerRegion *region : layer.regions())
+                    append(left, intersection_ex(to_expolygons(region->slices.surfaces), wall));
+                if (area(union_ex(left)) < 0.9 * area(wall))
+                    half = plain;
+            }
             if (half < 0.1)
                 continue;
-            const Vec2d side = half * hole.across;
-            Polygon     cut{ Point::new_scale(hole.from - side), Point::new_scale(hole.from + side), Point::new_scale(hole.to + side), Point::new_scale(hole.to - side) };
-            cut.make_counter_clockwise();
+            const Polygon cut = strip(hole, -half, half);
             if (up - 0.5 * h > hole.radius) {
                 ExPolygons above;
                 if (i + 3 < layers.size())
@@ -142,7 +155,13 @@ void fit_sideways_holes(PrintObject &object)
                 if (!opening_ex(diff_ex(roof, above), float(scale_(0.05))).empty())
                     continue;
             }
-            cuts[i].emplace_back(std::move(cut));
+            const double open = std::abs(up) < hole.radius ? std::sqrt(hole.radius * hole.radius - up * up) - 0.05 : 0.;
+            if (open <= 0.)
+                cuts[i].emplace_back(cut);
+            else if (open < half) {
+                cuts[i].emplace_back(strip(hole, open, half));
+                cuts[i].emplace_back(strip(hole, -half, -open));
+            }
         }
     });
     tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {

@@ -1595,8 +1595,15 @@ void PerimeterGenerator::process_classic()
     std::vector<size_t> surface_order = chain_expolygons(surface_exp);
     const bool only_one_wall_top         = this->config->only_one_wall_top && has_top_shell_layers(*this->config);
     const bool only_one_wall_first_layer = this->config->only_one_wall_first_layer && has_bottom_shell_layers(*this->config);
-    const ExPolygons walls_above = this->upper_ext_perimeter_flow && !this->config->detect_thin_wall && this->upper_slices_same_region != nullptr ?
-        outer_wall_centers(to_expolygons(this->upper_slices_same_region->surfaces), *this->upper_ext_perimeter_flow) : ExPolygons();
+    ExPolygons part_above, walls_above;
+    if (this->upper_ext_perimeter_flow && !this->config->detect_thin_wall && this->upper_slices_same_region != nullptr) {
+        const Flow &flow = *this->upper_ext_perimeter_flow;
+        const float grow = std::max(float(scale_(0.05)), 0.5f * float(ext_perimeter_width - flow.scaled_width()) + float(scale_(0.03)));
+        part_above  = to_expolygons(this->upper_slices_same_region->surfaces);
+        walls_above = diff_ex(outer_wall_centers(part_above, flow.with_width(flow.width() - 0.02f)),
+                              offset_ex(outer_wall_centers(part_above, this->ext_perimeter_flow), float(ext_perimeter_width / 2. + scale_(0.05))));
+        part_above  = walls_above.empty() ? ExPolygons() : offset_ex(part_above, grow);
+    }
     for (size_t order_idx = 0; order_idx < surface_order.size(); order_idx++) {
         const Surface &surface = all_surfaces[surface_order[order_idx]];
         m_island_loops_begin = this->loops->entities.size();
@@ -1616,7 +1623,7 @@ void PerimeterGenerator::process_classic()
                 return get_extents(wall).size().maxCoeff() < ext_perimeter_width;
             }), missing.end());
             if (!missing.empty())
-                last = union_ex(last, offset_ex(missing, float(ext_perimeter_width / 2. + scale_(0.01))));
+                last = union_ex(last, intersection_ex(offset_ex(missing, float(ext_perimeter_width / 2. + scale_(0.01))), part_above));
         }
         ExPolygons gaps;
         ExPolygons top_fills;
