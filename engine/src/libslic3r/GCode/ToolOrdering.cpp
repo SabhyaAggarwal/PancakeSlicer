@@ -18,6 +18,7 @@
 #include "MultiNozzleUtils.hpp"
 #include "FilamentMixer.hpp"
 #include "ColourBands.hpp"
+#include "HiddenPurge.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "Utils.hpp"
@@ -3011,7 +3012,7 @@ bool WipingExtrusions::is_overriddable(const ExtrusionEntityCollection& eec, con
     if (object.config().flush_into_objects)
         return true;
 
-    if (!object.config().flush_into_infill || eec.role() != erInternalInfill)
+    if (object.config().purge_inside_part || !object.config().flush_into_infill || eec.role() != erInternalInfill)
         return false;
 
     return true;
@@ -3039,6 +3040,21 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 {
     const LayerTools& lt = *m_layer_tools;
     const float min_infill_volume = 0.f;
+
+    if (hidden_purge_enabled(print)) {
+        LayerTools              &start  = const_cast<LayerTools &>(layer_after_swap(print, lt, new_extruder));
+        WipingExtrusions        &wiping = start.wiping_extrusions();
+        std::vector<HiddenLines> chosen;
+        const float left = hide_purge(print, start, old_extruder, new_extruder, volume_to_wipe, [&wiping](const HiddenLines &lines) {
+            return lines.infill == nullptr ? wiping.is_support_overridden(lines.object) : wiping.is_entity_overridden(lines.infill, lines.object, lines.copy);
+        }, chosen);
+        for (const HiddenLines &lines : chosen)
+            if (lines.infill == nullptr)
+                wiping.set_support_extruder_override(lines.object, lines.copy, new_extruder, lines.object->instances().size());
+            else
+                wiping.set_extruder_override(lines.infill, lines.object, lines.copy, new_extruder, lines.object->instances().size());
+        return left;
+    }
 
     if (! this->something_overridable || volume_to_wipe <= 0. || print.config().filament_soluble.get_at(old_extruder) || print.config().filament_soluble.get_at(new_extruder))
         return std::max(0.f, volume_to_wipe);
@@ -3159,7 +3175,7 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 
 void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
 {
-	if (! this->something_overridable)
+	if (! this->something_overridable || hidden_purge_enabled(print))
 		return;
 
     const LayerTools& lt = *m_layer_tools;

@@ -136,6 +136,8 @@ set(lisbslic3r_sources
     Stiffness.hpp
     LineDirections.cpp
     LineDirections.hpp
+    HiddenPurge.cpp
+    HiddenPurge.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

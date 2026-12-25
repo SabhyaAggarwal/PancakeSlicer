@@ -1237,6 +1237,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                colors_as_line_directions))
     ((ConfigOptionBool,                flush_into_infill))
     ((ConfigOptionBool,                flush_into_support))
+    ((ConfigOptionBool,                purge_inside_part))
     ((ConfigOptionBool,                belt_purge_tower_object))
     ((ConfigOptionFloat,              tree_support_branch_distance))
     ((ConfigOptionFloat,              tree_support_tip_diameter))

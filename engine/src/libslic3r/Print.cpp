@@ -64,6 +64,7 @@
 #include "ClipperUtils.hpp"
 #include "Extruder.hpp"
 #include "FilamentMixer.hpp"
+#include "HiddenPurge.hpp"
 #include "Flow.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "I18N.hpp"
@@ -354,9 +355,13 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
     });
     const bool hidden_colours = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().skip_hidden_colors.value; });
     const bool one_piece = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().one_piece_colors.value; });
+    const bool hides_purge = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().purge_inside_part.value; });
     for (const t_config_option_key &opt_key : opt_keys) {
         if (one_piece && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
             osteps.emplace_back(posPerimeters);
+        if (hides_purge && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "flush_multiplier" || opt_key == "nozzle_volume" || opt_key == "filament_prime_volume" ||
+                            opt_key == "long_retractions_when_cut" || opt_key == "retraction_distances_when_cut" || opt_key == "change_filament_gcode"))
+            steps.emplace_back(psWipeTower);
         if (layer_rules && (opt_key == "enable_prime_tower" || opt_key == "filament_diameter"))
             osteps.emplace_back(posSlice);
         if (hidden_colours && (opt_key == "filament_colour" || opt_key == "filament_type" || opt_key == "filament_is_support" || opt_key == "filament_soluble"))
@@ -472,6 +477,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             || opt_key == "prime_volume"
             || opt_key == "flush_into_infill"
             || opt_key == "flush_into_support"
+            || opt_key == "purge_inside_part"
             || opt_key == "belt_purge_tower_width"
             || opt_key == "initial_layer_infill_speed"
             || opt_key == "travel_speed"
@@ -3258,6 +3264,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
+        forget_hidden_purges(*this);
         if (this->has_belt_purge_tower() && this->config().print_sequence != PrintSequence::ByObject) {
             this->_plan_belt_purge();
         }
@@ -3270,7 +3277,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             m_tool_ordering.sort_and_build_data(*this, -1, false);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
-
+            plan_hidden_purges(*this, m_tool_ordering);
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);

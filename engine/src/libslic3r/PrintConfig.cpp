@@ -10022,6 +10022,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->tooltip = L("Purging after filament change will be done inside objects\' support. This may lower the amount of waste and decrease the print time. It will not take effect unless a prime tower is enabled.");
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("purge_inside_part", coBool);
+    def->category = L("Flush options");
+    def->label = L("Purge inside the part");
+    def->tooltip = L("After a filament change, print the mixed color where nobody can see it: deep infill and supports. What does not fit is purged as usual. "
+                     "Colors you can see are flushed as much as with a prime tower, so you can turn the tower off and save time. "
+                     "Saves plastic when one of the colors is dark. Many small parts in several colors can use a little more. Only for filaments of the same type.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("flush_into_objects", coBool);
     def->category = L("Flush options");
     def->label = L("Flush into this object");

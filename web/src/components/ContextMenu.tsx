@@ -143,7 +143,7 @@ export default function ContextMenu() {
   return <ActionMenu items={items} label="Context menu" at={{ x: menu.x, y: menu.y }} onClose={close} />;
 }
 
-const FLUSH: [string, string][] = [['flush_into_infill', "Flush into objects' infill"], ['flush_into_objects', 'Flush into this object'], ['flush_into_support', "Flush into objects' support"]];
+const FLUSH: [string, string][] = [['flush_into_infill', "Flush into objects' infill"], ['flush_into_objects', 'Flush into this object'], ['flush_into_support', "Flush into objects' support"], ['purge_inside_part', 'Purge inside the part']];
 const on = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true';
 
 function flushOptions(s: State, o: PlateObject): Item[] {
@@ -153,6 +153,6 @@ function flushOptions(s: State, o: PlateObject): Item[] {
   const tower = on(global.enable_prime_tower);
   return [{ label: 'Flush Options', sub: FLUSH.map(([key, label]) => {
     const value = on(key in o.settings ? o.settings[key] : global[key]);
-    return { label, checked: value, disabled: !tower, action: () => updateObject(o.id, { settings: { ...o.settings, [key]: !value } }, label) };
+    return { label, checked: value, disabled: !tower && key !== 'purge_inside_part', action: () => updateObject(o.id, { settings: { ...o.settings, [key]: !value } }, label) };
   }) }];
 }

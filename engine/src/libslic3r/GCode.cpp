@@ -66,6 +66,7 @@
 #include "GCode.hpp"
 #include "InsertPauses.hpp"
 #include "ColourBands.hpp"
+#include "HiddenPurge.hpp"
 #include "Feature/FuzzySkin/FuzzySkin.hpp"
 #include "Nonplanar/OneShotState.hpp"
 #include <cstdio>
@@ -7779,7 +7780,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness" || key == "one_piece_colors" ||
             key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers" ||
             key == "layer_time_by_height" || key == "steady_tall_parts" || key == "short_strings" || key == "lines_follow_bands" ||
-            key == "vase_close_slopes" || key == "seal_floor_edges" || key == "colors_as_line_directions")
+            key == "vase_close_slopes" || key == "seal_floor_edges" || key == "colors_as_line_directions" || key == "purge_inside_part")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -13357,6 +13358,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         wipe_volume = std::max(0.f, wipe_volume-grab_purge_volume);
         if (wipe_volume > 0.f && m_wipe_tower == nullptr)
             wipe_volume = std::max(wipe_volume, g_min_purge_volume + float(m_config.filament_prime_volume.get_at(new_filament_id)));
+        if (const std::optional<float> planned = planned_purge(*m_print, print_z, new_filament_id))
+            wipe_volume = *planned;
 
         old_filament_e_feedrate = (int) (60.0 * m_config.filament_max_volumetric_speed.get_at(old_fi) / filament_area);
         old_filament_e_feedrate = old_filament_e_feedrate == 0 ? 100 : old_filament_e_feedrate;

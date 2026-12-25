@@ -91,6 +91,7 @@
 "flush_into_support",
 "skip_hidden_colors",
 "colors_as_line_directions",
+"purge_inside_part",
 "belt_purge_tower_object",
 "tree_support_branch_distance",
 "tree_support_tip_diameter",

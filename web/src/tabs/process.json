@@ -4283,7 +4283,8 @@
             "flush_into_support",
             "fewer_filament_changes",
             "skip_hidden_colors",
-            "colors_as_line_directions"
+            "colors_as_line_directions",
+            "purge_inside_part"
           ],
           "lines": [
             {
@@ -4338,6 +4339,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "colors_as_line_directions": "Simple"
+              }
+            },
+            {
+              "options": [
+                "purge_inside_part"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "purge_inside_part": "Simple"
               }
             }
           ],
@@ -5680,6 +5690,7 @@
     "fewer_filament_changes": "Simple",
     "one_piece_colors": "Simple",
     "colors_as_line_directions": "Simple",
+    "purge_inside_part": "Simple",
     "interlocking_beam": "Advanced",
     "toolchange_ordering": "Advanced",
     "toolchange_cyclic_order": "Expert",
