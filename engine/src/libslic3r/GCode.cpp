@@ -7747,19 +7747,24 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         last_pos = lid;
     float seam_overhang = std::numeric_limits<float>::lowest();
     const bool conformal_loop = has_nonplanar_source(loop);
+    const bool ramped_brick = loop.brick_raise > 0.f && std::any_of(loop.paths.begin(), loop.paths.end(), [&loop](const ExtrusionPath &path) {
+        return std::any_of(path.polyline.points.begin(), path.polyline.points.end(),
+                           [&loop](const Point3 &p) { return unscale<double>(p.z()) < loop.brick_raise - 0.001; });
+    });
     if (m_loop_seam_placed) {
     } else if (!m_config.spiral_mode && description == "perimeter" && loop.brick_raise <= 0.f) {
         assert(m_layer != nullptr);
         m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
     } else {
-        double nearest = std::numeric_limits<double>::max();
-        Point  start   = last_pos;
-        if (loop.brick_raise > 0.f)
+        Point start = last_pos;
+        if (ramped_brick) {
+            double nearest = std::numeric_limits<double>::max();
             for (const ExtrusionPath &path : loop.paths)
                 for (const Point3 &p : path.polyline.points)
                     if (const double d = (p.to_point() - last_pos).cast<double>().squaredNorm();
                         d < nearest && unscale<double>(p.z()) > loop.brick_raise - 0.001)
                         nearest = d, start = p.to_point();
+        }
         loop.split_at(start, false);
     }
 
@@ -7943,10 +7948,6 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         paths.back().polyline.points.size() >= 2)
         wipe_on_loops_dest = wipe_on_loops_destination(paths, scale_(nozzle_diameter), is_ccw, is_hole);
 
-    const bool ramped_brick = loop.brick_raise > 0.f && std::any_of(paths.begin(), paths.end(), [&loop](const ExtrusionPath &path) {
-        return std::any_of(path.polyline.points.begin(), path.polyline.points.end(),
-                           [&loop](const Point3 &p) { return unscale<double>(p.z()) < loop.brick_raise - 0.001; });
-    });
     bool wipe_inward_applied = false;
     if (conformal_loop || m_emitting_deferred || ramped_brick) {
         m_wipe.reset_path();
