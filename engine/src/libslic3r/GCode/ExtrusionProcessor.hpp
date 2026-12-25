@@ -579,6 +579,26 @@ class ExtrusionQualityEstimator
         return tree ? *tree : empty;
     }
 
+    static bool lies_covered(const Boundaries &below, const Points3 &points, float width, float covered)
+    {
+        constexpr double margin = 0.001;
+        const double     radius = 0.5 * double(width) - double(covered) + margin;
+        if (radius <= margin || std::any_of(points.begin(), points.end(), [](const Point3 &point) { return point.z() != 0; }))
+            return false;
+        const auto at = [](const Point3 &point) { return Vec2d(unscaled(point.to_point())); };
+        size_t     nearest_line = size_t(-1);
+        if (!(below.distance<true>(Vec3d(unscaled(points.front())), nearest_line) < -radius))
+            return false;
+        Vec2d from = at(points.front());
+        for (size_t i = 1; i < points.size(); ++i) {
+            const Vec2d to = at(points[i]);
+            if (!below.clear_along(from, to, radius))
+                return false;
+            from = to;
+        }
+        return true;
+    }
+
 public:
     void set_current_object(const PrintObject *object) { current_object = object; }
     const PrintObject *get_current_object() const { return current_object; }
@@ -647,6 +667,18 @@ public:
             known = precomputed;
         const Boundaries  &prev_boundaries = or_empty(prev_layer_boundaries[current_object]);
         const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
+        if (!slowdown_for_curled_edges || prev_curled.get_lines().empty()) {
+            const float covered = std::min({ speed_sections.sections.front().first, 0.5f * path.width,
+                                             fan_overlap_threshold >= 0.f ? (1.f - fan_overlap_threshold) * path.width : 0.5f * path.width });
+            if (lies_covered(prev_boundaries, path.polyline.points, path.width, covered)) {
+                const float                 speed = std::min(calculate_speed(-path.width), original_speed);
+                std::vector<ProcessedPoint> covered_points;
+                covered_points.reserve(path.polyline.points.size());
+                for (const Point3 &point : path.polyline.points)
+                    covered_points.push_back({ Point3(scaled(Eigen::Matrix<double, 3, 1, Eigen::DontAlign>(unscaled(point)))), speed, 2.f });
+                return covered_points;
+            }
+        }
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                smallest_distance_with_lower_speed, effective_speed, fan_overlap_threshold,
