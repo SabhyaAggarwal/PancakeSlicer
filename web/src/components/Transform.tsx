@@ -1,5 +1,5 @@
 import { plainName } from '../plater/object-names';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Fragment, Suspense, useEffect, useMemo, useState } from 'react';
 import { preloadable } from '../preloadable';
 import { Glyph } from './Glyph';
 import { Popover } from 'radix-ui';
@@ -8,6 +8,7 @@ import { isSelected, setState, updateInstance, updateObject, useStore, type Plat
 import { instanceBox } from '../plater/geometry';
 import { undoable } from '../state/history';
 import { Num, type NumIssue } from './Num';
+import { Check } from './Check';
 import { Dropdown } from './Dropdown';
 import { arrangeAll, toolbarOperation } from '../actions';
 import { canDrop, centreSelection, dropSelection } from '../edit';
@@ -72,6 +73,11 @@ function scalePicked(items: Picked[], factor: number) {
   })));
 }
 
+function ScaleActions({ pct, onScale, children }: { pct: number; onScale(p: number): void; children?: React.ReactNode }) {
+  return <div className="xf-actions">{children}{[50, 200].map((p) => <button key={p} type="button" className="btn" disabled={Math.abs(pct - p) < 1e-6} onClick={() => onScale(p)}>{p}%</button>)}
+    <button type="button" className="btn" disabled={Math.abs(pct - 100) < 1e-6} onClick={() => onScale(100)}>Reset</button></div>;
+}
+
 function MultiScale({ items }: { items: Picked[] }) {
   const size = boxOf(items).getSize(new THREE.Vector3()), extent = Math.max(size.x, size.y, size.z);
   const key = items.map(({ o, i }) => `${o.id}:${i.id}`).join(',');
@@ -80,17 +86,13 @@ function MultiScale({ items }: { items: Picked[] }) {
   const start = base?.key === key ? base.extent : extent, pct = start > 0 ? extent / start * 100 : 100;
   const scaleTo = (p: number) => scalePicked(items, p / pct);
   return <>
-    <div className="xf-grid">
-      <span className="xf-key">Uniform</span>
-      <Num label="Scale" value={pct} check={aboveZero} onCommit={scaleTo} />
-      <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct - p) < 1e-6} aria-label={`${p}%`} onClick={() => scaleTo(p)}>{p}</button>)}</span>
-      <span className="xf-unit">%</span>
-      <span className="xf-key">Size</span>
-      {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={size.getComponent(a)}
-        check={aboveZero} onCommit={(val) => scalePicked(items, val / Math.max(1e-6, size.getComponent(a)))} />)}
-      <span className="xf-unit">mm</span>
+    <div className="xf-table">
+      <span/><span className="xf-col">%</span><span className="xf-col">mm</span>
+      {[0, 1, 2].map((a) => <Fragment key={a}><span className="xf-axis">{AX[a]}</span>
+        <Num label={`Scale ${AX[a]}`} value={pct} check={aboveZero} onCommit={scaleTo} />
+        <Num label={`Size ${AX[a]}`} value={size.getComponent(a)} check={aboveZero} onCommit={(val) => scalePicked(items, val / Math.max(1e-6, size.getComponent(a)))} /></Fragment>)}
     </div>
-    <div className="xf-actions"><button type="button" className="btn-ghost" disabled={Math.abs(pct - 100) < 1e-6} onClick={() => scaleTo(100)}>Reset</button></div>
+    <ScaleActions pct={pct} onScale={scaleTo}/>
   </>;
 }
 
@@ -166,22 +168,18 @@ export function TransformPanel() {
         scale: o.scale.map((sc, k) => (uniform || k === axis ? sc * factor : sc)) as [number, number, number],
       });
       const pct = o.scale.map((sc) => Math.abs(sc) * 100);
-      const even = pct.every((x) => Math.abs(x - pct[0]) < 1e-6), perAxis = !uniform || !even;
+      const even = pct.every((x) => Math.abs(x - pct[0]) < 1e-6);
       const setAll = (p: number) => updateObject(o.id, { scale: o.scale.map((sc) => Math.sign(sc || 1) * p / 100) as [number, number, number] }, 'Scale');
       body = <>
-        <div className="xf-grid">
-                    <span className="xf-key">Uniform</span>
-          {perAxis ? [0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} />)
-            : <><Num label="Scale" value={pct[0]} check={aboveZero} onCommit={setAll} />
-              <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct[0] - p) < 1e-6} aria-label={`${p}%`} onClick={() => setAll(p)}>{p}</button>)}</span></>}
-          <span className="xf-unit">%</span>
-          <span className="xf-key xf-key-lock">Size{lock}</span>
-          {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)}
-            check={aboveZero} onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} />)}
-          <span className="xf-unit">mm</span>
+        <div className="xf-table">
+          <span/><span className="xf-col">%</span><span className="xf-col">mm</span>
+          {[0, 1, 2].map((a) => <Fragment key={a}><span className="xf-axis">{AX[a]}</span>
+            <Num label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} />
+            <Num label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)} check={aboveZero}
+              onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} /></Fragment>)}
         </div>
-        <div className="xf-actions"><button type="button" className="btn" onClick={() => void import('../plater/objectOps').then((m) => m.scaleToBuildVolume(o.id))}>Fit to bed</button>
-          <button type="button" className="btn-ghost" disabled={pct.every((x) => Math.abs(x - 100) < 1e-6)} onClick={() => setAll(100)}>Reset</button></div>
+        <label className="select-row"><Check checked={uniform} onCheckedChange={(next) => setState({ uniformScale: next === true })} />Keep proportions</label>
+        <ScaleActions pct={even ? pct[0] : NaN} onScale={setAll}><button type="button" className="btn" onClick={() => void import('../plater/objectOps').then((m) => m.scaleToBuildVolume(o.id))}>Fit to bed</button></ScaleActions>
       </>;
     }
   }
