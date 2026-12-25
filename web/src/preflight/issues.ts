@@ -20,10 +20,11 @@ export interface Issue {
   kind: IssueKind;
   title?: string;
   tris: Uint32Array;
+  pose: string;
   fix?: { label: string; run(): void };
 }
 
-const REACH_MM = 6, REGION_MM2 = 10, POINT_CONTACT_MM2 = 5, SMALL_FOOT_MM2 = 50, TALL_MM = 10;
+const REACH_MM = 6, REGION_MM2 = 10, POINT_CONTACT_MM2 = 5, SMALL_FOOT_MM2 = 50, TALL_MM = 10, AUTO_SUPPORT_MM2 = 30;
 
 const on = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true';
 const num = (v: unknown, d: number) => { const n = parseFloat(String(Array.isArray(v) ? v[0] : v)); return Number.isFinite(n) ? n : d; };
@@ -34,9 +35,32 @@ let worker: Worker | null = null;
 let seq = 0;
 const waiting = new Map<number, { resolve(o: PreflightOut): void; reject(e: Error): void; key: string }>();
 const cache = new Map<string, Promise<PreflightOut>>();
-function analysis(o: PlateObject, firstLayer: number, threshold: number, nozzle: number): Promise<PreflightOut> {
+function mesh(o: PlateObject) {
+  const pieces = [{ geometry: o.geometry, at: new THREE.Matrix4() }, ...parts(o).map((v) => ({ geometry: v.geometry, at: new THREE.Matrix4().fromArray(v.matrix) }))];
+  const count = (g: THREE.BufferGeometry) => g.attributes.position.count;
+  const positions = new Float32Array(3 * pieces.reduce((n, p) => n + count(p.geometry), 0));
+  const index = new Uint32Array(pieces.reduce((n, p) => n + (p.geometry.index?.count ?? count(p.geometry)), 0));
+  const v = new THREE.Vector3();
+  let vertices = 0, corners = 0;
+  for (const { geometry, at } of pieces) {
+    const pos = geometry.attributes.position, n = geometry.index?.count ?? pos.count;
+    for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(at).toArray(positions, 3 * (vertices + i));
+    for (let i = 0; i < n; i++) index[corners + i] = vertices + (geometry.index ? geometry.index.getX(i) : i);
+    vertices += pos.count, corners += n;
+  }
+  return { positions, index };
+}
+
+const flag = (v: unknown) => on(Array.isArray(v) ? v[0] : v);
+const mode = (cfg: Config) => String(Array.isArray(cfg.nonplanar_mode) ? cfg.nonplanar_mode[0] : cfg.nonplanar_mode ?? 'off');
+const poseOf = (o: PlateObject) => [o, ...parts(o)].map((x) => x.geometry.uuid).join() + objectMatrix(o).elements.map((e) => e.toFixed(4)).join();
+const parts = (o: PlateObject) => (o.volumes ?? []).filter((v) => v.type === 'part');
+
+function analysis(o: PlateObject, cfg: Config, nozzle: number): Promise<PreflightOut> {
+  const layer = num(cfg.layer_height, 0.2), slope = (Math.atan(layer / nozzle) * 180) / Math.PI;
+  const threshold = Math.min(num(cfg.support_threshold_angle, 30) || 30, slope), waves = (cfg.wave_overhangs === undefined || flag(cfg.wave_overhangs)) && mode(cfg) !== 'smooth_morph' || mode(cfg) === 'slant';
   const m = objectMatrix(o).elements;
-  const key = `${o.geometry.uuid}:${m.map((e) => e.toFixed(4)).join()}:${firstLayer}:${threshold}:${nozzle}`;
+  const key = `${poseOf(o)}:${parts(o).map((v) => v.matrix.join()).join()}:${firstLayer(cfg)}:${threshold}:${waves}`;
   let p = cache.get(key);
   if (p) return p;
   const fail = (e: Event) => {
@@ -49,10 +73,8 @@ function analysis(o: PlateObject, firstLayer: number, threshold: number, nozzle:
     onmessage: (e: MessageEvent<PreflightOut>) => { waiting.get(e.data.id)?.resolve(e.data); waiting.delete(e.data.id); },
     onerror: fail, onmessageerror: fail,
   });
-  const pos = o.geometry.attributes.position.array as Float32Array;
-  const index = o.geometry.index ? Uint32Array.from(o.geometry.index.array) : Uint32Array.from({ length: pos.length / 3 }, (_, i) => i);
   const id = ++seq;
-  const msg: PreflightIn = { id, positions: Float32Array.from(pos), index, matrix: [...m], firstLayer, threshold, nozzle };
+  const msg: PreflightIn = { id, ...mesh(o), matrix: [...m], firstLayer: firstLayer(cfg), threshold, waves };
   p = new Promise<PreflightOut>((resolve, reject) => waiting.set(id, { resolve, reject, key }));
   worker.postMessage(msg, [msg.positions.buffer, msg.index.buffer]);
   if (cache.size > 64) cache.delete(cache.keys().next().value!);
@@ -65,12 +87,14 @@ const withSettings = (s: State, id: number, patch: Config) => ({ objects: s.obje
 const settingsFix = (label: string, id: number, patch: Config): Fix => ({
   label, run: () => undoable(label, () => setState((s) => withSettings(s, id, patch))),
 });
-function layFlat(o: PlateObject): Fix | null {
+async function layFlat(o: PlateObject, cfg: Config, nozzle: number): Promise<Fix | null> {
   const hull = (o.geometry.userData.hull as Float32Array | undefined) ?? (o.geometry.attributes.position.count <= 50_000 ? o.geometry.attributes.position.array : null);
   const inst = o.instances[0];
   if (!hull || !inst) return null;
   const planes = layOnFacePlanes(hull, linearOf(o, inst)), best = largestPlane(planes);
   if (best < 0) return null;
+  const turned = await analysis(layOnFace(o, inst.id, planes[best].normal), cfg, nozzle).catch(() => null);
+  if (!turned || turned.contact < POINT_CONTACT_MM2) return null;
   const next = (s: State) => ({ objects: s.objects.map((x) => (x.id === o.id ? layOnFace(x, inst.id, planes[best].normal) : x)) });
   return { label: 'Lay flat', run: () => undoable('Lay flat', () => setState(next)) };
 }
@@ -93,11 +117,14 @@ async function check(s: State) {
   const reach = outOfReach(s);
   const next: Issue[] = [];
   for (const o of s.objects) {
-    if (o.project?.placeholder || !o.instances.length) continue;
-    const cfg = objectValues(s, o.id).values;
-    const push = (kind: IssueKind, tris: Uint32Array, fix: Fix | null) => fix && next.push({ key: `${o.id}:${kind}`, objectId: o.id, name: o.name, kind, tris, fix });
-    if (o.instances.some((i) => out.has(i.id))) {
-      const b = instanceBox(o, o.instances[0]), size = b.getSize(new THREE.Vector3());
+    if (o.project?.placeholder || o.instances.every((i) => i.printable === false)) continue;
+    const cfg = objectValues(s, o.id).values, own = (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+    const placed = poseOf(o) + o.instances.map((i) => [i.x, i.y, i.z ?? 0, i.rotZ].map((n) => n.toFixed(2))).join();
+    const push = (kind: IssueKind, tris: Uint32Array, fix: Fix | null, title?: string) => next.push({ key: `${o.id}:${kind}`, objectId: o.id, name: o.name, kind, title, tris,
+      pose: kind === 'bed' || kind === 'floating' || kind === 'reach' ? placed : poseOf(o), fix: fix ?? undefined });
+    const off = o.instances.find((i) => out.has(i.id));
+    if (off) {
+      const b = instanceBox(o, off), size = b.getSize(new THREE.Vector3());
       const xs = area.map((p) => p.x), ys = area.map((p) => p.y);
       const fits = size.x <= Math.max(...xs) - Math.min(...xs) && size.y <= Math.max(...ys) - Math.min(...ys) && size.z <= height;
       push('bed', new Uint32Array(), fits ? { label: 'Arrange', run: () => arrangeAll(false) } : { label: 'Scale to fit', run: () => scaleToBuildVolume(o.id) });
@@ -107,8 +134,7 @@ async function check(s: State) {
         const moves = new Map(missed.flatMap((m) => (m.move ? [[m.id, m.move] as const] : [])));
         const move = (st: State) => ({ objects: st.objects.map((x) => (x.id === o.id
           ? { ...x, instances: x.instances.map((i) => { const d = moves.get(i.id); return d ? { ...i, x: i.x + d[0], y: i.y + d[1] } : i; }) } : x)) });
-        next.push({ key: `${o.id}:reach`, objectId: o.id, name: o.name, kind: 'reach', title: `Out of reach of ${nozzleLabel(s, missed[0].nozzle)}`, tris: new Uint32Array(),
-          fix: moves.size === missed.length ? { label: 'Move into reach', run: () => undoable('Move into reach', () => setState(move)) } : undefined });
+        push('reach', new Uint32Array(), moves.size === missed.length ? { label: 'Move into reach', run: () => undoable('Move into reach', () => setState(move)) } : null, `Out of reach of ${nozzleLabel(s, missed[0].nozzle)}`);
       }
     }
     const lifted = o.instances.map((i) => instanceBox(o, i).min.z);
@@ -116,21 +142,23 @@ async function check(s: State) {
       const drop = (st: State) => ({ objects: st.objects.map((x) => (x.id === o.id ? { ...x, instances: x.instances.map((i) => { const z = instanceBox(x, i).min.z; return z > 0 ? { ...i, z: (i.z ?? 0) - z } : i; }) } : x)) });
       push('floating', new Uint32Array(), { label: 'Drop to bed', run: () => undoable('Drop to bed', () => setState(drop)) });
     }
-    const a = await analysis(o, firstLayer(cfg), num(cfg.support_threshold_angle, 30) || 30, nozzle).catch(() => null);
+    const supported = flag(cfg.enable_support), raft = num(cfg.raft_layers, 0) > 0;
+    if (supported && (raft || String(cfg.brim_type) !== 'no_brim')) continue;
+    const a = await analysis(o, cfg, nozzle).catch(() => null);
     if (mine !== run) return;
     if (!a) continue;
-    const point = a.height > 2 && a.contact < POINT_CONTACT_MM2;
-    if (point) push('contact', new Uint32Array(), layFlat(o));
-    else if (a.height > TALL_MM && a.contact < SMALL_FOOT_MM2 && String(cfg.brim_type) === 'no_brim')
+    const support = settingsFix('Add support', o.id, { enable_support: '1' });
+    if (!raft && a.height > 2 && a.contact < POINT_CONTACT_MM2) {
+      if (!supported) push('contact', new Uint32Array(), await layFlat(o, cfg, nozzle) ?? support);
+      if (mine !== run) return;
+    } else if (!raft && a.height > TALL_MM && a.contact < SMALL_FOOT_MM2 && String(cfg.brim_type) === 'no_brim')
       push('footprint', new Uint32Array(), settingsFix('Add brim', o.id, { brim_type: 'outer_only', brim_width: '5' }));
-    if (!point && !on(cfg.enable_support)) {
-      const falling = a.overhangs.filter((r) => !r.bridge && r.reach >= REACH_MM && r.area >= REGION_MM2);
-      if (falling.length) {
-        const tris = new Uint32Array(falling.reduce((n, r) => n + r.tris.length, 0));
-        falling.reduce((at, r) => (tris.set(r.tris, at), at + r.tris.length), 0);
-        push('overhang', tris, settingsFix('Add support', o.id, { enable_support: '1' }));
-      }
-    }
+    if (supported || o.volumes?.some((v) => v.supportFins)) continue;
+    const added = mode(cfg) === 'auto' && (cfg.nonplanar_auto_support === undefined || flag(cfg.nonplanar_auto_support));
+    const floating = a.floating.filter((r) => !added || r.area < AUTO_SUPPORT_MM2);
+    const falling = a.overhangs.filter((r) => !r.bridge && r.reach >= REACH_MM && r.area >= REGION_MM2);
+    if (floating.length || falling.length)
+      push('overhang', Uint32Array.from([...floating, ...falling].flatMap((r) => [...r.tris])).filter((t) => t < own), support, floating.length ? 'Starts in mid-air, no supports' : undefined);
   }
   issues = next;
   emit();
@@ -146,8 +174,9 @@ subscribeStore(() => {
 });
 void check(getState());
 
-export const plateIssues = () => issues.filter((i) => !dismissed.has(i.key) && getState().objects.some((o) => o.id === i.objectId));
-export function dismissIssue(key: string) { dismissed.add(key); emit(); }
+const seen = (i: Issue) => `${i.key}:${i.pose}`;
+export const plateIssues = () => issues.filter((i) => !dismissed.has(seen(i)) && getState().objects.some((o) => o.id === i.objectId));
+export function dismissIssue(issue: Issue) { dismissed.add(seen(issue)); emit(); }
 export const subscribeIssues = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const issuesVersion = () => version;
 

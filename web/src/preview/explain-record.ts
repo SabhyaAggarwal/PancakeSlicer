@@ -126,7 +126,7 @@ export const grams = (g: number | null) => (g == null ? '–' : `${g.toFixed(2)}
 export const supportText = (g: number | null) => (g == null ? '–' : g > 0 ? `${g.toFixed(2)} g` : '0 g');
 export const area = (mm2: number) => `${mm2 < 10 ? mm2.toFixed(1) : Math.round(mm2)} mm²`;
 
-export type PlanarLimit = 'access' | 'angle' | 'height' | 'area' | 'budget' | 'base' | 'hits';
+export type PlanarLimit = 'access' | 'head_unknown' | 'angle' | 'height' | 'area' | 'budget' | 'base' | 'hits';
 export interface ObjectResult { name: string; style: string; fact: string; curved: boolean; ledge: boolean; pct: number | null;
   topMm2: number;
   printedFlat: boolean;

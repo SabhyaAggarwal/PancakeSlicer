@@ -2336,7 +2336,8 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
 
         if (layers_to_print.size() == 1u) {
             if (!has_extrusions && !skip_empty_first_layer)
-                throw Slic3r::SlicingError(_(L("An object is floating above the bed with an empty first layer. Drop it flat, cut the bottom, or turn on supports.")), object.id().id);
+                throw Slic3r::SlicingError(object.model_object()->name + ": " + _(L("An object is floating above the bed with an empty first layer. Drop it flat, cut the bottom, or turn on supports.")),
+                                           "empty_first_layer", warning_object(object.model_object()->name));
         }
 
         if ((layer_to_print.object_layer && layer_to_print.object_layer->has_extrusions())
@@ -3556,7 +3557,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             }
         }
         if (initial_extruder_id == static_cast<unsigned int>(-1))
-            throw Slic3r::SlicingError(_(L("The slice is empty. The model may be thinner than one nozzle line.")));
+            throw Slic3r::SlicingError(_(L("The slice is empty. The model may be thinner than one nozzle line.")), "no_printable_layers");
         this->set_extruders(print.extruders());
 
         has_wipe_tower = print.has_wipe_tower() &&
@@ -3568,7 +3569,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         if(temp_max_additional_fan > max_additional_fan )
                         max_additional_fan = temp_max_additional_fan;
         if (tool_ordering.all_extruders().empty())
-            throw Slic3r::SlicingError(_(L("The slice is empty. The model may be thinner than one nozzle line.")));
+            throw Slic3r::SlicingError(_(L("The slice is empty. The model may be thinner than one nozzle line.")), "no_printable_layers");
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
         initial_extruder_id = (wipe_tower_type == WipeTowerType::Type2 && has_wipe_tower && !print.config().single_extruder_multi_material_priming) ?
             tool_ordering.all_extruders().back() :

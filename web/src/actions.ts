@@ -448,11 +448,12 @@ export function outsideVolumeWarning(s = getState()): string | null {
   const objects = s.objects.filter((o) => !o.project?.placeholder);
   if (!objects.length) return null;
   const area = parsePoints(machine.config.printable_area), height = Number(machine.config.printable_height ?? 1e6);
-  const outside = outsideBed(objects, area, height);
+  const outside = outsideBed(objects, area, height), bed = bedBounds(area);
   const lines = objects.flatMap((o) => o.instances.filter((i) => outside.has(i.id)).slice(0, 1).map((i) => {
-    const b = instanceBox(o, i);
-    return b.max.z > height + 1e-3 ? `${plainName(o.name)} is ${b.max.z.toFixed(1)} mm tall; the printer prints up to ${height} mm.`
-      : `${plainName(o.name)} sticks out past the edge of the plate.`;
+    const b = instanceBox(o, i), name = plainName(o.name);
+    if (b.max.z > height + 1e-3) return `${name} is ${b.max.z.toFixed(1)} mm tall; the printer prints up to ${height} mm.`;
+    const past = Math.max(bed.min.x - b.min.x, b.max.x - bed.max.x, bed.min.y - b.min.y, b.max.y - bed.max.y);
+    return `${name} sticks out${past > 0.05 ? ` ${past.toFixed(1)} mm` : ''} past the edge of the plate.`;
   }));
   return lines.length ? lines.join('\n') : null;
 }

@@ -1300,7 +1300,8 @@ void PrintObject::generate_support_material(bool with_belt_brim, const SupportNe
             typedef std::chrono::duration<double, std::ratio<1> > second_;
             std::chrono::time_point<clock_> t0{ clock_::now() };
 
-            SupportNecessaryType sntype = this->is_support_necessary();
+            const bool slanted = m_native_field && m_config.nonplanar_mode.value == NonplanarMode::Slant;
+            SupportNecessaryType sntype = !slanted ? this->is_support_necessary() : m_auto_support_need == SharpTail ? SharpTail : NoNeedSupp;
 
             double duration{ std::chrono::duration_cast<second_>(clock_::now() - t0).count() };
             BOOST_LOG_TRIVIAL(info) << std::fixed << std::setprecision(0) << "is_support_necessary takes " << duration << " secs.";

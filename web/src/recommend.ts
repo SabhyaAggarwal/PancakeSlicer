@@ -55,6 +55,7 @@ function flatReason(r: ObjectResult, o: PlateObject | undefined, process: Config
     return { why: reachableDeg != null ? `${slope} is steeper than the ${r.limit.accessBy === 'nozzle' ? 'nozzle can follow' : 'print head reaches'} (${whole(reachableDeg)}°)`
       : moves ? `The print head would bump into the part in ${Number(moves).toLocaleString('en-US')} places` : 'The print head doesn\'t have enough clearance to reach this top' };
   }
+  if (kind === 'head_unknown') return { why: 'No print head is set for this printer' };
   if (kind === 'angle') return { why: `${slope} is above your ${capDeg != null ? `${whole(capDeg)}° ` : ''}curved-top limit`, hint: 'try increasing Max curved top angle' };
   if (kind === 'area') {
     const area = Number({ ...process, ...o?.settings }.nonplanar_curved_min_area);

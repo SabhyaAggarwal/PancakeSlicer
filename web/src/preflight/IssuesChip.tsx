@@ -24,7 +24,7 @@ const select = (id: number) => {
 export default function IssuesChip() {
   useSyncExternalStore(subscribeIssues, issuesVersion);
   const names = objectLabels(useStore((s) => s.objects));
-  const issues = plateIssues();
+  const issues = plateIssues().filter((i) => i.kind !== 'bed');
   const [open, setOpen] = useState(false);
   const any = issues.length > 0;
   useEffect(() => { if (!any) setOpen(false); }, [any]);
@@ -43,7 +43,7 @@ export default function IssuesChip() {
                 <span className="issue-name">{names.get(i.objectId)}</span>
               </button>
               {i.fix && <button type="button" className="btn issue-fix" onClick={() => { hoverIssue(null); i.fix?.run(); }}>{i.fix.label}</button>}
-              <button type="button" className="icon-btn issue-dismiss" aria-label="Dismiss" onClick={() => dismissIssue(i.key)}><Glyph name="close" size={14} /></button>
+              <button type="button" className="icon-btn issue-dismiss" aria-label="Dismiss" onClick={() => dismissIssue(i)}><Glyph name="close" size={14} /></button>
             </li>
           ))}
         </ul>

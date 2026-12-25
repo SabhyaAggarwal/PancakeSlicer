@@ -529,13 +529,28 @@ export function boxInArea(b: THREE.Box3, area: THREE.Vector2[]): boolean {
   return [[b.min.x, b.min.y], [b.max.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y]].every(([x, y]) => inPolygon(area, x, y));
 }
 
+function hullInArea(o: PlateObject, inst: Instance, area: THREE.Vector2[]): boolean {
+  const pieces = [{ geometry: o.geometry, at: instanceMatrix(o, inst) }, ...(o.volumes ?? []).filter((v) => v.type === 'part').map((v) => ({ geometry: v.geometry, at: volumeWorld(o, inst, v) }))];
+  const p = new T3.Vector3();
+  return pieces.every(({ geometry, at }) => {
+    const all = geometry.attributes.position, points = (geometry.userData.hull as Float32Array | undefined) ?? (all.count <= 200_000 ? all.array : []);
+    for (let i = 0; i < points.length; i += 3) if (p.fromArray(points, i).applyMatrix4(at) && !inPolygon(area, p.x, p.y)) return false;
+    return true;
+  });
+}
+
+const convex = (area: THREE.Vector2[]) => {
+  const turns = area.map((a, i) => { const b = area[(i + 1) % area.length], c = area[(i + 2) % area.length]; return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x); });
+  return turns.every((t) => t >= -1e-6) || turns.every((t) => t <= 1e-6);
+};
+
 export function outsideBed(objects: PlateObject[], area: THREE.Vector2[], height: number): Set<number> {
   const out = new Set<number>();
   for (const o of objects)
     for (const i of o.instances) {
       if (i.printable === false) continue;
       const b = instanceBox(o, i);
-      if (b.max.z > height + 1e-3 || !boxInArea(b, area)) out.add(i.id);
+      if (b.max.z > height + 1e-3 || (!boxInArea(b, area) && !(area.length > 4 && convex(area) && hullInArea(o, i, area)))) out.add(i.id);
     }
   return out;
 }

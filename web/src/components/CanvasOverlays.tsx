@@ -27,7 +27,7 @@ import { InTopLayer } from './Modal';
 import { issuesVersion, plateIssues, subscribeIssues } from '../preflight/issues';
 import { useTier } from '../breakpoints';
 import { SliceFailed } from './Notices';
-import { bareName } from '../engine-warnings';
+import { bareName, stockSetting } from '../engine-warnings';
 import { plainWarnings, RISKS, type PlainWarning } from '../engine-warning-text';
 
 const OrientConfirm = preloadable(() => import('./OrientConfirm').then((m) => ({ default: m.OrientConfirm })));
@@ -244,7 +244,7 @@ export function SliceNotification() {
       .map(([k, ms]) => setTimeout(() => setExpired((e) => new Set(e).add(k!)), ms));
     return () => timers.forEach(clearTimeout);
   }, [brief]);
-  useEffect(() => setClosed(new Set()), [job.id]);
+  useEffect(() => setClosed((c) => new Set([...c].filter((k) => k.startsWith('pip')))), [job.id]);
   const stack = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = stack.current;
@@ -269,15 +269,16 @@ export function SliceNotification() {
   const orientPrompts = useStore((s) => s.orientPrompts);
   const orientConfirm = useStore((s) => s.orientConfirm !== null);
   const suggest = useMemo(() => plateObjects.filter((o) => suggestIds.split(',').includes(String(o.id))), [plateObjects, suggestIds]);
-  const raw = job.state === 'done' && !job.stale ? job.warnings : undefined;
+  const raw = useStore((s) => s.job.state === 'done' && !s.job.stale ? s.job.warnings : undefined);
+  const quiet = useStore((s) => (raw ?? []).flatMap((w, i) => stockSetting(s, w) ? [i] : []).join());
   const names = plateObjects.map((o) => o.name).join('\n');
-  const plain = useMemo(() => plainWarnings(raw ?? [], names.split('\n')), [raw, names]);
+  const plain = useMemo(() => plainWarnings((raw ?? []).filter((_, i) => !quiet.split(',').includes(String(i))), names.split('\n')), [raw, names, quiet]);
   const [details, setDetails] = useState<Set<string>>(new Set());
   const toggleDetails = (k: string) => setDetails((d) => { const n = new Set(d); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const perObject = plateObjects.flatMap((o) => {
     const bare = bareName(o.name), key = `${done ?? job.id}:o${o.id}`;
     const r = results.find((x) => x.objectId === o.id), f = failures.find((x) => x.objectId === o.id);
-    const ws = plain.filter((w) => w.object === bare && (w.text !== null || w.detail));
+    const ws = plain.filter((w) => w.object === bare && (w.text !== null || w.detail) && !(r?.printedFlat && w.code === 'curved_top_unreachable'));
     return r || f || ws.length ? [{ o, bare, key, r, f, ws }] : [];
   });
   const known = new Set(plateObjects.map((o) => bareName(o.name)));
@@ -286,7 +287,7 @@ export function SliceNotification() {
   const noteKey = notes.length ? `${job.id}:n` : null;
   const [held, setHeld] = useState(false);
   const transient = [exported, noteKey, ...perObject.filter((n) => n.r && !n.f && !n.ws.length && !n.r.slant?.why && !n.r.printedFlat).map((n) => n.key),
-    ...Object.keys(orientPrompts).map((id) => `orient${id}`)].filter((k): k is string => !!k && !expired.has(k));
+    ...Object.entries(orientPrompts).map(([id, p]) => `orient${id}${p.pose}`)].filter((k): k is string => !!k && !expired.has(k));
   useEffect(() => {
     if (held) return;
     const timers = transient.map((k) => setTimeout(() => setExpired((e) => new Set(e).add(k)), TRANSIENT_MS));
@@ -298,9 +299,9 @@ export function SliceNotification() {
   const tier = useTier();
   const [tipsOpen, setTipsOpen] = useState(false);
   const tips = [
-    ...Object.keys(orientPrompts).map((id) => {
+    ...Object.entries(orientPrompts).map(([id, p]) => {
       const o = plateObjects.find((x) => String(x.id) === id);
-      return o && !expired.has(`orient${id}`) && (
+      return o && !expired.has(`orient${id}${p.pose}`) && (
         <div key={`orient${id}`} className="notification done">
           <button className="notif-close icon-btn" aria-label="Close" onClick={() => dismissOrientPrompt(o.id)}>
             <Glyph name="close" size={14} />
