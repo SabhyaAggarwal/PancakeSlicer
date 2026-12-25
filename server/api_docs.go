@@ -21,6 +21,7 @@ var apiGroups = []apiGroup{
 		{"health", "Quick health check"},
 		{"about", "Version, revision and license"},
 		{"whoAmI", "Which scopes this request has"},
+		{"mcp", "MCP server for AI agents, as JSON-RPC over Streamable HTTP. Each tool checks its own scope"},
 		{"openAPI", "This API as OpenAPI 3.1"},
 		{"llmsText", "This API as plain text"},
 		{"apiCatalog", "RFC 9727 catalog of every endpoint, also at /.well-known/api-catalog"},
@@ -64,7 +65,7 @@ var apiGroups = []apiGroup{
 		{"sendSlice", "Upload a slice to a printer and start it. dry_run returns the preflight report instead"},
 		{"sliceTransfer", "Progress and outcome of the last send"},
 		{"cancelSend", "Stop an upload"},
-		{"sendPlan", "AMS tray assignment for a Bambu slice"},
+		{"sendPlan", "AMS tray assignment for a Bambu slice. Empty for printers without an AMS"},
 		{"matchSlicePrinters", "Rank every printer for this slice"},
 		{"sendFile", "Send your own .gcode or .gcode.3mf file"},
 		{"listSends", "History of files sent to printers"},
@@ -312,8 +313,8 @@ func (op apiOperation) describe(g *schemaGen) map[string]any {
 	if slices.Contains([]string{"createSlice", "retrySlice", "patchPreview", "planTopSurfaces"}, op.id) {
 		header("Idempotency-Key", "Repeat it to retry without slicing twice", false)
 	}
-	if edits := strings.HasPrefix(op.path, "/projects/{id}") && op.method != "get" && op.id != "duplicateProject"; edits || op.id == "getProjectLease" || op.id == "getWorkspace" {
-		header(sessionHeader, "Any 8 to 100 letters, digits, dots, dashes or underscores that name your session. Use the one you claimed the lease with", edits)
+	if strings.HasPrefix(op.path, "/projects/{id}") && op.method != "get" && op.id != "duplicateProject" || op.id == "getProjectLease" || op.id == "getWorkspace" {
+		header(sessionHeader, "Any 8 to 100 letters, digits, dots, dashes or underscores that name your session. Use the one you claimed the lease with. Scripts can leave it out", false)
 	}
 	for _, param := range apiParams[op.id] {
 		parameters = append(parameters, map[string]any{"name": param.name, "in": "query", "required": slices.Contains(requiredParams[op.id], param.name), "description": param.doc, "schema": map[string]string{"type": param.kind}})
@@ -352,6 +353,8 @@ func (op apiOperation) describe(g *schemaGen) map[string]any {
 		responses["204"] = map[string]any{"description": text}
 	}
 	switch op.id {
+	case "mcp":
+		responses["202"] = map[string]any{"description": "Accepted. Notifications get no answer"}
 	case "createSlice":
 		text := map[string]any{"schema": map[string]string{"type": "string"}}
 		ok["headers"] = map[string]any{"Location": text, "Preference-Applied": text}
@@ -361,7 +364,7 @@ func (op apiOperation) describe(g *schemaGen) map[string]any {
 	case "getLogs":
 		responses["200"] = map[string]any{"description": "Success", "content": map[string]any{"text/plain": map[string]any{"schema": binary}, "application/json": map[string]any{"schema": schema(logLines{})}}}
 	case "exportLibrary":
-		responses["200"] = map[string]any{"description": "One profile as JSON, or several as a zip", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{}}, "application/zip": map[string]any{"schema": binary}}}
+		responses["200"] = map[string]any{"description": "One profile as JSON, or several as a zip", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "description": "An Orca profile, from setting names to values", "additionalProperties": map[string]any{"type": []string{"string", "array"}, "items": map[string]string{"type": "string"}}}}, "application/zip": map[string]any{"schema": binary}}}
 	case "deleteSlice":
 		responses["202"] = map[string]any{"description": "Cancelling", "content": content("application/json", map[string]any{"type": "object",
 			"properties": map[string]any{"id": map[string]string{"type": "string"}, "state": map[string]string{"type": "string"}}})}
@@ -376,12 +379,17 @@ func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
 		"title": map[string]string{"type": "string"}, "status": map[string]string{"type": "integer"},
 		"detail": map[string]string{"type": "string"}, "code": map[string]string{"type": "string"},
 		"recovery":             map[string]string{"type": "string"},
+		"suggestions":          map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Closest names when a printer, process, filament or method wasn't found"},
+		"known_printers":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Connected printers when no name comes close"},
 		"credentials_endpoint": map[string]string{"type": "string", "description": "On raw G-code errors: where to read the details for talking to the printer directly"},
 	}}
 	paths := map[string]map[string]any{}
 	for _, op := range s.activeOperations() {
 		if paths[op.path] == nil {
 			paths[op.path] = map[string]any{}
+			if op.path == mcpPath {
+				paths[op.path]["servers"] = []map[string]string{{"url": strings.TrimSuffix(op.address(r), mcpPath) + "/"}}
+			}
 		}
 		paths[op.path][op.method] = op.describe(g)
 	}
@@ -407,7 +415,7 @@ func (s *Server) apiCatalog(w http.ResponseWriter, r *http.Request) {
 	link := func(path, media string) []any { return []any{map[string]string{"href": base + path, "type": media}} }
 	items := []any{}
 	for _, op := range s.activeOperations() {
-		items = append(items, map[string]any{"href": base + op.path, "title": apiSummaries[op.id], "method": []string{strings.ToUpper(op.method)}, "operation": []string{op.id}})
+		items = append(items, map[string]any{"href": op.address(r), "title": apiSummaries[op.id], "method": []string{strings.ToUpper(op.method)}, "operation": []string{op.id}})
 	}
 	w.Header().Set("Content-Type", "application/linkset+json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"linkset": []any{map[string]any{"anchor": base, "service-desc": link("/openapi.json", "application/json"),
@@ -439,6 +447,7 @@ func (s *Server) llmsText(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# PancakeSlicer\n\nOpenAPI spec: %s/openapi.json\n\n", base)
 	fmt.Fprintf(&b, "Auth: send Authorization: Bearer <token> when the server has tokens. GET %[1]s/sessions says what you may do. Scopes are read, slice, print and admin. slice and print include read, and admin includes everything. POST %[1]s/tickets gives a single-use ?ticket= for a read GET.\n\n", base)
 	b.WriteString("Errors are application/problem+json with a stable code and often a recovery hint. A 405 lists the methods an endpoint takes.\n\n")
+	fmt.Fprintf(&b, "MCP: AI agents can use every tool at %s/mcp with the same token, or through the pancake command: claude mcp add pancakeslicer -- pancake mcp. The second way can also read and save files on the agent's own computer.\n\n", root)
 	fmt.Fprintf(&b, llmsRecipes, base)
 	b.WriteString("## Endpoints\n")
 	for _, group := range apiGroups {
@@ -456,7 +465,7 @@ func (s *Server) llmsText(w http.ResponseWriter, r *http.Request) {
 			if len(names) > 0 {
 				query = "?" + strings.Join(names, "&")
 			}
-			fmt.Fprintf(&b, "%s %s%s%s %s", strings.ToUpper(op.method), base, op.path, query, op.id)
+			fmt.Fprintf(&b, "%s %s%s %s", strings.ToUpper(op.method), op.address(r), query, op.id)
 			if scope := op.scope(); scope != "" {
 				fmt.Fprintf(&b, " [%s]", scope)
 			}

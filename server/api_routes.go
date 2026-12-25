@@ -42,7 +42,17 @@ func (t *routeTable) allowed(r *http.Request) []string {
 	return out
 }
 
+func (op apiOperation) address(r *http.Request) string {
+	if op.path == mcpPath {
+		return strings.TrimSuffix(requestCookiePath(r), "/") + mcpPath
+	}
+	return apiBase(r) + op.path
+}
+
 func (op apiOperation) pattern() string {
+	if op.path == mcpPath {
+		return mcpPath
+	}
 	path, _ := apiPath("/api/v1" + op.path)
 	return strings.ToUpper(op.method) + " " + path
 }

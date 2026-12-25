@@ -1238,7 +1238,7 @@ func (s *Server) libraryIORoutes(mux router) {
 			libraryFailure(w, 503, "library_unavailable", "Oops! Couldn't read profiles.", "retry_storage", 0)
 			return
 		}
-		var problems []string
+		problems := []string{}
 		if slices.Contains(remapImportedPrinters(records, lib), true) {
 			problems = append(problems, missingImportProfiles)
 		}

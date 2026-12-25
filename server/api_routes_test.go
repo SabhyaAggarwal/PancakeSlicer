@@ -97,7 +97,7 @@ func TestEveryAPIRouteIsDocumented(t *testing.T) {
 	}
 	for pattern := range s.routes.patterns {
 		method, path, ok := strings.Cut(pattern, " ")
-		if ok && strings.HasPrefix(path, "/api/") && !documented[pattern] {
+		if (ok && strings.HasPrefix(path, "/api/") || pattern == mcpPath) && !documented[pattern] {
 			t.Errorf("%s %s is served, but not documented", method, path)
 		}
 	}
@@ -118,10 +118,11 @@ func TestEveryAPIRouteIsDocumented(t *testing.T) {
 		if path == nil || path[op.method] == nil {
 			t.Errorf("openapi.json misses %s %s", op.method, op.path)
 		}
-		if !strings.Contains(text, strings.ToUpper(op.method)+" /api/v1"+op.path) {
+		address := op.address(httptest.NewRequest("GET", "/api/v1/openapi.json", nil))
+		if !strings.Contains(text, strings.ToUpper(op.method)+" "+address) {
 			t.Errorf("llms.txt misses %s %s", op.method, op.path)
 		}
-		if !strings.Contains(catalog, `"/api/v1`+op.path+`"`) {
+		if !strings.Contains(catalog, `"`+address+`"`) {
 			t.Errorf("api-catalog misses %s", op.path)
 		}
 	}
