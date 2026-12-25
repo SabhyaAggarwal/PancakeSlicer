@@ -402,27 +402,37 @@ func (p *packedFile) readIndex() error {
 	}
 	p.wire, p.modified = st.Size(), st.ModTime()
 	le := binary.LittleEndian
-	head := make([]byte, 4)
-	if _, err := p.f.ReadAt(head, 0); err != nil {
+	var stack [512]byte
+	probe := stack[:min(int64(len(stack)), p.wire)]
+	if len(probe) < 4 {
 		return errPacked
 	}
-	v := le.Uint32(head)
+	if _, err := p.f.ReadAt(probe, 0); err != nil {
+		return errPacked
+	}
+	v := le.Uint32(probe[:4])
 	width := int(v >> 8 & 3)
 	size := int(v>>10&(1<<(8*width)-1)) + 1
 	if v&0xf1 != 1|3<<5 || width < 1 || width > 2 || size < packFixed+packRow || (size-packFixed)%packRow != 0 {
 		return errPacked
 	}
-	p.start = string([]byte{head[0], 0})
-	index := make([]byte, size)
-	if _, err := p.f.ReadAt(index, int64(2+width)); err != nil {
-		return errPacked
+	p.start = string([]byte{probe[0], 0})
+	var index []byte
+	headEnd := 2 + width + size
+	if headEnd <= len(probe) {
+		index = probe[2+width : headEnd]
+	} else {
+		index = make([]byte, size)
+		if _, err := p.f.ReadAt(index, int64(2+width)); err != nil {
+			return errPacked
+		}
 	}
 	rows := (size - packFixed) / packRow
 	p.size, p.chunk = int64(le.Uint64(index[4:])), int64(le.Uint32(index[12:]))
 	if string(index[:4]) != packMagic || p.chunk < 1 || p.size <= p.chunk*int64(rows-1) || p.size > p.chunk*int64(rows) {
 		return errPacked
 	}
-	at := int64(2 + width + size)
+	at := int64(headEnd)
 	p.starts = make([]int64, 0, rows+1)
 	p.sums = make([]uint32, 0, rows)
 	p.lines = make([]int, 0, rows+1)
