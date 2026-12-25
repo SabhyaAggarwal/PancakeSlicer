@@ -620,13 +620,18 @@ protected:
             size_t    extruded;
             size_t    seams;
         };
-        LayerPlan                                                plan;
-        std::string                                              gcode;
-        std::vector<double>                                      extruded;
-        std::vector<std::pair<float, float>>                     seams;
-        std::vector<Checkpoint>                                  checkpoints;
+        struct Segment
+        {
+            unsigned int                         filament_id;
+            std::string                          gcode;
+            std::vector<double>                  extruded;
+            std::vector<std::pair<float, float>> seams;
+            std::vector<Checkpoint>              checkpoints;
+            PathState                            end;
+        };
+        LayerPlan                                                  plan;
         std::vector<std::pair<const PrintObject *, const Layer *>> below;
-        PathState                                                end;
+        std::vector<Segment>                                       segments;
     };
 
     struct PrecomputedLayer
@@ -648,7 +653,7 @@ protected:
         bool                             has_timelapse;
         LiftType                         auto_lift_type;
         std::function<std::string()>     timelapse_gcode;
-        const LayerAhead                *ahead;
+        const LayerAhead::Segment       *ahead;
         std::set<std::pair<size_t, size_t>> belt_brim_emitted;
     };
 
@@ -657,15 +662,17 @@ protected:
     void                        extrude_visits(std::string &gcode, VisitContext &context, LayerPlan &plan, unsigned int extruder_id);
     bool                        can_write_ahead(const Print &print) const;
     std::unique_ptr<GCode>      make_ahead_writer() const;
+    static bool                 can_write_layer_ahead(const Print &print, const Layer *layer, int layer_index, const LayerTools &layer_tools);
     std::unique_ptr<LayerAhead> write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
                                                   int layer_index, float height, const std::vector<const PrintInstance *> *ordering,
-                                                  std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers, std::string buffer);
+                                                  std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers,
+                                                  const std::function<std::string()> &buffer);
     PathState                   path_state() const;
     void                        set_path_state(const PathState &state);
     bool                        joins_ahead(std::string &gcode, size_t region, size_t entity);
     void                        apply_object_config(const Print &print, const PrintObject &object);
     void                        apply_region_config(const PrintRegion &region);
-    void                        prepare_overhang_estimator(const std::vector<LayerToPrint> &layers);
+    void                        prepare_overhang_estimator(const std::vector<LayerToPrint> &layers, LayerAhead *ahead = nullptr);
 
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
     void            extrude_perimeters(std::string& gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
@@ -729,8 +736,6 @@ protected:
     SeamPlacer                          m_seam_placer;
     const SeamPlacer                   *m_seams{ &m_seam_placer };
     std::vector<std::pair<float, float>> *m_seam_log{ nullptr };
-    LayerAhead                         *m_recording{ nullptr };
-    const LayerAhead                   *m_joining{ nullptr };
     size_t                              m_join_attempts{ 0 };
     bool                                m_joined{ false };
     PathPlace                           m_place;
@@ -930,6 +935,8 @@ protected:
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     
     std::unique_ptr<AdaptivePAProcessor>      m_pa_processor;
+    LayerAhead::Segment                      *m_recording{ nullptr };
+    const LayerAhead::Segment                *m_joining{ nullptr };
 
     std::string m_imex_parallel_mode;
     std::map<int,int> m_imex_head_filament_map;
@@ -1058,7 +1065,7 @@ protected:
 
 std::vector<const PrintInstance*> sort_object_instances_by_model_order(const Print& print, bool init_order = false);
 
-std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan);
+std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan, bool distances = true);
 
 }
 

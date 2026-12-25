@@ -741,13 +741,21 @@ std::string GCodeWriter::toolchange_prefix() const
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
 
-std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
+bool GCodeWriter::select_filament(unsigned int filament_id)
 {
     auto filament_extruder_iter = Slic3r::lower_bound_by_predicate(m_filament_extruders.begin(), m_filament_extruders.end(), [filament_id](const Extruder &e) { return e.id() < filament_id; });
-    assert(filament_extruder_iter != m_filament_extruders.end() && filament_extruder_iter->id() == filament_id);
+    if (filament_extruder_iter == m_filament_extruders.end() || filament_extruder_iter->id() != filament_id)
+        return false;
     m_curr_extruder_id = filament_extruder_iter->extruder_id();
     m_curr_filament_extruder[m_curr_extruder_id] = &*filament_extruder_iter;
     m_cached_extruder_idx = get_extruder_index(this->config, filament_id);
+    return true;
+}
+
+std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
+{
+    [[maybe_unused]] const bool known = this->select_filament(filament_id);
+    assert(known);
 
     std::ostringstream gcode;
     if (this->multiple_extruders || (this->config.filament_diameter.values.size() > 1 && !is_bbl_printers())) {

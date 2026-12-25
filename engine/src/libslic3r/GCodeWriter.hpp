@@ -111,6 +111,7 @@ public:
     std::string enable_power_loss_recovery(PowerLossRecoveryMode mode);
     bool        need_toolchange(unsigned int filament_id) const;
     std::string set_extruder(unsigned int filament_id);
+    bool        select_filament(unsigned int filament_id);
     void init_extruder(unsigned int filament_id);
     double get_extruder_retracted_length(const int filament_id);
     std::string toolchange_prefix() const;

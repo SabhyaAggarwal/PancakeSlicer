@@ -441,13 +441,15 @@ private:
     mutable size_t                  m_next_line{0};
 };
 
-inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true)
+inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true, bool distances = true)
 {
     PrecomputedOverhangLayer out{object, &layer,
                                  std::make_shared<const OutlineDistancer<Linef3>>(to_unscaled_linesf3(layer.lower_layer->lslices)),
                                  curled_lines ? std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
                                                 nullptr,
                                  {}, {}, {}};
+    if (!distances)
+        return out;
     const OutlineDistancer<Linef3> &lower = *out.lower_boundaries;
     size_t                          nearest_line = size_t(-1);
     LineProbes                      line_probes;
@@ -641,7 +643,7 @@ public:
 
         const PrecomputedOverhangLayer *known = nullptr;
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
-            precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
+            precomputed != nullptr && !precomputed->distances.empty() && precomputed->layer->lower_layer == prev_layer_sources[current_object])
             known = precomputed;
         const Boundaries  &prev_boundaries = or_empty(prev_layer_boundaries[current_object]);
         const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
