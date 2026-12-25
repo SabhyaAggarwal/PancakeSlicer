@@ -1,3 +1,4 @@
+import { printerCover } from '../profiles/metadata';
 import { detailTexts, riskTexts } from '../engine-warning-text';
 import { SEP } from '../separator';
 import { preprintMaterialChecks } from '../multinozzle/material-checks';
@@ -66,16 +67,17 @@ export default function SendDialog({ close: dismiss }: { close: () => void }) {
   const title = !connection || editing ? 'Printer connection' : 'Send to printer';
   const live = useStore((s) => s.printerConnections.live);
   const presence = connection && presenceStatus(live, connection, status);
-  const head = <>
-    <div className="send-target">
+  const cover = useStore((s) => { const r = s.records.printers.find((p) => p.id === printer); return r ? printerCover(r.vendor, {}, r.model) : undefined; });
+  const head = <div className="send-group"><h3>Printer</h3>
+    <div className="send-target">{cover && <img src={cover} alt="" width={40} height={40} />}
       {choices.length > 1
         ? <Dropdown className="combo" value={printer} aria-label="Printer" onValueChange={setTarget} options={choices.map((k) => ({ value: k, label: setupName(k) }))} />
         : <span className="send-target-name">{name}</span>}
       <span className="send-target-state status-text" data-tone={presence?.tone ?? 'offline'}>{presence?.label ?? 'Not connected'}</span>
-      {connection && <button type="button" className={editing ? 'btn send-action' : 'text-action'} onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection'}</button>}
+      {connection && <button type="button" className="btn send-action" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Connection settings'}</button>}
     </div>
     {(!connection || editing) && <ConnectionEditor key={printer} printer={printer} name={name} onSaved={() => setEditing(false)} />}
-  </>;
+  </div>;
   return (
     <Modal size="m" className="send-dialog" label={title} onClose={close}>
       <ModalTitle title={title} onClose={close} />
@@ -236,9 +238,9 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   }
   return <>
     <ModalBody className="send-body">
-      <div className="send-job" title={exportFilename()}><strong>{jobTitle}</strong><span>{[`Plate ${plateIndex}`, stats.timeS != null && spacedTime(stats.timeS), stats.grams != null && `${stats.grams.toFixed(1)} g`].filter(Boolean).join(SEP)}</span></div>
+      <div className="send-group"><div className="send-job" title={exportFilename()}><strong>{jobTitle}</strong><span>{[`Plate ${plateIndex}`, stats.timeS != null && spacedTime(stats.timeS), stats.grams != null && `${stats.grams.toFixed(1)} g`].filter(Boolean).join(SEP)}</span></div>
       {risks.length > 0 && <div className="send-risk">{risks.map((risk) => <div key={risk}>{risk}</div>)}{details.length > 0 && <button type="button" className="text-action" aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Details'}</button>}
-        {showDetails && details.map((line) => <p key={line}>{line}</p>)}</div>}
+        {showDetails && details.map((line) => <p key={line}>{line}</p>)}</div>}</div>
       {head}
       {nozzleNote && <div className={nozzleNote.error ? 'warning-text' : 'send-meta'} role={nozzleNote.error ? 'alert' : 'status'}>{nozzleNote.text}</div>}
       {blocked && <div className="warning-text">{blocked}</div>}
@@ -247,7 +249,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
           {plan ? <ul className="send-filaments">{listed.map(({ f, i }) => {
             const row = plan[i], t = trayOf(row);
             return <li key={i}><span className="send-map-cell"><SlotChip n={i + 1} colour={f.color} bare={listed.length < 2} /><span className="send-filament-name" title={f.name}>{f.name || f.type}</span></span>
-              {row?.used && row.tray && <button type="button" className="send-slot" aria-label={`Printer slot ${where(row)}, change`} onClick={() => { close(); openDevice(printer); }}>{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}<span>{where(row)}</span><span className="text-action send-slot-change">Change</span></button>}</li>;
+              {row?.used && row.tray && <span className="send-slot"><span className="send-map-cell">{t && <span className="ams-swatch" style={{ background: t.color }} aria-hidden />}<span>{where(row)}</span></span><button type="button" className="btn" aria-label={`Printer slot ${where(row)}, change`} onClick={() => { close(); openDevice(printer); }}>Change</button></span>}</li>;
           })}</ul> : planError || amsError ? <p className="warning-text">{`Oops! Couldn't read your printer's slots: ${planError || amsError}`}</p>
             : <ul className="send-filaments" role="status" aria-busy="true" aria-label="Checking your printer's slots…">{listed.map(({ f, i }) => <li key={i}><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name">{f.name || f.type}</span><Skeleton width={96} height={12}/></li>)}</ul>}
           {unmapped.map((line) => <p key={line} className="warning-text">{line} <button type="button" className="link" onClick={() => { close(); openDevice(); }}>Change slots</button></p>)}
