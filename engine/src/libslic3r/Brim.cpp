@@ -893,6 +893,8 @@ void make_brim(Print& print, PrintTryCancel try_cancel, Polygons& islands_area,
     if (print.config().belt_printer.value)
         return;
 
+    Model::setExtruderParams(print.full_print_config(), int(print.config().filament_type.size()));
+
     std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
     Flow                 flow = print.brim_flow();
     ExPolygons           islands_area_ex = outer_inner_brim_area(print,
