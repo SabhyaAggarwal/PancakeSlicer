@@ -161,7 +161,8 @@ void add_vase_ribs(PrintObject &object)
     bool                 started = false, connected = false;
     for (Layer *layer : object.layers()) {
         ExtrusionLoop *loop = single_wall(*layer);
-        if (loop == nullptr) {
+        const float normal = layer->regions().empty() ? 0.f : layer->regions().front()->flow(frExternalPerimeter).width();
+        if (loop == nullptr || std::any_of(loop->paths.begin(), loop->paths.end(), [normal](const ExtrusionPath &path) { return path.width > 1.05f * normal; })) {
             connected = false;
             ribs.clear();
             continue;

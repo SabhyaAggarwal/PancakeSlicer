@@ -598,14 +598,15 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
-    if (vase_ribs_enabled(*this))
-        add_vase_ribs(*this);
 
     if (m_config.brace_tall_parts.value && !m_print->config().spiral_mode.value && !add_tear_off_braces(*this))
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "brace_no_room", warning_object(this->model_object()->name) },
             Slic3r::format(_u8L("%1%: no room for a brace next to some of its thin parts. Leave more space around it."), this->model_object()->name));
 
     close_vase_slopes(*this);
+    m_print->throw_if_canceled();
+    if (vase_ribs_enabled(*this))
+        add_vase_ribs(*this);
     m_print->throw_if_canceled();
 
     this->set_done(posPerimeters);
