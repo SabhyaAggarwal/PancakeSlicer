@@ -1443,16 +1443,18 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 ? offset_ex(ExPolygons{island_region}, -inset)
                 : ExPolygons{island_region};
         }
-        if (!m_bridged_gaps.empty())
-            wave_infill = diff_ex(wave_infill, m_bridged_gaps);
-
-        auto [extra_perimeters, filled_area] = use_wave_overhangs
-            ? generate_wave_overhang_paths(wave_infill, this->lower_slices_polygons(),
-                                           std::max(1, this->config->wall_loops - effective_outer), *this->config,
-                                           this->overhang_flow, this->m_scaled_resolution)
-            : generate_extra_perimeters_over_overhangs(wave_infill, this->lower_slices_polygons(),
-                                                        this->config->wall_loops, this->overhang_flow,
-                                                        this->m_scaled_resolution, *this->object_config, *this->print_config);
+        const auto generate = [&](const ExPolygons &area) {
+            return use_wave_overhangs
+                ? generate_wave_overhang_paths(area, this->lower_slices_polygons(),
+                                               std::max(1, this->config->wall_loops - effective_outer), *this->config,
+                                               this->overhang_flow, this->m_scaled_resolution)
+                : generate_extra_perimeters_over_overhangs(area, this->lower_slices_polygons(),
+                                                            this->config->wall_loops, this->overhang_flow,
+                                                            this->m_scaled_resolution, *this->object_config, *this->print_config);
+        };
+        auto [extra_perimeters, filled_area] = generate(wave_infill);
+        if (!m_bridged_gaps.empty() && !intersection(filled_area, m_bridged_gaps).empty())
+            std::tie(extra_perimeters, filled_area) = generate(diff_ex(wave_infill, m_bridged_gaps));
 
         if (use_wave_overhangs) {
             const double flow_mm3_per_mm = this->config->wave_overhang_flow_mm3_per_mm.value;
@@ -1475,7 +1477,9 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 const Polygons lower_raw    = to_polygons(*this->lower_slices);
                 const Polygons overhang_zone = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, coord_t(this->overhang_flow.scaled_width() / 2));
                 const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
-                const Polygons clip_region = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), filled_area);
+                Polygons clip_region = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), filled_area);
+                if (!m_bridged_gaps.empty())
+                    clip_region = diff(clip_region, m_bridged_gaps);
                 ExtrusionEntityCollection clipped =
                     clip_inner_perimeters_in_zone(*this_islands_perimeters, clip_region, wave_outer);
                 new_perimeters.append(std::move(clipped.entities));
@@ -1499,6 +1503,9 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                     fill_carve = union_(fill_carve, expand(filled_area, coord_t(this->overhang_flow.scaled_width() / 2), jtRound, 0.));
                 }
             }
+
+            if (!m_bridged_gaps.empty())
+                fill_carve = diff(fill_carve, m_bridged_gaps);
 
             SurfaceCollection orig_surfaces = *this->fill_surfaces;
             this->fill_surfaces->clear();
