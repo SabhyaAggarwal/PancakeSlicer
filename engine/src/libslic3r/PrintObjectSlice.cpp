@@ -19,6 +19,7 @@
 
 #include "HiddenColours.hpp"
 #include "HoveringFeet.hpp"
+#include "HangingHoles.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "FlatFaces.hpp"
 #include "RoundCurves.hpp"
@@ -938,6 +939,7 @@ void PrintObject::slice()
 #endif
 
     this->_transform_hole_to_polyholes();
+    step_hanging_holes(*this);
 
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
 

@@ -680,6 +680,7 @@ static const t_config_enum_values s_keys_map_CounterboreHoleBridgingOption{
     { "none", chbNone },
     { "partiallybridge", chbBridges },
     { "sacrificiallayer", chbFilled },
+    { "stepped", chbStepped },
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(CounterboreHoleBridgingOption)
 
@@ -1925,15 +1926,19 @@ void PrintConfigDef::init_fff_params()
         "This option creates bridges for counterbore holes, allowing them to be printed without support. Available modes include:\n"
          "1. None: No bridge is created\n"
          "2. Partially Bridged: Only a part of the unsupported area will be bridged\n"
-         "3. Sacrificial Layer: A full sacrificial bridge layer is created");
+         "3. Sacrificial Layer: A full sacrificial bridge layer is created\n"
+         "4. Slot, square, round: The opening starts as a slot and becomes square, then eight-sided, then round, one layer each. Every "
+         "line over the recess is straight and held at both ends, and there is nothing to cut out afterwards");
     def->mode = comAdvanced;
     def->enum_keys_map = &ConfigOptionEnum<CounterboreHoleBridgingOption>::get_enum_values();
     def->enum_values.emplace_back("none");
     def->enum_values.emplace_back("partiallybridge");
     def->enum_values.emplace_back("sacrificiallayer");
+    def->enum_values.emplace_back("stepped");
     def->enum_labels.emplace_back(L("None"));
     def->enum_labels.emplace_back(L("Partially bridged"));
     def->enum_labels.emplace_back(L("Sacrificial layer"));
+    def->enum_labels.emplace_back(L("Slot, square, round"));
     def->set_default_value(new ConfigOptionEnum<CounterboreHoleBridgingOption>(chbNone));
 
     def = this->add("overhang_reverse_threshold", coFloatOrPercent);

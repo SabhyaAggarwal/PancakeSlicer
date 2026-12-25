@@ -562,7 +562,7 @@ enum class GCodeThumbnailsFormat {
 };
 
 enum CounterboreHoleBridgingOption {
-    chbNone, chbBridges, chbFilled
+    chbNone, chbBridges, chbFilled, chbStepped
 };
 
  enum WipeTowerWallType {

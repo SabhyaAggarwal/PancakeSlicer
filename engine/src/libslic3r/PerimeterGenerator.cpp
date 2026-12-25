@@ -2148,7 +2148,7 @@ void PerimeterGenerator::add_infill_contour_for_arachne( ExPolygons        infil
 void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perimeter_spacing, coord_t ext_perimeter_width)
 {
 
-    if (this->config->counterbore_hole_bridging == chbNone)
+    if (this->config->counterbore_hole_bridging == chbNone || this->config->counterbore_hole_bridging == chbStepped)
         return;
     if (this->lower_slices != NULL && !this->lower_slices->empty()) {
         const coordf_t bridged_infill_margin = scale_(BRIDGE_INFILL_MARGIN);

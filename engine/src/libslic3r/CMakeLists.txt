@@ -92,6 +92,8 @@ set(lisbslic3r_sources
     BrickWalls.hpp
     ColourBands.cpp
     ColourBands.hpp
+    HangingHoles.cpp
+    HangingHoles.hpp
     HoleWashers.cpp
     HoleWashers.hpp
     SidewaysHoles.cpp
