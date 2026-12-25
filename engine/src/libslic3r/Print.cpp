@@ -508,7 +508,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             || opt_key == "max_layer_height"
             || opt_key == "enable_arc_fitting"
             || opt_key == "print_order"
-            || opt_key == "wall_sequence") {
+            || opt_key == "wall_sequence"
+            || opt_key == "spiral_ribs") {
             osteps.emplace_back(posPerimeters);
             osteps.emplace_back(posEstimateCurledExtrusions);
             osteps.emplace_back(posInfill);

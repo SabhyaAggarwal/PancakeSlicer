@@ -14389,6 +14389,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:8180",
     "type_id": 8
   },
+  "spiral_ribs": {
+    "key": "spiral_ribs",
+    "type": "Bool",
+    "label": "Ribs inside the wall",
+    "full_label": "",
+    "tooltip": "Adds thin slanted ribs inside the wall, drawn by the same single line, so there is still no seam. The wall gets several times stiffer for about a third more plastic. Where opposite walls are close together the ribs join them. Faint slanted lines can show on the outside. Turns off half-height outer walls; not used with rim waves.",
+    "category": "",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "spiral_mode_max_xy_smoothing": {
     "key": "spiral_mode_max_xy_smoothing",
     "type": "FloatOrPercent",

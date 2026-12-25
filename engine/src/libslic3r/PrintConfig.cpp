@@ -8338,6 +8338,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("spiral_ribs", coBool);
+    def->label = L("Ribs inside the wall");
+    def->tooltip = L("Adds thin slanted ribs inside the wall, drawn by the same single line, so there is still no seam. The wall "
+                     "gets several times stiffer for about a third more plastic. Where opposite walls are close together the ribs "
+                     "join them. Faint slanted lines can show on the outside. Turns off half-height outer walls; not used with rim "
+                     "waves.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("spiral_mode_max_xy_smoothing", coFloatOrPercent);
     def->label = L("Max XY Smoothing");
     // xgettext:no-c-format, no-boost-format

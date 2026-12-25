@@ -1070,6 +1070,7 @@ static std::vector<std::string> s_Preset_print_options{
     "slice_closing_radius",
     "spiral_mode",
     "spiral_mode_smooth",
+    "spiral_ribs",
     "spiral_mode_max_xy_smoothing",
     "spiral_starting_flow_ratio",
     "spiral_finishing_flow_ratio",

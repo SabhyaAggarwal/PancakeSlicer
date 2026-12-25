@@ -120,6 +120,8 @@ set(lisbslic3r_sources
     SolidTeeth.hpp
     JointGaps.cpp
     JointGaps.hpp
+    VaseRibs.cpp
+    VaseRibs.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

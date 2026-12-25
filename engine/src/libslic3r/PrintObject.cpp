@@ -140,6 +140,7 @@
 #include "TearOffBraces.hpp"
 #include "SteadyBase.hpp"
 #include "SolidTeeth.hpp"
+#include "VaseRibs.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -583,6 +584,8 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
+    if (vase_ribs_enabled(*this))
+        add_vase_ribs(*this);
 
     if (m_config.brace_tall_parts.value && !m_print->config().spiral_mode.value && !add_tear_off_braces(*this))
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "brace_no_room", warning_object(this->model_object()->name) },

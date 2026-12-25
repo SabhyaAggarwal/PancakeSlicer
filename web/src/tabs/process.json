@@ -4638,6 +4638,7 @@
             "hot_layer_after_pause",
             "spiral_mode",
             "spiral_mode_smooth",
+            "spiral_ribs",
             "spiral_mode_max_xy_smoothing",
             "spiral_starting_flow_ratio",
             "spiral_finishing_flow_ratio",
@@ -4709,6 +4710,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3309",
               "modes": {
                 "spiral_mode_smooth": "Simple"
+              }
+            },
+            {
+              "options": [
+                "spiral_ribs"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "spiral_ribs": "Simple"
               }
             },
             {
@@ -5601,6 +5611,7 @@
     "hot_layer_after_pause": "Simple",
     "spiral_mode": "Simple",
     "spiral_mode_smooth": "Simple",
+    "spiral_ribs": "Simple",
     "spiral_mode_max_xy_smoothing": "Advanced",
     "spiral_starting_flow_ratio": "Advanced",
     "spiral_finishing_flow_ratio": "Advanced",
@@ -6093,7 +6104,8 @@
     },
     {
       "options": [
-        "spiral_mode_smooth"
+        "spiral_mode_smooth",
+        "spiral_ribs"
       ],
       "condition": "(spiral_mode)",
       "effect": "visible",
