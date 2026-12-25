@@ -333,7 +333,7 @@ func sliceJob(j *Job) bool {
 	return j.State() == StateDone && !r.SupportFins && !r.Orient && !r.Explode && r.Cut == "" && r.MeshOp == "" && !r.Arrange && !r.WipeTower && !overlayOutput(r.Output)
 }
 
-func (s *Server) versionRoutes(mux *http.ServeMux) {
+func (s *Server) versionRoutes(mux router) {
 	st := s.workspace
 	project := func(w http.ResponseWriter, r *http.Request, fn func(d *workspaceData, id string)) {
 		st.locked(w, func(d *workspaceData) {

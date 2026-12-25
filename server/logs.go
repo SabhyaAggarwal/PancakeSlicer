@@ -52,6 +52,9 @@ func (l *logTail) last(n int) []byte {
 }
 
 func serveLog(w http.ResponseWriter, r *http.Request) {
+	if searchLog(w, r) {
+		return
+	}
 	n, _ := strconv.Atoi(r.URL.Query().Get("lines"))
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

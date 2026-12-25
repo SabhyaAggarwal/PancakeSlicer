@@ -38,7 +38,7 @@ func stringList(raw json.RawMessage) []string {
 	return []string{}
 }
 
-func (s *Server) catalogRoutes(mux *http.ServeMux) {
+func (s *Server) catalogRoutes(mux router) {
 	lists := map[string]func() *cachedResponse{}
 	for _, kind := range []string{"printers", "filaments", "prints"} {
 		lists[kind] = sync.OnceValue(func() *cachedResponse {

@@ -103,7 +103,7 @@ func (f *releaseFeed) read(ctx context.Context) (*release, error) {
 	return &out, nil
 }
 
-func (s *Server) updateRoutes(mux *http.ServeMux) {
+func (s *Server) updateRoutes(mux router) {
 	feed := &releaseFeed{token: s.cfg.ReleaseToken}
 	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

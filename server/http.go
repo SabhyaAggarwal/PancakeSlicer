@@ -46,9 +46,15 @@ type Server struct {
 	bambuIDs      map[string]string
 	userHeadsMu   sync.Mutex
 	meter         storageMeter
+	routes        *routeTable
 }
 
 func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handler, func(context.Context)) {
+	_, handler, stop := newServer(c, jobs, catalog)
+	return handler, stop
+}
+
+func newServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (*Server, http.Handler, func(context.Context)) {
 	s := &Server{cfg: c, jobs: jobs, catalog: catalog, library: &libraryStore{dir: c.DataDir}, sends: NewSendManager(c.PrinterStore), filamentSlots: newFilamentSlotStore(filepath.Join(c.DataDir, "printers")),
 		bambuIDs: loadBambuFilamentIDs(c.Resources)}
 	var err error
@@ -62,7 +68,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	}
 	if err != nil {
 		log.Printf("token store: %v", err)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "http_internal", "Token storage is unavailable.")
 		}), func(context.Context) {}
 	}
@@ -97,7 +103,8 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	s.sends.hub.reconcile()
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
-	mux := http.NewServeMux()
+	mux := newRouteTable()
+	s.routes = mux
 	workspace := &workspaceStore{root: filepath.Join(c.DataDir, "workspace")}
 	workspace.register(mux)
 	s.workspace = workspace
@@ -140,6 +147,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	mux.HandleFunc("GET /api/about", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, buildAbout(c))
 	})
+	mux.HandleFunc("GET /api/access", s.getAccess)
 	mux.HandleFunc("POST /api/access", s.saveAccess)
 	mux.HandleFunc("DELETE /api/access", s.forgetAccess)
 	mux.HandleFunc("POST /api/jobs", s.createJob)
@@ -162,7 +170,15 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	mux.HandleFunc("GET /api/jobs/{id}/send", s.getSend)
 	mux.HandleFunc("GET /api/jobs/{id}/send/plan", s.getSendPlan)
 	mux.HandleFunc("POST /api/jobs/{id}/send/cancel", s.cancelSend)
+	mux.HandleFunc("GET /api/jobs/{id}/preflight", s.getPreflight)
+	mux.HandleFunc("GET /api/jobs/{id}/wait", s.waitJob)
+	mux.HandleFunc("POST /api/jobs/{id}/wait", s.waitJob)
+	mux.HandleFunc("GET /api/fleet/summary", s.fleetSummary)
+	mux.HandleFunc("GET /api/diagnostics", s.diagnostics)
 	mux.HandleFunc("GET /api/printer-connections", s.listConnections)
+	mux.HandleFunc("GET /api/printer-connections/{printer}", s.getConnection)
+	mux.HandleFunc("GET /api/printer-connections/{printer}/credentials", s.printerCredentials)
+	mux.HandleFunc("POST /api/printer-connections/{printer}/gcode", s.printerGcode)
 	mux.HandleFunc("GET /api/events", s.liveEvents)
 	mux.HandleFunc("GET /api/printer-connections/{printer}/camera", s.printerCameras)
 	mux.HandleFunc("GET /api/printer-connections/{printer}/cfs", s.crealityFilaments)
@@ -201,7 +217,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	mux.HandleFunc("GET /api/emboss-fonts", s.embossFonts)
 	mux.HandleFunc("GET /api/user-heads", s.listUserHeads)
 	mux.HandleFunc("POST /api/user-heads", s.saveUserHead)
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "unknown_api_endpoint") })
+	mux.HandleFunc("/api/", s.unknownRoute)
 	mux.HandleFunc("GET /api/boot", s.getBoot)
 	mux.HandleFunc("GET /api/workspace", s.getWorkspace)
 	mux.HandleFunc("PATCH /api/workspace", s.patchWorkspace)
@@ -210,7 +226,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	if c.Metrics {
 		mux.HandleFunc("GET /metrics", s.metrics)
 	}
-	return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux)))), s.sends.close
+	return s, underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux)))), s.sends.close
 }
 
 func underBasePath(base string, next http.Handler) http.Handler {
@@ -353,6 +369,12 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	if versionedResponse(w) {
 		s.writeSliceStatus(w, r, j, false)
 		return
+	}
+	if wait := waitPreference(r); wait > 0 {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+		ctx, cancel := context.WithTimeout(r.Context(), wait)
+		defer cancel()
+		waitForJob(ctx, j)
 	}
 	v, echo := j.View(), r.URL.Query().Get("request") != "0"
 	v.Request.Session = ""

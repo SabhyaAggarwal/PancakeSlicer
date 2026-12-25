@@ -123,7 +123,7 @@ func (st *workspaceStore) saveLeases() {
 
 func (st *workspaceStore) leaseConflict(w http.ResponseWriter, id, session string, revision uint64) bool {
 	if !validSession(session) {
-		workspaceFailure(w, 400, "session_required", "Oops! This write didn't say which tab it came from. Reload the page.", "reload", revision)
+		workspaceFailure(w, 400, "session_required", "This write didn't say which tab it came from. Reload the page, or send an X-Orca-Session header of 8 to 100 characters from a script.", "reload", revision)
 		return true
 	}
 	l := st.leaseTable()[id]
@@ -142,7 +142,7 @@ func leaseFailure(w http.ResponseWriter, l *projectLease, session string, revisi
 	writeJSON(w, 409, body)
 }
 
-func (st *workspaceStore) leaseRoutes(mux *http.ServeMux) {
+func (st *workspaceStore) leaseRoutes(mux router) {
 	mux.HandleFunc("GET /api/project-leases/{id}", func(w http.ResponseWriter, r *http.Request) {
 		st.locked(w, func(d *workspaceData) {
 			id, err := canonicalWorkspaceProject(d, r.PathValue("id"))

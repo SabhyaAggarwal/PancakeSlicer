@@ -439,8 +439,11 @@ func (s *Server) settingsView() settingsView {
 	if desktopRun() {
 		mode = "desktop"
 	}
-	return settingsView{Mode: mode, Settings: s.cfg.Live.view(), Server: serverInfo{Started: processStarted, Listen: s.cfg.Listen,
-		Platform: runtime.GOOS + "/" + runtime.GOARCH, CPUs: runtime.NumCPU(), Go: runtime.Version()}}
+	return settingsView{Mode: mode, Settings: s.cfg.Live.view(), Server: s.serverInfo()}
+}
+
+func (s *Server) serverInfo() serverInfo {
+	return serverInfo{Started: processStarted, Listen: s.cfg.Listen, Platform: runtime.GOOS + "/" + runtime.GOARCH, CPUs: runtime.NumCPU(), Go: runtime.Version()}
 }
 
 func (s *Server) keepsAccess(r *http.Request) func(*Config) error {
@@ -464,7 +467,7 @@ func settingFailure(w http.ResponseWriter, err error) {
 	}{newFailure(problem.code, problem.args...), problem.key})
 }
 
-func (s *Server) settingsRoutes(mux *http.ServeMux) {
+func (s *Server) settingsRoutes(mux router) {
 	if s.cfg.Live == nil {
 		return
 	}

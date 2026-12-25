@@ -336,6 +336,9 @@ func routeScope(r *http.Request) string {
 	if !ok || path == "/api/logs" || path == "/api/backup" {
 		return "admin"
 	}
+	if rest, ok := strings.CutPrefix(path, "/api/printer-connections/"); ok && strings.HasSuffix(rest, "/credentials") {
+		return "admin"
+	}
 	switch path {
 	case "/api/healthz", "/api/access":
 		return ""
@@ -371,6 +374,9 @@ func routeScope(r *http.Request) string {
 		if strings.Contains(strings.TrimPrefix(path, "/api/jobs/"), "/send") {
 			return "print"
 		}
+		if strings.HasSuffix(path, "/wait") {
+			return "read"
+		}
 		return "slice"
 	}
 	if strings.HasPrefix(path, "/api/versions/") && (strings.HasSuffix(path, "/seal") || strings.HasSuffix(path, "/slice") || strings.HasSuffix(path, "/open-slice")) {
@@ -385,7 +391,7 @@ func routeScope(r *http.Request) string {
 		id, action, ok := strings.Cut(strings.TrimPrefix(path, "/api/printer-connections/"), "/")
 		if ok && id != "" {
 			switch action {
-			case "control", "device", "skip", "macro", "tray", "unload", "load", "tag", "dry", "ams", "files":
+			case "control", "device", "skip", "macro", "tray", "unload", "load", "tag", "dry", "ams", "files", "gcode":
 				return "print"
 			}
 		}
@@ -393,7 +399,7 @@ func routeScope(r *http.Request) string {
 	return "admin"
 }
 
-func (s *Server) tokenRoutes(mux *http.ServeMux) {
+func (s *Server) tokenRoutes(mux router) {
 	mux.HandleFunc("GET /api/tokens", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		list, err := s.tokens.list()
@@ -411,7 +417,7 @@ func (s *Server) tokenRoutes(mux *http.ServeMux) {
 			return
 		}
 		actor := s.tokens.identify(r)
-		if actor == nil && !s.tokens.required() && (!loopbackPeer(r) || !loopbackHost(r.Host) || forwarded(r) || !loopbackHost(s.clientIP(r))) {
+		if actor == nil && !s.tokens.required() && !s.directLocal(r) {
 			fail(w, 403, "first_token_local")
 			return
 		}

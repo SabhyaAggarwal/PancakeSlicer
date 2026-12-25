@@ -31,7 +31,7 @@ var blobDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (b *blobStore) path(sum string) string { return filepath.Join(b.root, sum[:2], sum) }
 
-func (b *blobStore) register(mux *http.ServeMux, maxUpload func() int64) {
+func (b *blobStore) register(mux router, maxUpload func() int64) {
 	mux.HandleFunc("PUT /api/blobs/{sha256}", func(w http.ResponseWriter, r *http.Request) { b.put(w, r, maxUpload()) })
 	mux.HandleFunc("POST /api/blobs/missing", b.missing)
 }

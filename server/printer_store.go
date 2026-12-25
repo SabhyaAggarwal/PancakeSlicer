@@ -386,7 +386,7 @@ func (s *Server) putConnection(w http.ResponseWriter, r *http.Request) {
 	audit(map[string]any{"event": map[bool]string{true: "connection_edited", false: "connection_added"}[prev != nil], "printer": key, "kind": p.Kind, "client": s.clientIP(r)})
 	m.cameras.disconnect(key)
 	m.hub.changed()
-	writeJSON(w, map[bool]int{true: 200, false: 201}[prev == nil], p.view())
+	writeJSON(w, map[bool]int{true: 201, false: 200}[prev == nil], p.view())
 }
 
 func (s *Server) deleteConnection(w http.ResponseWriter, r *http.Request) {

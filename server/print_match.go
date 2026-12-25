@@ -498,15 +498,20 @@ func sortMatches(list []printMatch) {
 	})
 }
 
-func (s *Server) writeMatches(w http.ResponseWriter, r *http.Request, rec *printRecord) {
-	defer s.sends.hub.subscribe()()
+func trayPicks(text string) map[int]string {
 	picks := map[int]string{}
-	for _, pick := range strings.Split(r.URL.Query().Get("trays"), ",") {
+	for _, pick := range strings.Split(text, ",") {
 		filament, tray, _ := strings.Cut(pick, ":")
 		if n, err := strconv.Atoi(filament); err == nil && tray != "" {
 			picks[n] = tray
 		}
 	}
+	return picks
+}
+
+func (s *Server) writeMatches(w http.ResponseWriter, r *http.Request, rec *printRecord) {
+	defer s.sends.hub.subscribe()()
+	picks := trayPicks(r.URL.Query().Get("trays"))
 	matches, err := s.matchPrinters(r.Context(), rec, r.URL.Query().Get("printer"), picks)
 	if err != nil {
 		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)

@@ -486,11 +486,15 @@ func (s *Server) getSend(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	if t := j.transferView(); t != nil {
-		writeJSON(w, 200, t)
+	t := s.latestTransfer(j)
+	if t == nil {
+		fail(w, 404, "job_hasnt_been_sent")
 		return
 	}
-	fail(w, 404, "job_hasnt_been_sent")
+	if wait := waitPreference(r); wait > 0 && t.active() {
+		t, _ = s.awaitTransfer(r.Context(), j, wait, func(t *Transfer) bool { return !t.active() })
+	}
+	writeJSON(w, 200, t)
 }
 
 func (s *Server) cancelSend(w http.ResponseWriter, r *http.Request) {
@@ -570,7 +574,8 @@ type sendBody struct {
 	Override      []string       `json:"override,omitempty"`
 	FlashforgeIFS *bool          `json:"flashforge_ifs,omitempty"`
 	IFSSlots      map[int]int    `json:"ifs_slots,omitempty"`
-	Trays         map[int]string `json:"trays,omitempty"`
+	Trays         map[int]string `json:"trays,omitempty" doc:"Filament number to tray, such as {\"1\": \"ams0.2\"}"`
+	DryRun        bool           `json:"dry_run,omitempty" doc:"Check everything and return a preflight report without touching the printer"`
 }
 
 func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
@@ -592,19 +597,32 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "expected_printer_printer_setup")
 		return
 	}
+	if body.DryRun {
+		s.writePreflight(w, r, j, body)
+		return
+	}
 	s.startSend(w, r, j, body, "")
 }
 
-func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body sendBody, queued string) bool {
+type readySend struct {
+	printer     *PrinterConfig
+	filename    string
+	start       bool
+	amsMapping  []int
+	amsMapping2 []bambuTrayAddress
+	plan        *sendPlan
+}
+
+func (s *Server) prepareSend(w http.ResponseWriter, r *http.Request, j *Job, body sendBody) *readySend {
 	p := s.sends.printer(body.Printer)
 	if p == nil {
 		fail(w, 404, "printer_isnt_connected_add")
-		return false
+		return nil
 	}
 	caps := p.capabilities()
 	if caps.external {
 		fail(w, 409, "bambu_connect_opens_files")
-		return false
+		return nil
 	}
 	start := body.Start == nil || *body.Start
 	maps.DeleteFunc(body.IFSSlots, func(_, slot int) bool { return slot == 0 })
@@ -612,12 +630,12 @@ func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body 
 		secret, err := p.secret()
 		if !caps.ifs || err != nil || !flashforgeAPI(p, secret) {
 			fail(w, 400, "flashforge_lan_credentials")
-			return false
+			return nil
 		}
 		for tool, slot := range body.IFSSlots {
 			if tool < 0 || slot < 0 || slot > 4 {
 				fail(w, 400, "flashforge_ifs_slot")
-				return false
+				return nil
 			}
 		}
 	}
@@ -625,51 +643,50 @@ func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body 
 	if body.Filename != "" {
 		if strings.ContainsAny(body.Filename, "/\\") || len(body.Filename) > 240 || strings.IndexFunc(body.Filename, unicode.IsControl) >= 0 || !strings.HasSuffix(strings.ToLower(body.Filename), "."+j.Request.Output) || strings.HasPrefix(body.Filename, ".") {
 			fail(w, 400, "filename_must_basename_ending", j.Request.Output)
-			return false
+			return nil
 		}
 		filename = body.Filename
 	}
 	if j.AwaitFinished(r.Context()) != StateDone || j.Request.Orient || j.Request.Output == "3mf" {
 		fail(w, 409, "wait_slicing_finish_before")
-		return false
+		return nil
 	}
 	if refusal := j.curveRefusal(); refusal != "" {
 		writeJSON(w, 409, map[string]string{"error": refusal, "code": "could_not_curve"})
-		return false
+		return nil
 	}
 	if s.refuseOtherModel(w, j, p) {
-		return false
+		return nil
 	}
 	if j.Request.Output != caps.output && !(j.Request.Output == "gcode" && !start) {
 		fail(w, 400, "needs_export_job_produced", caps.label, caps.output, j.Request.Output)
-		return false
+		return nil
 	}
-	var amsMapping []int
-	var amsMapping2 []bambuTrayAddress
+	ready := &readySend{printer: p, filename: filename, start: start}
 	if caps.ams && start {
 		sliced, err := readBambuJobMapping(j.OutputPath("gcode.3mf"))
 		if err != nil {
 			fail(w, 422, "couldnt_read_nozzle_assignment", err.Error())
-			return false
+			return nil
 		}
 		status, ok := s.sends.hub.watched(r.Context(), p.Printer, 15*time.Second, func(st PrinterStatus) bool {
 			return st.Online && st.Trays != nil || !st.Online && st.State != "connecting"
 		})
 		if !ok || !status.Online || status.Trays == nil {
 			fail(w, 409, "topology_unknown", p.Name)
-			return false
+			return nil
 		}
 		lib, err := s.libraryDocument()
 		if err != nil {
 			libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
-			return false
+			return nil
 		}
 		plan := sendPlanOf(lib, j.Request.Library, sliced, p.Printer, status.Trays, body.Trays)
 		v0, v1, refused := plan.mapping(body.Override)
 		if refused != nil {
 			refusal := sendRefusal(*refused, p.Name)
 			writeJSON(w, 409, map[string]any{"error": refusal.Error, "code": refusal.Code, "step": refusal.Step, "plan": plan})
-			return false
+			return nil
 		}
 		ids := make([]int, len(plan.Slots))
 		for i, row := range plan.Slots {
@@ -679,10 +696,20 @@ func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body 
 		}
 		if err := checkSendTopology(sliced, j.submittedFilamentMap(), status, ids, p.Name); err != nil {
 			fail(w, 409, "topology_mismatch", err.Error())
-			return false
+			return nil
 		}
-		amsMapping, amsMapping2 = v0, v1
+		ready.amsMapping, ready.amsMapping2, ready.plan = v0, v1, &plan
 	}
+	return ready
+}
+
+func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body sendBody, queued string) bool {
+	ready := s.prepareSend(w, r, j, body)
+	if ready == nil {
+		return false
+	}
+	p, filename, start, caps := ready.printer, ready.filename, ready.start, ready.printer.capabilities()
+	amsMapping, amsMapping2 := ready.amsMapping, ready.amsMapping2
 	client := s.clientIP(r)
 	if ok, retry := s.sends.allow(client); !ok {
 		w.Header().Set("Retry-After", fmt.Sprint(min(retry, 86400)))
@@ -760,7 +787,14 @@ func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body 
 		options.useAMS = options.useAMS || t >= 0
 	}
 	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, resend)
-	w.Header().Set("Location", "/api/jobs/"+j.ID+"/send")
+	w.Header().Set("Location", apiLink(w, r, "jobs", j.ID, "send"))
+	if wait := waitPreference(r); wait > 0 {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+		if done, _ := s.awaitTransfer(r.Context(), j, wait, func(t *Transfer) bool { return !t.active() }); done != nil && !done.active() {
+			writeJSON(w, 200, done)
+			return true
+		}
+	}
 	writeJSON(w, 202, &view)
 	return true
 }

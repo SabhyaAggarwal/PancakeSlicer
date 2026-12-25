@@ -1176,7 +1176,7 @@ func presetText(p orcaPreset) []byte {
 	return append(b, '\n')
 }
 
-func (s *Server) libraryIORoutes(mux *http.ServeMux) {
+func (s *Server) libraryIORoutes(mux router) {
 	mux.HandleFunc("POST /api/library/import", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, s.cfg.live().MaxUploadSize)
 		if err := r.ParseMultipartForm(8 << 20); err != nil {
