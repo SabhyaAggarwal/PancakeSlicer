@@ -147,10 +147,7 @@
           "title": "Seam",
           "options": [
             "seam_position",
-            "seam_avoid_gaps",
-            "seam_in_threads",
             "staggered_inner_seams",
-            "strong_seams",
             "seam_gap",
             "seam_slope_type",
             "seam_slope_conditional",
@@ -183,38 +180,11 @@
             },
             {
               "options": [
-                "seam_avoid_gaps"
-              ],
-              "source": "src/slic3r/GUI/Tab.cpp",
-              "modes": {
-                "seam_avoid_gaps": "Simple"
-              }
-            },
-            {
-              "options": [
-                "seam_in_threads"
-              ],
-              "source": "src/slic3r/GUI/Tab.cpp",
-              "modes": {
-                "seam_in_threads": "Simple"
-              }
-            },
-            {
-              "options": [
                 "staggered_inner_seams"
               ],
               "source": "src/slic3r/GUI/Tab.cpp:2824",
               "modes": {
                 "staggered_inner_seams": "Advanced"
-              }
-            },
-            {
-              "options": [
-                "strong_seams"
-              ],
-              "source": "src/slic3r/GUI/Tab.cpp",
-              "modes": {
-                "strong_seams": "Simple"
               }
             },
             {
@@ -5164,10 +5134,7 @@
     "support_line_width": "Advanced",
     "bridge_line_width": "Advanced",
     "seam_position": "Simple",
-    "seam_avoid_gaps": "Simple",
-    "seam_in_threads": "Simple",
     "staggered_inner_seams": "Advanced",
-    "strong_seams": "Simple",
     "seam_gap": "Advanced",
     "seam_slope_type": "Advanced",
     "seam_slope_conditional": "Advanced",
@@ -5733,29 +5700,11 @@
     },
     {
       "options": [
-        "seam_in_threads"
-      ],
-      "condition": "(wall_loops > 0)",
-      "effect": "enabled",
-      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
-      "condition_source": "have_perimeters"
-    },
-    {
-      "options": [
         "staggered_inner_seams"
       ],
       "condition": "(wall_loops > 0)",
       "effect": "enabled",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:818",
-      "condition_source": "have_perimeters"
-    },
-    {
-      "options": [
-        "strong_seams"
-      ],
-      "condition": "(wall_loops > 0) && (seam_position != \"random\") && (seam_position != \"back\")",
-      "effect": "enabled",
-      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
       "condition_source": "have_perimeters"
     },
     {

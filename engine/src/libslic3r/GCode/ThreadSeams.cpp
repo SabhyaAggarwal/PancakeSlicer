@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -30,21 +31,53 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
     using Outlines = std::vector<AABBTreeLines::LinesDistancer<Linef>>;
     Outlines outsides(layers.size()), holes(layers.size());
     std::vector<std::vector<Groove>> grooves(layers.size());
-    const auto roundness = [](const std::vector<SeamCandidate> &points, size_t start, size_t count) {
-        const Vec2f origin = points[start].position.head<2>();
-        float area = 0.f, length = 0.f;
-        for (size_t k = 0; k < count; ++k) {
-            const Vec2f a = points[start + k].position.head<2>() - origin, b = points[start + (k + 1) % count].position.head<2>() - origin;
-            area += 0.5f * cross2(a, b);
-            length += (b - a).norm();
-        }
-        return 4.f * float(PI) * std::abs(area) / std::max(length * length, 1e-6f);
+    struct Ring {
+        size_t start;
+        Vec2f center;
+        bool lobed;
     };
-    std::vector<char> has_round(layers.size(), 0), wanted(layers.size(), 0);
+    std::vector<std::vector<Ring>> rings(layers.size());
     tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
-        for (const Perimeter &perimeter : layers[i].perimeters)
-            has_round[i] |= roundness(layers[i].points, perimeter.start_index, perimeter.end_index - perimeter.start_index) >= 0.9f;
+        const std::vector<SeamCandidate> &points = layers[i].points;
+        for (const Perimeter &perimeter : layers[i].perimeters) {
+            const size_t start = perimeter.start_index, count = perimeter.end_index - start;
+            const Vec2f origin = points[start].position.head<2>();
+            Vec2f center = Vec2f::Zero();
+            float area = 0.f, length = 0.f;
+            for (size_t k = 0; k < count; ++k) {
+                const Vec2f a = points[start + k].position.head<2>() - origin, b = points[start + (k + 1) % count].position.head<2>() - origin;
+                area += 0.5f * cross2(a, b);
+                center += cross2(a, b) * (a + b) / 6.f;
+                length += (b - a).norm();
+            }
+            if (length <= 0.f || 4.f * float(PI) * std::abs(area) < 0.9f * length * length)
+                continue;
+            center = origin + center / area;
+            float least = std::numeric_limits<float>::max(), most = 0.f;
+            for (size_t k = start; k < start + count; ++k) {
+                const float radius = (points[k].position.head<2>() - center).norm();
+                least = std::min(least, radius);
+                most  = std::max(most, radius);
+            }
+            rings[i].push_back({ start, center, most - least > 0.1f });
+        }
     });
+    std::vector<char> has_round(layers.size(), 0), wanted(layers.size(), 0);
+    std::vector<std::vector<size_t>> threaded(layers.size());
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const auto wanders = [&](const Ring &ring) {
+            for (size_t j : { i - 1, i + 1 })
+                if (j < layers.size())
+                    for (const Ring &other : rings[j])
+                        if (const float shift = (other.center - ring.center).norm(); shift > 0.003f && shift < 1.f)
+                            return true;
+            return false;
+        };
+        for (const Ring &ring : rings[i])
+            if (ring.lobed || wanders(ring))
+                threaded[i].push_back(ring.start);
+        has_round[i] = !threaded[i].empty();
+    }
     for (size_t i = 0; i < layers.size(); ++i)
         if (has_round[i]) {
             for (size_t j = i + 1; j-- > 0 && po.layers()[i]->print_z - po.layers()[j]->print_z < reach;)
@@ -70,10 +103,9 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
         if (!has_round[i])
             return;
         const std::vector<SeamCandidate> &points = layers[i].points;
-        for (size_t start = 0, end; start < points.size(); start = end) {
+        for (const size_t start : threaded[i]) {
             Perimeter &perimeter = points[start].perimeter;
-            end = perimeter.end_index;
-            const size_t count = end - start;
+            const size_t count = perimeter.end_index - start;
             auto at = [&](size_t k) -> const SeamCandidate & { return points[start + k % count]; };
             const Vec2f origin = at(0).position.head<2>();
             std::vector<float> walked{ 0.f };
@@ -88,7 +120,7 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
                 painted |= at(k).type != EnforcedBlockedSeamPoint::Neutral;
             }
             const float length = walked.back();
-            if (painted || perimeter.precise_seam_point || 4.f * float(PI) * std::abs(area) < 0.9f * length * length)
+            if (painted || perimeter.precise_seam_point)
                 continue;
             center = origin + center / area;
 

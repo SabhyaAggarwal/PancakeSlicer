@@ -724,7 +724,7 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
   size_t orig_angle_index = 0;
   perimeter.start_index = result.points.size();
   perimeter.flow_width = region != nullptr ? region->flow(FlowRole::frExternalPerimeter).width() : 0.0f;
-  const bool strong = layer != nullptr && layer->object()->config().strong_seams.value;
+  const bool strong = layer != nullptr && layer->object()->config().seam_position.value == spStrongest;
   bool some_point_enforced = false;
   while (!orig_polygon_points.empty() || !oversampled_points.empty()) {
     EnforcedBlockedSeamPoint type = EnforcedBlockedSeamPoint::Neutral;
@@ -1261,6 +1261,11 @@ void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, 
 }
 
 }
+static SeamPosition seam_order(const PrintObject &object) {
+  const SeamPosition position = object.config().seam_position.value;
+  return position == spStrongest ? spAligned : position;
+}
+
 static bool faces_wall_across_gap(const AABBTreeLines::LinesDistancer<Linef> &outline, const Vec2d &point, double half_width, double inset) {
   const auto front = [](const Linef &line, const Vec2d &p) {
     const Vec2d along = (line.b - line.a).normalized();
@@ -1333,21 +1338,19 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
                         const bool has_precise_seam_modifiers = !global_model_info.precise_seam_strong_volumes.empty() ||
                                                                !global_model_info.precise_seam_weak_volumes.empty();
                         Polygons polygons = extract_perimeter_polygons(layer, regions, has_precise_seam_modifiers);
-                        std::optional<AABBTreeLines::LinesDistancer<Linef>> outline;
-                        if (po->config().seam_avoid_gaps.value)
-                          outline.emplace(to_unscaled_linesf(layer->lslices));
-                        const bool corners_only = !po->config().strong_seams.value && po->config().seam_position.value != spRandom;
+                        const AABBTreeLines::LinesDistancer<Linef> outline(to_unscaled_linesf(layer->lslices));
+                        const bool corners_only = po->config().seam_position.value != spStrongest && po->config().seam_position.value != spRandom;
                         const int inset_layers = po->config().elefant_foot_compensation_layers.value;
                         const double inset = po->config().raft_layers.value == 0 && int(layer_idx) < inset_layers ?
                             po->config().elefant_foot_compensation.value * (1. - double(layer_idx) / inset_layers) : 0.;
                         for (size_t poly_index = 0; poly_index < polygons.size(); ++poly_index) {
                           const double half_width = regions[poly_index] != nullptr ? 0.5 * regions[poly_index]->flow(FlowRole::frExternalPerimeter).width() : 0.;
-                          const bool beside_gap = outline && half_width > 0. && split_beside_gaps(polygons[poly_index], *outline, half_width, inset, corners_only);
+                          const bool beside_gap = half_width > 0. && split_beside_gaps(polygons[poly_index], outline, half_width, inset, corners_only);
                           process_perimeter_polygon(polygons[poly_index], unscaled_z,
                                                     regions[poly_index], global_model_info, layer_seams,
                                                     warnings);
                           if (beside_gap)
-                            block_points_in_gaps(layer_seams.perimeters.back(), layer_seams.points, *outline, half_width, inset);
+                            block_points_in_gaps(layer_seams.perimeters.back(), layer_seams.points, outline, half_width, inset);
                         }
                         auto functor = SeamCandidateCoordinateFunctor { layer_seams.points };
                         seam_data.layers[layer_idx].points_tree =
@@ -1378,7 +1381,7 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
   using PerimeterDistancer = AABBTreeLines::LinesDistancer<Linef>;
 
   std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
-  const bool strong = po->config().strong_seams.value;
+  const bool strong = po->config().seam_position.value == spStrongest;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [po, &layers, strong](tbb::blocked_range<size_t> r) {
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
@@ -1718,7 +1721,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
 
   for (const PrintObject *po : print.objects()) {
     throw_if_canceled_func();
-    SeamPosition configured_seam_preference = po->config().seam_position.value;
+    SeamPosition configured_seam_preference = seam_order(*po);
     SeamComparator comparator { configured_seam_preference };
 
     {
@@ -1786,8 +1789,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
           << "SeamPlacer: pick_seam_point : end";
     }
     throw_if_canceled_func();
-    if (po->config().seam_in_threads.value)
-      sink_seams_into_threads(*po, m_seam_per_object[po].layers);
+    sink_seams_into_threads(*po, m_seam_per_object[po].layers);
     throw_if_canceled_func();
     if (configured_seam_preference == spAligned || configured_seam_preference == spRear || configured_seam_preference == spAlignedBack) {
       BOOST_LOG_TRIVIAL(debug)
@@ -2004,7 +2006,7 @@ std::future<void> prepare_seam_occlusion(const Print &print, std::function<void(
   };
   std::vector<const PrintObject *> objects;
   for (const PrintObject *po : print.objects())
-    if (const SeamPosition position = po->config().seam_position.value;
+    if (const SeamPosition position = seam_order(*po);
         !po->get_shared_object() && objects.size() < SeamPlacerImpl::occlusion_cache_capacity &&
         (position == spAligned || position == spNearest || position == spAlignedBack) && facets(*po) <= PreparedFacets)
       objects.emplace_back(po);
@@ -2014,7 +2016,7 @@ std::future<void> prepare_seam_occlusion(const Print &print, std::function<void(
       try {
         for (const PrintObject *po : objects) {
           SeamPlacerImpl::GlobalModelInfo unused;
-          SeamPlacerImpl::compute_global_occlusion(unused, po, throw_if_canceled, po->config().seam_position.value);
+          SeamPlacerImpl::compute_global_occlusion(unused, po, throw_if_canceled, seam_order(*po));
         }
       } catch (...) {
       }

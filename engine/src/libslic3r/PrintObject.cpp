@@ -1937,7 +1937,6 @@ SupportLayerPtrs::iterator PrintObject::insert_support_layer(SupportLayerPtrs::i
 const std::unordered_set<std::string> &PrintObject::gcode_only_options()
 {
     static const std::unordered_set<std::string> keys = {
-        "seam_avoid_gaps",
         "seam_slope_type",
         "first_layer_holes_last",
         "seam_slope_conditional",
@@ -2038,7 +2037,7 @@ bool PrintObject::invalidate_state_by_config_options(
     static const std::set<std::string> low_plane_keys = { "nonplanar_top_shells", "nonplanar_fallback", "nonplanar_shell_layer_height",
                                                           "wall_loops", "inner_wall_line_width", "top_surface_line_width" };
     static const std::set<std::string> deform_keys = {
-        "seam_position", "strong_seams", "seam_in_threads", "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
+        "seam_position", "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
         "top_surface_speed", "gap_infill_speed", "bridge_speed", "default_acceleration", "outer_wall_acceleration",
         "inner_wall_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration", "top_surface_acceleration",
         "bridge_acceleration", "travel_acceleration" };
@@ -2462,7 +2461,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "min_bead_width") {
             steps.emplace_back(posSlice);
         } else if (gcode_only_options().count(opt_key) != 0
-            || opt_key == "seam_position" || opt_key == "strong_seams" || opt_key == "seam_in_threads" || opt_key == "bridge_speed") {
+            || opt_key == "seam_position" || opt_key == "bridge_speed") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (
                opt_key == "flush_into_infill"

@@ -373,7 +373,7 @@ inline bool is_auto(SupportType stype)
 };
 
 enum SeamPosition {
-    spNearest, spAligned, spAlignedBack, spRear, spRandom
+    spNearest, spAligned, spAlignedBack, spRear, spRandom, spStrongest
 };
 
 enum class SeamScarfType {
@@ -1169,9 +1169,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                 raft_layers))
     ((ConfigOptionEnum<SeamPosition>,  seam_position))
     ((ConfigOptionBool,                staggered_inner_seams))
-    ((ConfigOptionBool,                seam_avoid_gaps))
-    ((ConfigOptionBool,                seam_in_threads))
-    ((ConfigOptionBool,                strong_seams))
     ((ConfigOptionFloat,               slice_closing_radius))
     ((ConfigOptionEnum<SlicingMode>,   slicing_mode))
     ((ConfigOptionBool,                enable_support))

@@ -473,7 +473,8 @@ static t_config_enum_values s_keys_map_SeamPosition {
     { "aligned",        spAligned },
     { "aligned_back",   spAlignedBack },
     { "back",           spRear },
-    { "random",         spRandom }
+    { "random",         spRandom },
+    { "strongest",      spStrongest }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SeamPosition)
 
@@ -7378,15 +7379,6 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
-    def = this->add("seam_avoid_gaps", coBool);
-    def->label    = L("Keep seams out of joints");
-    def->category = L("Quality");
-    def->tooltip  = L("Do not start walls where they face another wall across a gap narrower than 0.7 mm, so the small bump at "
-                      "the seam cannot weld hinges, joints and sliding parts together. Outlines that are inside such a gap all "
-                      "the way around are not changed.");
-    def->mode     = comSimple;
-    def->set_default_value(new ConfigOptionBool(false));
-
     def = this->add("reinforce_holes", coBool);
     def->label    = L("Reinforce screw holes");
     def->category = L("Strength");
@@ -7893,29 +7885,24 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def = this->add("seam_position", coEnum);
     def->label = L("Seam position");
     def->category = L("Quality");
-    def->tooltip = L("This is the starting position for each part of the outer wall.");
+    def->tooltip = L("This is the starting position for each part of the outer wall. Strongest starts and stops each wall where the part carries the "
+                     "least load, at outside corners or else where the most plastic lies behind the wall, because the inside corners that hide a seam "
+                     "are where parts crack first.");
     def->enum_keys_map = &ConfigOptionEnum<SeamPosition>::get_enum_values();
     def->enum_values.push_back("nearest");
     def->enum_values.push_back("aligned");
     def->enum_values.push_back("aligned_back");
     def->enum_values.push_back("back");
     def->enum_values.push_back("random");
+    def->enum_values.push_back("strongest");
     def->enum_labels.push_back(L("Nearest"));
     def->enum_labels.push_back(L("Aligned"));
     def->enum_labels.push_back(L("Aligned back"));
     def->enum_labels.push_back(L("Back"));
     def->enum_labels.push_back(L("Random"));
+    def->enum_labels.push_back(L("Strongest"));
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<SeamPosition>(spAligned));
-
-    def = this->add("seam_in_threads", coBool);
-    def->label = L("Hide seams in screw threads");
-    def->category = L("Quality");
-    def->tooltip = L("Put the seam at the bottom of the groove on bolts, nuts, jar lids and other printed threads, turning with it on every layer. "
-                     "Otherwise the seam climbs over the ridges, where its small bumps make threads bind. "
-                     "Everything else keeps the seam position set above.");
-    def->mode = comSimple;
-    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("staggered_inner_seams", coBool);
     def->label = L("Staggered inner seams");
@@ -7924,15 +7911,6 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
-    def = this->add("strong_seams", coBool);
-    def->label = L("Keep seams out of weak spots");
-    def->category = L("Quality");
-    def->tooltip = L("Start and stop each wall where the part carries the least load: at outside corners, or else where the most plastic lies "
-                     "behind the wall. Seams normally hide in inside corners, which is where parts crack first. The seam can be easier to see. "
-                     "Painted seams still win. Does nothing when the seam position is Back or Random.");
-    def->mode = comSimple;
-    def->set_default_value(new ConfigOptionBool(false));
-    
     def = this->add("seam_gap", coFloatOrPercent);
     def->label = L("Seam gap");
     def->category = L("Quality");
