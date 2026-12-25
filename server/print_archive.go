@@ -505,7 +505,7 @@ func drawPrint(st *moveStream, materials []printMaterial) image.Image {
 }
 
 func (s *Server) restorePrint(rec *printRecord, client, owner string) (*Job, error) {
-	j, err := s.jobs.NewJob(client)
+	j, err := s.jobs.NewJob(client, false)
 	if err != nil {
 		return nil, err
 	}

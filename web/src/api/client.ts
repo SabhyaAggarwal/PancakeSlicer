@@ -13,7 +13,8 @@ export interface Api {
   submit(req: JobRequest, signal?: AbortSignal, onUpload?: (fraction: number) => void): Promise<string>;
   status(id: string): Promise<JobStatus>;
   events(id: string, on: { progress(e: ProgressEvent): void; done(s: JobStatus): void; error(msg: string, code: string): void; log?(stream: string, line: string): void; result?(s: JobStatus): void }): () => void;
-  cancel(id: string): Promise<void>;
+  cancel(id: string, quiet?: boolean): Promise<void>;
+  claim(id: string): Promise<boolean>;
   downloadUrl(id: string, format?: 'gcode' | 'gcode.3mf'): string;
   movesUrl(id: string): string;
 }
@@ -51,10 +52,10 @@ const realApi: Api = {
     if (!library.printer) throw refusal('slice_refused', 'Pick a printer first to get started.');
     if (!library.print) throw refusal('slice_refused', 'Pick a print profile first.');
     const fd: SliceInput = { ...settings, library: { ...library, project }, budget: preview_budget };
-    await attachFiles(fd, files, signal, onUpload);
-    const overlay = req.preview_budget !== undefined || !!req.plan_tops;
+    await attachFiles(fd, files, signal, onUpload, req.priority === 'speculative');
+    const quiet = req.preview_budget !== undefined || !!req.plan_tops || req.priority === 'speculative';
     const url = req.plan_tops ? appUrl('/api/top-surfaces/plan') : req.preview_budget !== undefined ? appUrl('/api/patch-preview') : appUrl('/api/jobs');
-    const j = await json<{ id: string }>(await postJob(fd, url, { headers: submissionHeaders(req), retry: !overlay, signal, quiet: overlay }));
+    const j = await json<{ id: string }>(await postJob(fd, url, { headers: submissionHeaders(req), retry: !quiet, signal, quiet }));
     return j.id;
   },
   status(id) {
@@ -141,8 +142,12 @@ const realApi: Api = {
       close();
     };
   },
-  async cancel(id) {
-    await (await mutation(appUrl(`/api/jobs/${id}`), { method: 'DELETE' })).text();
+  async cancel(id, quiet = false) {
+    await (await mutation(appUrl(`/api/jobs/${id}`), { method: 'DELETE' }, false, undefined, undefined, quiet)).text();
+  },
+  async claim(id) {
+    try { await mutation(appUrl(`/api/jobs/${id}/claim`), { method: 'POST' }, false, undefined, undefined, true); return true; }
+    catch (e) { return unreachable(e); }
   },
   downloadUrl: (id, format) => appUrl(`/api/jobs/${id}/download${format ? `?format=${encodeURIComponent(format)}` : ''}`),
   movesUrl: (id) => appUrl(`/api/jobs/${id}/moves`),

@@ -54,6 +54,7 @@ func (m *JobManager) dispatchLocked() {
 			m.mu.Unlock()
 		}()
 	}
+	m.yieldLocked()
 	for i, q := range m.pending {
 		j := q.job
 		j.mu.Lock()
@@ -106,8 +107,8 @@ func (m *JobManager) queueOrderLocked() {
 	}
 	sort.SliceStable(m.pending, func(a, b int) bool {
 		qa, qb := m.pending[a], m.pending[b]
-		if batchJob(qa.job) != batchJob(qb.job) {
-			return !batchJob(qa.job)
+		if a, b := jobRank(qa.job), jobRank(qb.job); a != b {
+			return a < b
 		}
 		if rank[qa] != rank[qb] {
 			return rank[qa] < rank[qb]

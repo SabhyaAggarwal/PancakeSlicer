@@ -56,7 +56,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := r.URL.Query().Get("start") == "1" || r.URL.Query().Get("start") == "true"
-	j, err := s.jobs.NewJob(s.clientIP(r))
+	j, err := s.jobs.NewJob(s.clientIP(r), false)
 	if err != nil {
 		admissionFailure(w, err)
 		return

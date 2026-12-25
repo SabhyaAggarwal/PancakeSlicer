@@ -51,7 +51,7 @@ export const SECTIONS: readonly Section[] = [
     own('developer', 'Developer mode', panels.Developer, 'debug develop expert hidden options'),
   ] },
   { category: 'slicing', title: 'Slicing', rows: [
-    own('auto-slice', 'Slice in the background', panels.AutoSlice, 'auto automatic speculative instant preview', () => panels.AUTO_SLICE_BUILT && !DEMO),
+    own('auto-slice', 'Slice in the background', panels.AutoSlice, 'auto automatic speculative instant preview', () => !DEMO),
     own('mixed', 'Mixed filament temperatures', panels.Mixed, 'allow high low temperature materials'),
     own('export-format', 'Export Bambu plates as', panels.ExportFormatChoice, 'output format gcode 3mf download file default'),
   ] },

@@ -7,6 +7,7 @@ import { probeEngine } from './engine-health';
 import { initialiseRecovery, readRecovery, recoverySignature, rememberRecovery } from './recovery';
 import { restorePrinterSend, printerSend } from './transfer';
 import { startSliceTracking } from './slice';
+import { startAutoSlice } from './auto-slice';
 import { loadSource } from './viewer';
 
 let adoptTracking = () => {};
@@ -86,5 +87,5 @@ export async function startFlows() {
     rememberRecovery({ job: undefined, send: undefined });
     printerSend.reset(); loadSource(null);
   });
-  startSliceTracking(); restorePrinterSend(); void probeEngine();
+  startSliceTracking(); startAutoSlice(); restorePrinterSend(); void probeEngine();
 }

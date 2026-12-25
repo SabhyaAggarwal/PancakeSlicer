@@ -63,7 +63,7 @@ export interface JobRequest {
   force_planar?: boolean;
   floating?: boolean;
   allow_mixed_temperatures?: boolean;
-  priority?: 'low';
+  priority?: 'low' | 'speculative';
   preview_budget?: number;
   plan_tops?: boolean;
   step_linear_deflection?: number;

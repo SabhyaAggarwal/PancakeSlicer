@@ -113,6 +113,7 @@ type Job struct {
 	IdempotencyKey string
 	RetryOf        string
 	Created        time.Time
+	background     bool
 
 	nextEvent      int
 	queuePosition  int
@@ -152,6 +153,8 @@ type Job struct {
 	progress      *float64
 	send          *Transfer
 	resultReady   bool
+	claimed       bool
+	watchers      int
 }
 
 type JobView struct {
@@ -471,14 +474,14 @@ func (m *JobManager) retune(before, after *Config) {
 	}
 }
 
-func (m *JobManager) NewJob(client string) (*Job, error) {
+func (m *JobManager) NewJob(client string, background bool) (*Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.newJobLocked(client)
+	return m.newJobLocked(client, background)
 }
 
-func (m *JobManager) newJobLocked(client string) (*Job, error) {
-	if err := m.admitLocked(client); err != nil {
+func (m *JobManager) newJobLocked(client string, background bool) (*Job, error) {
+	if err := m.admitLocked(client, background); err != nil {
 		return nil, err
 	}
 
@@ -493,7 +496,7 @@ func (m *JobManager) newJobLocked(client string) (*Job, error) {
 			return nil, errors.Join(err, os.RemoveAll(dir))
 		}
 	}
-	j := &Job{ID: id, Client: client, Dir: dir, Created: time.Now(), state: StateIdle, changed: make(chan struct{}), stageHistory: m.stages, stageDurations: map[string]float64{}}
+	j := &Job{ID: id, Client: client, Dir: dir, Created: time.Now(), background: background, state: StateIdle, changed: make(chan struct{}), stageHistory: m.stages, stageDurations: map[string]float64{}}
 	m.uploads[id] = j
 	return j, nil
 }
@@ -527,7 +530,7 @@ func (m *JobManager) Start(j *Job) error {
 	if m.cfg.Metrics {
 		m.submitted++
 	}
-	var superseded []*Job
+	superseded := m.retireSpeculativeLocked(j)
 	if g := j.Request.SliceGroup; g != "" && !batchJob(j) {
 		for _, o := range m.jobs {
 			if o != j && o.Request.SliceGroup == g && o.Request.Session == j.Request.Session && !batchJob(o) {
@@ -538,6 +541,7 @@ func (m *JobManager) Start(j *Job) error {
 		}
 	}
 	m.dispatchLocked()
+	m.expectWatcher(j)
 	if len(superseded) > 0 {
 		go func() {
 			for _, o := range superseded {
@@ -686,7 +690,7 @@ func (m *JobManager) reap() {
 }
 
 func (m *JobManager) expire(now time.Time) {
-	ttl := m.cfg.live().JobTTL
+	baseTTL := m.cfg.live().JobTTL
 	m.mu.Lock()
 	if err := m.quotaLocked(); err != nil {
 		log.Printf("job quota: %v", err)
@@ -706,6 +710,10 @@ func (m *JobManager) expire(now time.Time) {
 	}
 	for _, j := range m.jobs {
 		j.mu.Lock()
+		ttl := baseTTL
+		if j.speculativeLocked() && (ttl == 0 || ttl > speculativeTTL) {
+			ttl = speculativeTTL
+		}
 		if ttl > 0 && j.state.Finished() && now.Sub(j.finished) > ttl {
 			old = append(old, j)
 		}
@@ -718,7 +726,7 @@ func (m *JobManager) expire(now time.Time) {
 			if err := m.removeLocked(j); err != nil {
 				log.Printf("expire job %s: %v", j.ID, err)
 			} else {
-				m.expired[j.ID] = now.Add(max(ttl, time.Hour))
+				m.expired[j.ID] = now.Add(max(baseTTL, time.Hour))
 			}
 		}
 		m.mu.Unlock()
@@ -962,6 +970,9 @@ func (m *JobManager) run(ctx context.Context, j *Job) {
 			j.failWith("slice_setup_failed", "cannot start the slicer: "+sanitizeToolError(err))
 		}
 		return
+	}
+	if j.speculative() {
+		lowerPriority(cmd)
 	}
 	var rotation []float64
 	var scores []map[string]any
@@ -1428,11 +1439,14 @@ func (m *JobManager) Retry(parent *Job, client string) (*Job, error) {
 			return nil, &admissionError{410, "Oops, the original job inputs are gone! Reimport the original project before slicing again (your saved outputs are still here).", 0}
 		}
 	}
-	j, err := m.newJobLocked(client)
+	j, err := m.newJobLocked(client, false)
 	if err != nil {
 		return nil, err
 	}
 	j.Request, j.RetryOf, j.Owner = parent.Request, parent.ID, parent.Owner
+	if parent.background {
+		j.Request.Priority = ""
+	}
 	entries, err := os.ReadDir(filepath.Join(parent.Dir, "input"))
 	if err == nil {
 		for _, e := range entries {

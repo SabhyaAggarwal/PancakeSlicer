@@ -8,9 +8,10 @@ import { confirmDialog, messageDialog } from '../components/Ask';
 import { DEMO } from '../demo/config';
 import { setExportFormat, useExportFormat } from '../export-format';
 import { pickFiles } from '../file-picker';
+import { AUTO_SLICE, autoSliceOn } from '../flow/auto-slice';
 import { setLanding, useLanding } from '../landing';
 import { toggleViewOption, useViewOptions, type ViewOptions } from '../plater/viewOptions';
-import { preferenceText, savePreferences, usePreference } from '../saved-preferences';
+import { savePreferences, usePreference } from '../saved-preferences';
 import { setState, toast, useStore } from '../state/store';
 import type { OptionMode } from '../options';
 import { canvasPref, setCanvasPref, setThemePref, subscribeTheme, themePref } from '../theme';
@@ -70,10 +71,9 @@ export function Mixed() {
   return <ToggleRow id="mixed" label="Mixed filament temperatures" checked={useStore((s) => s.mixedTemperatures)}
     onChange={(on) => { savePreferences({ 'orca.enable_high_low_temp_mixed_printing': on ? '1' : '0' }); setState({ mixedTemperatures: on }); }} />;
 }
-export const AUTO_SLICE_BUILT = Object.keys(import.meta.glob('../flow/auto-slice.ts')).length > 0;
 export function AutoSlice() {
-  usePreference('orca.auto_slice');
-  return <ToggleRow id="auto-slice" label="Slice in the background" checked={preferenceText('orca.auto_slice') !== '0'} onChange={(on) => savePreferences({ 'orca.auto_slice': on ? '1' : '0' })} />;
+  usePreference(AUTO_SLICE);
+  return <ToggleRow id="auto-slice" label="Slice in the background" checked={autoSliceOn()} onChange={(on) => savePreferences({ [AUTO_SLICE]: on ? '1' : '0' })} />;
 }
 export function ExportFormatChoice() {
   return <ChoiceRow id="export-format" label="Export Bambu plates as" value={useExportFormat()} options={[['printer', '.gcode.3mf'], ['gcode', '.gcode']]} onChange={setExportFormat} />;
