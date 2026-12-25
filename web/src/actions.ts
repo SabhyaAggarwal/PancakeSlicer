@@ -19,7 +19,8 @@ import { connect, surfaceConfigBlocker, type Api } from './api/client';
 import { validateProfileSubmission } from './profiles/submission';
 import { shortTime } from './preview/format';
 import { calibProject, firstLayer, hasPrintableObjects, jobFields, outputKind, plateSignature } from './slice-input';
-import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
+import { arrange, bakeStl, bedBounds, fillWith, freeSpots, instanceBox, loadMesh, loadProject, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
+import { arrangeSettings } from './plater/arrangeSettings';
 import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
@@ -28,7 +29,7 @@ import {
   IDLE_JOB, PRESET_META, effectiveConfig, getState, newId, presetEdits, printerPreset, resolvePreset, selectPrinter, setState, toast, type JobView, type PlateObject, type State, type Volume,
 } from './state/store';
 import { documentGeneration, leaveDocument, newDocument, undoable } from './state/history';
-import { clearPlateJobs, currentPlates } from './plater/plates';
+import { clearPlateJobs, currentPlates, packing } from './plater/plates';
 import { nativeSupportCapable } from './settings-env';
 import { preferredHeight } from './profiles/context';
 import { loadPreviewView } from './components/preview-loader';
@@ -205,7 +206,7 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
     const objects = project ? added.reduce((list, o) => {
       const spot = nextFreeSpot(list, o, area) ?? bedBounds(area).center;
       return [...list, { ...o, instances: [{ ...o.instances[0], x: spot.x, y: spot.y }] }];
-    }, s.objects) : arrange([...s.objects, ...added], area);
+    }, s.objects) : arrange([...s.objects, ...added], area, packing(s));
     const last = added[added.length - 1];
     return { objects, selected: { object: last.id, instance: last.instances[0].id, allInstances: true } };
   }));
@@ -305,10 +306,11 @@ export function arrangeAll(allPlates = true) {
   const locked = !!s.projectPlates.find((p) => p.index === s.plateIndex)?.locked;
   if (locked && !allPlates) return toast('plate_locked');
   if (!s.project && s.api && !s.api.mock) return locked ? toast('plate_locked') : void import('./plater/operations').then((m) => m.arrangeNative());
-  const area = bedArea();
+  const area = bedArea(), { distance, rotation } = arrangeSettings();
+  const place = (objects: PlateObject[]) => arrange(objects, area, { ...packing(s), spacing: distance || undefined, rotate: rotation });
   undoable('Arrange', () => setState((st) => ({
-    ...(locked ? {} : { objects: arrange(st.objects, area) }),
-    ...(allPlates && !st.project ? { projectPlates: st.projectPlates.map((p) => (p.index === st.plateIndex || p.locked || !p.objects.length ? p : { ...p, objects: arrange(p.objects, area) })) } : {}),
+    ...(locked ? {} : { objects: place(st.objects) }),
+    ...(allPlates && !st.project ? { projectPlates: st.projectPlates.map((p) => (p.index === st.plateIndex || p.locked || !p.objects.length ? p : { ...p, objects: place(p.objects) })) } : {}),
   })));
 }
 
@@ -316,12 +318,12 @@ export function addInstance() {
   const s = getState();
   const o = s.objects.find((ob) => ob.id === s.selected?.object);
   if (!o || o.project && (o.project.placeholder)) return;
-  const spot = nextFreeSpot(s.objects, o, bedArea());
   const src = o.instances.find((i) => i.id === s.selected!.instance) ?? o.instances[0];
+  const spot = nextFreeSpot(s.objects, { ...o, instances: [src] }, bedArea());
   const inst = { id: newId(), x: spot?.x ?? src.x, y: spot?.y ?? src.y, rotZ: src.rotZ, z: src.z, printable: src.printable };
   undoable('Increase Instances', () => setState((st) => {
     const objects = st.objects.map((ob) => (ob.id === o.id ? { ...ob, instances: [...ob.instances, inst] } : ob));
-    return { objects: spot ? objects : arrange(objects, bedArea()), selected: { object: o.id, instance: inst.id } };
+    return { objects: spot ? objects : arrange(objects, bedArea(), packing(st)), selected: { object: o.id, instance: inst.id } };
   }));
 }
 
@@ -346,18 +348,13 @@ export async function setInstanceCount() {
     const cur = st.objects.find((ob) => ob.id === o.id);
     if (!cur) return {};
     if (num === 0) return { objects: st.objects.filter((ob) => ob.id !== o.id), selected: null };
-    let next: PlateObject = { ...cur, instances: cur.instances.slice(0, num) };
-    let full = false;
-    const src = cur.instances[cur.instances.length - 1];
-    while (next.instances.length < num) {
-      const others = [...st.objects.filter((ob) => ob.id !== o.id), next];
-      const spot: { x: number; y: number } | null = full ? null : nextFreeSpot(others, next, bedArea());
-      full ||= !spot;
-      next = { ...next, instances: [...next.instances, { id: newId(), x: spot?.x ?? src.x, y: spot?.y ?? src.y, rotZ: src.rotZ, z: src.z, printable: src.printable }] };
-    }
+    const src = cur.instances[cur.instances.length - 1], missing = num - cur.instances.length;
+    const spots = missing > 0 ? freeSpots(st.objects, { ...cur, instances: [src] }, bedArea(), missing) : [], full = missing > spots.length;
+    const next: PlateObject = { ...cur, instances: [...cur.instances.slice(0, num),
+      ...Array.from({ length: Math.max(0, missing) }, (_, k) => ({ id: newId(), x: spots[k]?.x ?? src.x, y: spots[k]?.y ?? src.y, rotZ: src.rotZ, z: src.z, printable: src.printable }))] };
     const objects = st.objects.map((ob) => (ob.id === o.id ? next : ob));
     const last = next.instances[next.instances.length - 1];
-    return { objects: full ? arrange(objects, bedArea()) : objects, selected: { object: o.id, instance: last.id } };
+    return { objects: full ? arrange(objects, bedArea(), packing(st)) : objects, selected: { object: o.id, instance: last.id } };
   }));
 }
 
@@ -365,21 +362,11 @@ export function fillBed() {
   const s = getState();
   const o = s.objects.find((ob) => ob.id === s.selected?.object);
   if (!o || o.project && (o.project.placeholder)) return;
-  const area = bedArea();
   const src = o.instances[o.instances.length - 1];
-  const withCopies = (n: number) => arrange(s.objects.map((ob) => ob.id !== o.id ? ob : { ...ob, instances: [...ob.instances,
-    ...Array.from({ length: n }, () => ({ id: newId(), x: src.x, y: src.y, rotZ: src.rotZ, z: src.z, printable: src.printable }))] }), area);
-  const fits = (objects: PlateObject[]) => outsideBed(objects, area, Infinity).size === 0;
-  let lo = 0, hi = 1;
-  let best = withCopies(0);
-  if (!fits(best)) return toast('plate_full_theres_no');
-  for (let next = withCopies(hi); hi <= 1000 && fits(next); next = withCopies(hi)) { best = next; lo = hi; hi *= 2; }
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1, next = withCopies(mid);
-    if (fits(next)) { best = next; lo = mid; } else hi = mid;
-  }
-  if (!lo) return toast('plate_full_couldnt_fit');
-  undoable('Arrange', () => setState({ objects: best, selected: { object: o.id, instance: o.instances[0].id, allInstances: true } }));
+  const filled = fillWith(s.objects, o, bedArea(), () => ({ id: newId(), x: src.x, y: src.y, rotZ: src.rotZ, z: src.z, printable: src.printable }), packing(s));
+  if (!filled) return toast('plate_full_theres_no');
+  if (!filled.added) return toast('plate_full_couldnt_fit');
+  undoable('Arrange', () => setState({ objects: filled.objects, selected: { object: o.id, instance: o.instances[0].id, allInstances: true } }));
 }
 
 export { outputKind } from './slice-input';
