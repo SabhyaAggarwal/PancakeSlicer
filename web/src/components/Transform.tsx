@@ -81,14 +81,14 @@ function MultiScale({ items }: { items: Picked[] }) {
   const scaleTo = (p: number) => scalePicked(items, p / pct);
   return <>
     <div className="xf-grid">
-      <span className="xf-key">Scale</span>
+      <span className="xf-key">Uniform</span>
       <Num label="Scale" value={pct} check={aboveZero} onCommit={scaleTo} />
       <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct - p) < 1e-6} onClick={() => scaleTo(p)}>{p}%</button>)}</span>
-      <span/>
+      <span className="xf-unit">%</span>
       <span className="xf-key">Size</span>
       {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={size.getComponent(a)}
         check={aboveZero} onCommit={(val) => scalePicked(items, val / Math.max(1e-6, size.getComponent(a)))} />)}
-      <span/>
+      <span className="xf-unit">mm</span>
     </div>
     <div className="xf-actions"><button type="button" className="btn-ghost" disabled={Math.abs(pct - 100) < 1e-6} onClick={() => scaleTo(100)}>Reset</button></div>
   </>;
@@ -170,18 +170,18 @@ export function TransformPanel() {
       const setAll = (p: number) => updateObject(o.id, { scale: o.scale.map((sc) => Math.sign(sc || 1) * p / 100) as [number, number, number] }, 'Scale');
       body = <>
         <div className="xf-grid">
-                    <span className="xf-key">Scale</span>
+                    <span className="xf-key">Uniform</span>
           {perAxis ? [0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Scale ${AX[a]}`} value={pct[a]} check={aboveZero} onCommit={(val) => rescale(a, val / 100 / Math.abs(o.scale[a]))} />)
             : <><Num label="Scale" value={pct[0]} check={aboveZero} onCommit={setAll} />
               <span className="seg xf-steps" role="group" aria-label="Scale steps">{[50, 100, 200].map((p) => <button key={p} type="button" aria-pressed={Math.abs(pct[0] - p) < 1e-6} onClick={() => setAll(p)}>{p}%</button>)}</span></>}
-          <span/>
+          <span className="xf-unit">%</span>
           <span className="xf-key">Size</span>
           {[0, 1, 2].map((a) => <Num key={a} axis={AX[a]} label={`Size ${AX[a]}`} value={Math.abs(o.scale[a]) * mesh.getComponent(a)}
             check={aboveZero} onCommit={(val) => rescale(a, val / Math.max(1e-6, Math.abs(o.scale[a]) * mesh.getComponent(a)))} />)}
-          <span className="xf-act">{lock}</span>
+          <span className="xf-unit">mm</span>
         </div>
         <div className="xf-actions"><button type="button" className="btn" onClick={() => void import('../plater/objectOps').then((m) => m.scaleToBuildVolume(o.id))}>Fit to bed</button>
-          <button type="button" className="btn-ghost" disabled={pct.every((x) => Math.abs(x - 100) < 1e-6)} onClick={() => setAll(100)}>Reset</button></div>
+          <button type="button" className="btn-ghost" disabled={pct.every((x) => Math.abs(x - 100) < 1e-6)} onClick={() => setAll(100)}>Reset</button><span className="xf-lock">{lock}</span></div>
       </>;
     }
   }
@@ -192,7 +192,7 @@ export function TransformPanel() {
     <InLayer portal={Popover.Portal}><Popover.Content className="xf transform-floating" aria-label={`Scale ${countLabel}`} side="bottom" align="start" sideOffset={0} collisionPadding={12}
       onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()}
       onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => { e.stopPropagation(); close(); }}>
-      <div className="xf-head"><span className="xf-label">Scale</span><button type="button" className="xf-fold" aria-label="Close transform" onClick={close}><Glyph name="close" size={14} /></button></div>
+      <div className="xf-head"><span className="xf-label">Uniform</span><button type="button" className="xf-fold" aria-label="Close transform" onClick={close}><Glyph name="close" size={14} /></button></div>
       <div className="xf-selection">{countLabel}</div>
       <MultiScale items={picked} />
     </Popover.Content></InLayer>

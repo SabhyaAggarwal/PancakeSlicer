@@ -111,6 +111,8 @@ export function CanvasToolbar() {
   ];
   const needSelection = !hasObjects ? 'add an object' : sel?.all ? 'select one object' : 'select an object';
   return <div className="canvas-toolbar">
+    <MenuButton label="Add model" className="icon-btn tb-tool-btn" items={[{ label: 'Add model…', shortcut: `${MOD}+I`, action: openFileDialog }, { label: 'Add from URL…', action: () => openUrlImport() }]}><Glyph name="addModel" size={18} /></MenuButton>
+    <span className="tb-sep"/>
     <ToolButton icon="move" name="Move" keys="M" active={gizmo === 'move'} unavailable={!edit && needSelection} onClick={() => toggle('move')}/>
     <ToolButton icon="rotate" name="Rotate" keys="R" active={gizmo === 'rotate'} unavailable={!edit && needSelection} onClick={() => toggle('rotate')}/>
     <ToolButton icon="scale" name="Scale" keys="S" active={gizmo === 'scale'} unavailable={!edit && !scalable && needSelection} onClick={() => toggle('scale')}/>
@@ -118,7 +120,6 @@ export function CanvasToolbar() {
     <span ref={arrangeAt} style={{display: 'inline-flex'}}><ToolButton icon="arrange" name="Arrange" keys="A" active={arranging} unavailable={!hasObjects && !arranging && 'add an object'} onClick={() => setArranging(!arranging)}/></span>
     {arranging && <ArrangeOptions at={arrangeAt.current}/>}
     <ToolButton icon="orient" name="Auto orient" keys="Q" unavailable={!hasObjects ? 'add an object' : project && 'not in an opened 3MF project'} onClick={e => toolbarOperation('orient', e.shiftKey)}/>
-    <MenuButton label="Add model" className="icon-btn tb-tool-btn" items={[{ label: 'Add model…', shortcut: `${MOD}+I`, action: openFileDialog }, { label: 'Add from URL…', action: () => openUrlImport() }]}><Glyph name="addModel" size={20} /></MenuButton>
     <MenuButton className="btn-ghost canvas-more" label="Model tools" items={rare}>Tools<Caret/></MenuButton>
   </div>;
 }
@@ -126,7 +127,7 @@ export function CanvasToolbar() {
 function ToolButton({ icon, name, keys, active = false, unavailable, onClick }: { icon: GlyphName; name: string; keys: string; active?: boolean; unavailable?: string | false; onClick(e: React.MouseEvent<HTMLButtonElement>): void }) {
   return <button type="button" className={`icon-btn tb-tool-btn${active ? ' active' : ''}`} aria-label={`${name} (${keys})${unavailable ? `, ${unavailable}` : ''}`}
     aria-pressed={active} aria-disabled={unavailable ? true : undefined} onClick={(e) => { if (!unavailable) onClick(e); }}>
-    <Glyph name={icon} size={20} />
+    <Glyph name={icon} size={18} />
   </button>;
 }
 
