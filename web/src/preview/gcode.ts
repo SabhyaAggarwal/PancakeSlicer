@@ -70,9 +70,9 @@ export function gcodeToStream(text: string): ArrayBuffer {
   const labels = new Map<string, number>();
   let x = 0, y = 0, z = 0, e = 0, f = 0, relXYZ = false, relE = false, inverse = false;
   let role = 0, width = 0, height = 0, layer = 0, extruder = 0, cp = 0, wipe = false;
-  let fan = 0, temp = 0, printZ = 0, label = -1, shell = 255, band = -1, patch = -1;
+  let fan = 0, temp = 0, accel = 0, printZ = 0, label = -1, shell = 255, band = -1, patch = -1;
   const stateOf = () => {
-    const s = [fan, temp, 0, 0, 0, printZ, label, shell, band, patch];
+    const s = [fan, temp, 0, accel, 0, printZ, label, shell, band, patch];
     const k = s.join(',');
     let i = stateKey.get(k);
     if (i === undefined) { i = states.length; states.push(s); stateKey.set(k, i); }
@@ -151,6 +151,8 @@ export function gcodeToStream(text: string): ArrayBuffer {
     if (word === 'M82') { relE = false; continue; }
     if (word === 'M83') { relE = true; continue; }
     if (word === 'G92') { const v = arg('E'); if (v !== undefined) e = v; continue; }
+    if (word === 'M204') { const a = arg('S') ?? arg('P'); if (a !== undefined) accel = a; continue; }
+    if (word === 'SET_VELOCITY_LIMIT') { const m = /ACCEL=([\d.]+)/i.exec(code); if (m) accel = Number(m[1]); continue; }
     if (word === 'M106') { fan = Math.min(100, ((arg('S') ?? 255) / 255) * 100); continue; }
     if (word === 'M107') { fan = 0; continue; }
     if (word === 'M104' || word === 'M109') { const s = arg('S'); if (s !== undefined) temp = s; continue; }

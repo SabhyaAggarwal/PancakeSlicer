@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from './Dropdown';
-import { MATERIALS, SURFACES, materialOf, surfaceOf, type Surface, type MaterialKey, type SimEnv, type SimInput, type SimResult } from '../preview/physics/sim';
+import { ENV_DEFAULTS, MATERIALS, SURFACES, materialOf, surfaceOf, type Surface, type MaterialKey, type SimEnv, type SimInput, type SimResult } from '../preview/physics/sim';
 import type { Channel, Finding } from '../preview/physics/advice';
 import type { FixOutcome, PhysicsIn, PhysicsOut } from '../preview/physics/physics.worker';
 import { physicsColor, type PhysicsColors, type RGB } from '../preview/colors';
@@ -11,6 +11,7 @@ import { currentPlate } from '../settings/common';
 import type { ConfigValue } from '../api/types';
 
 export const CHANNELS: { key: Channel; label: string; title: string; map: 'turbo' | 'inferno'; decimals: number; scale: number; travel?: boolean }[] = [
+  { key: 'temp', label: 'Live temperature', title: 'Temperature now (°C)', map: 'turbo', decimals: 0, scale: 1 },
   { key: 'thermal', label: 'Thermal', title: 'Surface under bead (°C)', map: 'turbo', decimals: 0, scale: 1 },
   { key: 'warp', label: 'Warp', title: 'Lift off bed (mm)', map: 'inferno', decimals: 2, scale: 1 },
   { key: 'curl', label: 'Curl', title: 'Edge rise (mm)', map: 'inferno', decimals: 2, scale: 1 },
@@ -41,11 +42,16 @@ function defaults(d: PreviewData): { env: SimEnv; detected: MaterialKey } {
   const chamber = num('chamber_temperature');
   const flow = num('filament_max_volumetric_speed');
   const retract = num('filament_retraction_length') > 0 ? num('filament_retraction_length') : num('retraction_length');
+  const accel = num('default_acceleration') > 0 ? num('default_acceleration') : num('machine_max_acceleration_extruding');
+  const structure = String(raw('printer_structure') ?? '');
+  const model = String(raw('printer_model') ?? raw('printer_settings_id') ?? '');
+  const slinger = structure === 'i3' || /A1|MK3|MK4|Ender|Neptune|Kobra|Prusa i3/i.test(model) && !/core|X1|P1|H2|Voron|Q1|K1/i.test(model);
   return {
     detected: material,
     env: {
       material, nozzle: null, bed: bed > 0 ? bed : MATERIALS[material].bed, chamber: chamber > 25 ? chamber : 25, draft: 0, draftFrom: 0, draftTemp: 20,
       maxFlow: flow > 0 ? flow : 15, retract: retract > 0 ? retract : 0.8, brim: 0, shield: false, surface: surfaceOf(plate),
+      ...ENV_DEFAULTS, kin: slinger ? 'slinger' : 'corexy', accel: accel > 0 ? accel : ENV_DEFAULTS.accel,
     },
   };
 }
@@ -57,7 +63,7 @@ function extract(d: PreviewData): { input: SimInput; layerZ: Float32Array; trans
   const input: SimInput = {
     n, pos, type: d.type.slice(0, n), role: d.role.slice(0, n), feed: d.feed.slice(0, n), width: d.width.slice(0, n), height: d.height.slice(0, n),
     mm3: d.mm3.slice(0, n), time: d.time.slice(0, n), de: d.de.slice(0, n), layer: d.layer.slice(0, n), state: d.state.slice(0, n),
-    fan: st.fan.slice(), temp: st.temp.slice(), pa: st.pa.slice(), actual: d.actual.length ? d.actual.slice(0, n) : null,
+    fan: st.fan.slice(), temp: st.temp.slice(), pa: st.pa.slice(), accel: st.accel.slice(), timed: !!d.sourceUrl, actual: d.actual.length ? d.actual.slice(0, n) : null,
   };
   let top = 0;
   for (const l of d.layers) top = Math.max(top, l.id);
@@ -65,11 +71,51 @@ function extract(d: PreviewData): { input: SimInput; layerZ: Float32Array; trans
   for (const l of d.layers) layerZ[l.id] = l.z;
   const transfer = [pos, input.type, input.role, input.feed, input.width, input.height, input.mm3, input.time, input.de, input.layer, input.state, input.fan, input.temp, input.pa, input.actual]
     .filter((a): a is NonNullable<typeof a> => !!a).map((a) => a.buffer as ArrayBuffer);
+  transfer.push(input.accel!.buffer as ArrayBuffer);
   return { input, layerZ, transfer: [...transfer, layerZ.buffer] };
+}
+
+const LIVE = new Set<Channel>(['temp', 'warp', 'curl']);
+
+function live(r: SimResult, channel: Channel, cursor: number, out: Float32Array) {
+  const tl = r.timeline!, n = out.length;
+  const t = tl.tCum[Math.max(1, Math.min(n - 1, cursor))];
+  if (channel === 'temp') {
+    let f = -1;
+    while (f + 1 < tl.frameT.length && tl.frameT[f + 1] <= t) f++;
+    const off = f >= 0 ? tl.frameOff[f] : 0, len = f >= 0 ? tl.frameOff[f + 1] - off : 0, ft = f >= 0 ? tl.frameT[f] : -1;
+    for (let i = 1; i < n; ++i) {
+      const v = tl.vox[i];
+      if (v < 0) { out[i] = 0; continue; }
+      const age = t - tl.tCum[i];
+      const hot = age >= 0 ? tl.tEq[i] + (tl.tExit[i] - tl.tEq[i]) * Math.exp(-age / Math.max(0.05, tl.tau[i])) : tl.tExit[i];
+      const base = tl.tCum[i] <= ft && v < len ? tl.frameData[off + v] : tl.tEq[i];
+      out[i] = hot > base ? hot : base;
+    }
+    return;
+  }
+  let k = -1;
+  while (k + 1 < tl.ckT.length && tl.ckT[k + 1] <= t) k++;
+  const last = tl.ckT.length - 1, nc = tl.ncol;
+  for (let i = 1; i < n; ++i) {
+    const c = tl.colM[i];
+    if (c < 0) { out[i] = channel === 'curl' ? r.curl[i] : 0; continue; }
+    const w = k >= 0 ? tl.ckW[k * nc + c] : 0, con = k >= 0 ? tl.ckC[k * nc + c] : 1;
+    if (channel === 'warp') out[i] = con ? w : 0;
+    else {
+      const fin = last >= 0 && !tl.ckC[last * nc + c] ? tl.ckW[last * nc + c] : 0;
+      out[i] = Math.max(0, r.curl[i] - fin) + (con ? 0 : w);
+    }
+  }
 }
 
 function range(d: PreviewData, values: Float32Array, channel: Channel, env: SimEnv): [number, number] {
   if (channel === 'string') return [0, 1];
+  if (channel === 'temp') {
+    let hi = 0;
+    for (let i = 1; i < d.loaded; ++i) if (values[i] > hi) hi = values[i];
+    return [Math.min(env.chamber, env.room ?? 22), Math.max(hi, env.chamber + 20)];
+  }
   if (channel === 'crack') return [0, 1];
   if (channel === 'flow') return [0, 0.5];
   if (channel === 'warp' || channel === 'sag' || channel === 'curl' || channel === 'lean') {
@@ -104,18 +150,22 @@ export interface Physics {
   deform: number;
   setDeform(v: number): void;
   shown: SimResult | null;
+  setCursor(i: number): void;
+  base: SimEnv | null;
 }
 
 export function usePhysics(d: PreviewData | null, active: boolean): Physics {
   const [env, setEnvState] = useState<SimEnv | null>(null);
   const [detected, setDetected] = useState<MaterialKey>('PLA');
-  const [channel, setChannel] = useState<Channel>('thermal');
+  const [channel, setChannel] = useState<Channel>('temp');
   const [result, setResult] = useState<SimResult | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [outcomes, setOutcomes] = useState<FixOutcome[]>([]);
   const [show, setShow] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deform, setDeform] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const [base, setBase] = useState<SimEnv | null>(null);
   const worker = useRef<{ w: Worker; data: PreviewData } | null>(null);
   const runId = useRef(0);
 
@@ -138,6 +188,7 @@ export function usePhysics(d: PreviewData | null, active: boolean): Physics {
     const def = defaults(d);
     setDetected(def.detected);
     setEnvState(def.env);
+    setBase(def.env);
     setShow(null);
   }, [active, d, d?.done]);
 
@@ -153,10 +204,29 @@ export function usePhysics(d: PreviewData | null, active: boolean): Physics {
 
   const shown = show ? outcomes.find((o) => `${o.finding}:${o.fix}` === show)?.result ?? result : result;
   const ch = CHANNELS.find((c) => c.key === channel)!;
-  const scale = useMemo(() => (d && result && env ? range(d, result[channel], channel, env) : null), [d, result, channel, env]);
-  const colors = useMemo<PhysicsColors | null>(() => shown && scale ? { key: `${runId.current}:${show}:${channel}:${scale[0]}:${scale[1]}`, values: shown[channel], lo: scale[0], hi: scale[1], map: ch.map, travel: !!ch.travel } : null, [shown, scale, channel, ch, show]);
+  const isLive = LIVE.has(channel) && !!shown?.timeline;
+  const full = useMemo(() => {
+    if (!shown) return null;
+    if (channel === 'temp') {
+      if (!shown.timeline) return shown.thermal;
+      const out = new Float32Array(shown.thermal.length);
+      for (let i = 1; i < out.length; ++i) out[i] = shown.timeline.tExit[i];
+      return out;
+    }
+    return shown[channel];
+  }, [shown, channel]);
+  const scale = useMemo(() => (d && full && env ? range(d, full, channel, env) : null), [d, full, channel, env]);
+  const liveBuf = useRef<Float32Array | null>(null);
+  const values = useMemo(() => {
+    if (!shown || !full) return null;
+    if (!isLive) return full;
+    if (!liveBuf.current || liveBuf.current.length !== full.length) liveBuf.current = new Float32Array(full.length);
+    live(shown, channel, cursor, liveBuf.current);
+    return liveBuf.current;
+  }, [shown, full, isLive, channel, cursor]);
+  const colors = useMemo<PhysicsColors | null>(() => values && scale ? { key: `${runId.current}:${show}:${channel}:${scale[0]}:${scale[1]}:${isLive ? cursor : ''}`, values, lo: scale[0], hi: scale[1], map: ch.map, travel: !!ch.travel } : null, [values, scale, channel, ch, show, isLive, cursor]);
 
-  const fallback: SimEnv = { material: 'PLA', nozzle: null, bed: 60, chamber: 25, draft: 0, draftFrom: 0, draftTemp: 20, maxFlow: 15, retract: 0.8, brim: 0, shield: false, surface: 'textured' };
+  const fallback: SimEnv = { material: 'PLA', nozzle: null, bed: 60, chamber: 25, draft: 0, draftFrom: 0, draftTemp: 20, maxFlow: 15, retract: 0.8, brim: 0, shield: false, surface: 'textured', ...ENV_DEFAULTS };
   return {
     env: env ?? fallback, detected,
     setEnv: (patch) => setEnvState((e) => {
@@ -167,9 +237,18 @@ export function usePhysics(d: PreviewData | null, active: boolean): Physics {
       }
       return next;
     }),
-    channel, setChannel, result, findings, outcomes, show, setShow, busy, colors, scale, deform, setDeform, shown,
+    channel, setChannel, result, findings, outcomes, show, setShow, busy, colors, scale, deform, setDeform, shown, setCursor, base,
   };
 }
+
+const PRESETS: { key: string; label: string; patch: (b: SimEnv) => Partial<SimEnv> }[] = [
+  { key: 'file', label: 'From file', patch: (b) => b },
+  { key: 'door', label: 'Open-door draft', patch: () => ({ draft: 3, draftFrom: 90, draftTemp: 14 }) },
+  { key: 'aux', label: 'Aux fan blast', patch: () => ({ aux: 1, auxFrom: 180 }) },
+  { key: 'chamber', label: 'Heated chamber + RSCS', patch: () => ({ chamber: 55, circ: 1, exhaust: 0 }) },
+  { key: 'slinger', label: 'Bed-slinger high accel', patch: () => ({ kin: 'slinger', accel: 12000 }) },
+  { key: 'nofan', label: 'No part cooling', patch: () => ({ partFan: 0 }) },
+];
 
 const change = (a: string, b: string) => {
   const unit = /\s\D.*$/.exec(a)?.[0];
@@ -200,6 +279,7 @@ function apply(f: Finding, fixId: string) {
 }
 
 export function PhysicsKey({ p }: { p: Physics }) {
+  const [preset, setPreset] = useState('file');
   const ch = CHANNELS.find((c) => c.key === p.channel)!;
   const rows = p.scale ? [0, 0.2, 0.4, 0.6, 0.8, 1].reverse().map((t) => ({ t, v: (p.scale![0] + t * (p.scale![1] - p.scale![0])) * ch.scale })) : [];
   const s = p.result?.stats;
@@ -214,6 +294,15 @@ export function PhysicsKey({ p }: { p: Physics }) {
       </div>
       <div className="lg-sec">Conditions</div>
       <div className="ph-env">
+        <label className="ph-slider">
+          <span className="ph-slider-k">Setup</span>
+          <Dropdown className="ph-drop" aria-label="Setup" value={preset} onValueChange={(v) => {
+            setPreset(v);
+            const b = p.base;
+            if (!b) return;
+            p.setEnv({ ...b, ...PRESETS.find((x) => x.key === v)!.patch(b) });
+          }} options={PRESETS.map((x) => ({ value: x.key, label: x.label }))} />
+        </label>
         <label className="ph-slider">
           <span className="ph-slider-k">Material</span>
           <Dropdown className="ph-drop" aria-label="Material" value={p.env.material} onValueChange={(v) => p.setEnv({ material: v as MaterialKey })} options={Object.keys(MATERIALS).map((m) => ({ value: m, label: m }))} />
@@ -230,6 +319,26 @@ export function PhysicsKey({ p }: { p: Physics }) {
           <span className="ph-slider-k">Bed surface</span>
           <Dropdown className="ph-drop" aria-label="Bed surface" value={p.env.surface} onValueChange={(v) => p.setEnv({ surface: v as Surface })} options={SURFACES.map((x) => ({ value: x.key, label: x.label }))} />
         </label>
+      </div>
+      <details className="lg-fold ph-fold">
+        <summary>Airflow and motion</summary>
+        <div className="ph-env">
+          <Slider label="Part fan" value={Math.round(p.env.partFan * 100)} min={0} max={100} step={10} unit="%" onChange={(v) => p.setEnv({ partFan: v / 100 })} />
+          <Slider label="Aux fan" value={Math.round(p.env.aux * 100)} min={0} max={100} step={10} unit="%" onChange={(v) => p.setEnv({ aux: v / 100 })} />
+          <label className="ph-slider">
+            <span className="ph-slider-k">Aux from</span>
+            <Dropdown className="ph-drop" aria-label="Aux from" value={p.env.auxFrom} onValueChange={(v) => p.setEnv({ auxFrom: Number(v) })} options={DRAFT_SIDES} disabled={p.env.aux === 0} />
+          </label>
+          <Slider label="Chamber fan" value={Math.round(p.env.circ * 100)} min={0} max={100} step={10} unit="%" onChange={(v) => p.setEnv({ circ: v / 100 })} />
+          <Slider label="Exhaust" value={Math.round(p.env.exhaust * 100)} min={0} max={100} step={10} unit="%" onChange={(v) => p.setEnv({ exhaust: v / 100 })} />
+          <label className="ph-slider">
+            <span className="ph-slider-k">Motion</span>
+            <Dropdown className="ph-drop" aria-label="Motion" value={p.env.kin} onValueChange={(v) => p.setEnv({ kin: v as SimEnv['kin'] })} options={[{ value: 'corexy', label: 'CoreXY, fixed bed' }, { value: 'slinger', label: 'Bed-slinger' }]} />
+          </label>
+          <Slider label="Accel" value={p.env.accel} min={1000} max={20000} step={500} unit="mm/s²" onChange={(v) => p.setEnv({ accel: v })} />
+        </div>
+      </details>
+      <div className="ph-env">
         <label className="ph-slider">
           <span className="ph-slider-k">Deform</span>
           <Dropdown className="ph-drop" aria-label="Deform" value={p.deform} onValueChange={(v) => p.setDeform(Number(v))} options={[{ value: 0, label: 'Off' }, { value: 1, label: '1×' }, { value: 5, label: '5×' }, { value: 20, label: '20×' }]} />
