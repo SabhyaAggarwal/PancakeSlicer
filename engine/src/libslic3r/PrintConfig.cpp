@@ -9870,6 +9870,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("skip_hidden_colors", coBool);
+    def->category = L("Flush options");
+    def->label = L("Skip hidden colors");
+    def->tooltip = L("Where a color is buried inside a part, at least 1 mm deep or 2.5 mm next to a darker one, print it in the filament "
+                     "around it, so no filament change is spent on something nobody can see. Only for filaments of the same type.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("belt_purge_tower_object", coBool);
     def->category = L("Flush options");
     def->label = L("Belt purge tower object");

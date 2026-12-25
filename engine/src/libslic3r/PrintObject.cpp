@@ -2140,6 +2140,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "make_overhang_printable_angle"
             || opt_key == "make_overhang_printable_hole_size"
             || opt_key == "interlocking_beam"
+            || opt_key == "skip_hidden_colors"
             || opt_key == "interlocking_orientation"
             || opt_key == "interlocking_beam_layer_count"
             || opt_key == "interlocking_depth"

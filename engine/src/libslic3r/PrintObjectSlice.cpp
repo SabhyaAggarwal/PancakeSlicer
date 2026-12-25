@@ -17,6 +17,7 @@
 #include <vector>
 #include <utility>
 
+#include "HiddenColours.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
@@ -1694,6 +1695,9 @@ void PrintObject::slice_volumes()
         BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
         apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
+
+    merge_hidden_colours(*this);
+    m_print->throw_if_canceled();
 
     InterlockingGenerator::generate_interlocking_structure(this, [print]() { print->throw_if_canceled(); });
     m_print->throw_if_canceled();

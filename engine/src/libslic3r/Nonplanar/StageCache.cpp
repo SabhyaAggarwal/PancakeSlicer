@@ -249,10 +249,11 @@ std::string stage_cache_key(const PrintObject &object)
     std::string k;
     const auto bytes = [&k](const void *p, size_t n) { k.append(static_cast<const char *>(p), n); };
     const auto line  = [&k](const std::string &s) { k += s; k += '\n'; };
-    const auto config = [&line](const char *what, const ConfigBase &c) {
+    const auto config = [&line, &object](const char *what, const ConfigBase &c) {
         line(what);
         for (const std::string &key : c.keys())
-            if (Print::gcode_only_options().count(key) == 0 && PrintObject::gcode_only_options().count(key) == 0)
+            if ((Print::gcode_only_options().count(key) == 0 && PrintObject::gcode_only_options().count(key) == 0) ||
+                (key == "filament_colour" && object.config().skip_hidden_colors))
                 line(key + "=" + c.opt_serialize(key));
     };
     line("slicing revision 2");

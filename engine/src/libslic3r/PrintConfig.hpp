@@ -1220,6 +1220,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               xy_hole_compensation))
     ((ConfigOptionFloat,               xy_contour_compensation))
     ((ConfigOptionBool,                flush_into_objects))
+    ((ConfigOptionBool,                skip_hidden_colors))
     ((ConfigOptionBool,                flush_into_infill))
     ((ConfigOptionBool,                flush_into_support))
     ((ConfigOptionBool,                belt_purge_tower_object))

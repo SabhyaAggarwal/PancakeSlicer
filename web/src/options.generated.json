@@ -17631,6 +17631,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "skip_hidden_colors": {
+    "key": "skip_hidden_colors",
+    "type": "Bool",
+    "label": "Skip hidden colors",
+    "full_label": "",
+    "tooltip": "Where a color is buried inside a part, at least 1 mm deep or 2.5 mm next to a darker one, print it in the filament around it, so no filament change is spent on something nobody can see. Only for filaments of the same type.",
+    "category": "Flush options",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "belt_purge_tower_object": {
     "key": "belt_purge_tower_object",
     "type": "Bool",

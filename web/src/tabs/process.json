@@ -4161,7 +4161,8 @@
             "flush_into_infill",
             "flush_into_objects",
             "flush_into_support",
-            "fewer_filament_changes"
+            "fewer_filament_changes",
+            "skip_hidden_colors"
           ],
           "lines": [
             {
@@ -4198,6 +4199,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "fewer_filament_changes": "Simple"
+              }
+            },
+            {
+              "options": [
+                "skip_hidden_colors"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "skip_hidden_colors": "Simple"
               }
             }
           ],
@@ -5484,6 +5494,7 @@
     "flush_into_infill": "Simple",
     "flush_into_objects": "Simple",
     "flush_into_support": "Simple",
+    "skip_hidden_colors": "Simple",
     "fewer_filament_changes": "Simple",
     "interlocking_beam": "Advanced",
     "toolchange_ordering": "Advanced",

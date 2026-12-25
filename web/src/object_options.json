@@ -86,6 +86,7 @@
 "flush_into_objects",
 "flush_into_infill",
 "flush_into_support",
+"skip_hidden_colors",
 "belt_purge_tower_object",
 "tree_support_branch_distance",
 "tree_support_tip_diameter",

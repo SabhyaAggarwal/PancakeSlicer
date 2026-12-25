@@ -96,6 +96,8 @@ set(lisbslic3r_sources
     InsertPauses.hpp
     TearOffBraces.cpp
     TearOffBraces.hpp
+    HiddenColours.cpp
+    HiddenColours.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp
