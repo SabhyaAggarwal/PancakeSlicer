@@ -138,7 +138,15 @@
 #else
 #include <unistd.h>
 #endif
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+#ifdef _WIN32
+extern "C" void __TBB_malloc_safer_free(void *block, void (*foreign_free)(void *));
+static void scalable_delete(void *block) noexcept { __TBB_malloc_safer_free(block, std::free); }
+static void scalable_aligned_delete(void *block) noexcept { __TBB_malloc_safer_free(block, _aligned_free); }
+#else
+static void scalable_delete(void *block) noexcept { scalable_free(block); }
+static void scalable_aligned_delete(void *block) noexcept { scalable_aligned_free(block); }
+#endif
 static void *scalable_new(std::size_t size, std::size_t alignment = 0) noexcept
 {
     const std::size_t bytes = std::max<std::size_t>(size, 1);
@@ -158,18 +166,18 @@ void *operator new(std::size_t size, std::align_val_t align) { return checked_ne
 void *operator new[](std::size_t size, std::align_val_t align) { return checked_new(scalable_new(size, std::size_t(align))); }
 void *operator new(std::size_t size, std::align_val_t align, const std::nothrow_t &) noexcept { return scalable_new(size, std::size_t(align)); }
 void *operator new[](std::size_t size, std::align_val_t align, const std::nothrow_t &) noexcept { return scalable_new(size, std::size_t(align)); }
-void operator delete(void *block) noexcept { scalable_free(block); }
-void operator delete[](void *block) noexcept { scalable_free(block); }
-void operator delete(void *block, std::size_t) noexcept { scalable_free(block); }
-void operator delete[](void *block, std::size_t) noexcept { scalable_free(block); }
-void operator delete(void *block, const std::nothrow_t &) noexcept { scalable_free(block); }
-void operator delete[](void *block, const std::nothrow_t &) noexcept { scalable_free(block); }
-void operator delete(void *block, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete[](void *block, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete(void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete[](void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete(void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_free(block); }
-void operator delete[](void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_free(block); }
+void operator delete(void *block) noexcept { scalable_delete(block); }
+void operator delete[](void *block) noexcept { scalable_delete(block); }
+void operator delete(void *block, std::size_t) noexcept { scalable_delete(block); }
+void operator delete[](void *block, std::size_t) noexcept { scalable_delete(block); }
+void operator delete(void *block, const std::nothrow_t &) noexcept { scalable_delete(block); }
+void operator delete[](void *block, const std::nothrow_t &) noexcept { scalable_delete(block); }
+void operator delete(void *block, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete[](void *block, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete(void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete[](void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete(void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_delete(block); }
+void operator delete[](void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_delete(block); }
 #endif
 
 using namespace Slic3r;
