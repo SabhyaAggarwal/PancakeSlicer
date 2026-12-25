@@ -1654,6 +1654,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              deretraction_speed))
     ((ConfigOptionBool,                enable_arc_fitting))
     ((ConfigOptionBool,                cool_by_thickness))
+    ((ConfigOptionBool,                gentle_slow_layers))
     ((ConfigOptionString,              machine_end_gcode))
     ((ConfigOptionStrings,             filament_end_gcode))
     ((ConfigOptionFloatsNullable,      filament_flow_ratio))

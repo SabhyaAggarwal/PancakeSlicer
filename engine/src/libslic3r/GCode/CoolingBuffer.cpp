@@ -39,7 +39,7 @@
 
 namespace Slic3r {
 
-CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_current_nozzle(0)
+CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_current_nozzle(0), m_gentle_moves(gcodegen.config())
 {
     this->reset(gcodegen.writer().get_position());
 
@@ -309,6 +309,18 @@ float CoolingBuffer::take_cooling_share()
     return share > 0.f ? share : 1.f;
 }
 
+static bool slowed_for_cooling_only(const std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
+{
+    bool slowed = false;
+    for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
+        for (const CoolingLine &line : adj.lines) {
+            if (line.type & (CoolingLine::TYPE_SET_TOOL | CoolingLine::TYPE_KEEP_VERBATIM | CoolingLine::TYPE_NP_PASS_BEGIN | CoolingLine::TYPE_BELT_BAND_START))
+                return false;
+            slowed |= line.slowdown;
+        }
+    return slowed;
+}
+
 std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush)
 {
     if (m_gcode.empty())
@@ -325,10 +337,27 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
             full_wait = std::max(full_wait, adj.slow_down_layer_time);
             adj.slow_down_layer_time *= share;
         }
+        std::vector<PerExtruderAdjustments> unslowed;
+        if (m_config.gentle_slow_layers.value && layer_id > 0 && !m_inverse_time)
+            unslowed = per_extruder_adjustments;
         float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
         layer_time_stretched += this->apply_nonplanar_pass_time(per_extruder_adjustments);
         layer_time_stretched = std::max(layer_time_stretched, std::min(1.001f * full_wait, layer_time_stretched / share));
+        const int fan = m_fan_speed, additional_fan = m_additional_fan_speed, current_fan = m_current_fan_speed;
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
+        if (!unslowed.empty() && slowed_for_cooling_only(per_extruder_adjustments)) {
+            out = m_gentle_moves.soften(out, [&](double share) {
+                std::vector<PerExtruderAdjustments> adjustments = unslowed;
+                for (PerExtruderAdjustments &adj : adjustments)
+                    adj.slow_down_layer_time = float(share) * std::min(adj.slow_down_layer_time, layer_time_stretched);
+                this->calculate_layer_slowdown(adjustments);
+                m_fan_speed            = fan;
+                m_additional_fan_speed = additional_fan;
+                m_current_fan_speed    = current_fan;
+                return this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, adjustments);
+            });
+        } else if (m_config.gentle_slow_layers.value)
+            m_gentle_moves.follow(out);
         out = this->apply_zaa_feed_limits(out);
         m_gcode.clear();
     }

@@ -8284,6 +8284,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("gentle_slow_layers", coBool);
+    def->label    = L("Gentle moves on slow layers");
+    def->category = L("Speed");
+    def->tooltip  = L("When a layer is slowed down so it can cool, spend part of that time on softer acceleration too. The layer "
+                      "takes just as long, but small and tall thin parts shake much less.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("minimum_sparse_infill_area", coFloat);
     def->label = L("Minimum sparse infill threshold");
     def->category = L("Strength");

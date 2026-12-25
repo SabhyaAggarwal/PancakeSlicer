@@ -14257,6 +14257,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "gentle_slow_layers": {
+    "key": "gentle_slow_layers",
+    "type": "Bool",
+    "label": "Gentle moves on slow layers",
+    "full_label": "",
+    "tooltip": "When a layer is slowed down so it can cool, spend part of that time on softer acceleration too. The layer takes just as long, but small and tall thin parts shake much less.",
+    "category": "Speed",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "minimum_sparse_infill_area": {
     "key": "minimum_sparse_infill_area",
     "type": "Float",

@@ -2938,6 +2938,7 @@
             "top_surface_acceleration",
             "nonplanar_fallback_top_acceleration",
             "travel_acceleration",
+            "gentle_slow_layers",
             "accel_to_decel_enable",
             "accel_to_decel_factor"
           ],
@@ -3039,6 +3040,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3127",
               "modes": {
                 "travel_acceleration": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "gentle_slow_layers"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "gentle_slow_layers": "Simple"
               }
             },
             {
@@ -5482,6 +5492,7 @@
     "top_surface_acceleration": "Advanced",
     "nonplanar_fallback_top_acceleration": "Advanced",
     "travel_acceleration": "Advanced",
+    "gentle_slow_layers": "Simple",
     "accel_to_decel_enable": "Advanced",
     "accel_to_decel_factor": "Advanced",
     "default_junction_deviation": "Advanced",

@@ -2,6 +2,7 @@
 #define slic3r_CoolingBuffer_hpp_
 
 #include "../Point.hpp"
+#include "GentleMoves.hpp"
 #include <cstddef>
 #include <map>
 #include <string>
@@ -51,6 +52,7 @@ private:
     unsigned int                m_current_nozzle;
     int                         m_current_fan_speed;
     bool                        m_belt_band_active = false;
+    GentleMoves                 m_gentle_moves;
 };
 
 }

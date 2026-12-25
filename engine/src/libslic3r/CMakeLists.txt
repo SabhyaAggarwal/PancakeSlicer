@@ -323,6 +323,8 @@ set(lisbslic3r_sources
     GCode/CoolingBuffer.hpp
     GCode/CoolingShare.cpp
     GCode/CoolingShare.hpp
+    GCode/GentleMoves.cpp
+    GCode/GentleMoves.hpp
     GCode/TimelapsePosPicker.cpp
     GCode/TimelapsePosPicker.hpp
     GCode.cpp
