@@ -1,4 +1,4 @@
-:where(.orca-parity) .canvas-area[data-viewport=preview] { --pv-inset: var(--s-5); --pv-top: var(--pv-inset); --pv-legend-w: 304px; --pv-cube: 92px; --pv-slider: 184px;
+:where(.orca-parity) .canvas-area[data-viewport=preview] { --pv-inset: var(--s-5); --pv-top: var(--pv-inset); --pv-legend-w: 304px; --pv-cube: 80px; --pv-slider: 184px;
   --pv-bar-h: 44px; --pv-floor: calc(var(--pv-inset) + var(--pv-bar-h) + var(--s-4)); }
 @media (pointer: coarse) { :where(.orca-parity) .canvas-area[data-viewport=preview] { --pv-slider: 184px; --pv-bar-h: 48px; --pv-cube: 76px; } }
 @media (max-width: 599px), (max-width: 899px) and (max-height: 500px) { :where(.orca-parity) .canvas-area[data-viewport=preview] { --pv-inset: var(--s-3); --pv-top: 60px; --pv-cube: var(--pv-inset); } }
@@ -102,7 +102,7 @@
 :where(.orca-parity) .layer-slider { position: absolute; right: var(--pv-inset); top: var(--pv-top); bottom: var(--pv-floor); width: 36px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
   padding: var(--s-2) 0 0; background: var(--panel); border: 1px solid var(--panel); border-radius: var(--r-3); user-select: none; font: var(--t-small); font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .layer-slider, :where(.orca-parity) .layer-slider .ls-track { touch-action: none; }
-:where(.orca-parity) .ls-plus { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--ink-3); cursor: pointer; }
+:where(.orca-parity) .ls-plus { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); cursor: pointer; }
 :where(.orca-parity) .ls-plus:hover { background: var(--overlay); color: var(--ink); }
 :where(.orca-parity) .ls-plus:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :where(.orca-parity) .layer-slider .ls-track { position: relative; flex: 1 1 0; min-height: 0; width: 4px; margin: var(--s-4) 0; background: var(--line-strong); border-radius: 2px; cursor: pointer; }
@@ -127,11 +127,11 @@
 :where(.orca-parity) .ob-btn:hover { background: var(--overlay); color: var(--ink); }
 :where(.orca-parity) .ob-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :where(.orca-parity) .ob-play { color: var(--ink); }
-:where(.orca-parity) .ob-text { display: none; }
+:where(.orca-parity) :is(.ob-text, .ob-total) { display: none; }
 @container (min-width: 620px) {
   :where(.orca-parity) .ob-seg .ob-btn { width: auto; padding: 0 var(--s-3); border: 1px solid var(--border-control); background: var(--control-bg); color: var(--ink); font: var(--t-body); }
   :where(.orca-parity) .ob-seg .ob-btn > :not(.ob-text) { display: none; }
-  :where(.orca-parity) .ob-seg .ob-text { display: inline; }
+  :where(.orca-parity) .ob-seg .ob-text, :where(.orca-parity) .ob-total { display: inline; }
 }
 :where(.orca-parity) .ob-time { flex: none; min-width: 7ch; color: var(--ink-2); text-align: right; }
 :where(.orca-parity) .order-bar .orca-range { flex: 1 1 0; min-width: 0; width: auto; height: 28px; }
