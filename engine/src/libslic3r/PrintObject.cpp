@@ -2904,7 +2904,10 @@ void PrintObject::detect_surfaces_type()
                             }
                             for (int k = 1; k <= shadow_down; ++k) {
                                 if (idx_layer + k >= m_layers.size()) break;
-                                append(shadow, m_layers[idx_layer + k]->wave_overhang_floor_polygons);
+                                Polygons cast = m_layers[idx_layer + k]->wave_overhang_floor_polygons;
+                                for (int between = k - 1; between > 0 && !cast.empty(); --between)
+                                    cast = intersection(m_layers[idx_layer + between]->lslices, cast);
+                                append(shadow, std::move(cast));
                             }
                             if (!shadow.empty())
                                 shadow = union_(shadow);
