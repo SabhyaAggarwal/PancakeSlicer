@@ -561,7 +561,14 @@ func mcpJobThumbnail(a *mcpAPI, in mcpArgs) (any, error) {
 		return nil, err
 	}
 	if st == nil || st.Job == nil || st.Job.Thumbnail == "" {
-		return nil, mcpBad("thumbnail_missing", "camera_snapshot shows the plate instead", "%s isn't printing something this server has a picture of", conn.Name)
+		out := map[string]any{"printer": conn.Printer, "picture": false, "next": "camera_snapshot shows the plate"}
+		if st != nil {
+			out["state"] = st.State
+			if st.File != "" {
+				out["file"] = st.File
+			}
+		}
+		return out, nil
 	}
 	var raw bytes.Buffer
 	if err := a.get(st.Job.Thumbnail, &raw); err != nil {
@@ -635,6 +642,11 @@ func mcpDevice(a *mcpAPI, in mcpArgs) (any, error) {
 	value, ok := mcpDeviceValue(in["value"])
 	if !ok {
 		return nil, mcpBad("argument_invalid", "call again with a whole number, on or off", "value must be a whole number, on or off")
+	}
+	if target := in.text("target"); target != "light" && target != "option" && !strings.HasPrefix(target, "ams_") {
+		if err := in.confirmed("changing the " + strings.ReplaceAll(target, "_", " ")); err != nil {
+			return nil, err
+		}
 	}
 	path, err := a.onPrinter(in.text("printer"), "/device")
 	if err != nil {
@@ -768,16 +780,16 @@ func mcpAMS(a *mcpAPI, in mcpArgs) (any, error) {
 			body["filament"] = filament
 		}
 		return a.pass("POST", path+"/tray", body)
+	}
+	if err := in.confirmed(strings.ReplaceAll(action, "_", " ")); err != nil {
+		return nil, err
+	}
+	switch action {
 	case "read_tag":
 		if err := in.need("slot"); err != nil {
 			return nil, err
 		}
 		return a.pass("POST", path+"/tag", in.pick("slot"))
-	}
-	if err := in.confirmed(action); err != nil {
-		return nil, err
-	}
-	switch action {
 	case "load":
 		if err := in.need("slot"); err != nil {
 			return nil, err
@@ -808,14 +820,14 @@ func mcpRecordID(kind, name string, records []mcpRecord) (string, error) {
 	}
 	id, err := matchName(kind, name, ids, names, true)
 	if err != nil {
-		return "", mcpBad("name_ambiguous", "use the full name or the id", "%v", err)
+		return "", mcpNear(err, "name_ambiguous", "use the full name or the id")
 	}
 	if id == "" {
 		known := []string{}
-		for _, id := range ids[:min(len(ids), 30)] {
+		for _, id := range ids {
 			known = append(known, names[id])
 		}
-		return "", &mcpProblem{Message: fmt.Sprintf("the library has no %s called %q", kind, name), Code: kind + "_unknown", Known: known, Next: "list_profiles kind=" + strings.TrimSuffix(kind, "s") + map[bool]string{true: "es", false: "s"}[strings.HasSuffix(kind, "s")]}
+		return "", mcpMissing(kind+"_unknown", "list_profiles kind="+mcpKinds[kind], name, fmt.Sprintf("the library has no %s called %q", kind, name), known)
 	}
 	return id, nil
 }
@@ -946,10 +958,6 @@ func mcpCredentials(a *mcpAPI, in mcpArgs) (any, error) {
 		return nil, err
 	}
 	out, err := a.pass("GET", path+"/credentials", nil)
-	if mcpNoRoute(err) && a.host != nil {
-		id, _ := a.printer(in.text("printer"))
-		return a.host.credentials(id)
-	}
 	if mcpNoRoute(err) {
 		return nil, mcpBad("credentials_unavailable", "update the PancakeSlicer server", "this server is too old to hand out printer credentials")
 	}
@@ -959,32 +967,32 @@ func mcpCredentials(a *mcpAPI, in mcpArgs) (any, error) {
 func mcpPrinterTools() []mcpTool {
 	printer := arg("printer", "string", "Printer name or id", "required")
 	confirm := arg("confirm", "boolean", "User agreed")
-	verbose := arg("verbose", "boolean", "")
+	verbose := arg("verbose", "boolean", "Full answer")
 	return []mcpTool{
 		{"fleet_overview", "Live state of every connected printer in one call: progress, temperatures, loaded trays, alerts, readiness and queue. Start here.", "read", []mcpArg{verbose}, mcpFleet},
 		{"list_printers", "Printers set up in the library, with their slots, filaments and connection.", "read", nil, mcpListPrinters},
 		{"printer_status", "Detailed live state of one printer: temperatures, trays, fans, speed, options, macros, alerts.", "read", []mcpArg{printer, verbose}, mcpPrinterStatus},
 		{"printer_preflight", "Check a finished slice against a printer before sending: model, nozzle, bed, filament in each tray, readiness, plus a photo of the plate.", "read", []mcpArg{
-			arg("job_id", "string", "", "required"), printer, arg("include_camera", "boolean", "Default true")},
+			arg("job_id", "string", "Slice id", "required"), printer, arg("include_camera", "boolean", "Default true")},
 			func(a *mcpAPI, in mcpArgs) (any, error) {
 				return mcpPreflight(a, in, !in.has("include_camera") || in.on("include_camera"))
 			}},
 		{"printer_control", "Pause, resume or cancel a print, home the axes, clear an error or restart Klipper.", "danger", []mcpArg{
-			printer, arg("action", "string", "", "required", "pause", "resume", "cancel", "stop", "home", "clear_error", "restart_firmware"), confirm}, mcpControl},
+			printer, arg("action", "string", "What to do", "required", "pause", "resume", "cancel", "stop", "home", "clear_error", "restart_firmware"), confirm}, mcpControl},
 		{"printer_device", "Set a temperature, fan, speed, flow, light or option on a printer.", "danger", []mcpArg{
 			printer, arg("target", "string", "speed is 1-4 on Bambu, z_offset is in micrometres", "required", "nozzle", "bed", "chamber", "fan", "speed", "speed_percent", "flow_percent", "z_offset", "light", "option", "ams_auto_refill", "ams_read_insert", "ams_read_startup", "ams_remaining"),
-			arg("value", "string", "Whole number, on or off", "required"), arg("fan", "string", "Fan name from printer_status"), arg("option", "string", "Option name from printer_status"), arg("extruder", "integer", "For printers with several nozzles")}, mcpDevice},
+			arg("value", "string", "Whole number, on or off", "required"), arg("fan", "string", "Fan name from printer_status"), arg("option", "string", "Option name from printer_status"), arg("extruder", "integer", "For printers with several nozzles"), arg("confirm", "boolean", "User agreed; needed for heat, fans, speed, flow and Z")}, mcpDevice},
 		{"printer_ams", "Filament trays (AMS, CFS): list them, set what is in one, choose its library filament, load, unload, read a spool tag or dry.", "danger", []mcpArg{
 			printer, arg("action", "string", "Default list. assign picks the library filament for slicing. dry with hours=0 stops", "list", "refresh", "set_tray", "assign", "unassign", "load", "unload", "read_tag", "dry"),
-			arg("slot", "string", "Like ams0.2 or ext"), arg("filament", "string", "Library filament"), arg("colour", "string", "#RRGGBB"), arg("type", "string", "Like PLA"), arg("unit", "integer", "AMS unit to dry"), arg("temp", "integer", ""), arg("hours", "integer", ""), arg("confirm", "boolean", "Needed to load, unload and dry"), verbose}, mcpAMS},
+			arg("slot", "string", "Like ams0.2 or ext"), arg("filament", "string", "Library filament"), arg("colour", "string", "#RRGGBB"), arg("type", "string", "Like PLA"), arg("unit", "integer", "AMS unit to dry"), arg("temp", "integer", "Drying °C"), arg("hours", "integer", "Drying time"), arg("confirm", "boolean", "Needed to load, unload, read_tag and dry"), verbose}, mcpAMS},
 		{"printer_macro", "Run a Klipper macro or raw G-code. Without name or gcode it lists the macros.", "danger", []mcpArg{
 			printer, arg("name", "string", "Macro"), arg("gcode", "string", "One or more lines"), arg("while_printing", "boolean", "Send gcode during a print"), arg("wait_seconds", "integer", "Default 10"), confirm}, mcpMacro},
 		{"printer_skip_objects", "Skip failed objects of a running print. Without objects it lists them.", "danger", []mcpArg{printer, arg("objects", "strings", "Object ids"), confirm}, mcpSkip},
 		{"printer_manage", "Find printers on the network and add, change, test or delete their connections.", "danger", []mcpArg{
 			arg("action", "string", "Default list. save adds or changes; fields you leave out keep their value", "list", "discover", "test", "save", "adopt", "delete"),
-			arg("printer", "string", "Library printer"), arg("kind", "string", "", sortedKeys(printerDrivers)...),
-			arg("name", "string", ""), arg("host", "string", "IP, for Bambu, Creality and Flashforge"), arg("url", "string", "For HTTP printers"), arg("serial", "string", ""), arg("access_code", "string", ""), arg("key", "string", "API key or password"),
-			arg("auth", "string", "PrusaLink", "apikey", "digest"), arg("username", "string", ""), arg("slug", "string", "Repetier"), arg("model", "string", ""), arg("web_ui", "string", ""), arg("clear_key", "boolean", ""), arg("id", "string", "Unassigned connection to adopt"), confirm}, mcpManage},
+			arg("printer", "string", "Library printer"), arg("kind", "string", "Connection type", sortedKeys(printerDrivers)...),
+			arg("name", "string", "Own name"), arg("host", "string", "IP, for Bambu, Creality and Flashforge"), arg("url", "string", "For HTTP printers"), arg("serial", "string", "Bambu, Flashforge"), arg("access_code", "string", "Bambu, Flashforge"), arg("key", "string", "API key or password"),
+			arg("auth", "string", "PrusaLink", "apikey", "digest"), arg("username", "string", "PrusaLink"), arg("slug", "string", "Repetier"), arg("model", "string", "Printer model"), arg("web_ui", "string", "Address of its web page"), arg("clear_key", "boolean", "Forget the saved key"), arg("id", "string", "Unassigned connection to adopt"), confirm}, mcpManage},
 		{"printer_credentials", "Stored address, serial, access code, API key or password of a printer, with MQTT, FTPS, Moonraker or OctoPrint connection details, so you can talk to it directly when no other tool fits. Needs an admin token.", "read", []mcpArg{printer}, mcpCredentials},
 		{"camera_snapshot", "Photo of the build plate from the printer's camera.", "read", []mcpArg{printer, arg("camera", "string", "Id or name"), arg("max_px", "integer", "Longest side, default 1024, 0 for full size"), arg("output_path", "string", "Save the JPEG here instead", "files")}, mcpCamera},
 		{"printer_job_thumbnail", "Picture of the model a printer is working on.", "read", []mcpArg{printer, arg("output_path", "string", "Save the PNG here instead", "files")}, mcpJobThumbnail},

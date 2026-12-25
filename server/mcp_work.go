@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/OrcaSlicer/OrcaSlicer/server/cli"
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
@@ -217,11 +220,15 @@ func (a *mcpAPI) project(name string, archived bool) (*mcpProjectMeta, error) {
 	}
 	id, err := matchName("project", name, ids, names, true)
 	if err != nil {
-		return nil, mcpBad("name_ambiguous", "use the project id from projects action=list", "%v", err)
+		return nil, mcpNear(err, "name_ambiguous", "use the project id from projects action=list")
 	}
 	at := slices.IndexFunc(list, func(p mcpProjectMeta) bool { return p.ID == id })
 	if id == "" || at < 0 {
-		return nil, mcpBad("project_unknown", "projects action=list", "no project matches %q", name)
+		known := []string{}
+		for _, p := range list {
+			known = append(known, p.Name)
+		}
+		return nil, mcpMissing("project_unknown", "projects action=list", name, fmt.Sprintf("no project matches %q", name), known)
 	}
 	return &list[at], nil
 }
@@ -451,13 +458,24 @@ func mcpLibraryTool(a *mcpAPI, in mcpArgs) (any, error) {
 func (a *mcpAPI) importProfiles(in mcpArgs) (any, error) {
 	name, raw := filepath.Base(in.or("filename", "profile.json")), []byte(nil)
 	var err error
-	if path := in.text("file_path"); path != "" {
-		name = filepath.Base(path)
-		raw, err = os.ReadFile(path)
-	} else if text := in.text("content_base64"); text != "" {
+	if text := in.text("content_base64"); text != "" {
 		raw, err = base64.StdEncoding.DecodeString(text)
+	} else if in.has("file_path") || in.has("sha256") {
+		f, given, failed := a.contents(in)
+		if failed != nil {
+			return nil, failed
+		}
+		defer f.Close()
+		if given != "." {
+			name = given
+		}
+		raw, err = io.ReadAll(f)
 	} else {
-		return nil, mcpBad("argument_missing", "pass file_path, or content_base64 and filename", "import needs a profile file")
+		next := "pass file_path"
+		if !a.offers() {
+			next = mcpRemoteFiles
+		}
+		return nil, mcpBad("argument_missing", next, "import needs a profile file")
 	}
 	if err != nil {
 		return nil, mcpBad("file_unreadable", "check the file", "%v", err)
@@ -634,12 +652,10 @@ func (a *mcpAPI) addCatalog(in mcpArgs, kind string) (any, error) {
 		names[e.ID] = e.ID
 	}
 	product, err := matchName("bundled "+kind, in.text("name"), ids, names, true)
-	if err != nil || product == "" {
-		message := fmt.Sprintf("no bundled %s matches %q", kind, in.text("name"))
-		if err != nil {
-			message = err.Error()
-		}
-		return nil, mcpBad(kind+"_unknown", "list_profiles kind="+mcpKinds[kind]+" query=...", "%s", message)
+	if next := "list_profiles kind=" + mcpKinds[kind] + " query=..."; err != nil {
+		return nil, mcpNear(err, kind+"_unknown", next)
+	} else if product == "" {
+		return nil, mcpMissing(kind+"_unknown", next, in.text("name"), fmt.Sprintf("no bundled %s matches %q", kind, in.text("name")), ids)
 	}
 	id := "profile:" + randomText(12)
 	record := map[string]any{"id": id, "name": in.or("as", product), "revision": 0}
@@ -816,14 +832,19 @@ func mcpListProfiles(a *mcpAPI, in mcpArgs) (any, error) {
 	if err := mcpTogether(func() error { return a.get("/api/v1/"+kind, &reply) }, func() (err error) { lib, err = a.library(); return }); err != nil {
 		return nil, err
 	}
-	own := []string{}
+	own, every := []string{}, []string{}
 	for _, r := range map[string][]mcpRecord{"printers": lib.printers(), "filaments": lib.Filaments, "processes": lib.Processes}[kind] {
-		if (len(r.Archived) == 0 || string(r.Archived) == "null") && fits(r.Name+" "+r.Product+" "+r.ID) {
+		if len(r.Archived) > 0 && string(r.Archived) != "null" {
+			continue
+		}
+		every = append(every, r.Name)
+		if fits(r.Name + " " + r.Product + " " + r.ID) {
 			own = append(own, r.Name)
 		}
 	}
 	bundled, total := []string{}, 0
 	for _, e := range reply.Catalog {
+		every = append(every, e.ID)
 		if !fits(e.ID + " " + e.Vendor + " " + e.Brand + " " + e.Type) {
 			continue
 		}
@@ -834,6 +855,9 @@ func mcpListProfiles(a *mcpAPI, in mcpArgs) (any, error) {
 	out := map[string]any{"library": own, "bundled": bundled, "bundled_total": total}
 	if total > len(bundled) {
 		out["next"] = "narrow it with query, or raise limit"
+	}
+	if near := cli.Closest(in.text("query"), every, 5); total+len(own) == 0 && len(near) > 0 {
+		out["suggestions"] = near
 	}
 	if kind == "printers" && total > 0 {
 		out["note"] = "to slice for a bundled printer add its nozzle, like \"" + bundled[0] + " 0.4 nozzle\""
@@ -1057,6 +1081,37 @@ func mcpStatus(a *mcpAPI, in mcpArgs) (any, error) {
 	return out, nil
 }
 
+var (
+	mcpHarmless = regexp.MustCompile(`^(POST /api/print-queue|(PATCH|DELETE) /api/print-queue/[^/]+|(PUT|DELETE) /api/printer-slots/[^/]+/[^/]+|POST /api/printer-connections/[^/]+/(ams|tray)|POST /api/jobs/[^/]+/send/cancel)$`)
+	mcpErasing  = regexp.MustCompile(`^(DELETE /.*|POST /api/(backup|dev/reset|projects/[^/]+/archive|folders/[^/]+/delete))$`)
+)
+
+func mcpNeedsConsent(method, path string, body json.RawMessage) string {
+	u, err := url.Parse(path)
+	if err != nil || method == "GET" {
+		return ""
+	}
+	canonicalAPIPath(u)
+	r := &http.Request{Method: method, URL: u, Header: http.Header{}}
+	plain, ok := scopePath(r)
+	route := method + " " + plain
+	var send struct {
+		DryRun bool `json:"dry_run"`
+	}
+	_ = json.Unmarshal(body, &send)
+	switch {
+	case !ok:
+		return "that request"
+	case mcpHarmless.MatchString(route), send.DryRun && strings.HasPrefix(plain, "/api/jobs/") && strings.HasSuffix(plain, "/send"):
+		return ""
+	case mcpErasing.MatchString(route):
+		return "deleting or replacing data"
+	case routeScope(r) == "print":
+		return "controlling a printer"
+	}
+	return ""
+}
+
 func mcpAPITool(a *mcpAPI, in mcpArgs) (any, error) {
 	path := in.text("path")
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.Contains(path, "\\") {
@@ -1066,9 +1121,25 @@ func mcpAPITool(a *mcpAPI, in mcpArgs) (any, error) {
 		path = "/api/v1" + path
 	}
 	method := in.or("method", "GET")
+	if what := mcpNeedsConsent(method, path, in["body"]); what != "" {
+		if err := in.confirmed(what); err != nil {
+			return nil, err
+		}
+	}
 	var body any
 	if in.has("body") {
 		body = mcpUpload{bytes.NewReader(in["body"]), "application/json"}
+	} else if in.has("file_path") || in.has("sha256") {
+		f, _, err := a.contents(in)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		body = mcpUpload{f, "application/octet-stream"}
+	}
+	target := in.text("output_path")
+	if target != "" && method != "GET" {
+		return nil, mcpBad("argument_invalid", "leave out output_path", "output_path only works with GET")
 	}
 	headers := map[string]string{}
 	_ = json.Unmarshal(in["headers"], &headers)
@@ -1077,6 +1148,16 @@ func mcpAPITool(a *mcpAPI, in mcpArgs) (any, error) {
 		return nil, err
 	}
 	defer stop()
+	if target != "" {
+		if err := mcpSave(target, resp.Body); err != nil {
+			return nil, err
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"path": target, "bytes": info.Size()}, nil
+	}
 	limit := max(1, min(in.whole("max_bytes", 20000), 2<<20))
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
@@ -1098,7 +1179,7 @@ func mcpAPITool(a *mcpAPI, in mcpArgs) (any, error) {
 	if json.Compact(&compact, raw) == nil {
 		raw = compact.Bytes()
 	} else if strings.HasPrefix(kind, "application/octet-stream") || strings.HasPrefix(kind, "application/zip") {
-		return map[string]any{"bytes": len(raw), "content_type": kind, "next": "download_job saves slices; this tool only shows text"}, nil
+		return map[string]any{"bytes": len(raw), "content_type": kind, "next": "this tool shows text; download_job saves slices, and output_path saves any GET"}, nil
 	}
 	if len(raw) > limit {
 		return fmt.Sprintf("%s\n... cut at %d of %d bytes; narrow it with select, or raise max_bytes%s", strings.ToValidUTF8(string(raw[:limit]), ""), limit, len(raw), mcpKeysOf(raw)), nil
@@ -1160,40 +1241,40 @@ func mcpSelect(raw json.RawMessage, path string) (json.RawMessage, error) {
 }
 
 func mcpWorkTools() []mcpTool {
-	verbose := arg("verbose", "boolean", "")
+	verbose := arg("verbose", "boolean", "Full answer")
 	confirm := arg("confirm", "boolean", "User agreed")
 	cleared := arg("bed_cleared", "boolean", "true once the plate is empty; camera_snapshot shows it")
 	accept := arg("accept", "strings", "Problem texts the user accepts")
 	trays := arg("trays", "object", "{\"1\":\"ams0.2\"}")
 	return []mcpTool{
 		{"list_profiles", "Find exact names: printers, processes, filaments, slicing methods, or slicer settings with their keys and allowed values.", "read", []mcpArg{
-			arg("kind", "string", "", "required", "printers", "processes", "filaments", "methods", "settings"), arg("query", "string", "Words to match"), arg("printer", "string", "Methods this printer can use"), arg("limit", "integer", "Default 25")}, mcpListProfiles},
+			arg("kind", "string", "What to list", "required", "printers", "processes", "filaments", "methods", "settings"), arg("query", "string", "Words to match"), arg("printer", "string", "Methods this printer can use"), arg("limit", "integer", "Default 25")}, mcpListProfiles},
 		{"resolve_profiles", "The settings a slice would really use for a library printer, process and filaments.", "read", []mcpArg{
-			arg("printer", "string", "", "required"), arg("process", "string", ""), arg("filaments", "strings", ""), arg("keys", "strings", "Default: the usual ones"), verbose}, mcpResolveProfiles},
+			arg("printer", "string", "Library printer", "required"), arg("process", "string", "Default: the printer's"), arg("filaments", "strings", "Default: the loaded ones"), arg("keys", "strings", "Default: the usual ones"), verbose}, mcpResolveProfiles},
 		{"print_queue", "Prints waiting for a printer: list, add, move, remove or start them.", "danger", []mcpArg{
 			arg("action", "string", "Default list", "list", "add", "move", "remove", "start"), arg("id", "string", "Queue item"), arg("job_id", "string", "Slice to add"), arg("print_id", "string", "Earlier print to add"),
 			arg("printer", "string", "Empty means any that fits"), arg("before", "string", "Move in front of this item, empty for last"), arg("options", "object", mcpSendOptions), cleared, accept, trays, confirm, verbose}, mcpQueue},
 		{"reprints", "Earlier prints: list them, check which printers fit, or print one again.", "danger", []mcpArg{
-			arg("action", "string", "Default list", "list", "check", "thumbnail", "start"), arg("print_id", "string", ""), arg("printer", "string", ""), arg("limit", "integer", "Default 10"), arg("offset", "integer", ""), cleared, accept, trays, confirm, verbose}, mcpReprints},
+			arg("action", "string", "Default list", "list", "check", "thumbnail", "start"), arg("print_id", "string", "Id from list"), arg("printer", "string", "Printer name or id"), arg("limit", "integer", "Default 10"), arg("offset", "integer", "Skip this many"), cleared, accept, trays, confirm, verbose}, mcpReprints},
 		{"projects", "Saved projects: list, read, slice, rename, copy, trash, and their version history.", "danger", []mcpArg{
 			arg("action", "string", "Default list", "list", "get", "slice", "versions", "seal", "attach_slice", "open_slice", "rename", "duplicate", "move", "archive", "restore"), arg("project", "string", "Id or name"), arg("query", "string", "Name filter"), arg("name", "string", "New name"),
-			arg("version", "integer", ""), arg("job_id", "string", "Slice to attach"), arg("folder", "string", "Folder id, empty for none"), arg("archived", "boolean", "List the trash"), arg("limit", "integer", "Default 20"), arg("wait_seconds", "integer", ""), confirm, verbose}, mcpProjects},
+			arg("version", "integer", "Number from versions"), arg("job_id", "string", "Slice to attach"), arg("folder", "string", "Folder id, empty for none"), arg("archived", "boolean", "List the trash"), arg("limit", "integer", "Default 20"), arg("wait_seconds", "integer", "0-55, default 25"), confirm, verbose}, mcpProjects},
 		{"workspace", "The plate open in the app right now. Read it, or edit it live: add, move, scale or remove objects, change settings or profiles, then slice it. Edits show up on the user's screen.", "danger", []mcpArg{
 			arg("action", "string", "Default get", "get", "edit", "open", "slice"), arg("project", "string", "Default: the open one"),
-			arg("edits", "objects", mcpEditText), arg("take_over", "boolean", "Edit although someone has it open; ask first"), arg("wait_seconds", "integer", ""), verbose}, mcpWorkspace},
+			arg("edits", "objects", mcpEditText), arg("take_over", "boolean", "Edit although someone has it open; ask first"), arg("wait_seconds", "integer", "0-55, default 25"), verbose}, mcpWorkspace},
 		{"library", "Profiles and folders: add printers and filaments, change, import, export or remove profiles, fetch models from a link.", "danger", []mcpArg{
 			arg("action", "string", "Default get", "get", "add_printer", "add_filament", "record", "update", "archive", "restore", "import", "export", "import_url", "folders", "create_folder", "rename_folder", "delete_folder"),
-			arg("kind", "string", "", "printer", "filament", "process"), arg("name", "string", "Profile, bundled product or folder name"), arg("as", "string", "Own name for an added profile"), arg("nozzle", "string", "Default 0.4"), arg("filaments", "strings", "Slots of an added printer"),
-			arg("fields", "object", "Record fields to change; record shows them"), arg("printer", "string", "Export for this printer"), arg("url", "string", ""), arg("id", "string", "Folder id"), arg("parent", "string", "Folder id"),
-			arg("file_path", "string", "Profile to import", "files"), arg("content_base64", "string", ""), arg("filename", "string", ""), arg("output_path", "string", "Where to export", "files"), confirm, verbose}, mcpLibraryTool},
+			arg("kind", "string", "Profile type", "printer", "filament", "process"), arg("name", "string", "Profile, bundled product or folder name"), arg("as", "string", "Own name for an added profile"), arg("nozzle", "string", "Default 0.4"), arg("filaments", "strings", "Slots of an added printer"),
+			arg("fields", "object", "Record fields to change; record shows them"), arg("printer", "string", "Export for this printer"), arg("url", "string", "Model page or file"), arg("id", "string", "Folder id"), arg("parent", "string", "Folder id"),
+			arg("file_path", "string", "Profile to import", "files"), arg("sha256", "string", "Or one already sent to /api/v1/files"), arg("content_base64", "string", "Or its bytes"), arg("filename", "string", "Needed with sha256 and content_base64"), arg("output_path", "string", "Where to export", "files"), confirm, verbose}, mcpLibraryTool},
 		{"settings", "Server settings, disk usage and logs.", "danger", []mcpArg{
-			arg("action", "string", "Default get", "get", "update", "storage", "logs", "clear_caches", "clear_jobs"), arg("values", "object", "Like {\"low_memory\":true}"), arg("lines", "integer", "Log lines, default 50"), arg("query", "string", "Filter"), confirm, verbose}, mcpSettings},
+			arg("action", "string", "Default get", "get", "update", "storage", "logs", "clear_caches", "clear_jobs"), arg("values", "object", "Like {\"max_jobs\":2}"), arg("lines", "integer", "Log lines, default 50"), arg("query", "string", "Filter"), confirm, verbose}, mcpSettings},
 		{"tokens", "Access tokens: list, create or revoke. Admin only.", "danger", []mcpArg{
-			arg("action", "string", "Default list", "list", "create", "revoke"), arg("name", "string", ""), arg("scopes", "strings", "read, slice, print, admin"), arg("id", "string", ""), confirm}, mcpTokens},
+			arg("action", "string", "Default list", "list", "create", "revoke"), arg("name", "string", "Name for a new token"), arg("scopes", "strings", "read, slice, print, admin"), arg("id", "string", "Token to revoke"), confirm}, mcpTokens},
 		{"status", "Server version, engine health and load.", "read", []mcpArg{verbose}, mcpStatus},
 		{"api", "Any other endpoint of the HTTP API. api path=/openapi.json select=paths lists them.", "danger", []mcpArg{
-			arg("path", "string", "Like /projects", "required"), arg("method", "string", "Default GET", "GET", "POST", "PUT", "PATCH", "DELETE"), arg("body", "json", ""), arg("headers", "object", ""),
-			arg("select", "string", "Part of the answer, like settings.max_jobs or 0.id or *.name"), arg("max_bytes", "integer", "Default 20000")}, mcpAPITool},
+			arg("path", "string", "Like /projects", "required"), arg("method", "string", "Default GET", "GET", "POST", "PUT", "PATCH", "DELETE"), arg("body", "json", "JSON to send"), arg("file_path", "string", "Local file to send as the body", "files"), arg("sha256", "string", "Or one already sent to /api/v1/files"), arg("headers", "object", "Extra headers"),
+			arg("select", "string", "Part of the answer, like settings.max_jobs or 0.id or *.name"), arg("max_bytes", "integer", "Default 20000"), arg("output_path", "string", "Save the answer here instead", "files"), arg("confirm", "boolean", "User agreed; needed to control a printer or delete data")}, mcpAPITool},
 	}
 }
 

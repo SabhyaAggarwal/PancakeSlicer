@@ -145,16 +145,10 @@ func (c *call) save(method, path string, body any, name string) error {
 		_, err := c.Do(method, path, body, nil, c.out)
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+	return saveTo(name, func(w io.Writer) error {
+		_, err := c.Do(method, path, body, nil, w)
 		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(name), ".pancake-output-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = c.Do(method, path, body, nil, f)
-	return place(f, name, err)
+	})
 }
 
 func (c *call) saved(name string, extra map[string]any) {

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/cli"
 )
 
 const mcpBodyLimit = 96 << 20
@@ -81,8 +83,9 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, inner http.Han
 		writeJSON(w, 400, problem)
 		return
 	}
+	bridged := r.Header.Get(cli.FilesHeader) != ""
 	reply := (*mcpServer)(nil).answer(r.Context(), func(ctx context.Context) *mcpAPI {
-		return &mcpAPI{ctx: ctx, transport: host, host: host, names: names}
+		return &mcpAPI{ctx: ctx, transport: host, host: host, names: names, bridged: bridged}
 	}, requests, batch)
 	if reply == nil {
 		w.WriteHeader(http.StatusAccepted)

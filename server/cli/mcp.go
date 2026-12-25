@@ -42,6 +42,8 @@ var errNoMCP = errors.New("this server has no /mcp")
 
 const bridgeOutput = 60 << 10
 
+const filesHelp = "file_path and output_path are files on this computer. They are copied to and from the server for you."
+
 const bridgeHelp = "Files on this computer go through the pancake tool, which runs the pancake command line here: " +
 	`{"args":["slice","part.stl","--printer","P1S","-o","part.gcode"]}. ` +
 	`Use {"args":["help"]} for every command and {"args":["preview","SLICE","-o","-"]} for an inline picture. ` +
@@ -124,6 +126,7 @@ func (b *bridge) reply(id json.RawMessage, result any) {
 
 func (b *bridge) handle(ctx context.Context, m message, line []byte) {
 	silent := len(m.ID) == 0 || string(m.ID) == "null"
+	var finish func(message) any
 	switch m.Method {
 	case "initialize":
 		b.mu.Lock()
@@ -172,6 +175,17 @@ func (b *bridge) handle(ctx context.Context, m message, line []byte) {
 			b.reply(m.ID, b.runTool(p.Arguments.Args, p.Arguments.Stdin, p.Arguments.Confirm))
 			return
 		}
+		next, local, problem := b.localFiles(ctx, line)
+		if problem == nil && local != nil {
+			problem = local.direct()
+		}
+		if problem != nil {
+			b.reply(m.ID, problem)
+			return
+		}
+		if line = next; local != nil {
+			finish = func(m message) any { return local.finish(m.Result) }
+		}
 	}
 	replies, err := b.forward(ctx, line)
 	if silent || ctx.Err() != nil {
@@ -179,6 +193,10 @@ func (b *bridge) handle(ctx context.Context, m message, line []byte) {
 	}
 	if err == nil && len(replies) > 0 {
 		for _, reply := range replies {
+			if finish != nil && len(reply.Result) > 0 {
+				b.reply(m.ID, finish(reply))
+				continue
+			}
 			b.write(reply)
 		}
 		return
@@ -216,7 +234,7 @@ func (b *bridge) welcome(ctx context.Context, protocol string) any {
 				continue
 			}
 			text, _ := result["instructions"].(string)
-			result["instructions"] = strings.TrimSpace(text + "\n" + bridgeHelp)
+			result["instructions"] = strings.TrimSpace(text + "\n" + filesHelp)
 			return result
 		}
 	}
@@ -279,7 +297,7 @@ func (b *bridge) post(ctx context.Context, line []byte, session string) ([]messa
 	defer c.HTTP.CloseIdleConnections()
 	c.HTTP.Transport.(*http.Transport).ResponseHeaderTimeout = 0
 	c.Ctx = ctx
-	headers := map[string]string{"Accept": "application/json, text/event-stream"}
+	headers := map[string]string{"Accept": "application/json, text/event-stream", FilesHeader: "1"}
 	b.mu.Lock()
 	if session != "" {
 		headers["Mcp-Session-Id"] = session
@@ -340,22 +358,16 @@ func (b *bridge) tools(ctx context.Context, m message, line []byte) {
 	local := map[string]any{"name": "pancake", "description": "Run a pancake command on this computer, with access to its files. args are the words after pancake; a printer is its name or part of it. " +
 		"args=[\"help\",\"slice\"] explains one command. Commands: " + strings.Join(names, ", ") + ".",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"args"}, "properties": map[string]any{
-			"args":    map[string]any{"type": "array", "items": map[string]string{"type": "string"}},
+			"args":    map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Words after pancake"},
 			"stdin":   map[string]string{"type": "string", "description": "Text for a - argument"},
 			"confirm": map[string]string{"type": "boolean", "description": "Needed to move a printer or delete data"}}}}
 	replies, err := b.forward(ctx, line)
 	if err == nil {
 		for _, reply := range replies {
-			var result map[string]any
-			if json.Unmarshal(reply.Result, &result) != nil || result["tools"] == nil {
-				continue
+			if len(reply.Result) > 0 {
+				b.write(reply)
+				return
 			}
-			list, _ := result["tools"].([]any)
-			if result["nextCursor"] == nil {
-				result["tools"] = append(list, local)
-			}
-			b.reply(m.ID, result)
-			return
 		}
 	}
 	b.reply(m.ID, map[string]any{"tools": []any{local}})
@@ -372,6 +384,9 @@ func textResult(text string, failed bool) map[string]any {
 }
 
 func (b *bridge) runTool(args []string, stdin string, confirm bool) any {
+	if len(args) == 0 {
+		return textResult(`args is missing; it is a list of words, such as ["printers","list"]`, true)
+	}
 	flags := map[string][]string{}
 	words, err := parse(options(common), args, false, flags)
 	if err != nil {

@@ -254,7 +254,7 @@ func TestMCPToolSchemas(t *testing.T) {
 	}
 	local, remote := mcpToolList(true), mcpToolList(false)
 	t.Logf("%d tools, tools/list %d bytes over stdio, %d over HTTP", len(seen), len(local), len(remote))
-	if len(local) > 21000 {
+	if len(local) > 25000 {
 		t.Errorf("tools/list grew to %d bytes", len(local))
 	}
 	if !bytes.Contains(local, []byte(`"file_path"`)) || bytes.Contains(remote, []byte(`"file_path"`)) || bytes.Contains(remote, []byte(`"output_path"`)) {
@@ -334,7 +334,14 @@ func TestMCPPrinters(t *testing.T) {
 		talk.fails(t, "printer_control", map[string]any{"printer": "workshop", "action": "pause"}, "confirm_required", "confirm=true")
 		talk.fails(t, "printer_macro", map[string]any{"printer": "workshop", "name": "NOPE", "confirm": true}, "macro_unknown", "lists the macros")
 		talk.fails(t, "printer_device", map[string]any{"printer": "workshop", "target": "light", "value": "dim"}, "argument_invalid", "on or off")
-		talk.works(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": 55})
+		talk.fails(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": 55}, "confirm_required", "confirm=true")
+		for _, path := range []string{"/printer-connections/profile:q1/device", "/api/printer-connections/profile%3Aq1/device", "/api/v1/printer-connections/profile:q1/%64evice?x=1"} {
+			talk.fails(t, "api", map[string]any{"path": path, "method": "post", "body": map[string]any{"control": "bed", "value": 55}}, "confirm_required", "confirm=true")
+		}
+		if typo := talk.fails(t, "printer_status", map[string]any{"printer": "Workshp Q2"}, "printer_unknown", "list_printers"); fmt.Sprint(typo.fields["suggestions"]) != "[Workshop Q2 Office Q2]" && fmt.Sprint(typo.fields["suggestions"]) != "[Workshop Q2]" {
+			t.Errorf("suggestions = %v", typo.fields)
+		}
+		talk.works(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": 55, "confirm": true})
 		talk.works(t, "printer_macro", map[string]any{"printer": "workshop", "name": "CLEAN_NOZZLE", "confirm": "true"})
 		rig.printer.mu.Lock()
 		scripts := strings.Join(rig.printer.scripts, "\n")
@@ -456,7 +463,7 @@ func TestMCPCredentialScopes(t *testing.T) {
 				t.Errorf("%s token over %s got %s", scope, where, out.Content[0].Text)
 			}
 			talk.works(t, "fleet_overview", nil)
-			control := talk.tool(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": 0})
+			control := talk.tool(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": 0, "confirm": true})
 			if control.IsError != (scope != "print") {
 				t.Errorf("%s token over %s setting the bed: %s", scope, where, control.Content[0].Text)
 			}

@@ -82,8 +82,9 @@ func (t *mcpTool) schema(files bool) map[string]any {
 }
 
 var mcpHints = map[string]map[string]bool{
-	"read":  {"readOnlyHint": true},
-	"write": {"destructiveHint": false},
+	"read":   {"readOnlyHint": true},
+	"write":  {"destructiveHint": false},
+	"danger": {"destructiveHint": true},
 }
 
 var mcpToolLists [2]struct {
@@ -192,14 +193,14 @@ func (in mcpArgs) confirmed(what string) error {
 	return mcpBad("confirm_required", "ask the user, then call again with confirm=true", "%s needs the user's go-ahead", what)
 }
 
-func (t *mcpTool) arguments(raw json.RawMessage, files bool) (mcpArgs, error) {
+func (t *mcpTool) arguments(raw json.RawMessage, files, offered bool) (mcpArgs, error) {
 	in := mcpArgs{}
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && string(trimmed) != "null" && json.Unmarshal(raw, &in) != nil {
 		return nil, mcpBad("arguments_invalid", "send arguments as a JSON object", "%s takes a JSON object", t.Name)
 	}
 	names := make([]string, 0, len(t.args))
 	for _, p := range t.args {
-		if files || !p.files {
+		if offered || !p.files {
 			names = append(names, p.name)
 		}
 	}

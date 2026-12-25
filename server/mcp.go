@@ -251,7 +251,7 @@ func (m *mcpServer) dispatch(ctx context.Context, connect func(context.Context) 
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = mcpToolList(connect(ctx).files)
+		resp.Result = mcpToolList(connect(ctx).offers())
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -349,7 +349,7 @@ func (m *mcpServer) callTool(a *mcpAPI, name string, raw json.RawMessage) any {
 	if tool == nil {
 		return mcpFailed(&mcpProblem{Message: "there is no tool called " + name, Code: "tool_unknown", Known: mcpToolNames(), Next: "tools/list"})
 	}
-	args, err := tool.arguments(raw, a.files)
+	args, err := tool.arguments(raw, a.files, a.offers())
 	if err != nil {
 		return mcpFailed(err)
 	}

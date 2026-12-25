@@ -18,16 +18,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/cli"
 )
 
 type mcpProblem struct {
-	Message  string          `json:"error"`
-	Code     string          `json:"code,omitempty"`
-	Status   int             `json:"status,omitempty"`
-	Recovery string          `json:"recovery,omitempty"`
-	Known    []string        `json:"known,omitempty"`
-	Match    json.RawMessage `json:"match,omitempty"`
-	Next     string          `json:"next,omitempty"`
+	Message     string          `json:"error"`
+	Code        string          `json:"code,omitempty"`
+	Status      int             `json:"status,omitempty"`
+	Recovery    string          `json:"recovery,omitempty"`
+	Suggestions []string        `json:"suggestions,omitempty"`
+	Known       []string        `json:"known,omitempty"`
+	Match       json.RawMessage `json:"match,omitempty"`
+	Next        string          `json:"next,omitempty"`
 }
 
 func (p *mcpProblem) Error() string { return p.Message }
@@ -47,12 +50,26 @@ func mcpBad(code, next, format string, args ...any) *mcpProblem {
 	return &mcpProblem{Message: fmt.Sprintf(format, args...), Code: code, Next: next}
 }
 
+func mcpNear(err error, code, next string) *mcpProblem {
+	return &mcpProblem{Message: err.Error(), Code: code, Suggestions: suggestionsIn(err), Next: next}
+}
+
+func mcpMissing(code, next, query, message string, known []string) *mcpProblem {
+	near := cli.Closest(query, known, 5)
+	problem := &mcpProblem{Message: message + cli.DidYouMean(near), Code: code, Suggestions: near, Next: next}
+	if len(near) == 0 {
+		problem.Known = known[:min(len(known), 30)]
+	}
+	return problem
+}
+
 type mcpAPI struct {
 	ctx         context.Context
 	base, token string
 	headers     map[string]string
 	transport   http.RoundTripper
 	files       bool
+	bridged     bool
 	host        *mcpHost
 	names       *mcpNames
 }
@@ -167,9 +184,11 @@ func (a *mcpAPI) open(method, path string, body any, headers map[string]string) 
 	var p struct {
 		Detail, Error, Code, Recovery, Step, Reason string
 		Match                                       json.RawMessage
+		Suggestions                                 []string
+		Known                                       []string `json:"known_printers"`
 	}
 	_ = json.Unmarshal(raw, &p)
-	problem := &mcpProblem{Message: cmp.Or(p.Detail, p.Error), Code: p.Code, Status: resp.StatusCode, Recovery: cmp.Or(p.Step, p.Recovery), Match: p.Match}
+	problem := &mcpProblem{Message: cmp.Or(p.Detail, p.Error), Code: p.Code, Status: resp.StatusCode, Recovery: cmp.Or(p.Step, p.Recovery), Suggestions: p.Suggestions, Known: p.Known, Match: p.Match}
 	if p.Reason != "" && (p.Code == "" || p.Code == "invalid_request") {
 		problem.Code = p.Reason
 	}
@@ -215,6 +234,29 @@ func (a *mcpAPI) pass(method, path string, body any) (any, error) {
 		return nil, nil
 	}
 	return raw, nil
+}
+
+func (a *mcpAPI) offers() bool { return a.files || a.bridged }
+
+func (a *mcpAPI) contents(in mcpArgs) (io.ReadCloser, string, error) {
+	path, name := in.text("file_path"), in.text("filename")
+	if path == "" {
+		sum := strings.ToLower(in.text("sha256"))
+		if a.host == nil {
+			return nil, "", mcpBad("server_too_old", "pass file_path", "this server can't read an uploaded file here")
+		}
+		if !blobDigest.MatchString(sum) || !a.host.server.blobs.has(sum) {
+			return nil, "", mcpBad("file_missing", mcpAdvice["file_missing"], "the server doesn't have that file")
+		}
+		path = a.host.server.blobs.path(sum)
+	} else {
+		name = cmp.Or(name, filepath.Base(path))
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, "", mcpBad("file_unreadable", "check file_path", "%v", err)
+	}
+	return f, filepath.Base(name), nil
 }
 
 func (a *mcpAPI) upload(path string) (SpecFile, error) {
@@ -327,7 +369,7 @@ func (a *mcpAPI) connection(name string) (*ConnectionView, error) {
 	if len(list) == 0 {
 		next = "printer_manage action=discover, then action=save"
 	}
-	return nil, &mcpProblem{Message: fmt.Sprintf("no connected printer matches %q", name), Code: "printer_unknown", Known: known, Next: next}
+	return nil, mcpMissing("printer_unknown", next, name, fmt.Sprintf("no connected printer matches %q", name), known)
 }
 
 func (a *mcpAPI) match(name string, list []ConnectionView) (*ConnectionView, error) {
@@ -346,7 +388,7 @@ func (a *mcpAPI) match(name string, list []ConnectionView) (*ConnectionView, err
 	}
 	id, err := matchName("printer", name, ids, names, true)
 	if err != nil {
-		return nil, mcpBad("printer_ambiguous", "use the printer id from list_printers", "%v", err)
+		return nil, mcpNear(err, "printer_ambiguous", "use the printer id from list_printers")
 	}
 	at := slices.IndexFunc(list, func(c ConnectionView) bool { return c.Printer == id })
 	if id == "" || at < 0 {
@@ -426,6 +468,8 @@ func mcpAdvise(tool string, args mcpArgs, err error) error {
 		return &p
 	}
 	switch {
+	case p.Code == "profile_unresolved" && len(p.Suggestions) > 0:
+		p.Next = "call again with a name from suggestions"
 	case p.Status == 401:
 		p.Next = mcpAdvice["unauthorized"]
 	case p.Status == 403 && strings.Contains(p.Message, "scope"):

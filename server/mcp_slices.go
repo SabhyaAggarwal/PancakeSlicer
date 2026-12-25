@@ -55,11 +55,14 @@ func (a *mcpAPI) model(in mcpArgs) (SpecFile, error) {
 	}
 	name := filepath.Base(in.or("filename", "model.stl"))
 	next := "pass file_path"
-	if !a.files {
+	if !a.offers() {
 		next = mcpRemoteFiles
 	}
-	if len(given) != 1 {
-		return SpecFile{}, mcpBad("model_missing", next, "give the model one way: file_path, url, sha256 or content_base64")
+	if len(given) == 0 {
+		return SpecFile{}, mcpBad("model_missing", next, "there is no model yet")
+	}
+	if len(given) > 1 {
+		return SpecFile{}, mcpBad("model_missing", next, "give the model one way, not as %s", strings.Join(given, " and "))
 	}
 	if given[0] != "file_path" && given[0] != "url" && in.text("filename") == "" {
 		return SpecFile{}, mcpBad("argument_missing", "call again with filename", "filename tells the format, like part.stl")
@@ -293,7 +296,7 @@ func mcpSlice(a *mcpAPI, in mcpArgs) (any, error) {
 		return nil, err
 	}
 	spec := SliceSpec{Files: []SpecFile{file}, Printer: &ProfileRef{Name: in.text("printer")}, Slot: in.text("slot"), Slots: in.list("slots"), Method: in.text("method"), Output: in.text("output"),
-		Orient: in.on("orient"), Events: in.list("events")}
+		Orient: in.on("orient"), LowMemory: in.on("low_memory"), Events: in.list("events")}
 	_ = json.Unmarshal(in["settings"], &spec.Settings)
 	for key, value := range spec.Settings {
 		var plain any
@@ -473,7 +476,7 @@ func mcpDownload(a *mcpAPI, in mcpArgs) (any, error) {
 		if a.files {
 			return nil, in.need("output_path")
 		}
-		return map[string]any{"path": path, "how": "GET this path on the same server with the same Authorization header", "next": "slice_inspect search=... reads single lines"}, nil
+		return map[string]any{"download": path, "how": "GET this path on the same server with the same Authorization header", "next": "slice_inspect search=... reads single lines"}, nil
 	}
 	resp, stop, err := a.stream(path)
 	if err != nil {
@@ -703,9 +706,9 @@ func (a *mcpAPI) follow(t Transfer, seconds int) (any, error) {
 }
 
 func mcpSend(a *mcpAPI, in mcpArgs) (any, error) {
-	job, file := in.text("job_id"), in.text("file_path")
-	if (job == "") == (file == "") {
-		return nil, mcpBad("argument_missing", "slice_model gives a job_id", "send one thing: job_id, or file_path over stdio")
+	job := in.text("job_id")
+	if (job == "") == (in.text("file_path") == "" && in.text("sha256") == "") {
+		return nil, mcpBad("argument_missing", "slice_model gives a job_id", "send one thing: job_id, or a G-code file")
 	}
 	if in.on("dry_run") {
 		if job == "" {
@@ -725,13 +728,13 @@ func mcpSend(a *mcpAPI, in mcpArgs) (any, error) {
 		start = in.on("start")
 	}
 	var transfer Transfer
-	if file != "" {
-		f, err := os.Open(file)
+	if job == "" {
+		f, name, err := a.contents(in)
 		if err != nil {
-			return nil, mcpBad("file_unreadable", "check file_path", "%v", err)
+			return nil, err
 		}
 		defer f.Close()
-		err = a.do("POST", "/api/v1/printer-connections/"+url.PathEscape(id)+"/files"+mcpQuery("name", filepath.Base(file), "start", strconv.FormatBool(start)), io.Reader(f), nil, &transfer)
+		err = a.do("POST", "/api/v1/printer-connections/"+url.PathEscape(id)+"/files"+mcpQuery("name", name, "start", strconv.FormatBool(start)), io.Reader(f), nil, &transfer)
 		if err != nil {
 			return nil, err
 		}
@@ -749,30 +752,30 @@ func mcpSend(a *mcpAPI, in mcpArgs) (any, error) {
 const mcpSendOptions = "filename, bed_leveling, flow_cali, timelapse, vibration_cali, trays {\"1\":\"ams0.2\"}, override [slot]"
 
 func mcpSliceTools() []mcpTool {
-	job := arg("job_id", "string", "", "required")
-	verbose := arg("verbose", "boolean", "")
+	job := arg("job_id", "string", "Slice id", "required")
+	verbose := arg("verbose", "boolean", "Full answer")
 	return []mcpTool{
-		{"slice_model", "Slice a model for a printer and return time, filament, warnings and head clearance. The printer's own profiles apply unless you name others. For huge models turn on low_memory with settings first.", "write", append(slices.Clone(mcpModelArgs),
+		{"slice_model", "Slice a model for a printer and return time, filament, warnings and head clearance. The printer's own profiles apply unless you name others. For huge models pass low_memory=true.", "write", append(slices.Clone(mcpModelArgs),
 			arg("printer", "string", "Library printer or bundled printer name", "required"),
 			arg("process", "string", "Process profile"), arg("filaments", "strings", "One per slot"),
 			arg("slot", "string", "Printer slot to use, like 2 or ams0.1"), arg("slots", "strings", "Slots in extruder order"),
 			arg("method", "string", "off, nonplanar_top for curved tops, or another id from list_profiles kind=methods"),
 			arg("settings", "object", "Overrides by setting key; list_profiles kind=settings finds keys"),
 			arg("copies", "integer", "Arranged on the plate"), arg("scale", "number", "1 is original size"), arg("rotate", "numbers", "[x,y,z] degrees"), arg("orient", "boolean", "Pick the best side down"),
-			arg("plate_index", "integer", "Plate of a 3MF"), arg("events", "strings", "Like 5.2:pause or 10:change:2"), arg("output", "string", "", "gcode", "gcode.3mf"),
+			arg("plate_index", "integer", "Plate of a 3MF"), arg("events", "strings", "Like 5.2:pause or 10:change:2"), arg("output", "string", "File type", "gcode", "gcode.3mf"), arg("low_memory", "boolean", "Slower, for huge models"),
 			arg("wait_seconds", "integer", "0-55, default 25"), verbose), mcpSlice},
 		{"get_job", "State and result of a slice, waiting for it if asked.", "read", []mcpArg{job, arg("wait_seconds", "integer", "0-55, default 0"), verbose}, mcpGetJob},
-		{"list_jobs", "Recent slices, newest first.", "read", []mcpArg{arg("state", "string", "", "active", "done", "failed", "cancelled"), arg("limit", "integer", "Default 10")}, mcpListJobs},
-		{"cancel_job", "Cancel a slice, or delete a finished one.", "danger", []mcpArg{job, arg("delete", "boolean", ""), arg("confirm", "boolean", "Needed to delete")}, mcpCancelJob},
+		{"list_jobs", "Recent slices, newest first.", "read", []mcpArg{arg("state", "string", "Only these", "active", "done", "failed", "cancelled"), arg("limit", "integer", "Default 10")}, mcpListJobs},
+		{"cancel_job", "Cancel a slice, or delete a finished one.", "danger", []mcpArg{job, arg("delete", "boolean", "Delete it"), arg("confirm", "boolean", "Needed to delete")}, mcpCancelJob},
 		{"slice_inspect", "Check a finished slice: temperatures, flow, layer times, adhesion, risky spots, curved area. With search it finds G-code lines.", "read", []mcpArg{job, arg("search", "string", "Text or regular expression"), arg("limit", "integer", "Lines, default 20")}, mcpInspect},
 		{"slice_compare", "What changed between two slices.", "read", []mcpArg{job, arg("compare_to", "string", "Second job id", "required"), verbose}, mcpCompare},
-		{"slice_render", "Picture of the toolpaths: four views, or one layer.", "read", []mcpArg{job, arg("mode", "string", "Default sheet", "sheet", "layer"), arg("layer", "integer", ""), arg("z", "number", "mm"), arg("bbox", "string", "x0,y0,x1,y1 in mm"), arg("zoom", "string", "Like hotspot:0 from slice_inspect"),
-			arg("color_by", "string", "", "feature", "speed", "flow", "extruder", "z_delta"), arg("show_travels", "boolean", ""), arg("compare_to", "string", "Second job id"), arg("output_path", "string", "Save the PNG here instead", "files")}, mcpRender},
+		{"slice_render", "Picture of the toolpaths: four views, or one layer.", "read", []mcpArg{job, arg("mode", "string", "Default sheet", "sheet", "layer"), arg("layer", "integer", "Layer number"), arg("z", "number", "mm"), arg("bbox", "string", "x0,y0,x1,y1 in mm"), arg("zoom", "string", "Like hotspot:0 from slice_inspect"),
+			arg("color_by", "string", "Colours", "feature", "speed", "flow", "extruder", "z_delta"), arg("show_travels", "boolean", "Draw travel moves"), arg("compare_to", "string", "Second job id"), arg("output_path", "string", "Save the PNG here instead", "files")}, mcpRender},
 		{"top_surfaces", "Which top surfaces of a model a printer can print curved, and why others stay flat.", "read", append(slices.Clone(mcpModelArgs),
-			arg("printer", "string", "Library printer"), arg("head", "string", "Print head profile instead of printer"), arg("max_angle", "number", "Default 45"), arg("ignore_duct", "boolean", ""), arg("rot_z", "number", "Degrees"), verbose), mcpTopSurfaces},
-		{"download_job", "Save the G-code or .gcode.3mf of a finished slice.", "read", []mcpArg{job, arg("output_path", "string", "", "required", "files"), arg("format", "string", "", "gcode", "gcode.3mf")}, mcpDownload},
+			arg("printer", "string", "Library printer"), arg("head", "string", "Print head profile instead of printer"), arg("max_angle", "number", "Default 45"), arg("ignore_duct", "boolean", "Leave the fan duct out of the check"), arg("rot_z", "number", "Degrees"), verbose), mcpTopSurfaces},
+		{"download_job", "Save the G-code or .gcode.3mf of a finished slice.", "read", []mcpArg{job, arg("output_path", "string", "Where to save it", "required", "files"), arg("format", "string", "File type", "gcode", "gcode.3mf")}, mcpDownload},
 		{"send_job", "Send a slice to a printer and start it. dry_run=true only checks. Waits for the upload.", "danger", []mcpArg{
-			arg("job_id", "string", ""), arg("file_path", "string", "A .gcode or .gcode.3mf instead of job_id", "files"), arg("printer", "string", "Connected printer", "required"), arg("start", "boolean", "Default true for job_id, false for file_path"),
-			arg("options", "object", mcpSendOptions), arg("dry_run", "boolean", ""), arg("wait_seconds", "integer", "Default 20"), arg("confirm", "boolean", "User agreed")}, mcpSend},
+			arg("job_id", "string", "Slice id"), arg("file_path", "string", "A .gcode or .gcode.3mf instead of job_id", "files"), arg("sha256", "string", "Or one already sent to /api/v1/files"), arg("filename", "string", "Needed with sha256"), arg("printer", "string", "Connected printer", "required"), arg("start", "boolean", "Default true for job_id, false for a file"),
+			arg("options", "object", mcpSendOptions), arg("dry_run", "boolean", "Only check"), arg("wait_seconds", "integer", "Default 20"), arg("confirm", "boolean", "User agreed")}, mcpSend},
 	}
 }
