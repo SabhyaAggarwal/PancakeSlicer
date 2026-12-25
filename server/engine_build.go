@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"slices"
 )
@@ -41,6 +42,20 @@ func checkEngineBuild(c *Config) error {
 	resources, err := bundleResourceHash(c.Resources)
 	if err != nil {
 		return fmt.Errorf("engine resources %s unreadable: %w", c.Resources, err)
+	}
+	if c.CustomEngine && binary != manifest.Binary {
+		log.Printf("WARNING: using the custom engine %s (sha256 %s); this service was built with %s", c.Tool, binary, manifest.Binary)
+		var record map[string]any
+		if err := json.Unmarshal(raw, &record); err != nil {
+			return err
+		}
+		record["binary_sha256"], record["resources_sha256"], record["print_qualified"] = binary, resources, false
+		custom, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		c.Engine = EngineBuild{Manifest: custom, Binary: binary, Resources: resources, Unqualified: "a custom engine is in use"}
+		return nil
 	}
 	if binary != manifest.Binary {
 		return fmt.Errorf("engine %s is not the engine this service was built with (sha256 %s, manifest %s names %s for engine %s); install the engine from the same release as the service", c.Tool, binary, c.SurfaceManifest, manifest.Binary, manifest.Source)

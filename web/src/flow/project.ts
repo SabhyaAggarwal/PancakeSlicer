@@ -1,3 +1,4 @@
+import { takeLanding } from '../landing';
 import { openingBusy } from '../state/busy';
 import { useSyncExternalStore } from 'react';
 import { clearPlate } from '../actions';
@@ -342,7 +343,7 @@ async function route() {
       epoch++; opening++;
       adopt(() => { leaveDocument(); clearPlateJobs(); clearPlate(); newDocument(true); });
       versionView.send({ type: 'LATEST' });
-      project.send({ type: 'BLANK' }); setState({ tab: 'prepare' });
+      project.send({ type: 'BLANK' }); setState((s) => ({ tab: takeLanding(s.tab) }));
     } else { writeRoute('/', true); await route(); }
   } catch (e) { toast('project_failed', { detail: errorText(e) }); }
   finally { if (mine === routeVersion) routing = false; }

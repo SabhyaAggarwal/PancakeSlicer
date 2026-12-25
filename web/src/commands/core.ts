@@ -17,7 +17,9 @@ import { assembly, setAssembly } from '../plater/assembly';
 import { openGcode } from '../preview/jump';
 import { setThemePref } from '../theme';
 import { canEditLayers } from '../components/LayerHeight';
-import { registerCommand, type Command } from './registry';
+import { exportKind } from '../export-format';
+import { openSettings } from '../app-settings/open';
+import { registerCommand, registerProvider, type Command } from './registry';
 import { reportProblem } from '../build-info';
 
 const s = getState;
@@ -77,7 +79,7 @@ export const CORE: Command[] = [
   { id: 'edit.deleteall', title: 'Delete all', group: 'Edit', keys: 'Mod+Del', keywords: 'clear remove', enabled: objects, run: deleteAll },
   { id: 'edit.clone', title: 'Clone selected…', group: 'Edit', keys: 'Mod+D', keywords: 'duplicate copies', enabled: noProject(selection), run: app('clone') },
   { id: 'edit.rename', title: 'Rename', group: 'Edit', keys: 'F2', enabled: selection, run: () => startRename() },
-  { id: 'edit.prefs', title: 'Preferences', group: 'Edit', keys: 'Mod+P', keywords: 'settings options', run: app('preferences') },
+  { id: 'edit.prefs', title: 'Settings', group: 'Edit', keys: 'Mod+P', keywords: 'preferences options server desktop app', run: () => openSettings(), boost: 40 },
 
   { id: 'obj.arrange', title: 'Arrange all', group: 'Object', keys: 'A', keywords: 'layout pack', enabled: objects, run: () => arrangeAll(true), boost: 30 },
   { id: 'obj.arrangeplate', title: 'Arrange this plate', group: 'Object', keys: 'Shift+A', enabled: objects, run: () => arrangeAll(false) },
@@ -135,7 +137,7 @@ export const CORE: Command[] = [
   { id: 'preset.filament', title: 'Filament settings…', group: 'Preset', keywords: 'material edit', run: () => setState({ dialog: { type: 'filament', slot: 0 } }) },
   { id: 'preset.process', title: 'Process settings', group: 'Preset', keywords: 'quality edit', run: () => setState({ tab: 'prepare' }) },
   { id: 'preset.create', title: 'Create printer…', group: 'Preset', keywords: 'new machine nozzle', run: app('createPrinter') },
-  { id: 'preset.search', title: 'Search settings', group: 'Preset', keys: 'Mod+F / /', keywords: 'find option', run: () => void import('./registry').then((m) => m.openPalette('/')) },
+  { id: 'preset.search', title: 'Search print settings', group: 'Preset', keys: 'Mod+F / /', keywords: 'find option', run: () => void import('./registry').then((m) => m.openPalette('/')) },
 
   { id: 'help.palette', title: 'Command palette', group: 'Help', keys: 'Mod+K', run: () => void import('./registry').then((m) => m.openPalette('')) },
   { id: 'help.shortcuts', title: 'Keyboard shortcuts', group: 'Help', keys: '?', run: app('shortcuts') },
@@ -168,7 +170,7 @@ export const CORE: Command[] = [
 ];
 
 export function exportTitle() {
-  return outputKind(getState()) === 'gcode.3mf' ? 'Export plate sliced file' : 'Export G-code';
+  return exportKind(getState()) === 'gcode.3mf' ? 'Export plate sliced file' : 'Export G-code';
 }
 
 let registered = false;
@@ -176,4 +178,5 @@ export function registerCore() {
   if (registered) return;
   registered = true;
   registerCommand(CORE);
+  registerProvider('app-settings', (q) => import('../app-settings/search').then((m) => m.settingsMatching(q)));
 }

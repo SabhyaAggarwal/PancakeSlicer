@@ -18,6 +18,7 @@ import { sliceProgress } from './api/progress';
 import { connect, surfaceConfigBlocker, type Api } from './api/client';
 import { validateProfileSubmission } from './profiles/submission';
 import { shortTime } from './preview/format';
+import { exportKind } from './export-format';
 import { calibProject, firstLayer, hasPrintableObjects, jobFields, outputKind, plateSignature } from './slice-input';
 import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
 import type { ProjectItem } from './plater/threemf';
@@ -688,11 +689,11 @@ function exportBlocked(s: State) {
   return s.job.state === 'done' ? toast('export_stale_slice') : toast('export_not_sliced');
 }
 
-export async function download(format?: 'gcode') {
+export async function download(format?: 'gcode' | 'gcode.3mf') {
   if (DEMO) return void toast('demo_no_engine');
   const s = getState();
   if (!s.api || !canExport(s) || !s.job.id) return void (s.api && exportBlocked(s));
-  const fmt = format === 'gcode' ? 'gcode' : undefined;
+  const kind = format ?? exportKind(s), fmt = kind === outputKind(s) ? undefined : kind;
   const task = output.begin('exporting');
   let href: string;
   try {
@@ -712,7 +713,7 @@ export async function download(format?: 'gcode') {
   }
   const a = document.createElement('a');
   a.href = href;
-  a.download = exportFilename(s, fmt ?? outputKind(s));
+  a.download = exportFilename(s, kind);
   setState((st) => ({ job: { ...st.job, exported: a.download } }));
   document.body.appendChild(a);
   a.click();

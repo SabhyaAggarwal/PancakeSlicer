@@ -61,6 +61,7 @@ type Config struct {
 	Options               *cachedResponse
 	Engine                EngineBuild
 	SettingsFile          string
+	CustomEngine          bool
 	SliceThreads          int
 	LowMemory             bool
 	JobMemoryMB           int
@@ -186,6 +187,7 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	flags.StringVar(&c.PrinterNetwork, "printer-network", env("ORCA_WEB_PRINTER_NETWORK", "lan"), "where printers may live, for printer connections and Send: lan (private IPv4/IPv6 ranges), CIDRs and host names, or off (ORCA_WEB_PRINTER_NETWORK)")
 	flags.StringVar(&c.ReleaseFeed, "release-feed", env("ORCA_WEB_RELEASE_FEED", ""), "GitHub owner/repo whose latest release the update notice offers; empty offers none (ORCA_WEB_RELEASE_FEED)")
 	flags.StringVar(&c.ReleaseToken, "release-token", env("ORCA_WEB_RELEASE_TOKEN", ""), "token for a private -release-feed, sent only to GitHub's API (ORCA_WEB_RELEASE_TOKEN)")
+	flags.BoolVar(&c.CustomEngine, "custom-engine", envBool("ORCA_WEB_CUSTOM_ENGINE"), "run an engine that isn't the one in the manifest; its slices aren't qualified (ORCA_WEB_CUSTOM_ENGINE)")
 	flags.StringVar(&c.SettingsFile, "settings-file", env("ORCA_WEB_SETTINGS", ""), "settings saved from the app; empty keeps settings.json in the data directory (ORCA_WEB_SETTINGS)")
 	flags.IntVar(&c.SliceThreads, "slice-threads", envInt("ORCA_WEB_SLICE_THREADS", 0), "CPU threads one slice may use; 0 uses them all (ORCA_WEB_SLICE_THREADS)")
 	flags.BoolVar(&c.LowMemory, "low-memory", envBool("ORCA_WEB_LOW_MEMORY"), "slice with less memory, more slowly (ORCA_WEB_LOW_MEMORY)")

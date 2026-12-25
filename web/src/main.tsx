@@ -1,7 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App, { preloadProjects } from './App';
-import { urlRoute } from './flow/routes';
+import { urlRoute, writeRoute } from './flow/routes';
+import { planLanding } from './landing';
 import { importFiles, init } from './actions';
 import { project, startProjects } from './flow/project';
 import { lease, leaseWritable } from './flow/project-lease';
@@ -92,6 +93,11 @@ export function start() {
       <App />
     </StrictMode>,
   );
+  if (urlRoute().kind === 'blank') {
+    const landing = planLanding();
+    if (landing === 'projects') writeRoute('/projects', true);
+    else setState({ tab: landing });
+  }
   if (urlRoute().kind === 'projects') { setState({ tab: 'projects' }); void preloadProjects().then(render, render); }
   else render();
   window.addEventListener('pagehide', () => { void import('./saved-preferences').then(m=>m.flushSavedPreferences()).catch(()=>{}); });

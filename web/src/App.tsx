@@ -2,6 +2,7 @@ import { openUrlImport } from './url-import';
 import { UrlImportHost } from './components/UrlImport';
 import { Modal, ModalTitle } from './components/Modal';
 import { openPalette } from './commands/registry';
+import { openSettings } from './app-settings/open';
 import { Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import { isPaint, paintKeyTool, setPaintTool, togglePaint, type PaintKind } from './plater/paint';
 import { toggleViewOption } from './plater/viewOptions';
@@ -64,6 +65,7 @@ const PresetDialog = preloadable(() => import('./components/Dialogs').then((m) =
 const PresetUx = preloadable(() => import('./components/PresetUx'));
 const FlushDialog = preloadable(() => import('./components/FlushDialog').then((m) => ({ default: m.FlushDialog })));
 const LibraryPage = preloadable(() => import('./profiles/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+const SettingsPage = preloadable(() => import('./app-settings/SettingsPage'));
 const DeviceView = preloadable(() => import('./printers/DeviceView').then((m) => ({ default: m.DeviceView })));
 const PreviewView = preloadable(() => loadPreviewView().then((viewer) => ({ default: viewer })));
 const ProjectsView = preloadable(() => import('./projects/ProjectsView'));
@@ -140,6 +142,8 @@ export default function App() {
   useEffect(() => { if (tab === 'library') setLibraryOpened(true); }, [tab]);
   const [deviceOpened, setDeviceOpened] = useState(false);
   useEffect(() => { if (tab === 'device') setDeviceOpened(true); }, [tab]);
+  const [settingsOpened, setSettingsOpened] = useState(false);
+  useEffect(() => { if (tab === 'settings') setSettingsOpened(true); }, [tab]);
   const gizmo = useStore((s) => s.gizmo);
   const loading = useStore((s) => s.loading);
   const [platerLoaded, setPlaterLoaded] = useState(false);
@@ -160,7 +164,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f' || getState().tab === 'settings') return;
       e.preventDefault();
       e.stopPropagation();
       openPalette('/');
@@ -176,7 +180,7 @@ export default function App() {
       const prepare = getState().tab === 'prepare';
       if (ctrl && e.key.toLowerCase() === 'z') e.shiftKey ? redo() : undo();
       else if (ctrl && e.key.toLowerCase() === 'y') redo();
-      else if (ctrl && e.key.toLowerCase() === 'p') setState({ appDialog: 'preferences' });
+      else if (ctrl && e.key.toLowerCase() === 'p') openSettings();
       else if (e.key === '?') setState({ appDialog: 'shortcuts' });
       else if (ctrl && e.key.toLowerCase() === 'd') deleteAll();
       else if (ctrl && e.key.toLowerCase() === 'i') openFileDialog();
@@ -325,7 +329,8 @@ export default function App() {
       {projects && <PageScope page="projects"><Suspense fallback={null}><ProjectsView /></Suspense></PageScope>}
       {(deviceOpened || tab === 'device') && <PageScope page="device"><Suspense fallback={tab === 'device' ? <div role="status">Loading devices…</div> : null}><DeviceView hidden={tab !== 'device'} /></Suspense></PageScope>}
       {libraryOpened && <PageScope page="library"><Suspense fallback={null}><LibraryPage hidden={tab !== 'library' || projects} /></Suspense></PageScope>}
-      <div style={{ display: projects || tab === 'device' || tab === 'library' ? 'none' : undefined }} className={`main ${sidebarHidden ? 'sidebar-hidden' : ''} ${dragOver ? 'drag-over' : ''}`}>
+      {(settingsOpened || tab === 'settings') && <PageScope page="settings"><Suspense fallback={null}><SettingsPage hidden={tab !== 'settings'} /></Suspense></PageScope>}
+      <div style={{ display: projects || tab === 'device' || tab === 'library' || tab === 'settings' ? 'none' : undefined }} className={`main ${sidebarHidden ? 'sidebar-hidden' : ''} ${dragOver ? 'drag-over' : ''}`}>
         <Suspense fallback={<SidebarSkeleton />}><WorkspaceRail><Suspense fallback={<SidebarSkeleton />}><Sidebar /></Suspense></WorkspaceRail></Suspense>
         {!sidebarHidden && <RailResizer />}
         <div className="canvas-area" data-viewport={tab}>
