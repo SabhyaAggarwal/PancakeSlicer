@@ -29,6 +29,7 @@ arrange                 arrange the parts first
 orient                  turn the part to its best side first
 flat                    slice without curved layers
 low-memory              use less memory, more slowly
+stiffness               also report how stiff each part is next to a solid one
 mixed-temperatures      allow filaments with different temperatures
 spec=JSON               full slice request; other flags are applied on top
 wait                    wait for the slice (default)
@@ -199,6 +200,10 @@ max-angle=DEG           steepest curved slope
 min-area=MM             smallest area to curve, in mm²
 rotate=DEG              turn the parts about Z
 ignore-duct             leave the cooling duct out of the check`},
+		{name: "stress", args: "FILE.frd|SHA256", about: "read an FEA stress result, and the settings that slice along it", min: 1, long: true, run: (*call).stress, flags: `
+threshold=F      leave out weaker stress, 0.05 to 0.95 (default 0.3)
+tension-ratio=R  follow tension from this share of the compression, 0 to 5 (default 0.5)
+vectors          also print the stress vectors`},
 		{name: "mesh", args: "OPERATION FILE...", about: "repair, simplify, export, cut, boolean, text, svg, explode, orient or arrange", min: 1, max: -1, long: true, run: (*call).mesh, flags: `
 data=JSON    options of the operation, such as {"simplify_ratio":0.5}
 piece=PIECE  piece of a cut to save
@@ -320,7 +325,7 @@ wait-s=N   seconds to wait for the commands, up to 60`, run: (*call).gcode},
 		{name: "printers skip", args: "SAVED OBJECT...", about: "skip objects of the running print", min: 2, max: -1, acts: true, run: func(c *call) error {
 			return c.act("skip", func() (any, error) { return map[string]any{"objects": c.args[1:]}, nil })
 		}},
-		{name: "printers ams", args: "SAVED", about: "read the AMS trays", min: 1, run: onPrinter("POST", "/ams"), view: "trays|id|id ams slot type color name remaining active"},
+		{name: "printers ams", args: "SAVED", about: "read the AMS trays", min: 1, run: onPrinter("POST", "/ams"), view: "trays|id|id ams slot type color name remaining grams_left active"},
 		{name: "printers cfs", args: "SAVED", about: "read Creality CFS filaments", min: 1, run: onPrinter("GET", "/cfs")},
 		{name: "printers load", args: "SAVED SLOT", about: "load filament from an AMS slot", min: 2, acts: true, run: slotAction("load")},
 		{name: "printers unload", args: "SAVED", about: "unload filament", min: 1, acts: true, run: onPrinter("POST", "/unload")},
@@ -357,7 +362,7 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 		{name: "printers thumbnail", args: "SAVED", about: "save the running print's picture", min: 1, flags: outFlag, run: func(c *call) error {
 			return c.onPrinter(func(id, _ string) error { return c.file("/printer-connections/"+esc(id)+"/job-thumbnail", c.str("o")) })
 		}},
-		{name: "printers sends", args: "[SAVED]", about: "send history", max: 1, flags: "offset=N  skip this many\nlimit=N   return at most this many", run: (*call).sends, view: "sends|id|id printer filename state outcome started"},
+		{name: "printers sends", args: "[SAVED]", about: "send history", max: 1, flags: "offset=N  skip this many\nlimit=N   return at most this many", run: (*call).sends, view: "sends|id|id printer filename state outcome layer started"},
 
 		{name: "workspace get", about: "the project and view open in the app", flags: "project=ID  another project", run: func(c *call) error {
 			return c.get("/workspace" + query(map[string]string{"project": c.str("project")}))
@@ -386,6 +391,7 @@ nozzle-max=N    highest nozzle temperature`, run: func(c *call) error { return c
 			}
 			return get("/versions/{0}/{1}/summary")(c)
 		}},
+		{name: "projects layers", args: "ID V", about: "layer heights of the slice kept with a version", min: 2, run: get("/versions/{0}/{1}/layers")},
 		{name: "projects seal", args: "ID", about: "keep the latest version", min: 1, acts: true, flags: takeFlag, run: func(c *call) error {
 			return c.version(c.fill("/api/v1/versions/{0}/seal"), func(string) bool { return true }, func(revision uint64) any { return map[string]any{"revision": revision} })
 		}},

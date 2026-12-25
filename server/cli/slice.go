@@ -37,7 +37,10 @@ type transfer struct {
 	Error    string `json:"error"`
 }
 
-var jobID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var (
+	jobID      = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	fileDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
 
 func finished(state string) bool {
 	return slices.Contains([]string{"done", "failed", "cancelled", "interrupted", "stale"}, state)
@@ -107,7 +110,7 @@ func (c *call) spec() (map[string]any, error) {
 			spec[key] = v
 		}
 	}
-	for flag, key := range map[string]string{"arrange": "arrange", "orient": "orient", "low-memory": "low_memory", "flat": "force_planar", "mixed-temperatures": "allow_mixed_temperatures"} {
+	for flag, key := range map[string]string{"arrange": "arrange", "orient": "orient", "low-memory": "low_memory", "stiffness": "stiffness", "flat": "force_planar", "mixed-temperatures": "allow_mixed_temperatures"} {
 		if c.on(flag) {
 			spec[key] = true
 		}
@@ -759,6 +762,36 @@ func (c *call) topSurfaces() error {
 		}
 	}
 	return c.show("POST", "/api/v1/top-surfaces", body)
+}
+
+func (c *call) stress() error {
+	sum := strings.ToLower(strings.TrimPrefix(c.args[0], "sha256:"))
+	if !fileDigest.MatchString(sum) {
+		file, err := c.Upload(c.args[0])
+		if err != nil {
+			return err
+		}
+		sum = file.SHA256
+	}
+	body, settings := map[string]any{"sha256": sum}, map[string]any{"nonplanar_mode": "stress", "nonplanar_stress_file": "sha256:" + sum}
+	for flag, key := range map[string]string{"threshold": "threshold", "tension-ratio": "tension_ratio"} {
+		if c.has(flag) {
+			body[key], settings["nonplanar_stress_"+key] = c.float(flag), c.float(flag)
+		}
+	}
+	report := map[string]any{}
+	if _, err := c.Do("POST", "/api/v1/stress/inspect", body, nil, &report); err != nil {
+		return err
+	}
+	if !c.on("vectors") {
+		delete(report, "vectors")
+	}
+	report["settings"] = settings
+	raw, err := json.Marshal(report)
+	if err == nil {
+		c.view(raw, "")
+	}
+	return err
 }
 
 func (c *call) startPrint(path string) error {

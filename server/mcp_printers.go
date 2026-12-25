@@ -83,6 +83,9 @@ func mcpTray(t AMSTray) string {
 	if t.Remaining != nil && *t.Remaining >= 0 {
 		text += fmt.Sprintf(" %d%%", *t.Remaining)
 	}
+	if t.GramsLeft != nil {
+		text += fmt.Sprintf(" %d g left", *t.GramsLeft)
+	}
 	if t.Active {
 		text += " in use"
 	}

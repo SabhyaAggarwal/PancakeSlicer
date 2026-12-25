@@ -289,7 +289,7 @@ type Transfer struct {
 	Running   bool             `json:"running,omitempty"`
 	JobErrors []PrinterMessage `json:"job_errors,omitempty"`
 	Print     string           `json:"print,omitempty"`
-	Layer     int              `json:"layer,omitempty"`
+	Layer     int              `json:"layer,omitempty" doc:"Last layer the printer reported for this print"`
 	Project   string           `json:"project,omitempty"`
 	Version   uint64           `json:"version,omitempty"`
 	Started   time.Time        `json:"started"`

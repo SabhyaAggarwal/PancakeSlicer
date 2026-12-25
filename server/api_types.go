@@ -389,6 +389,34 @@ type surfaceReport struct {
 	} `json:"objects"`
 }
 
+type stressReport struct {
+	Summary struct {
+		Nodes           int     `json:"nodes"`
+		Elements        int     `json:"elements"`
+		SkippedElements int     `json:"skipped_elements"`
+		StressBlocks    int     `json:"stress_blocks"`
+		LoadedNodes     int     `json:"loaded_nodes"`
+		Loaded          float64 `json:"loaded_pct" doc:"Share of the part above the threshold"`
+		Tension         float64 `json:"tension_pct"`
+		LowConfidence   float64 `json:"low_confidence_pct"`
+		Reference       float64 `json:"ref_p95_mpa"`
+		Threshold       float64 `json:"threshold_mpa"`
+		Peak            float64 `json:"peak_mpa"`
+	} `json:"summary"`
+	Box struct {
+		Min  [3]float64 `json:"min"`
+		Max  [3]float64 `json:"max"`
+		Size [3]float64 `json:"size"`
+	} `json:"bbox"`
+	Vectors struct {
+		Position  []float64 `json:"pos" doc:"x, y and z of each point in mm"`
+		Direction []float64 `json:"dir" doc:"x, y and z of each unit vector"`
+		Class     []int     `json:"cls" doc:"0 below the threshold, 1 tension, 2 compression"`
+		Magnitude []float64 `json:"mag" doc:"MPa"`
+		Voxel     float64   `json:"voxel" doc:"Spacing of the points in mm"`
+	} `json:"vectors"`
+}
+
 type projectReferences struct {
 	Complete  bool `json:"complete"`
 	Documents []struct {

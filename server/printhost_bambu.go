@@ -817,7 +817,7 @@ type AMSTray struct {
 	FilamentID string `json:"filament_id,omitempty"`
 	Spool      string `json:"spool,omitempty"`
 	Remaining  *int   `json:"remaining,omitempty"`
-	GramsLeft  *int   `json:"grams_left,omitempty"`
+	GramsLeft  *int   `json:"grams_left,omitempty" doc:"Only for spools with a tag"`
 	Active     bool   `json:"active,omitempty"`
 
 	low, high int

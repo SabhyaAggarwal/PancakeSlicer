@@ -373,7 +373,7 @@ func (c *call) catalog(path string) error {
 		text, _ := json.Marshal(item)
 		if m, ok := item.(map[string]any); ok {
 			if _, option := m["type"]; option && path == "/options" {
-				text = []byte(fmt.Sprint(m["label"], " ", m["category"]))
+				text = []byte(fmt.Sprint(m["label"], " ", m["category"], " ", m["enum_values"], " ", m["enum_labels"]))
 			}
 		}
 		hay := strings.ToLower(key + " " + string(text))

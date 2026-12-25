@@ -16,6 +16,7 @@ type fleetTray struct {
 	Color     string `json:"color"`
 	Name      string `json:"name,omitempty"`
 	Remaining *int   `json:"remaining_pct,omitempty"`
+	GramsLeft *int   `json:"grams_left,omitempty" doc:"Only for spools with a tag"`
 	Active    bool   `json:"active,omitempty"`
 	Extruder  *int   `json:"extruder,omitempty"`
 }
@@ -167,7 +168,7 @@ func (s *Server) fleetTrays(ctx context.Context, p *PrinterConfig, st PrinterSta
 	}
 	slots, reports := s.readFeed(ctx, p, st)
 	for i, t := range st.Trays {
-		out = append(out, fleetTray{Slot: slots[i].Key, Label: slots[i].Label, Type: t.Type, Color: t.Color, Name: t.Name, Remaining: t.Remaining, Active: t.Active, Extruder: t.Extruder})
+		out = append(out, fleetTray{Slot: slots[i].Key, Label: slots[i].Label, Type: t.Type, Color: t.Color, Name: t.Name, Remaining: t.Remaining, GramsLeft: t.GramsLeft, Active: t.Active, Extruder: t.Extruder})
 	}
 	return out, reports
 }

@@ -340,7 +340,14 @@ func mcpProjects(a *mcpAPI, in mcpArgs) (any, error) {
 		return nil, err
 	}
 	path := "/api/v1/versions/" + id + "/" + strconv.Itoa(in.whole("version", 0))
-	if action == "attach_slice" {
+	switch action {
+	case "layers":
+		var layers versionLayers
+		if err := a.get(path+"/layers", &layers); err != nil {
+			return nil, err
+		}
+		return map[string]any{"project": p.ID, "version": in.whole("version", 0), "layers": len(layers.Tops), "tops_mm": layers.Tops}, nil
+	case "attach_slice":
 		if err := in.need("job_id"); err != nil {
 			return nil, err
 		}
@@ -816,14 +823,20 @@ func mcpListProfiles(a *mcpAPI, in mcpArgs) (any, error) {
 			Values  []string `json:"values,omitempty"`
 			rank    int
 		}
-		hits := []option{}
+		hits, names := []option{}, []string{}
 		for key, o := range options {
-			if text := key + " " + strings.ReplaceAll(key, "_", " ") + " " + o.Label; fits(text + " " + o.Category) {
+			names = append(names, key)
+			if text := key + " " + strings.ReplaceAll(key, "_", " ") + " " + o.Label; fits(text + " " + o.Category + " " + strings.Join(slices.Concat(o.EnumValues, o.EnumLabels), " ")) {
 				hits = append(hits, option{key, o.Label, o.Type, o.Default, o.EnumValues, boolInt(!fits(text))*1000 + len(key)})
 			}
 		}
 		slices.SortFunc(hits, func(a, b option) int { return cmp.Or(cmp.Compare(a.rank, b.rank), strings.Compare(a.Key, b.Key)) })
-		return map[string]any{"settings": hits[:min(limit, len(hits))], "total": len(hits)}, nil
+		out := map[string]any{"settings": hits[:min(limit, len(hits))], "total": len(hits)}
+		slices.Sort(names)
+		if near := closestKeys(strings.ReplaceAll(strings.TrimSpace(in.text("query")), " ", "_"), names, 5); len(hits) == 0 && len(near) > 0 {
+			out["suggestions"] = near
+		}
+		return out, nil
 	}
 	var reply struct {
 		Catalog []resolve.CatalogEntry `json:"catalog"`
@@ -1257,7 +1270,7 @@ func mcpWorkTools() []mcpTool {
 		{"reprints", "Earlier prints: list them, check which printers fit, or print one again.", "danger", []mcpArg{
 			arg("action", "string", "Default list", "list", "check", "thumbnail", "start"), arg("print_id", "string", "Id from list"), arg("printer", "string", "Printer name or id"), arg("limit", "integer", "Default 10"), arg("offset", "integer", "Skip this many"), cleared, accept, trays, confirm, verbose}, mcpReprints},
 		{"projects", "Saved projects: list, read, slice, rename, copy, trash, and their version history.", "danger", []mcpArg{
-			arg("action", "string", "Default list", "list", "get", "slice", "versions", "seal", "attach_slice", "open_slice", "rename", "duplicate", "move", "archive", "restore"), arg("project", "string", "Id or name"), arg("query", "string", "Name filter"), arg("name", "string", "New name"),
+			arg("action", "string", "Default list", "list", "get", "slice", "versions", "layers", "seal", "attach_slice", "open_slice", "rename", "duplicate", "move", "archive", "restore"), arg("project", "string", "Id or name"), arg("query", "string", "Name filter"), arg("name", "string", "New name"),
 			arg("version", "integer", "Number from versions"), arg("job_id", "string", "Slice to attach"), arg("folder", "string", "Folder id, empty for none"), arg("archived", "boolean", "List the trash"), arg("limit", "integer", "Default 20"), arg("wait_seconds", "integer", "0-55, default 25"), confirm, verbose}, mcpProjects},
 		{"workspace", "The plate open in the app right now. Read it, or edit it live: add, move, scale or remove objects, change settings or profiles, then slice it. Edits show up on the user's screen.", "danger", []mcpArg{
 			arg("action", "string", "Default get", "get", "edit", "open", "slice"), arg("project", "string", "Default: the open one"),

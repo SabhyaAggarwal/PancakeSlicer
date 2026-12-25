@@ -192,7 +192,13 @@ type SliceResult struct {
 		Verdict string `json:"verdict"`
 		Hits    int    `json:"hits"`
 	} `json:"clearance"`
-	Warnings []string `json:"warnings"`
+	Stiffness []partStiffness `json:"stiffness,omitempty" doc:"Only when the slice asked for it and it could be worked out"`
+	Warnings  []string        `json:"warnings"`
+}
+
+type partStiffness struct {
+	Object string  `json:"object"`
+	Share  float64 `json:"share" doc:"1 is as stiff as a solid part"`
 }
 
 type sliceRecord struct {
@@ -215,7 +221,8 @@ type sliceRecord struct {
 			Hits    int  `json:"hits"`
 		} `json:"clearance"`
 	} `json:"nonplanar_report"`
-	Warnings []string `json:"object_warnings"`
+	Stiffness []partStiffness `json:"stiffness"`
+	Warnings  []string        `json:"object_warnings"`
 }
 
 func sliceResult(j *Job, view JobView) *SliceResult {
@@ -227,9 +234,10 @@ func sliceResult(j *Job, view JobView) *SliceResult {
 		return nil
 	}
 	result := &SliceResult{
-		Method:   cmp.Or(record.Inputs.Mode, "off"),
-		Filament: make([]sliceFilament, 0, len(record.Statistics.Extruders)),
-		Warnings: append([]string{}, record.Warnings...),
+		Method:    cmp.Or(record.Inputs.Mode, "off"),
+		Filament:  make([]sliceFilament, 0, len(record.Statistics.Extruders)),
+		Stiffness: record.Stiffness,
+		Warnings:  append([]string{}, record.Warnings...),
 	}
 	result.TimeS, _ = strconv.ParseFloat(record.Text["estimated_time_s"], 64)
 	result.Clearance.Checked = record.Report.Clearance.Checked

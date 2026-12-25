@@ -96,7 +96,7 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 			}
 		}
 		if !found {
-			ids := []string{"off"}
+			ids := []string{}
 			for _, method := range methodTable.Methods {
 				ids = append(ids, method.ID)
 			}

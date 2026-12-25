@@ -90,6 +90,7 @@ type mcpOption struct {
 	Category   string   `json:"category"`
 	Default    any      `json:"default"`
 	EnumValues []string `json:"enum_values"`
+	EnumLabels []string `json:"enum_labels"`
 }
 
 func (a *mcpAPI) options() (map[string]mcpOption, error) {
@@ -422,6 +423,9 @@ var mcpAdvice = map[string]string{
 	"job_unknown":                   "list_jobs",
 	"expired":                       "slice_model again",
 	"job_output_expired":            "slice_model again",
+	"stress_file_missing":           "stress_inspect with the .frd file again",
+	"stress_file_reference":         "stress_inspect gives the settings to slice with",
+	"stress_file_unreadable":        "send a CalculiX .frd file with stress results",
 	"profile_unresolved":            "list_profiles with a query to find the exact name",
 	"slot_unpicked":                 "printer_ams action=slots, then pass slot",
 	"method_unavailable":            "list_profiles kind=methods with this printer",

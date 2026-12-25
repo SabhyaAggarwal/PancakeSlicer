@@ -174,7 +174,7 @@ type JobView struct {
 	Request        JobRequest      `json:"request"`
 	DownloadURL    string          `json:"download_url,omitempty"`
 	EventsURL      string          `json:"events_url"`
-	Slice          json.RawMessage `json:"record,omitempty"`
+	Slice          json.RawMessage `json:"record,omitempty" doc:"The engine's full record. stiffness is in it when the slice asked for it"`
 	Filename       string          `json:"filename,omitempty"`
 	RetryOf        string          `json:"retry_of,omitempty"`
 	QueuePosition  int             `json:"queue_position"`

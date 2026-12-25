@@ -83,11 +83,7 @@ func apiOperations() []apiOperation {
 		{"post", "/patch-preview", "patchPreview", SliceSpec{}, SliceView{}, ""},
 		{"post", "/top-surfaces", "topSurfaces", surfaceCheck{}, surfaceReport{}, ""},
 		{"post", "/top-surfaces/plan", "planTopSurfaces", SliceSpec{}, SliceView{}, ""},
-		{"post", "/stress/inspect", "inspectStress", struct {
-			SHA256       string  `json:"sha256"`
-			Threshold    float64 `json:"threshold,omitempty"`
-			TensionRatio float64 `json:"tension_ratio,omitempty"`
-		}{}, object{}, ""},
+		{"post", "/stress/inspect", "inspectStress", stressQuery{}, stressReport{}, ""},
 		{"post", "/resolve", "resolveProfiles", resolve.Query{}, resolve.Answer{}, ""},
 		{"get", "/emboss-fonts", "listFonts", nil, fontList{}, ""},
 		{"get", "/handy-models/{name}", "downloadSampleModel", nil, nil, "application/octet-stream"},
@@ -337,7 +333,7 @@ func (g *schemaGen) schema(t reflect.Type) map[string]any {
 	return map[string]any{}
 }
 
-var mayBeNull = map[reflect.Type]bool{reflect.TypeOf(JobRequest{}): true, reflect.TypeOf(submittedConfig{}): true, reflect.TypeOf(submittedConfig{}.Profiles): true}
+var mayBeNull = map[reflect.Type]bool{reflect.TypeOf(JobRequest{}): true, reflect.TypeOf(submittedConfig{}): true, reflect.TypeOf(submittedConfig{}.Profiles): true, reflect.TypeOf(resolve.Preset{}): true}
 
 func orNull(s map[string]any) map[string]any {
 	kind, simple := s["type"].(string)

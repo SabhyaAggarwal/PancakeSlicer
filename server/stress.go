@@ -39,12 +39,14 @@ var (
 	errStressMissing   = errors.New("stress file is not on the server")
 )
 
+type stressQuery struct {
+	SHA256       string  `json:"sha256" doc:"A CalculiX .frd file sent to /files"`
+	Threshold    float64 `json:"threshold,omitempty" doc:"0.05 to 0.95, default 0.3. Weaker stress is left out"`
+	TensionRatio float64 `json:"tension_ratio,omitempty" doc:"0 to 5, default 0.5. Tension counts where it reaches this share of the compression"`
+}
+
 func (s *Server) inspectStress(w http.ResponseWriter, r *http.Request) {
-	req := struct {
-		SHA256       string  `json:"sha256"`
-		Threshold    float64 `json:"threshold"`
-		TensionRatio float64 `json:"tension_ratio"`
-	}{Threshold: 0.3, TensionRatio: 0.5}
+	req := stressQuery{Threshold: 0.3, TensionRatio: 0.5}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req) != nil {
 		fail(w, 400, "stress_inspect_invalid")
 		return

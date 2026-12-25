@@ -207,6 +207,7 @@ type mcpSliceRow struct {
 	TimeS    float64         `json:"time_s,omitempty"`
 	Grams    float64         `json:"filament_g,omitempty"`
 	Filament []sliceFilament `json:"filament,omitempty"`
+	Stiff    []partStiffness `json:"stiffness,omitempty"`
 	Clear    string          `json:"head_clearance,omitempty"`
 	Warnings []string        `json:"warnings,omitempty"`
 	Ignored  []string        `json:"ignored_settings,omitempty"`
@@ -226,6 +227,7 @@ type mcpSliceWire struct {
 	Request  struct {
 		Files      []string `json:"files"`
 		Ignored    []string `json:"ignored_settings"`
+		Stiffness  bool     `json:"stiffness"`
 		Submission struct {
 			Printer string `json:"printer"`
 		} `json:"submission"`
@@ -250,7 +252,7 @@ func mcpSliceView(view mcpSliceWire, listed bool) mcpSliceRow {
 		row.Stage, row.Progress, row.Queue, row.ETA = view.Stage, view.Progress, view.Queue, view.ETA
 	}
 	if r := view.Result; r != nil {
-		row.Method, row.File, row.Bytes, row.TimeS, row.Clear, row.Warnings = r.Method, r.File, r.Bytes, r.TimeS, r.Clearance.Verdict, r.Warnings
+		row.Method, row.File, row.Bytes, row.TimeS, row.Clear, row.Warnings, row.Stiff = r.Method, r.File, r.Bytes, r.TimeS, r.Clearance.Verdict, r.Warnings, r.Stiffness
 		for _, f := range r.Filament {
 			row.Grams += f.G
 		}
@@ -261,9 +263,15 @@ func mcpSliceView(view mcpSliceWire, listed bool) mcpSliceRow {
 		for i := range row.Filament {
 			row.Filament[i].G, row.Filament[i].MM = math.Round(row.Filament[i].G*100)/100, math.Round(row.Filament[i].MM)
 		}
+		for i := range row.Stiff {
+			row.Stiff[i].Share = r2(row.Stiff[i].Share)
+		}
+		if view.Request.Stiffness && len(row.Stiff) == 0 {
+			row.Warnings = append(row.Warnings, "the stiffness of this slice isn't known")
+		}
 	}
 	if listed {
-		row.Created, row.Filament, row.Ignored = view.Created.UTC().Format(time.RFC3339), nil, nil
+		row.Created, row.Filament, row.Stiff, row.Ignored = view.Created.UTC().Format(time.RFC3339), nil, nil, nil
 		if len(row.Warnings) > 1 {
 			row.Warnings = append(row.Warnings[:1:1], fmt.Sprintf("and %d more", len(row.Warnings)-1))
 		}
@@ -296,7 +304,7 @@ func mcpSlice(a *mcpAPI, in mcpArgs) (any, error) {
 		return nil, err
 	}
 	spec := SliceSpec{Files: []SpecFile{file}, Printer: &ProfileRef{Name: in.text("printer")}, Slot: in.text("slot"), Slots: in.list("slots"), Method: in.text("method"), Output: in.text("output"),
-		Orient: in.on("orient"), LowMemory: in.on("low_memory"), Events: in.list("events")}
+		Orient: in.on("orient"), LowMemory: in.on("low_memory"), Stiffness: in.on("stiffness"), Events: in.list("events")}
 	_ = json.Unmarshal(in["settings"], &spec.Settings)
 	for key, value := range spec.Settings {
 		var plain any
@@ -677,6 +685,44 @@ func mcpTopSurfaces(a *mcpAPI, in mcpArgs) (any, error) {
 	return map[string]any{"file": file, "head": head, "area_mm2_by_status": areas, "regions": rows, "region_count": len(regions)}, nil
 }
 
+func mcpStress(a *mcpAPI, in mcpArgs) (any, error) {
+	sum := strings.ToLower(in.text("sha256"))
+	if sum == "" {
+		if in.text("file_path") == "" && in.text("content_base64") == "" {
+			next := "call again with sha256 or content_base64"
+			if a.offers() {
+				next = "call again with file_path"
+			}
+			return nil, mcpBad("argument_missing", next, "there is no stress file yet")
+		}
+		if !in.has("filename") {
+			in["filename"] = json.RawMessage(`"stress.frd"`)
+		}
+		file, err := a.model(in)
+		if err != nil {
+			return nil, err
+		}
+		sum = file.SHA256
+	}
+	body := in.pick("threshold", "tension_ratio")
+	body["sha256"] = sum
+	var report stressReport
+	if err := a.do("POST", "/api/v1/stress/inspect", body, nil, &report); err != nil {
+		return nil, err
+	}
+	settings := map[string]any{"nonplanar_mode": "stress", stressFileKey: "sha256:" + sum}
+	for name, key := range map[string]string{"threshold": "nonplanar_stress_threshold", "tension_ratio": "nonplanar_stress_tension_ratio"} {
+		if in.has(name) {
+			settings[key] = in.number(name, 0)
+		}
+	}
+	out := map[string]any{"sha256": sum, "summary": report.Summary, "bbox": report.Box, "settings": settings, "next": "slice_model with these settings"}
+	if in.on("verbose") {
+		out["vectors"] = report.Vectors
+	}
+	return out, nil
+}
+
 func (a *mcpAPI) follow(t Transfer, seconds int) (any, error) {
 	until := time.Now().Add(time.Duration(max(0, min(seconds, 55))) * time.Second)
 	for t.active() && time.Now().Before(until) {
@@ -694,6 +740,9 @@ func (a *mcpAPI) follow(t Transfer, seconds int) (any, error) {
 	out := map[string]any{"transfer": t.ID, "job_id": t.Job, "printer": t.Printer, "file": t.Filename, "state": t.State, "start": t.Start}
 	if t.active() {
 		out["sent_percent"], out["next"] = t.Sent*100/max(t.Total, 1), "printer_status shows the rest"
+	}
+	if t.Layer > 0 {
+		out["layer"] = t.Layer
 	}
 	for key, text := range map[string]string{"message": t.Message, "error": t.Error, "outcome": t.Outcome, "recovery": t.Recovery, "print_id": t.Print} {
 		if text != "" {
@@ -762,7 +811,7 @@ func mcpSliceTools() []mcpTool {
 			arg("method", "string", "off, nonplanar_top for curved tops, or another id from list_profiles kind=methods"),
 			arg("settings", "object", "Overrides by setting key; list_profiles kind=settings finds keys"),
 			arg("copies", "integer", "Arranged on the plate"), arg("scale", "number", "1 is original size"), arg("rotate", "numbers", "[x,y,z] degrees"), arg("orient", "boolean", "Pick the best side down"),
-			arg("plate_index", "integer", "Plate of a 3MF"), arg("events", "strings", "Like 5.2:pause or 10:change:2"), arg("output", "string", "File type", "gcode", "gcode.3mf"), arg("low_memory", "boolean", "Slower, for huge models"),
+			arg("plate_index", "integer", "Plate of a 3MF"), arg("events", "strings", "Like 5.2:pause or 10:change:2"), arg("output", "string", "File type", "gcode", "gcode.3mf"), arg("low_memory", "boolean", "Slower, for huge models"), arg("stiffness", "boolean", "Also report how stiff each part is next to a solid one"),
 			arg("wait_seconds", "integer", "0-55, default 25"), verbose), mcpSlice},
 		{"get_job", "State and result of a slice, waiting for it if asked.", "read", []mcpArg{job, arg("wait_seconds", "integer", "0-55, default 0"), verbose}, mcpGetJob},
 		{"list_jobs", "Recent slices, newest first.", "read", []mcpArg{arg("state", "string", "Only these", "active", "done", "failed", "cancelled"), arg("limit", "integer", "Default 10")}, mcpListJobs},
@@ -773,6 +822,9 @@ func mcpSliceTools() []mcpTool {
 			arg("color_by", "string", "Colours", "feature", "speed", "flow", "extruder", "z_delta"), arg("show_travels", "boolean", "Draw travel moves"), arg("compare_to", "string", "Second job id"), arg("output_path", "string", "Save the PNG here instead", "files")}, mcpRender},
 		{"top_surfaces", "Which top surfaces of a model a printer can print curved, and why others stay flat.", "read", append(slices.Clone(mcpModelArgs),
 			arg("printer", "string", "Library printer"), arg("head", "string", "Print head profile instead of printer"), arg("max_angle", "number", "Default 45"), arg("ignore_duct", "boolean", "Leave the fan duct out of the check"), arg("rot_z", "number", "Degrees"), verbose), mcpTopSurfaces},
+		{"stress_inspect", "Read an FEA stress result (.frd) and give the settings that slice a part along its stress.", "read", []mcpArg{
+			arg("file_path", "string", "Local CalculiX .frd", "files"), arg("sha256", "string", "File already sent to /api/v1/files"), arg("content_base64", "string", "Small file inline"), arg("filename", "string", "Optional"),
+			arg("threshold", "number", "0.05 to 0.95, default 0.3"), arg("tension_ratio", "number", "0 to 5, default 0.5"), arg("verbose", "boolean", "Also the stress vectors")}, mcpStress},
 		{"download_job", "Save the G-code or .gcode.3mf of a finished slice.", "read", []mcpArg{job, arg("output_path", "string", "Where to save it", "required", "files"), arg("format", "string", "File type", "gcode", "gcode.3mf")}, mcpDownload},
 		{"send_job", "Send a slice to a printer and start it. dry_run=true only checks. Waits for the upload.", "danger", []mcpArg{
 			arg("job_id", "string", "Slice id"), arg("file_path", "string", "A .gcode or .gcode.3mf instead of job_id", "files"), arg("sha256", "string", "Or one already sent to /api/v1/files"), arg("filename", "string", "Needed with sha256"), arg("printer", "string", "Connected printer", "required"), arg("start", "boolean", "Default true for job_id, false for a file"),
