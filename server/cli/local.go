@@ -137,7 +137,7 @@ func movable(path string) bool {
 	return runtime.GOOS == "windows" || strings.Contains(path, "/.mount_") || strings.Contains(path, "/AppTranslocation/") || strings.HasPrefix(path, "/Volumes/")
 }
 
-func marker(target string) string { return filepath.Join(filepath.Dir(target), ".pancake-installed") }
+const installMark = "pancakeslicer command line program"
 
 func sameFile(a, b string) bool {
 	x, err := os.ReadFile(a)
@@ -148,17 +148,13 @@ func sameFile(a, b string) bool {
 	return err == nil && bytes.Equal(x, y)
 }
 
-func ours(target, self string) bool {
-	info, err := os.Lstat(target)
-	if err != nil {
-		return errors.Is(err, os.ErrNotExist)
+func ours(target string) bool {
+	raw, err := os.ReadFile(target)
+	if err == nil {
+		return bytes.Contains(raw, []byte(installMark))
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		to, err := os.Readlink(target)
-		return err == nil && (to == self || filepath.Base(filepath.Dir(to)) == "cli" && strings.HasPrefix(filepath.Base(to), "pancake"))
-	}
-	note, err := os.ReadFile(marker(target))
-	return sameFile(target, self) || err == nil && strings.TrimSpace(string(note)) == target
+	to, err := os.Readlink(target)
+	return err == nil && filepath.Base(filepath.Dir(to)) == "cli" && strings.HasPrefix(filepath.Base(to), "pancake")
 }
 
 func (c *call) installPath() error {
@@ -186,12 +182,12 @@ func (c *call) installPath() error {
 		name += ".exe"
 	}
 	target := filepath.Join(dir, name)
-	_, statErr := os.Lstat(target)
+	info, statErr := os.Lstat(target)
 	exists := statErr == nil
 	if c.on("refresh") && !exists {
 		return c.say(map[string]any{"installed": false, "path": target}, "%s isn't installed", target)
 	}
-	if exists && !ours(target, self) && !c.on("force") {
+	if exists && !ours(target) && !c.on("force") {
 		return &Error{Exit: ExitRefused, Code: "not_ours", Message: target + " is a different program; pass --name to pick another name or --force to replace it"}
 	}
 	if c.dry {
@@ -202,14 +198,13 @@ func (c *call) installPath() error {
 			if err := os.Remove(target); err != nil {
 				return err
 			}
-			os.Remove(marker(target))
 		}
 		return c.say(map[string]any{"installed": false, "path": target}, "removed %s", target)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if c.on("copy") || movable(self) {
+	if c.on("copy") || movable(self) || c.on("refresh") && info.Mode().IsRegular() {
 		if !sameFile(target, self) {
 			raw, err := os.ReadFile(self)
 			if err != nil {
@@ -218,9 +213,6 @@ func (c *call) installPath() error {
 			if err := writeAtomic(target, raw, 0o755); err != nil {
 				return err
 			}
-		}
-		if err := os.WriteFile(marker(target), []byte(target+"\n"), 0o644); err != nil {
-			return err
 		}
 	} else if target != self {
 		link := filepath.Join(dir, ".pancake-link-"+randomID())
