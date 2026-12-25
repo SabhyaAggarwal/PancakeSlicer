@@ -19,6 +19,7 @@
 
 #include "HiddenColours.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
+#include "FlatFaces.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
@@ -906,6 +907,7 @@ void PrintObject::slice()
     const auto object_layers = generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value);
     m_auto_z_contouring = Nonplanar::auto_z_contouring(*this, object_layers);
     m_layers = new_layers(this, object_layers);
+    settle_flat_faces(*this);
     this->slice_volumes();
     m_print->throw_if_canceled();
     if (const RepairedMeshErrors repaired = this->model_object()->get_object_stl_stats().repaired_errors; repaired.repaired()) {

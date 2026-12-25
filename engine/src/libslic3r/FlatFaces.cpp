@@ -1,0 +1,57 @@
+#include "FlatFaces.hpp"
+
+#include "Layer.hpp"
+#include "Model.hpp"
+#include "Print.hpp"
+#include "PrintConfig.hpp"
+#include "TriangleMesh.hpp"
+#include "libslic3r.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace Slic3r {
+
+void settle_flat_faces(PrintObject &object)
+{
+    if (object.print()->config().belt_printer.value)
+        return;
+    constexpr float Reach = 0.002f, MinArea = 1.f;
+    struct Face { float lo, hi, area; };
+    std::vector<Face> faces;
+    float top = 0.f;
+    for (const ModelVolume *volume : object.model_object()->volumes) {
+        if (!volume->is_model_part() && !volume->is_negative_volume())
+            continue;
+        const Transform3f trafo = (object.trafo_centered() * volume->get_matrix()).cast<float>();
+        const indexed_triangle_set &its = volume->mesh().its;
+        for (const stl_triangle_vertex_indices &f : its.indices) {
+            const Vec3f a = trafo * its.vertices[f[0]], b = trafo * its.vertices[f[1]], c = trafo * its.vertices[f[2]];
+            const float lo = std::min({ a.z(), b.z(), c.z() }), hi = std::max({ a.z(), b.z(), c.z() });
+            if (volume->is_model_part())
+                top = std::max(top, hi);
+            if (hi - lo < 2.f * Reach)
+                if (const Vec3f n = (b - a).cross(c - a); std::abs(n.z()) > 0.9999f * n.norm())
+                    faces.push_back({ lo, hi, 0.5f * n.norm() });
+        }
+    }
+    std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) { return a.lo < b.lo; });
+    for (Layer *layer : object.layers()) {
+        const float z  = float(layer->slice_z);
+        float       lo = std::numeric_limits<float>::max(), hi = -lo, area = 0.f;
+        for (auto it = std::lower_bound(faces.begin(), faces.end(), z - 3.f * Reach, [](const Face &f, float v) { return f.lo < v; });
+             it != faces.end() && it->lo <= z + Reach; ++it)
+            if (it->hi >= z - Reach) {
+                lo = std::min(lo, it->lo);
+                hi = std::max(hi, it->hi);
+                area += it->area;
+            }
+        if (area < MinArea || lo >= z || hi < z)
+            continue;
+        layer->slice_z = hi >= top ? hi + Reach : lo - Reach;
+    }
+}
+
+} // namespace Slic3r

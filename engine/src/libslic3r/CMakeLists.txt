@@ -82,6 +82,8 @@ set(lisbslic3r_sources
     BlacklistedLibraryCheck.hpp
     BoundingBox.cpp
     BoundingBox.hpp
+    FlatFaces.cpp
+    FlatFaces.hpp
     BrickWalls.cpp
     BrickWalls.hpp
     ColourBands.cpp
