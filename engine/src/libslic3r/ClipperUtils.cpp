@@ -392,6 +392,10 @@ ExPolygons c2_to_expolygons(const C2::PolyTree64 &tree)
 template<class TOut>
 void c2_clip(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &clip, C2::FillRule fill, TOut &out)
 {
+    if (subject.empty() && (type == C2::ClipType::Intersection || type == C2::ClipType::Difference || clip.empty()))
+        return;
+    if (clip.empty() && type == C2::ClipType::Intersection)
+        return;
     C2::Clipper64 clipper;
     clipper.PreserveCollinear(false);
     clipper.AddSubject(subject);
@@ -403,6 +407,10 @@ void c2_clip(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &c
 
 Polylines c2_clip_open(C2::ClipType type, const C2::Paths64 &subject, const C2::Paths64 &clip)
 {
+    if (subject.empty())
+        return {};
+    if (clip.empty() && type == C2::ClipType::Intersection)
+        return {};
     C2::Clipper64 clipper;
     clipper.PreserveCollinear(false);
     clipper.AddOpenSubject(subject);
@@ -473,11 +481,15 @@ void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType,
 template<class PathsT, class TOut>
 void c2_offset_closed(PathsT &&src, float delta, JoinType joinType, double miterLimit, TOut &out)
 {
+    if (src.size() == 0)
+        return;
     const double shortest = std::abs(delta * ClipperOffsetShortestEdgeFactor);
     C2::Paths64  paths;
     paths.reserve(src.size());
     for (const auto &path : src)
         append_offset_path(paths, path, shortest, C2::EndType::Polygon);
+    if (paths.empty())
+        return;
     c2_offset_closed_paths(std::move(paths), delta, joinType, miterLimit, out);
 }
 
@@ -517,6 +529,8 @@ void c2_offset_expolygons(const ExPolygonRange &src, float delta, JoinType joinT
                     std::reverse(paths.back().begin(), paths.back().end());
             }
     }
+    if (paths.empty())
+        return;
     C2::ClipperOffset co;
     c2_offset_setup(co, delta, joinType, miterLimit);
     co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
@@ -547,12 +561,16 @@ Polygons c2_offset_lines(PathsProvider &&src, float delta, JoinType joinType, do
         c2_offset_closed(std::forward<PathsProvider>(src), delta, joinType, miterLimit, out);
         return c2_to_polygons(out);
     }
+    if (src.size() == 0)
+        return {};
     const C2::EndType end      = to_c2(endType);
     const double      shortest = std::abs(delta * ClipperOffsetShortestEdgeFactor);
     C2::Paths64       paths;
     paths.reserve(src.size());
     for (const Points &path : src)
         append_offset_path(paths, path, shortest, end);
+    if (paths.empty())
+        return {};
     C2::ClipperOffset co;
     c2_offset_setup(co, delta, joinType, miterLimit);
     co.AddPaths(paths, to_c2(joinType), end);
@@ -563,6 +581,8 @@ Polygons c2_offset_lines(PathsProvider &&src, float delta, JoinType joinType, do
 template<class PathsProvider>
 C2::Paths64 c2_clip_paths(PathsProvider &&clip, ApplySafetyOffset do_safety_offset)
 {
+    if (clip.size() == 0)
+        return {};
     if (do_safety_offset == ApplySafetyOffset::No)
         return to_paths64(std::forward<PathsProvider>(clip));
     C2::Paths64 out;
@@ -712,6 +732,10 @@ template<class TSubj, class TClip>
 static inline Polygons _clipper(ClipType clipType, TSubj &&subject, TClip &&clip, ApplySafetyOffset do_safety_offset)
 {
     assert(do_safety_offset == ApplySafetyOffset::No || clipType != ctUnion);
+    if (subject.size() == 0 && (clipType == ctIntersection || clipType == ctDifference || clip.size() == 0))
+        return {};
+    if (clip.size() == 0 && clipType == ctIntersection)
+        return {};
     C2::Paths64 out;
     c2_clip(to_c2(clipType), to_paths64(std::forward<TSubj>(subject)), c2_clip_paths(std::forward<TClip>(clip), do_safety_offset), C2::FillRule::NonZero, out);
     return c2_to_polygons(out);
@@ -791,6 +815,10 @@ template <typename TSubject, typename TClip>
 static ExPolygons _clipper_ex(ClipType clipType, TSubject &&subject,  TClip &&clip, ApplySafetyOffset do_safety_offset, PolyFillType fill_type = pftNonZero)
 {
     assert(do_safety_offset == ApplySafetyOffset::No || clipType != ctUnion);
+    if (subject.size() == 0 && (clipType == ctIntersection || clipType == ctDifference || clip.size() == 0))
+        return {};
+    if (clip.size() == 0 && clipType == ctIntersection)
+        return {};
     C2::PolyTree64 out;
     c2_clip(to_c2(clipType), to_paths64(std::forward<TSubject>(subject)), c2_clip_paths(std::forward<TClip>(clip), do_safety_offset), to_c2(fill_type), out);
     return c2_to_expolygons(out);
@@ -893,7 +921,13 @@ Slic3r::ExPolygons xor_ex(const Slic3r::ExPolygons &subject, const Slic3r::ExPol
 
 template<typename PathsProvider1, typename PathsProvider2>
 Polylines _clipper_pl_open(ClipType clipType, PathsProvider1 &&subject, PathsProvider2 &&clip)
-    { return c2_clip_open(to_c2(clipType), to_paths64(std::forward<PathsProvider1>(subject)), to_paths64(std::forward<PathsProvider2>(clip))); }
+{
+    if (subject.size() == 0)
+        return {};
+    if (clip.size() == 0 && clipType == ctIntersection)
+        return {};
+    return c2_clip_open(to_c2(clipType), to_paths64(std::forward<PathsProvider1>(subject)), to_paths64(std::forward<PathsProvider2>(clip)));
+}
 
 static void _clipper_pl_recombine(Polylines &polylines)
 {
@@ -925,6 +959,10 @@ static void _clipper_pl_recombine(Polylines &polylines)
 template<typename PathProvider1, typename PathProvider2>
 Polylines _clipper_pl_closed(ClipType clipType, PathProvider1 &&subject, PathProvider2 &&clip)
 {
+    if (subject.size() == 0)
+        return {};
+    if (clip.size() == 0 && clipType == ctIntersection)
+        return {};
     C2::Paths64 paths;
     paths.reserve(subject.size());
     for (const Points &poly : subject) {

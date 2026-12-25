@@ -200,7 +200,8 @@ void Fill::_create_gap_fill(const Surface* surface, const FillParams& params, Ex
     if (this->print_object_config == nullptr) return;
 
     if ((this->print_object_config->gap_fill_target.value == gftNowhere) ||
-        (surface->surface_type == stInternalSolid && this->print_object_config->gap_fill_target.value != gftEverywhere))
+        (surface->surface_type == stInternalSolid && this->print_object_config->gap_fill_target.value != gftEverywhere) ||
+        !(params.density >= 1.f) || is_bridge(params.extrusion_role) || this->no_overlap_expolygons.empty())
         return;
 
     Flow new_flow = params.flow;
