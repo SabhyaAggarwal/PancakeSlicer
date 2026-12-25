@@ -1519,6 +1519,30 @@ static void defer_unsupported_loops(const PerimeterGenerator &perimeter_generato
             loop->print_after_infill = true;
 }
 
+static Flow smaller_outer_wall_flow(const Flow &flow)
+{
+    return flow.with_width(SCALING_FACTOR * (flow.scaled_width() - 0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE * flow.scaled_spacing()));
+}
+
+static void append_outer_wall_centers(const ExPolygon &island, const Flow &flow, ExPolygons &centers, ExPolygons &smaller_centers)
+{
+    const coord_t width       = flow.scaled_width();
+    const coord_t min_spacing = coord_t(flow.scaled_spacing() * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
+    if (island.area() < (double)(width + min_spacing) * scale_(narrow_loop_length_threshold) &&
+        offset2_ex(ExPolygons{ island }, -float(width / 2. + min_spacing / 2.), +float(min_spacing / 2.)).empty())
+        append(smaller_centers, offset_ex(island, -float(smaller_outer_wall_flow(flow).scaled_width() / 2.)));
+    else
+        append(centers, offset_ex(island, -float(width / 2.)));
+}
+
+static ExPolygons outer_wall_centers(const ExPolygons &islands, const Flow &flow)
+{
+    ExPolygons centers;
+    for (const ExPolygon &island : islands)
+        append_outer_wall_centers(island, flow, centers, centers);
+    return centers;
+}
+
 void PerimeterGenerator::process_classic()
 {
     group_region_by_fuzzify(*this);
@@ -1551,10 +1575,7 @@ void PerimeterGenerator::process_classic()
     bool    has_gap_fill 		= this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
     const double gap_fill_min_width = 0.2 * std::min(perimeter_width, ext_perimeter_width) * (1 - INSET_OVERLAP_TOLERANCE);
 
-    coord_t ext_min_spacing_smaller = coord_t(ext_perimeter_spacing * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
-    this->smaller_ext_perimeter_flow = this->ext_perimeter_flow;
-    this->smaller_ext_perimeter_flow = this->smaller_ext_perimeter_flow.with_width(SCALING_FACTOR *
-        (ext_perimeter_width - 0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE * ext_perimeter_spacing));
+    this->smaller_ext_perimeter_flow = smaller_outer_wall_flow(this->ext_perimeter_flow);
     m_ext_mm3_per_mm_smaller_width = this->smaller_ext_perimeter_flow.mm3_per_mm();
 
     m_lower_polygons_series = generate_lower_polygons_series(this->perimeter_flow.width());
@@ -1574,6 +1595,8 @@ void PerimeterGenerator::process_classic()
     std::vector<size_t> surface_order = chain_expolygons(surface_exp);
     const bool only_one_wall_top         = this->config->only_one_wall_top && has_top_shell_layers(*this->config);
     const bool only_one_wall_first_layer = this->config->only_one_wall_first_layer && has_bottom_shell_layers(*this->config);
+    const ExPolygons walls_above = this->upper_ext_perimeter_flow && !this->config->detect_thin_wall && this->upper_slices_same_region != nullptr ?
+        outer_wall_centers(to_expolygons(this->upper_slices_same_region->surfaces), *this->upper_ext_perimeter_flow) : ExPolygons();
     for (size_t order_idx = 0; order_idx < surface_order.size(); order_idx++) {
         const Surface &surface = all_surfaces[surface_order[order_idx]];
         m_island_loops_begin = this->loops->entities.size();
@@ -1587,6 +1610,14 @@ void PerimeterGenerator::process_classic()
             loop_number = 0;
 
         ExPolygons last        = union_ex(surface.expolygon.simplify_p(surface_simplify_resolution));
+        if (!walls_above.empty()) {
+            ExPolygons missing = intersection_ex(diff_ex(walls_above, offset_ex(outer_wall_centers(last, this->ext_perimeter_flow), float(ext_perimeter_width / 2. + scale_(0.05)))), last);
+            missing.erase(std::remove_if(missing.begin(), missing.end(), [ext_perimeter_width](const ExPolygon &wall) {
+                return get_extents(wall).size().maxCoeff() < ext_perimeter_width;
+            }), missing.end());
+            if (!missing.empty())
+                last = union_ex(last, offset_ex(missing, float(ext_perimeter_width / 2. + scale_(0.01))));
+        }
         ExPolygons gaps;
         ExPolygons top_fills;
         ExPolygons fill_clip;
@@ -1613,23 +1644,8 @@ void PerimeterGenerator::process_classic()
                         for (ExPolygon &ex : expp)
                             ex.medial_axis(min_width, ext_perimeter_width + ext_perimeter_spacing2, &thin_walls);
                     } else {
-                        coord_t ext_perimeter_smaller_width = this->smaller_ext_perimeter_flow.scaled_width();
-                        for (const ExPolygon& expolygon : last) {
-                            ExPolygons expolys;
-                            expolys.push_back(expolygon);
-                            ExPolygons offset_result = offset2_ex(expolys,
-                                -float(ext_perimeter_width / 2. + ext_min_spacing_smaller / 2.),
-                                +float(ext_min_spacing_smaller / 2.));
-                            if (offset_result.empty() &&
-                                expolygon.area() < (double)(ext_perimeter_width + ext_min_spacing_smaller) * scale_(narrow_loop_length_threshold)) {
-                                ExPolygons temp_result = offset_ex(expolygon, -float(ext_perimeter_smaller_width / 2.));
-                                offsets_with_smaller_width.insert(offsets_with_smaller_width.end(), temp_result.begin(), temp_result.end());
-                            }
-                            else {
-                                ExPolygons temp_result = offset_ex(expolygon, -float(ext_perimeter_width / 2.));
-                                offsets.insert(offsets.end(), temp_result.begin(), temp_result.end());
-                            }
-                        }
+                        for (const ExPolygon& expolygon : last)
+                            append_outer_wall_centers(expolygon, this->ext_perimeter_flow, offsets, offsets_with_smaller_width);
                     }
                     if (m_spiral_vase && (offsets.size() > 1 || offsets_with_smaller_width.size() > 1)) {
                         keep_largest_contour_only(offsets);

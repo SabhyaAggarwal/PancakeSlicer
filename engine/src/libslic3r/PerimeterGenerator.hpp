@@ -94,6 +94,7 @@ public:
     coordf_t                     slice_z;
     Flow                         perimeter_flow;
     Flow                         ext_perimeter_flow;
+    std::optional<Flow>          upper_ext_perimeter_flow;
     Flow                         overhang_flow;
     Flow                         solid_infill_flow;
     const PrintRegionConfig     *config;

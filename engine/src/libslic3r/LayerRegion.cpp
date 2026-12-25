@@ -270,6 +270,8 @@ void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, con
         object_config.layer_height.value > 0.)
         g.top_width_scale = std::min(1., this->layer()->height / object_config.layer_height.value);
     g.ext_perimeter_flow    = this->flow(frExternalPerimeter);
+    if (g.layer_id == 0 && g.upper_slices != nullptr)
+        g.upper_ext_perimeter_flow = this->layer()->upper_layer->get_region(region_id)->flow(frExternalPerimeter);
     g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges);
     g.solid_infill_flow     = this->flow(frSolidInfill);
 
