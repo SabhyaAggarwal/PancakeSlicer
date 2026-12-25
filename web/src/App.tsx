@@ -331,7 +331,7 @@ export default function App() {
         {!sidebarHidden && <RailResizer />}
         <div className="canvas-area" data-viewport={tab}>
           <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
-          {sidebarHidden && tab === 'preview' && <RailSwitch/>}
+          {sidebarHidden && tab === 'preview' && <RailSwitch panel="result"/>}
           {sidebarHidden && tab !== 'preview' && (
             <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Settings</button>
           )}

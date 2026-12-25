@@ -271,32 +271,38 @@
   :where(.orca-parity) .workspace-rail[data-phone=true] .workspace-settings-body > .sidebar { padding-bottom: env(safe-area-inset-bottom); }
 }
 @media (min-width: 600px) and (max-width: 899px) and (min-height: 500.02px) {
-  :root.orca-parity .workspace-rail:not([data-phone=true]) .workspace-sheet-heading { min-height: 45px; padding: 0 8px 0 4px; }
-  :root.orca-parity .workspace-rail:not([data-phone=true]) .workspace-sheet-heading strong { font: var(--t-page); }
-  :where(.orca-parity) .app { --launch-w: 88px; --canvas-chip: 40px; --top-row: calc(var(--s-5) + var(--launch-w) + var(--s-3)); }
+  :where(.orca-parity) .app { --launch-w: 104px; --canvas-chip: 40px; --top-row: calc(var(--s-5) + var(--launch-w) + var(--s-3)); }
+  :root.orca-parity .workspace-rail .workspace-sheet-heading { position: absolute; z-index: 2; top: var(--s-4); right: 10px; min-height: 0; padding: 0; border: 0; background: none; }
+  :where(.orca-parity) .workspace-rail .workspace-sheet-handle { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  :where(.orca-parity) .workspace-rail .sidebar:not(:has(> .rail-switch)) > .rail-section:first-of-type > .rail-head { padding-right: 46px; }
+  :where(.orca-parity) .workspace-rail .rail-head { --rail-act: 28px; }
   :where(.orca-parity) .compact-topbar .tabbar { gap: 4px; }
-  :where(.orca-parity) .workspace-settings-launch.btn { position: absolute; z-index: 8; top: var(--s-5); left: var(--s-5); width: var(--launch-w); min-height: 0; padding: 0; border-color: var(--panel); background: var(--panel); }
-  :where(.orca-parity) .canvas-area .canvas-toolbar { left: var(--top-row); transform: none; max-width: calc(100% - var(--top-row) - var(--s-5)); }
-  :where(.orca-parity) .canvas-area .objects-panel { --op-w: 240px; left: auto; right: var(--cv-inset); }
-  :where(.orca-parity) .canvas-area .objects-panel:not([data-open]) { width: auto; }
-  :where(.orca-parity) .canvas-area .transform-anchor, :where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { top: var(--cv-below); left: var(--cv-inset); }
-  :where(.orca-parity) .canvas-area .plate-choice:not(.in-preview) { --plates-left: var(--cv-inset); }
-  :where(.orca-parity) .canvas-area:has(.plate-choice) :is(.transform-anchor, .manip-panel) { top: calc(var(--cv-below) + 40px); }
-  :where(.orca-parity) .canvas-area[data-viewport=prepare] .notifications { top: calc(var(--cv-band) + var(--op-h, 40px) + var(--s-4)); bottom: auto; right: var(--cv-inset); left: auto; }
+  :where(.orca-parity) .workspace-settings-launch.btn { position: absolute; z-index: 8; top: var(--s-5); left: var(--s-5); gap: var(--s-3); width: var(--launch-w); min-height: 0; padding: 0; border-color: var(--panel); background: var(--panel); }
+  :where(.orca-parity) .main:has(.canvas-area[data-viewport=preview] .preview > .legend) .workspace-settings-launch { display: none; }
+  :where(.orca-parity) .canvas-area .objects-panel { --op-w: 240px; left: var(--top-row); }
+  :where(.orca-parity) .canvas-area:has(.objects-panel) .canvas-toolbar { left: calc(var(--top-row) + 240px + var(--s-3)); transform: none; }
+  :where(.orca-parity) .canvas-area .transform-anchor, :where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { left: var(--top-row); }
+  :where(.orca-parity) .canvas-area .plate-choice:not(.in-preview) { --plates-left: calc(var(--top-row) + 240px + var(--s-3)); }
+  :where(.orca-parity) .canvas-area[data-viewport=prepare] .notifications { top: var(--cv-below); bottom: auto; right: var(--cv-inset); left: auto; }
   :root.orca-parity .canvas-area[data-viewport=preview] { --pv-inset: var(--s-5); --pv-top: var(--pv-inset); }
   :root.orca-parity .canvas-area[data-viewport=preview] .notifications { top: var(--cv-below); bottom: auto; left: var(--pv-inset); right: 184px; width: auto; }
-  :root.orca-parity .canvas-area[data-viewport=preview]:has(.preview > .legend:not(.closed)) .notifications { top: auto; bottom: var(--pv-floor); left: var(--pv-inset); max-height: 160px; }
-  :root.orca-parity .preview > .legend { left: var(--top-row); max-height: calc(100% - var(--pv-top) - 280px); }
+  :root.orca-parity .canvas-area[data-viewport=preview]:has(.preview > .legend:not(.closed)) .notifications { top: auto; bottom: var(--pv-floor); left: var(--pv-cube); max-height: 160px; }
+  :root.orca-parity .preview > .legend { left: var(--pv-inset); max-height: calc(100% - var(--pv-top) - 220px); }
+  :where(.orca-parity) .legend[data-switch] .rail-switch { height: 40px; padding: 0 var(--s-3); }
+  :where(.orca-parity) .legend[data-switch] .lg-collapse { position: absolute; top: 6px; right: 6px; }
   :root.orca-parity .preview > .legend.closed { width: auto; }
-  :root.orca-parity .legend.closed .lg-summary { display: flex; align-items: center; gap: var(--s-5); height: 38px; padding: 0 44px 0 var(--s-4); }
+  :where(.orca-parity) .legend.closed[data-switch] .lg-top { display: flex; align-items: center; }
+  :root.orca-parity .legend.closed .lg-summary { display: flex; align-items: center; gap: var(--s-5); height: 38px; padding: 0 44px 0 var(--s-3); }
   :root.orca-parity .legend.closed .lg-stat-v { font: var(--t-title); }
   :root.orca-parity .legend.closed .lg-stat-k { display: none; }
-  :root.orca-parity .legend.closed .lg-collapse { top: 5px; right: 6px; }
 }
 @media (min-width: 600px) and (max-width: 767.98px) and (min-height: 500.02px) {
   :where(.orca-parity) .compact-topbar .menu-title { display: none; }
   :where(.orca-parity) .compact-topbar .view-switch > .view-tab { padding: 0 var(--s-3); }
-  :where(.orca-parity) .canvas-area .objects-panel[data-open] { top: var(--cv-below); }
+  :where(.orca-parity) .canvas-area .objects-panel { top: var(--cv-below); left: var(--cv-inset); }
+  :where(.orca-parity) .canvas-area:has(.objects-panel) .canvas-toolbar { left: var(--top-row); }
+  :where(.orca-parity) .canvas-area .transform-anchor, :where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { top: calc(var(--cv-below) + var(--op-h, 40px) + var(--s-4)); left: var(--cv-inset); }
+  :where(.orca-parity) .canvas-area .plate-choice:not(.in-preview) { --plates-left: calc(var(--cv-inset) + 240px + var(--s-3)); }
 }
 @media (pointer: coarse) and (min-width: 600px) and (min-height: 500.02px), (hover: none) and (min-width: 600px) and (min-height: 500.02px) {
   :where(.orca-parity) .canvas-area { --cv-below: calc(var(--cv-inset) + 52px + var(--s-4)); }

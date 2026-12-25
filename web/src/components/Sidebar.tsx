@@ -9,7 +9,7 @@ import { HeldText } from './Skeleton';
 import { railWidthNow } from '../sidebar';
 import { SidebarSkeleton } from './SidebarSkeleton';
 import { toggleSidebar } from '../sidebar';
-import { useOverlayRail } from '../workspace-sheet';
+import { useOverlayRail, usePhoneSheet } from '../workspace-sheet';
 import { RailSwitch } from './RailSwitch';
 import { useDetailItems } from './VisibilityControl';
 import { SettingsSkeleton } from './SettingsSkeleton';
@@ -77,7 +77,7 @@ function RailAction({glyph, label, disabled, onClick}: {glyph: GlyphName; label:
   return <button type="button" className="icon-btn rail-act" aria-label={label} disabled={disabled} onClick={onClick}><Glyph name={glyph}/></button>;
 }
 function RailEdit({label, disabled, onClick}: {label: string; disabled?: boolean; onClick(): void}) {
-  return <button type="button" className="btn rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>Edit</button>;
+  return <button type="button" className="icon-btn rail-edit" aria-label={label} title={label} disabled={disabled} onClick={onClick}><Glyph name="edit"/></button>;
 }
 const edit = (type: PresetType, name?: string) => name && openSlideOutEditor(type, name);
 
@@ -227,7 +227,7 @@ function SliceSummary() {
 export function Sidebar() {
   const ready = useStore(hasPrinter), process = useStore(s => s.process), processName = useStore(s => presetName('process', s.process));
   const loading = useStore(s => !s.api || s.profileLibraryLoad.state === 'loading');
-  const detail = useDetailItems(), cached = useStore(libraryCached), preview = useStore(s => s.tab === 'preview'), overlay = useOverlayRail();
+  const detail = useDetailItems(), cached = useStore(libraryCached), preview = useStore(s => s.tab === 'preview'), phone = usePhoneSheet();
   const opening = useMachine(project, (p) => p.value === 'blank' || p.value === 'opening') && !!urlProject();
   const aside = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -243,7 +243,7 @@ export function Sidebar() {
   }, [ready, loading, opening, cached]);
   if ((!ready && loading) || opening) return <SidebarSkeleton/>;
   return <aside ref={aside} className="sidebar scroll-fade" inert={cached} aria-busy={cached || undefined} data-library={cached ? 'cached' : undefined}>
-    {preview && !overlay && <RailSwitch/>}
+    {preview && !phone && <RailSwitch panel="settings"/>}
     <ProfileLibraryNotice/>
     <PrinterSection/>
     {ready && <>

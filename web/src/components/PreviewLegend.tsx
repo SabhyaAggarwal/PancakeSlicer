@@ -16,7 +16,8 @@ import type { PreviewScene } from '../preview/PreviewScene';
 import { canExtend, type PreviewUi } from './PreviewView';
 import { summarize } from '../flow/slice';
 import { clearanceScale } from '../preview/clearance';
-import { phoneSheetQuery } from '../workspace-sheet';
+import { phoneSheetQuery, useOverlayRail, usePhoneSheet } from '../workspace-sheet';
+import { RailSwitch } from './RailSwitch';
 import { Sep } from '../separator';
 import { slotFilaments } from '../profiles/slots';
 
@@ -106,14 +107,14 @@ export const Legend = memo(function Legend(props: {
   headAction?: ReactNode;
 }) {
   const { data: d, ui, setUi, ranges } = props;
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(true), overlay = useOverlayRail(), phone = usePhoneSheet(), tablet = overlay && !phone;
   const panel = useRef<HTMLDivElement>(null), contained = useRef<unknown>(null);
   useLayoutEffect(() => {
     const area = panel.current?.parentElement;
     if (!area) return;
     let band: number | null = null;
     const fit = () => {
-      const w = area.clientWidth, b = !phoneSheetQuery.matches && w >= 800 ? 1 : 0;
+      const w = area.clientWidth, b = !phoneSheetQuery.matches && w >= 700 ? 1 : 0;
       if (w && b !== band) { band = b; setOpen(b === 1); }
     };
     fit();
@@ -238,8 +239,9 @@ export const Legend = memo(function Legend(props: {
   const totalG = printStats?.total_weight_g ?? filG;
   const totalMm = totalsByExtruder.reduce((a, f) => a + f.mm, 0);
   return (
-    <div ref={panel} className={open ? 'legend' : 'legend closed'} aria-label="Legend">
+    <div ref={panel} className={open ? 'legend' : 'legend closed'} data-switch={tablet ? '' : undefined} aria-label="Legend">
       <div className="lg-top">
+      {tablet && <RailSwitch panel="result"/>}
       {props.summary ?? (
         <div className="lg-summary">
           <div className="lg-stat"><span className="lg-stat-v">{spacedTime(total)}</span><span className="lg-stat-k">Print time</span></div>
@@ -247,14 +249,14 @@ export const Legend = memo(function Legend(props: {
           {!!printStats?.total_toolchanges && <div className="lg-stat"><span className="lg-stat-v">{printStats.total_toolchanges}</span><span className="lg-stat-k">{manualSwap ? 'Pauses' : 'Filament changes'}</span></div>}
         </div>
       )}
-        {!open && fold}
+        {(!open || tablet) && fold}
       </div>
       {open && (
         <div className="lg-scroll">
-          {props.explainOnly && <><div className="lg-head lg-head-end">{fold}</div>{props.explain}</>}
+          {props.explainOnly && <>{!tablet && <div className="lg-head lg-head-end">{fold}</div>}{props.explain}</>}
           {!props.explainOnly && (
             <>
-              <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}{fold}</div>
+              <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}{!tablet && fold}</div>
               <div className="lg-body">{body()}</div>
               {props.explain}
               <Fold id="show" title="Seams, retracts and shells">
