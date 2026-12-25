@@ -880,6 +880,7 @@ struct ScannedMove
     const GCodeProcessorResult::MoveVertex &move;
     bool                                    curved;
     Vec3d                                   tip;
+    double                                  step;
 };
 
 struct WallFragmentation
@@ -896,12 +897,12 @@ struct WallFragmentation
         if (std::exchange(m_first, false))
             return;
         const bool  wall = m.type == EMoveType::Extrude && m.delta_extruder > 0.f && is_perimeter(m.extrusion_role);
-        if (!wall || (m_in_run && (from - m_last).norm() > 1e-3)) {
+        if (!wall || (m_in_run && from != m_last && (from - m_last).norm() > 1e-3)) {
             this->finish();
             if (!wall)
                 return;
         }
-        const double l = (m_tip - from).norm();
+        const double l = scanned.step >= 0. ? scanned.step : (m_tip - from).norm();
         wall_mm += l, m_run_mm += l, m_in_run = true, m_last = m_tip;
     }
     void finish()
@@ -933,8 +934,8 @@ struct VerticalSpeed
         if (m.internal_only)
             return;
         const Vec3d  d = scanned.tip - std::exchange(m_tip, scanned.tip);
-        const double l = d.norm();
-        if (l >= 1e-6 && d.z() != 0. && (m.type == EMoveType::Extrude || m.type == EMoveType::Travel)) {
+        const double l = d.z() != 0. && (m.type == EMoveType::Extrude || m.type == EMoveType::Travel) ? d.norm() : 0.;
+        if (l >= 1e-6) {
             const double z_fraction = std::abs(d.z()) / l;
             commanded = std::max(commanded, z_fraction * m.feedrate);
             for (const auto &[line, speed] : m_samples)
@@ -1036,9 +1037,15 @@ struct MoveStats
                 Scan &scan = scans[block % blocks_at_once];
                 scan.block.clear();
                 scan.block.reserve(block_size);
+                const ScannedMove *before = nullptr;
                 for (size_t i = block * block_size; i < std::min((block + 1) * block_size, total); ++i) {
-                    const auto &m = scan.moves[i];
-                    scan.block.push_back({ m, result.state(m).nonplanar_patch_shell != 0xFF, emitted_tip(scan.moves, i, rotary) });
+                    const auto  &m    = scan.moves[i];
+                    ScannedMove &move = scan.block.emplace_back(ScannedMove{ m, result.state(m).nonplanar_patch_shell != 0xFF, emitted_tip(scan.moves, i, rotary), -1. });
+                    if (m.internal_only && i != 0)
+                        continue;
+                    if (before != nullptr && m.type == EMoveType::Extrude)
+                        move.step = (move.tip - before->tip).norm();
+                    before = &move;
                 }
                 return &scan;
             }) &
