@@ -462,7 +462,7 @@ void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType,
     if (c2_offset_as_group(paths, areas)) {
         if (delta < 0. && std::all_of(areas.begin(), areas.end(), [](double a) { return a == 0.; }))
             return;
-        co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
+        co.AddPaths(std::move(paths), to_c2(joinType), C2::EndType::Polygon);
         co.Execute(delta, out);
         return;
     }
@@ -533,7 +533,7 @@ void c2_offset_expolygons(const ExPolygonRange &src, float delta, JoinType joinT
         return;
     C2::ClipperOffset co;
     c2_offset_setup(co, delta, joinType, miterLimit);
-    co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
+    co.AddPaths(std::move(paths), to_c2(joinType), C2::EndType::Polygon);
     co.Execute(delta, out);
 }
 
@@ -573,7 +573,7 @@ Polygons c2_offset_lines(PathsProvider &&src, float delta, JoinType joinType, do
         return {};
     C2::ClipperOffset co;
     c2_offset_setup(co, delta, joinType, miterLimit);
-    co.AddPaths(paths, to_c2(joinType), end);
+    co.AddPaths(std::move(paths), to_c2(joinType), end);
     co.Execute(delta, out);
     return c2_to_polygons(out);
 }
@@ -602,7 +602,7 @@ Slic3r::Polygons offset(const Slic3r::Polygon &polygon, const float delta, JoinT
         return {};
     C2::ClipperOffset co;
     c2_offset_setup(co, delta, joinType, miterLimit);
-    co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
+    co.AddPaths(std::move(paths), to_c2(joinType), C2::EndType::Polygon);
     C2::Paths64 out;
     co.Execute(area < 0. ? - delta : delta, out);
     return c2_to_polygons(out);

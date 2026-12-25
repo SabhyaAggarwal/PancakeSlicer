@@ -44,6 +44,7 @@ private:
 		JoinType join_type;
 		EndType end_type;
 		Group(const Paths64& _paths, JoinType _join_type, EndType _end_type);
+		Group(Paths64&& _paths, JoinType _join_type, EndType _end_type);
 	};
 
 	int   error_code_ = 0;
@@ -99,6 +100,7 @@ public:
 	int ErrorCode() const { return error_code_; };
 	void AddPath(const Path64& path, JoinType jt_, EndType et_);
 	void AddPaths(const Paths64& paths, JoinType jt_, EndType et_);
+	void AddPaths(Paths64&& paths, JoinType jt_, EndType et_);
 	void Clear() { groups_.clear(); norms.clear(); };
 	
 	void Execute(double delta, Paths64& sols_64);

@@ -121,7 +121,7 @@ namespace Clipper2Lib {
 
   inline bool IsOpen(const Active& e)
   {
-    return (e.local_min->is_open);
+    return e.is_open;
   }
 
 
@@ -141,7 +141,7 @@ namespace Clipper2Lib {
   inline Active* GetPrevHotEdge(const Active& e)
   {
     Active* prev = e.prev_in_ael;
-    while (prev && (IsOpen(*prev) || !IsHotEdge(*prev)))
+    while (prev && (!IsHotEdge(*prev) || IsOpen(*prev)))
       prev = prev->prev_in_ael;
     return prev;
   }
@@ -164,10 +164,11 @@ namespace Clipper2Lib {
 
   inline double GetDx(const Point64& pt1, const Point64& pt2)
   {
-    double dy = double(pt2.y - pt1.y);
+    int64_t dy = pt2.y - pt1.y;
+    int64_t dx = pt2.x - pt1.x;
     if (dy != 0)
-      return double(pt2.x - pt1.x) / dy;
-    else if (pt2.x > pt1.x)
+      return dx == 0 ? 0.0 : static_cast<double>(dx) / static_cast<double>(dy);
+    else if (dx > 0)
       return -std::numeric_limits<double>::max();
     else
       return std::numeric_limits<double>::max();
@@ -175,16 +176,8 @@ namespace Clipper2Lib {
 
   inline int64_t TopX(const Active& ae, const int64_t currentY)
   {
-#if defined(__aarch64__)
     const int64_t sloped = ae.bot.x + RoundNearest(ae.dx * (currentY - ae.bot.y));
     return ((currentY == ae.top.y) | (ae.top.x == ae.bot.x)) ? ae.top.x : sloped;
-#else
-    if ((currentY == ae.top.y) || (ae.top.x == ae.bot.x)) return ae.top.x;
-    else if (currentY == ae.bot.y) return ae.bot.x;
-    else return ae.bot.x + RoundNearest(ae.dx * (currentY - ae.bot.y));
-    // nb: std::nearbyint (or std::round) substantially *improves* performance here
-    // as it greatly improves the likelihood of edge adjacency in ProcessIntersectList().
-#endif
   }
 
 
@@ -215,12 +208,12 @@ namespace Clipper2Lib {
 
   inline PathType GetPolyType(const Active& e)
   {
-    return e.local_min->polytype;
+    return e.polytype;
   }
 
   inline bool IsSamePolyType(const Active& e1, const Active& e2)
   {
-    return e1.local_min->polytype == e2.local_min->polytype;
+    return e1.polytype == e2.polytype;
   }
 
   inline void SetDx(Active& e)
@@ -244,26 +237,6 @@ namespace Clipper2Lib {
       return ae.vertex_top->prev->prev;
     else
       return ae.vertex_top->next->next;
-  }
-
-
-  inline Active* ExtractFromSEL(Active* ae)
-  {
-    Active* res = ae->next_in_sel;
-    if (res)
-      res->prev_in_sel = ae->prev_in_sel;
-    ae->prev_in_sel->next_in_sel = res;
-    return res;
-  }
-
-
-  inline void Insert1Before2InSEL(Active* ae1, Active* ae2)
-  {
-    ae1->prev_in_sel = ae2->prev_in_sel;
-    if (ae1->prev_in_sel)
-      ae1->prev_in_sel->next_in_sel = ae1;
-    ae1->next_in_sel = ae2;
-    ae2->prev_in_sel = ae1;
   }
 
   inline bool IsMaxima(const Vertex& v)
@@ -470,7 +443,7 @@ namespace Clipper2Lib {
     return !testOwner;
   }
 
-  inline void UncoupleOutRec(Active ae)
+  inline void UncoupleOutRec(Active& ae)
   {
     OutRec* outrec = ae.outrec;
     if (!outrec) return;
@@ -942,9 +915,10 @@ namespace Clipper2Lib {
     for (auto outrec : outrec_list_)
     {
       if (outrec->pts) DisposeOutPts(outrec);
-      delete outrec;
+      outrec->~OutRec();
     }
     outrec_list_.resize(0);
+    outrec_nodes_.Reset();
   }
 
   void ClipperBase::DisposeVerticesAndLocalMinima()
@@ -1214,7 +1188,7 @@ namespace Clipper2Lib {
   }
 
 
-  void ClipperBase::InsertLeftEdge(Active& e)
+  void ClipperBase::InsertLeftEdge(Active& e, Active* hint)
   {
     Active* e2;
     if (!actives_)
@@ -1222,6 +1196,19 @@ namespace Clipper2Lib {
       e.prev_in_ael = nullptr;
       e.next_in_ael = nullptr;
       actives_ = &e;
+    }
+    else if (hint && e.curr_x > hint->curr_x)
+    {
+      e2 = hint;
+      while (e2->next_in_ael && IsValidAelOrder(*e2->next_in_ael, e))
+        e2 = e2->next_in_ael;
+      if (e2->join_with == JoinWith::Right)
+        e2 = e2->next_in_ael;
+      if (!e2) return;
+      e.next_in_ael = e2->next_in_ael;
+      if (e2->next_in_ael) e2->next_in_ael->prev_in_ael = &e;
+      e.prev_in_ael = e2;
+      e2->next_in_ael = &e;
     }
     else if (!IsValidAelOrder(*actives_, e))
     {
@@ -1237,7 +1224,7 @@ namespace Clipper2Lib {
         e2 = e2->next_in_ael;
       if (e2->join_with == JoinWith::Right)
         e2 = e2->next_in_ael;
-      if (!e2) return; // should never happen and stops compiler warning :)
+      if (!e2) return;
       e.next_in_ael = e2->next_in_ael;
       if (e2->next_in_ael) e2->next_in_ael->prev_in_ael = &e;
       e.prev_in_ael = e2;
@@ -1259,11 +1246,15 @@ namespace Clipper2Lib {
   {
     LocalMinima* local_minima;
     Active* left_bound, * right_bound;
-    //Add any local minima (if any) at BotY ...
-    //nb: horizontal local minima edges should contain locMin.vertex.prev
+    Active* insert_hint = nullptr;
+    Active* open_wind_hint = nullptr;
+    int open_hint_cnt1 = 0;
+    int open_hint_cnt2 = 0;
 
     while (PopLocalMinima(bot_y, local_minima))
     {
+      const PathType lm_polytype = local_minima->polytype;
+      const bool lm_is_open = local_minima->is_open;
       if ((local_minima->vertex->flags & VertexFlags::OpenStart) != VertexFlags::Empty)
       {
         left_bound = nullptr;
@@ -1274,9 +1265,11 @@ namespace Clipper2Lib {
         left_bound->bot = local_minima->vertex->pt;
         left_bound->curr_x = left_bound->bot.x;
         left_bound->wind_dx = -1;
-        left_bound->vertex_top = local_minima->vertex->prev;  // ie descending
+        left_bound->vertex_top = local_minima->vertex->prev;
         left_bound->top = left_bound->vertex_top->pt;
         left_bound->local_min = local_minima;
+        left_bound->polytype = lm_polytype;
+        left_bound->is_open = lm_is_open;
         SetDx(*left_bound);
       }
 
@@ -1290,14 +1283,14 @@ namespace Clipper2Lib {
         right_bound->bot = local_minima->vertex->pt;
         right_bound->curr_x = right_bound->bot.x;
         right_bound->wind_dx = 1;
-        right_bound->vertex_top = local_minima->vertex->next;  // ie ascending
+        right_bound->vertex_top = local_minima->vertex->next;
         right_bound->top = right_bound->vertex_top->pt;
         right_bound->local_min = local_minima;
+        right_bound->polytype = lm_polytype;
+        right_bound->is_open = lm_is_open;
         SetDx(*right_bound);
       }
 
-      //Currently LeftB is just the descending bound and RightB is the ascending.
-      //Now if the LeftB isn't on the left of RightB then we need swap them.
       if (left_bound && right_bound)
       {
         if (IsHorizontal(*left_bound))
@@ -1319,25 +1312,91 @@ namespace Clipper2Lib {
 
       bool contributing;
       left_bound->is_left_bound = true;
-      InsertLeftEdge(*left_bound);
+      const bool used_hint = insert_hint && left_bound->curr_x > insert_hint->curr_x;
+      InsertLeftEdge(*left_bound, used_hint ? insert_hint : nullptr);
 
-      if (IsOpen(*left_bound))
+      if (lm_is_open)
       {
-        SetWindCountForOpenPathEdge(*left_bound);
+        if (used_hint && open_wind_hint == insert_hint)
+        {
+          Active* e2 = open_wind_hint;
+          if (fillrule_ == FillRule::EvenOdd)
+          {
+            while (e2 != left_bound)
+            {
+              if (GetPolyType(*e2) == PathType::Clip)
+                open_hint_cnt2++;
+              else if (!IsOpen(*e2))
+                open_hint_cnt1++;
+              e2 = e2->next_in_ael;
+            }
+            left_bound->wind_cnt = (IsOdd(open_hint_cnt1) ? 1 : 0);
+            left_bound->wind_cnt2 = (IsOdd(open_hint_cnt2) ? 1 : 0);
+          }
+          else
+          {
+            while (e2 != left_bound)
+            {
+              if (GetPolyType(*e2) == PathType::Clip)
+                open_hint_cnt2 += e2->wind_dx;
+              else if (!IsOpen(*e2))
+                open_hint_cnt1 += e2->wind_dx;
+              e2 = e2->next_in_ael;
+            }
+            left_bound->wind_cnt = open_hint_cnt1;
+            left_bound->wind_cnt2 = open_hint_cnt2;
+          }
+          open_wind_hint = left_bound;
+        }
+        else
+        {
+          Active* e2 = actives_;
+          open_hint_cnt1 = 0;
+          open_hint_cnt2 = 0;
+          if (fillrule_ == FillRule::EvenOdd)
+          {
+            while (e2 != left_bound)
+            {
+              if (GetPolyType(*e2) == PathType::Clip)
+                open_hint_cnt2++;
+              else if (!IsOpen(*e2))
+                open_hint_cnt1++;
+              e2 = e2->next_in_ael;
+            }
+            left_bound->wind_cnt = (IsOdd(open_hint_cnt1) ? 1 : 0);
+            left_bound->wind_cnt2 = (IsOdd(open_hint_cnt2) ? 1 : 0);
+          }
+          else
+          {
+            while (e2 != left_bound)
+            {
+              if (GetPolyType(*e2) == PathType::Clip)
+                open_hint_cnt2 += e2->wind_dx;
+              else if (!IsOpen(*e2))
+                open_hint_cnt1 += e2->wind_dx;
+              e2 = e2->next_in_ael;
+            }
+            left_bound->wind_cnt = open_hint_cnt1;
+            left_bound->wind_cnt2 = open_hint_cnt2;
+          }
+          open_wind_hint = left_bound;
+        }
         contributing = IsContributingOpen(*left_bound);
       }
       else
       {
+        open_wind_hint = nullptr;
         SetWindCountForClosedPathEdge(*left_bound);
         contributing = IsContributingClosed(*left_bound);
       }
+      insert_hint = left_bound;
 
       if (right_bound)
       {
         right_bound->is_left_bound = false;
         right_bound->wind_cnt = left_bound->wind_cnt;
         right_bound->wind_cnt2 = left_bound->wind_cnt2;
-        InsertRightEdge(*left_bound, *right_bound);  ///////
+        InsertRightEdge(*left_bound, *right_bound);
         if (contributing)
         {
           AddLocalMinPoly(*left_bound, *right_bound, left_bound->bot, true);
@@ -1356,7 +1415,8 @@ namespace Clipper2Lib {
           PushHorz(*right_bound);
         else
         {
-          CheckJoinRight(*right_bound, right_bound->bot);
+          if (IsHotEdge(*right_bound))
+            CheckJoinRight(*right_bound, right_bound->bot);
           InsertScanline(right_bound->top.y);
         }
       }
@@ -1369,7 +1429,7 @@ namespace Clipper2Lib {
         PushHorz(*left_bound);
       else
         InsertScanline(left_bound->top.y);
-    }  // while (PopLocalMinima())
+    }
   }
 
 
@@ -1542,14 +1602,9 @@ namespace Clipper2Lib {
 
   OutRec* ClipperBase::NewOutRec()
   {
-    OutRec* result = new OutRec();
+    OutRec* result = ::new (outrec_nodes_.Take()) OutRec();
     result->idx = outrec_list_.size();
     outrec_list_.emplace_back(result);
-    result->pts = nullptr;
-    result->owner = nullptr;
-    result->polypath = nullptr;
-    result->is_open = false;
-    result->splits = nullptr;
     return result;
   }
 
@@ -1706,37 +1761,49 @@ namespace Clipper2Lib {
   void ClipperBase::FixSelfIntersects(OutRec* outrec)
   {
     OutPt* op2 = outrec->pts;
-    if (op2->prev == op2->next->next) 
-      return; // because triangles can't self-intersect
+    if (op2->prev == op2->next->next)
+      return;
+    OutPt* p0 = op2->prev;
+    OutPt* p1 = op2;
+    OutPt* p2 = p1->next;
+    OutPt* p3 = p2->next;
     for (; ; )
     {
-      if (SegmentsIntersect(op2->prev->pt,
-        op2->pt, op2->next->pt, op2->next->next->pt))
+      if (SegmentsIntersect(p0->pt, p1->pt, p2->pt, p3->pt))
       {
-        if (SegmentsIntersect(op2->prev->pt,
-          op2->pt, op2->next->next->pt, op2->next->next->next->pt))
+        if (SegmentsIntersect(p0->pt, p1->pt, p3->pt, p3->next->pt))
         {
-          // adjacent intersections (ie a micro self-intersections)
-          op2 = DuplicateOp(op2, false);
-          op2->pt = op2->next->next->next->pt;
-          op2 = op2->next;
+          p1 = DuplicateOp(p1, false);
+          p1->pt = p1->next->next->next->pt;
+          p1 = p1->next;
         }
         else
         {
-          if (op2 == outrec->pts || op2->next == outrec->pts)
+          if (p1 == outrec->pts || p2 == outrec->pts)
             outrec->pts = outrec->pts->prev;
-          DoSplitOp(outrec, op2);
+          DoSplitOp(outrec, p1);
           if (!outrec->pts) break;
-          op2 = outrec->pts;
-          if (op2->prev == op2->next->next)
-            break; // again, because triangles can't self-intersect
+          p1 = outrec->pts;
+          if (p1->prev == p1->next->next)
+            break;
+          p0 = p1->prev;
+          p2 = p1->next;
+          p3 = p2->next;
           continue;
         }
+        p0 = p1->prev;
+        p2 = p1->next;
+        p3 = p2->next;
       }
       else
-        op2 = op2->next;
+      {
+        p0 = p1;
+        p1 = p2;
+        p2 = p3;
+        p3 = p3->next;
+      }
 
-      if (op2 == outrec->pts) break;
+      if (p1 == outrec->pts) break;
     }
   }
 
@@ -1816,8 +1883,11 @@ namespace Clipper2Lib {
     }
 
     InsertScanline(e->top.y);
-    CheckJoinLeft(*e, e->bot);
-    CheckJoinRight(*e, e->bot, true); // (#500)
+    if (IsHotEdge(*e))
+    {
+      CheckJoinLeft(*e, e->bot);
+      CheckJoinRight(*e, e->bot, true);
+    }
   }
 
   Active* FindEdgeWithMatchingLocMin(Active* e)
@@ -2174,19 +2244,30 @@ namespace Clipper2Lib {
   {
     bool sorted = true;
     int64_t prev_x = std::numeric_limits<int64_t>::min();
-    ending_count_ = 0;
+    size_t count = 0;
+    size_t cap = ending_edges_.size();
+    if (cap == 0)
+    {
+      ending_edges_.resize(64);
+      cap = 64;
+    }
+    Active** end_data = ending_edges_.data();
     for (Active* e = actives_; e; e = e->next_in_ael)
     {
-      // it is safe to ignore 'joined' edges here because
-      // if necessary they will be split in IntersectEdges()
       const int64_t x = TopX(*e, top_y);
       e->curr_x = x;
-      if (ending_count_ == ending_edges_.size()) ending_edges_.resize(2 * ending_count_ + 16);
-      ending_edges_[ending_count_] = e;
-      ending_count_ += e->top.y == top_y;
-      if (prev_x > x) sorted = false;
+      if (count == cap)
+      {
+        cap = 2 * cap;
+        ending_edges_.resize(cap);
+        end_data = ending_edges_.data();
+      }
+      end_data[count] = e;
+      count += (e->top.y == top_y);
+      sorted &= (prev_x <= x);
       prev_x = x;
     }
+    ending_count_ = count;
     return sorted;
   }
 
@@ -2412,7 +2493,7 @@ namespace Clipper2Lib {
   {
     if (BuildIntersectList(top_y))
     {
-      ProcessIntersectList();
+      ProcessIntersectList(top_y);
       intersect_nodes_.clear();
     }
   }
@@ -2456,90 +2537,54 @@ namespace Clipper2Lib {
     beam_sorted_ = false;
     if (!actives_ || !actives_->next_in_ael) return false;
 
-    //Calculate edge positions at the top of the current scanbeam, and from this
-    //we will determine the intersections required to reach these new positions.
-    // Most scanbeams preserve the active edges' order. Their stable merge sort
-    // cannot produce any intersections, so avoid traversing the list at every
-    // merge level when the positions copied above are already sorted.
     beam_sorted_ = AdjustCurrX(top_y);
     if (beam_sorted_) return false;
-    sel_ = actives_;
+
+    sel_buf_.clear();
     for (Active* e = actives_; e; e = e->next_in_ael)
-    {
-      e->prev_in_sel = e->prev_in_ael;
-      e->next_in_sel = e->next_in_ael;
-      e->jump = e->next_in_sel;
-    }
-    //Find all edge intersections in the current scanbeam using a stable merge
-    //sort that ensures only adjacent edges are intersecting. Intersect info is
-    //stored in FIntersectList ready to be processed in ProcessIntersectList.
-    //Re merge sorts see https://stackoverflow.com/a/46319131/359538
+      sel_buf_.push_back({ e->curr_x, e });
 
-    Active* left = sel_, * right, * l_end, * r_end, * curr_base, * tmp;
-
-    while (left && left->jump)
+    const size_t n = sel_buf_.size();
+    for (size_t lo = 0; lo + 1 < n; lo += 2)
     {
-      Active* prev_base = nullptr;
-      while (left && left->jump)
+      if (sel_buf_[lo + 1].x < sel_buf_[lo].x)
       {
-        curr_base = left;
-        right = left->jump;
-        l_end = right;
-        r_end = right->jump;
-        left->jump = r_end;
-        // Both runs are sorted. If their boundary is ordered too, merging
-        // only advances left and cannot add intersections or move any edges.
-        if (right->prev_in_sel->curr_x <= right->curr_x)
-        {
-          prev_base = curr_base;
-          left = r_end;
-          continue;
-        }
-        while (left != l_end && right != r_end)
-        {
-          if (right->curr_x < left->curr_x)
-          {
-            tmp = right->prev_in_sel;
-            for (; ; )
-            {
-              AddNewIntersectNode(*tmp, *right, top_y);
-              if (tmp == left) break;
-              tmp = tmp->prev_in_sel;
-            }
-
-            tmp = right;
-            right = ExtractFromSEL(tmp);
-            l_end = right;
-            Insert1Before2InSEL(tmp, left);
-            if (left == curr_base)
-            {
-              curr_base = tmp;
-              curr_base->jump = r_end;
-              if (!prev_base) sel_ = curr_base;
-              else prev_base->jump = curr_base;
-            }
-          }
-          else left = left->next_in_sel;
-        }
-        prev_base = curr_base;
-        left = r_end;
+        AddNewIntersectNode(*sel_buf_[lo].edge, *sel_buf_[lo + 1].edge, top_y);
+        std::swap(sel_buf_[lo], sel_buf_[lo + 1]);
       }
-      left = sel_;
     }
-    return intersect_nodes_.size() > 0;
+
+    for (size_t width = 2; width < n; width <<= 1)
+    {
+      for (size_t lo = 0; lo + width < n; lo += (width << 1))
+      {
+        const size_t mid = lo + width;
+        if (sel_buf_[mid - 1].x <= sel_buf_[mid].x) continue;
+        const size_t hi = (lo + (width << 1) < n) ? (lo + (width << 1)) : n;
+        sel_tmp_.assign(sel_buf_.begin() + lo, sel_buf_.begin() + mid);
+        size_t i = 0, j = mid, out = lo;
+        while (i < width && j < hi)
+        {
+          if (sel_buf_[j].x < sel_tmp_[i].x)
+          {
+            Active* r_edge = sel_buf_[j].edge;
+            for (size_t k = width; k-- > i; )
+              AddNewIntersectNode(*sel_tmp_[k].edge, *r_edge, top_y);
+            sel_buf_[out++] = sel_buf_[j++];
+          }
+          else
+            sel_buf_[out++] = sel_tmp_[i++];
+        }
+        while (i < width) sel_buf_[out++] = sel_tmp_[i++];
+      }
+    }
+    return !intersect_nodes_.empty();
   }
 
-  void ClipperBase::ProcessIntersectList()
+  void ClipperBase::ProcessIntersectList(const int64_t top_y)
   {
-    //We now have a list of intersections required so that edges will be
-    //correctly positioned at the top of the scanbeam. However, it's important
-    //that edge intersections are processed from the bottom up, but it's also
-    //crucial that intersections only occur between adjacent edges.
-
-    //First we do a quicksort so intersections proceed in a bottom up order ...
-    std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSorter());
-    //Now as we process these intersections, we must sometimes adjust the order
-    //to ensure that intersecting edges are always adjacent ...
+    if (intersect_nodes_.size() > 1)
+      std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSorter());
 
     IntersectNodeList::iterator node_iter, node_iter2;
     for (node_iter = intersect_nodes_.begin();
@@ -2560,6 +2605,12 @@ namespace Clipper2Lib {
       node.edge2->curr_x = node.pt.x;
       CheckJoinLeft(*node.edge2, node.pt, true);
       CheckJoinRight(*node.edge1, node.pt, true);
+    }
+
+    for (const IntersectNode& node : intersect_nodes_)
+    {
+      node.edge1->curr_x = TopX(*node.edge1, top_y);
+      node.edge2->curr_x = TopX(*node.edge2, top_y);
     }
   }
 
@@ -2791,7 +2842,28 @@ namespace Clipper2Lib {
 
   void ClipperBase::DoTopOfScanbeam(const int64_t y)
   {
-    sel_ = nullptr;  // sel_ is reused to flag horizontals (see PushHorz below)
+    sel_ = nullptr;
+    if (!actives_) return;
+    if (!actives_->next_in_ael)
+    {
+      Active* e = actives_;
+      if (e->top.y == y)
+      {
+        e->curr_x = e->top.x;
+        if (IsMaxima(*e))
+          DoMaxima(*e);
+        else
+        {
+          if (IsHotEdge(*e)) AddOutPt(*e, e->top);
+          UpdateEdgeIntoAEL(e);
+          if (IsHorizontal(*e)) PushHorz(*e);
+        }
+      }
+      else
+        e->curr_x = TopX(*e, y);
+      return;
+    }
+    if (ending_count_ == 0) return;
     if (beam_sorted_)
     {
       for (size_t i = 0; i < ending_count_; ++i)
@@ -2820,26 +2892,22 @@ namespace Clipper2Lib {
     Active* e = actives_;
     while (e)
     {
-      //nb: 'e' will never be horizontal here
       if (e->top.y == y)
       {
         e->curr_x = e->top.x;
         if (IsMaxima(*e))
         {
-          e = DoMaxima(*e);  // TOP OF BOUND (MAXIMA)
+          e = DoMaxima(*e);
           continue;
         }
         else
         {
-          //INTERMEDIATE VERTEX ...
           if (IsHotEdge(*e)) AddOutPt(*e, e->top);
           UpdateEdgeIntoAEL(e);
           if (IsHorizontal(*e))
-            PushHorz(*e);  // horizontals are processed later
+            PushHorz(*e);
         }
       }
-      else // i.e. not the top of the edge
-        e->curr_x = TopX(*e, y);
 
       e = e->next_in_ael;
     }
@@ -2922,19 +2990,14 @@ namespace Clipper2Lib {
     const Point64& pt, bool check_curr_x)
   {
     Active* prev = e.prev_in_ael;
-    if (!prev ||
-      !IsHotEdge(e) || !IsHotEdge(*prev) ||
-      IsHorizontal(e) || IsHorizontal(*prev) ||
-      IsOpen(e) || IsOpen(*prev) ) return;
+    if (!prev || !IsHotEdge(e) || !IsHotEdge(*prev)) return;
+    if (!check_curr_x && e.curr_x != prev->curr_x) return;
+    if (IsHorizontal(e) || IsHorizontal(*prev) ||
+      IsOpen(e) || IsOpen(*prev)) return;
     if ((pt.y < e.top.y + 2 || pt.y < prev->top.y + 2) &&
-      ((e.bot.y > pt.y) || (prev->bot.y > pt.y))) return; // avoid trivial joins
-
-    if (check_curr_x)
-    {
-      if (PerpendicDistFromLineSqrd(pt, prev->bot, prev->top) > 0.25) return;
-    }
-    else if (e.curr_x != prev->curr_x) return;
+      ((e.bot.y > pt.y) || (prev->bot.y > pt.y))) return;
     if (!IsCollinear(e.top, pt, prev->top)) return;
+    if (check_curr_x && PerpendicDistFromLineSqrd(pt, prev->bot, prev->top) > 0.25) return;
 
     if (e.outrec->idx == prev->outrec->idx)
       AddLocalMaxPoly(*prev, e, pt);
@@ -2950,19 +3013,14 @@ namespace Clipper2Lib {
     const Point64& pt, bool check_curr_x)
   {
     Active* next = e.next_in_ael;
-    if (!next ||
-      !IsHotEdge(e) || !IsHotEdge(*next) ||
-      IsHorizontal(e) || IsHorizontal(*next) ||
+    if (!next || !IsHotEdge(e) || !IsHotEdge(*next)) return;
+    if (!check_curr_x && e.curr_x != next->curr_x) return;
+    if (IsHorizontal(e) || IsHorizontal(*next) ||
       IsOpen(e) || IsOpen(*next)) return;
-    if ((pt.y < e.top.y +2 || pt.y < next->top.y +2) &&
-      ((e.bot.y > pt.y) || (next->bot.y > pt.y))) return; // avoid trivial joins
-
-    if (check_curr_x)
-    {
-      if (PerpendicDistFromLineSqrd(pt, next->bot, next->top) > 0.35) return;
-    }
-    else if (e.curr_x != next->curr_x) return;
+    if ((pt.y < e.top.y + 2 || pt.y < next->top.y + 2) &&
+      ((e.bot.y > pt.y) || (next->bot.y > pt.y))) return;
     if (!IsCollinear(e.top, pt, next->top)) return;
+    if (check_curr_x && PerpendicDistFromLineSqrd(pt, next->bot, next->top) > 0.35) return;
 
     if (e.outrec->idx == next->outrec->idx)
       AddLocalMaxPoly(e, *next, pt);
