@@ -2734,6 +2734,7 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
         tbb::parallel_for(size_t(0), layers.size(), [&layers, &islands](size_t i) {
             const LoadedLayer loaded(*layers[i], Layer::Slices);
             islands[i].emplace(layers[i]->lslices, scaled<coord_t>(1.));
+            islands[i]->keep(layers[i]->lslices, false);
         });
         o.islands.reserve(layers.size());
         for (size_t i = 0; i < layers.size(); ++i) {
@@ -2754,13 +2755,20 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
             moved.translate(instance.shift);
         }
     }
-    for (Object &o : objects)
+    for (Object &o : objects) {
         for (size_t instance = 0; instance < o.object->instances().size(); ++instance) {
             const size_t i = o.first_instance + instance;
             o.crowded.emplace_back(false);
             for (size_t j = 0; j < boxes.size() && !o.crowded.back(); ++j)
                 o.crowded.back() = j != i && boxes[i].overlap(boxes[j]);
         }
+        if (std::find(o.crowded.begin(), o.crowded.end(), true) != o.crowded.end())
+            tbb::parallel_for(size_t(0), o.islands.size(), [&o](size_t i) {
+                const Layer      &layer = *o.object->layers()[i];
+                const LoadedLayer loaded(layer, Layer::Slices);
+                o.islands[i].keep(layer.lslices, true);
+            });
+    }
 
     struct Hit
     {
