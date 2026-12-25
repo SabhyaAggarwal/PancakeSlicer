@@ -52,14 +52,20 @@ namespace Clipper2Lib {
 			*static_cast<void**>(node) = free_;
 			free_ = node;
 		}
+		void Reuse();
 		void Reset();
 	private:
 		void Grow();
-		size_t node_size_, alignment_, count_ = 16;
+		size_t node_size_, alignment_, count_ = 64, first_bytes_ = 0;
 		char* next_ = nullptr;
 		char* end_ = nullptr;
 		void* free_ = nullptr;
 		std::vector<void*> chunks_;
+	};
+
+	struct PathView64 {
+		const int64_t* xy;
+		size_t count;
 	};
 
 	struct Scanline;
@@ -243,6 +249,9 @@ namespace Clipper2Lib {
 		NodeArena minima_nodes_{ sizeof(LocalMinima), alignof(LocalMinima) };
 		LocalMinimaList::iterator current_locmin_iter_;
 		std::vector<Vertex*> vertex_lists_;
+		Vertex* vertex_slab_ = nullptr;
+		size_t vertex_slab_cap_ = 0;
+		size_t vertex_slab_used_ = 0;
 		std::vector<int64_t> scanline_list_;
 		LocalMinimaList::const_iterator scanline_locmin_iter_;
 		struct SelItem {
@@ -269,7 +278,9 @@ namespace Clipper2Lib {
 		inline bool PopScanline(int64_t &y);
 		inline bool PopLocalMinima(int64_t y, LocalMinima*& local_minima);
 		void DisposeAllOutRecs();
+		void DisposeAllOutRecsReuse();
 		void DisposeVerticesAndLocalMinima();
+		void DisposeVerticesAndLocalMinimaReuse();
 		inline void AddLocMin(Vertex &vert, PathType polytype, bool is_open);
 		bool IsContributingClosed(const Active &e) const;
 		inline bool IsContributingOpen(const Active &e) const;
@@ -328,9 +339,11 @@ namespace Clipper2Lib {
 		ZCallback64 zCallback_ = nullptr;
 		void SetZ(const Active& e1, const Active& e2, Point64& pt);
 #endif
-		void CleanUp();  // unlike Clear, CleanUp preserves added paths
+		void CleanUp();
+		void CleanUpReuse();
 		void AddPath(const Path64& path, PathType polytype, bool is_open);
 		void AddPaths(const Paths64& paths, PathType polytype, bool is_open);
+		void AddPaths64View(const PathView64* paths, size_t path_count, PathType polytype, bool is_open);
 	public:
 		virtual ~ClipperBase();
 		int ErrorCode() const { return error_code_; };
@@ -339,6 +352,7 @@ namespace Clipper2Lib {
 		void ReverseSolution(bool val) { reverse_solution_ = val; };
 		bool ReverseSolution() const { return reverse_solution_; };
 		void Clear();
+		void ClearReuse();
 		void AddReuseableData(const ReuseableDataContainer64& reuseable_data);
 #ifdef USINGZ
 		int64_t DefaultZ = 0;
@@ -372,6 +386,7 @@ namespace Clipper2Lib {
 		}
 
 		virtual PolyPath* AddChild(const Path64& path) = 0;
+		virtual PolyPath* AddChild(Path64&& path) { return AddChild(static_cast<const Path64&>(path)); }
 
 		virtual void Clear() = 0;
 		virtual size_t Count() const { return 0; }
@@ -406,6 +421,7 @@ namespace Clipper2Lib {
 	public:
 		explicit PolyPath64(PolyPath64* parent = nullptr) : PolyPath(parent) {}
 		explicit PolyPath64(PolyPath64* parent, const Path64& path) : PolyPath(parent) { polygon_ = path; }
+		explicit PolyPath64(PolyPath64* parent, Path64&& path) : PolyPath(parent), polygon_(std::move(path)) {}
 
 		~PolyPath64() {
 			childs_.resize(0);
@@ -413,7 +429,7 @@ namespace Clipper2Lib {
 
 		PolyPath64* operator [] (size_t index) const
 		{
-			return childs_[index].get(); //std::unique_ptr
+			return childs_[index].get();
 		}
 
 		PolyPath64* Child(size_t index) const
@@ -427,6 +443,11 @@ namespace Clipper2Lib {
 		PolyPath64* AddChild(const Path64& path) override
 		{
 			return childs_.emplace_back(std::make_unique<PolyPath64>(this, path)).get();
+		}
+
+		PolyPath64* AddChild(Path64&& path) override
+		{
+			return childs_.emplace_back(std::make_unique<PolyPath64>(this, std::move(path))).get();
 		}
 
 		void Clear() override
@@ -494,6 +515,7 @@ namespace Clipper2Lib {
 		void SetScale(double value) { scale_ = value; }
 		double Scale() const { return scale_; }
 
+		using PolyPath::AddChild;
 		PolyPathD* AddChild(const Path64& path) override
 		{
 			return childs_.emplace_back(std::make_unique<PolyPathD>(this, path)).get();
@@ -526,8 +548,12 @@ namespace Clipper2Lib {
 
 	class Clipper64 : public ClipperBase
 	{
+	public:
+		using AllocPath64Fn = int64_t*(*)(void* ctx, size_t count, bool is_open);
+		using FinishPath64Fn = void(*)(void* ctx, size_t actual_count, bool is_open);
 	private:
 		void BuildPaths64(Paths64& solutionClosed, Paths64* solutionOpen);
+		void BuildPaths64Direct(void* ctx, AllocPath64Fn alloc_fn, FinishPath64Fn finish_fn, bool include_open);
 		void BuildTree64(PolyPath64& polytree, Paths64& open_paths);
 	public:
 #ifdef USINGZ
@@ -545,6 +571,18 @@ namespace Clipper2Lib {
 		void AddClip(const Paths64& clips)
 		{
 			AddPaths(clips, PathType::Clip, false);
+		}
+		void AddSubjectView(const PathView64* subjects, size_t count)
+		{
+			AddPaths64View(subjects, count, PathType::Subject, false);
+		}
+		void AddOpenSubjectView(const PathView64* open_subjects, size_t count)
+		{
+			AddPaths64View(open_subjects, count, PathType::Subject, true);
+		}
+		void AddClipView(const PathView64* clips, size_t count)
+		{
+			AddPaths64View(clips, count, PathType::Clip, false);
 		}
 
 		bool Execute(ClipType clip_type,
@@ -565,10 +603,40 @@ namespace Clipper2Lib {
 			return succeeded_;
 		}
 
+		bool ExecuteReuse(ClipType clip_type, FillRule fill_rule, Paths64& closed_paths)
+		{
+			closed_paths.clear();
+			if (ExecuteInternal(clip_type, fill_rule, false))
+				BuildPaths64(closed_paths, nullptr);
+			CleanUpReuse();
+			return succeeded_;
+		}
+
+		bool ExecuteDirectReuse(ClipType clip_type, FillRule fill_rule,
+			void* ctx, AllocPath64Fn alloc_fn, FinishPath64Fn finish_fn, bool include_open)
+		{
+			if (ExecuteInternal(clip_type, fill_rule, false))
+				BuildPaths64Direct(ctx, alloc_fn, finish_fn, include_open);
+			CleanUpReuse();
+			return succeeded_;
+		}
+
 		bool Execute(ClipType clip_type, FillRule fill_rule, PolyTree64& polytree)
 		{
 			Paths64 dummy;
 			return Execute(clip_type, fill_rule, polytree, dummy);
+		}
+
+		bool ExecuteReuse(ClipType clip_type, FillRule fill_rule, PolyTree64& polytree)
+		{
+			Paths64 dummy;
+			if (ExecuteInternal(clip_type, fill_rule, true))
+			{
+				polytree.Clear();
+				BuildTree64(polytree, dummy);
+			}
+			CleanUpReuse();
+			return succeeded_;
 		}
 
 		bool Execute(ClipType clip_type,

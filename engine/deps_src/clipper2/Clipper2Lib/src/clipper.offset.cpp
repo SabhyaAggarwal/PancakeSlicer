@@ -694,10 +694,32 @@ void ClipperOffset::ExecuteInternal(double delta)
 	if (!solution->size()) return;
 
 	bool paths_reversed = CheckReverseOrientation();
-	//clean up self-intersections ...
-	Clipper64 c;
+	thread_local Clipper64 tl_c;
+	thread_local bool tl_c_in_use = false;
+	struct ScopedOffsetClipper {
+		Clipper64* ptr;
+		bool borrowed;
+		std::optional<Clipper64> fallback;
+		ScopedOffsetClipper() {
+			if (!tl_c_in_use) {
+				tl_c_in_use = true;
+				ptr = &tl_c;
+				borrowed = true;
+			} else {
+				fallback.emplace();
+				ptr = &(*fallback);
+				borrowed = false;
+			}
+		}
+		~ScopedOffsetClipper() {
+			if (borrowed) {
+				ptr->ClearReuse();
+				tl_c_in_use = false;
+			}
+		}
+	} scoped_c;
+	Clipper64& c = *scoped_c.ptr;
 	c.PreserveCollinear(preserve_collinear_);
-	//the solution should retain the orientation of the input
 	c.ReverseSolution(reverse_solution_ != paths_reversed);
 #ifdef USINGZ
 	auto fp = std::bind(&ClipperOffset::ZCB, this, std::placeholders::_1,
@@ -709,16 +731,16 @@ void ClipperOffset::ExecuteInternal(double delta)
 	if (solution_tree)
 	{
 		if (paths_reversed)
-			c.Execute(ClipType::Union, FillRule::Negative, *solution_tree);
+			c.ExecuteReuse(ClipType::Union, FillRule::Negative, *solution_tree);
 		else
-			c.Execute(ClipType::Union, FillRule::Positive, *solution_tree);
+			c.ExecuteReuse(ClipType::Union, FillRule::Positive, *solution_tree);
 	}
 	else
 	{
 		if (paths_reversed)
-			c.Execute(ClipType::Union, FillRule::Negative, *solution);
+			c.ExecuteReuse(ClipType::Union, FillRule::Negative, *solution);
 		else
-			c.Execute(ClipType::Union, FillRule::Positive, *solution);
+			c.ExecuteReuse(ClipType::Union, FillRule::Positive, *solution);
 	}
 }
 

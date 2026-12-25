@@ -53,9 +53,21 @@ namespace Clipper2Lib {
     if (!chunk) throw std::bad_alloc();
     try { chunks_.push_back(chunk); }
     catch (...) { scalable_aligned_free(chunk); throw; }
+    if (chunks_.size() == 1) first_bytes_ = bytes;
     next_ = static_cast<char*>(chunk);
     end_ = next_ + bytes;
     if (count_ < 1024) count_ *= 4;
+  }
+
+  void NodeArena::Reuse()
+  {
+    if (chunks_.empty()) return;
+    for (size_t i = 1; i < chunks_.size(); ++i) scalable_aligned_free(chunks_[i]);
+    chunks_.resize(1);
+    next_ = static_cast<char*>(chunks_[0]);
+    end_ = next_ + first_bytes_;
+    free_ = nullptr;
+    count_ = 256;
   }
 
   void NodeArena::Reset()
@@ -64,7 +76,8 @@ namespace Clipper2Lib {
     chunks_.clear();
     next_ = end_ = nullptr;
     free_ = nullptr;
-    count_ = 16;
+    first_bytes_ = 0;
+    count_ = 64;
   }
 
   static const Rect64 invalid_rect = Rect64(false);
@@ -629,23 +642,106 @@ namespace Clipper2Lib {
     list.push_back(new (nodes.Take()) LocalMinima(&vert, polytype, is_open));
   }
 
-  void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
-    std::vector<Vertex*>& vertexLists, LocalMinimaList& locMinList, NodeArena& locMinNodes)
+  static void FinalizePathVertices(Vertex* v0, Vertex* prev_v, int cnt,
+    PathType polytype, bool is_open, LocalMinimaList& locMinList, NodeArena& locMinNodes)
   {
-    const auto total_vertex_count =
-      std::accumulate(paths.begin(), paths.end(), size_t(0),
-        [](const auto& a, const Path64& path)
-        {return a + path.size(); });
+    if (cnt < 2 || (cnt == 2 && !is_open)) return;
+
+    bool going_up, going_up0;
+    Vertex* curr_v;
+    if (is_open)
+    {
+      curr_v = v0->next;
+      while (curr_v != v0 && curr_v->pt.y == v0->pt.y)
+        curr_v = curr_v->next;
+      going_up = curr_v->pt.y <= v0->pt.y;
+      if (going_up)
+      {
+        v0->flags = VertexFlags::OpenStart;
+        AddLocMin(locMinList, locMinNodes, *v0, polytype, true);
+      }
+      else
+        v0->flags = VertexFlags::OpenStart | VertexFlags::LocalMax;
+    }
+    else
+    {
+      prev_v = v0->prev;
+      while (prev_v != v0 && prev_v->pt.y == v0->pt.y)
+        prev_v = prev_v->prev;
+      if (prev_v == v0)
+        return;
+      going_up = prev_v->pt.y > v0->pt.y;
+    }
+
+    going_up0 = going_up;
+    prev_v = v0;
+    curr_v = v0->next;
+    while (curr_v != v0)
+    {
+      if (curr_v->pt.y > prev_v->pt.y && going_up)
+      {
+        prev_v->flags = (prev_v->flags | VertexFlags::LocalMax);
+        going_up = false;
+      }
+      else if (curr_v->pt.y < prev_v->pt.y && !going_up)
+      {
+        going_up = true;
+        AddLocMin(locMinList, locMinNodes, *prev_v, polytype, is_open);
+      }
+      prev_v = curr_v;
+      curr_v = curr_v->next;
+    }
+
+    if (is_open)
+    {
+      prev_v->flags = prev_v->flags | VertexFlags::OpenEnd;
+      if (going_up)
+        prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
+      else
+        AddLocMin(locMinList, locMinNodes, *prev_v, polytype, is_open);
+    }
+    else if (going_up != going_up0)
+    {
+      if (going_up0) AddLocMin(locMinList, locMinNodes, *prev_v, polytype, false);
+      else prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
+    }
+  }
+
+  static Vertex* AllocVertices(size_t count, std::vector<Vertex*>& vertexLists,
+    Vertex*& slab, size_t& slab_cap, size_t& slab_used)
+  {
+    if (slab && count <= slab_cap - slab_used)
+    {
+      Vertex* out = slab + slab_used;
+      slab_used += count;
+      return out;
+    }
+    if (!slab && count <= 2048)
+    {
+      const size_t cap = count > 512 ? 2048 : 512;
+      slab = static_cast<Vertex*>(Vertex::operator new[](cap * sizeof(Vertex)));
+      slab_cap = cap;
+      slab_used = count;
+      return slab;
+    }
+    Vertex* vertices = static_cast<Vertex*>(Vertex::operator new[](count * sizeof(Vertex)));
+    vertexLists.emplace_back(vertices);
+    return vertices;
+  }
+
+  static void AddPaths64_(const Paths64& paths, PathType polytype, bool is_open,
+    std::vector<Vertex*>& vertexLists, LocalMinimaList& locMinList, NodeArena& locMinNodes,
+    Vertex*& slab, size_t& slab_cap, size_t& slab_used)
+  {
+    size_t total_vertex_count = 0;
+    for (const Path64& path : paths) total_vertex_count += path.size();
     if (total_vertex_count == 0) return;
 
-    Vertex* vertices = static_cast<Vertex*>(Vertex::operator new[](total_vertex_count * sizeof(Vertex))), * v = vertices;
+    Vertex* v = AllocVertices(total_vertex_count, vertexLists, slab, slab_cap, slab_used);
     for (const Path64& path : paths)
     {
-      //for each path create a circular double linked list of vertices
       Vertex* v0 = v, * curr_v = v, * prev_v = nullptr;
-
-      if (path.empty())
-        continue;
+      if (path.empty()) continue;
 
       v->prev = nullptr;
       int cnt = 0;
@@ -653,7 +749,7 @@ namespace Clipper2Lib {
       {
         if (prev_v)
         {
-          if (prev_v->pt == pt) continue; // ie skips duplicates
+          if (prev_v->pt == pt) continue;
           prev_v->next = curr_v;
         }
         curr_v->prev = prev_v;
@@ -667,70 +763,60 @@ namespace Clipper2Lib {
         prev_v = prev_v->prev;
       prev_v->next = v0;
       v0->prev = prev_v;
-      v = curr_v; // ie get ready for next path
-      if (cnt < 2 || (cnt == 2 && !is_open)) continue;
+      v = curr_v;
+      FinalizePathVertices(v0, prev_v, cnt, polytype, is_open, locMinList, locMinNodes);
+    }
+  }
 
-      //now find and assign local minima
-      bool going_up, going_up0;
-      if (is_open)
+  static void AddPaths64View_(const PathView64* paths, size_t path_count, PathType polytype, bool is_open,
+    std::vector<Vertex*>& vertexLists, LocalMinimaList& locMinList, NodeArena& locMinNodes,
+    Vertex*& slab, size_t& slab_cap, size_t& slab_used)
+  {
+    size_t total_vertex_count = 0;
+    for (size_t i = 0; i < path_count; ++i) total_vertex_count += paths[i].count;
+    if (total_vertex_count == 0) return;
+
+    Vertex* v = AllocVertices(total_vertex_count, vertexLists, slab, slab_cap, slab_used);
+    for (size_t i = 0; i < path_count; ++i)
+    {
+      const int64_t* xy = paths[i].xy;
+      const size_t n = paths[i].count;
+      if (n == 0) continue;
+
+      Vertex* v0 = v, * curr_v = v, * prev_v = nullptr;
+      v->prev = nullptr;
+      int cnt = 0;
+      for (size_t j = 0; j < n; ++j)
       {
-        curr_v = v0->next;
-        while (curr_v != v0 && curr_v->pt.y == v0->pt.y)
-          curr_v = curr_v->next;
-        going_up = curr_v->pt.y <= v0->pt.y;
-        if (going_up)
+        const Point64 pt(xy[j * 2], xy[j * 2 + 1]);
+        if (prev_v)
         {
-          v0->flags = VertexFlags::OpenStart;
-          AddLocMin(locMinList, locMinNodes, *v0, polytype, true);
+          if (prev_v->pt == pt) continue;
+          prev_v->next = curr_v;
         }
-        else
-          v0->flags = VertexFlags::OpenStart | VertexFlags::LocalMax;
+        curr_v->prev = prev_v;
+        curr_v->pt = pt;
+        curr_v->flags = VertexFlags::Empty;
+        prev_v = curr_v++;
+        cnt++;
       }
-      else // closed path
-      {
-        prev_v = v0->prev;
-        while (prev_v != v0 && prev_v->pt.y == v0->pt.y)
-          prev_v = prev_v->prev;
-        if (prev_v == v0)
-          continue; // only open paths can be completely flat
-        going_up = prev_v->pt.y > v0->pt.y;
-      }
+      if (!prev_v || !prev_v->prev) continue;
+      if (!is_open && prev_v->pt == v0->pt)
+        prev_v = prev_v->prev;
+      prev_v->next = v0;
+      v0->prev = prev_v;
+      v = curr_v;
+      FinalizePathVertices(v0, prev_v, cnt, polytype, is_open, locMinList, locMinNodes);
+    }
+  }
 
-      going_up0 = going_up;
-      prev_v = v0;
-      curr_v = v0->next;
-      while (curr_v != v0)
-      {
-        if (curr_v->pt.y > prev_v->pt.y && going_up)
-        {
-          prev_v->flags = (prev_v->flags | VertexFlags::LocalMax);
-          going_up = false;
-        }
-        else if (curr_v->pt.y < prev_v->pt.y && !going_up)
-        {
-          going_up = true;
-          AddLocMin(locMinList, locMinNodes, *prev_v, polytype, is_open);
-        }
-        prev_v = curr_v;
-        curr_v = curr_v->next;
-      }
-
-      if (is_open)
-      {
-        prev_v->flags = prev_v->flags | VertexFlags::OpenEnd;
-        if (going_up)
-          prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
-        else
-          AddLocMin(locMinList, locMinNodes, *prev_v, polytype, is_open);
-      }
-      else if (going_up != going_up0)
-      {
-        if (going_up0) AddLocMin(locMinList, locMinNodes, *prev_v, polytype, false);
-        else prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
-      }
-    } // end processing current path
-
-    vertexLists.emplace_back(vertices);
+  void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
+    std::vector<Vertex*>& vertexLists, LocalMinimaList& locMinList, NodeArena& locMinNodes)
+  {
+    Vertex* no_slab = nullptr;
+    size_t no_cap = 0, no_used = 0;
+    AddPaths64_(paths, polytype, is_open, vertexLists, locMinList, locMinNodes, no_slab, no_cap, no_used);
+    if (no_slab) vertexLists.emplace_back(no_slab);
   }
 
   //------------------------------------------------------------------------------
@@ -787,6 +873,18 @@ namespace Clipper2Lib {
     horz_join_list_.clear();
   }
 
+  void ClipperBase::CleanUpReuse()
+  {
+    actives_ = nullptr;
+    active_nodes_.Reuse();
+    scanline_list_.clear();
+    ending_count_ = 0;
+    intersect_nodes_.clear();
+    DisposeAllOutRecsReuse();
+    outpt_nodes_.Reuse();
+    horz_seg_list_.clear();
+    horz_join_list_.clear();
+  }
 
   void ClipperBase::Clear()
   {
@@ -795,6 +893,22 @@ namespace Clipper2Lib {
     current_locmin_iter_ = minima_list_.begin();
     minima_list_sorted_ = false;
     has_open_paths_ = false;
+  }
+
+  void ClipperBase::ClearReuse()
+  {
+    CleanUpReuse();
+    DisposeVerticesAndLocalMinimaReuse();
+    current_locmin_iter_ = minima_list_.begin();
+    minima_list_sorted_ = false;
+    has_open_paths_ = false;
+    if (scanline_list_.capacity() > 4096) std::vector<int64_t>().swap(scanline_list_);
+    if (ending_edges_.capacity() > 4096) std::vector<Active*>().swap(ending_edges_);
+    if (sel_buf_.capacity() > 4096) std::vector<SelItem>().swap(sel_buf_);
+    if (sel_tmp_.capacity() > 4096) std::vector<SelItem>().swap(sel_tmp_);
+    if (intersect_nodes_.capacity() > 4096) IntersectNodeList().swap(intersect_nodes_);
+    if (outrec_list_.capacity() > 4096) OutRecList().swap(outrec_list_);
+    if (minima_list_.capacity() > 4096) LocalMinimaList().swap(minima_list_);
   }
 
 
@@ -849,7 +963,16 @@ namespace Clipper2Lib {
   {
     if (is_open) has_open_paths_ = true;
     minima_list_sorted_ = false;
-    AddPaths_(paths, polytype, is_open, vertex_lists_, minima_list_, minima_nodes_);
+    AddPaths64_(paths, polytype, is_open, vertex_lists_, minima_list_, minima_nodes_,
+      vertex_slab_, vertex_slab_cap_, vertex_slab_used_);
+  }
+
+  void ClipperBase::AddPaths64View(const PathView64* paths, size_t path_count, PathType polytype, bool is_open)
+  {
+    if (is_open) has_open_paths_ = true;
+    minima_list_sorted_ = false;
+    AddPaths64View_(paths, path_count, polytype, is_open, vertex_lists_, minima_list_, minima_nodes_,
+      vertex_slab_, vertex_slab_cap_, vertex_slab_used_);
   }
 
   void ClipperBase::AddReuseableData(const ReuseableDataContainer64& reuseable_data)
@@ -921,12 +1044,39 @@ namespace Clipper2Lib {
     outrec_nodes_.Reset();
   }
 
+  void ClipperBase::DisposeAllOutRecsReuse()
+  {
+    for (auto outrec : outrec_list_)
+    {
+      if (outrec->pts) DisposeOutPts(outrec);
+      outrec->~OutRec();
+    }
+    outrec_list_.resize(0);
+    outrec_nodes_.Reuse();
+  }
+
   void ClipperBase::DisposeVerticesAndLocalMinima()
   {
     minima_list_.clear();
     minima_nodes_.Reset();
     for (auto v : vertex_lists_) Vertex::operator delete[](v);
     vertex_lists_.clear();
+    if (vertex_slab_)
+    {
+      Vertex::operator delete[](vertex_slab_);
+      vertex_slab_ = nullptr;
+      vertex_slab_cap_ = 0;
+      vertex_slab_used_ = 0;
+    }
+  }
+
+  void ClipperBase::DisposeVerticesAndLocalMinimaReuse()
+  {
+    minima_list_.clear();
+    minima_nodes_.Reuse();
+    for (auto v : vertex_lists_) Vertex::operator delete[](v);
+    vertex_lists_.clear();
+    vertex_slab_used_ = 0;
   }
 
 
@@ -3156,10 +3306,92 @@ namespace Clipper2Lib {
     {
       if (!outrec->owner->polypath)
         RecursiveCheckOwners(outrec->owner, polypath);
-      outrec->polypath = outrec->owner->polypath->AddChild(outrec->path);
+      outrec->polypath = outrec->owner->polypath->AddChild(std::move(outrec->path));
     }
     else
-      outrec->polypath = polypath->AddChild(outrec->path);
+      outrec->polypath = polypath->AddChild(std::move(outrec->path));
+  }
+
+  static bool BuildPath64Direct(OutPt* op, bool reverse, bool isOpen,
+    void* ctx, Clipper64::AllocPath64Fn alloc_fn, Clipper64::FinishPath64Fn finish_fn)
+  {
+    if (!op || op->next == op || (!isOpen && op->next == op->prev))
+      return false;
+
+    const size_t n = static_cast<size_t>(PointCount(op));
+    int64_t* dst = alloc_fn(ctx, n, isOpen);
+    Point64 lastPt;
+    OutPt* op2;
+    if (reverse)
+    {
+      lastPt = op->pt;
+      op2 = op->prev;
+    }
+    else
+    {
+      op = op->next;
+      lastPt = op->pt;
+      op2 = op->next;
+    }
+    dst[0] = lastPt.x;
+    dst[1] = lastPt.y;
+    size_t actual = 1;
+
+    if (reverse)
+    {
+      while (op2 != op)
+      {
+        if (op2->pt != lastPt)
+        {
+          lastPt = op2->pt;
+          dst[actual * 2] = lastPt.x;
+          dst[actual * 2 + 1] = lastPt.y;
+          ++actual;
+        }
+        op2 = op2->prev;
+      }
+    }
+    else
+    {
+      while (op2 != op)
+      {
+        if (op2->pt != lastPt)
+        {
+          lastPt = op2->pt;
+          dst[actual * 2] = lastPt.x;
+          dst[actual * 2 + 1] = lastPt.y;
+          ++actual;
+        }
+        op2 = op2->next;
+      }
+    }
+
+    if (!isOpen && actual == 3 && IsVerySmallTriangle(*op2))
+    {
+      finish_fn(ctx, 0, isOpen);
+      return false;
+    }
+    finish_fn(ctx, actual, isOpen);
+    return true;
+  }
+
+  void Clipper64::BuildPaths64Direct(void* ctx, AllocPath64Fn alloc_fn, FinishPath64Fn finish_fn, bool include_open)
+  {
+    for (size_t i = 0; i < outrec_list_.size(); ++i)
+    {
+      OutRec* outrec = outrec_list_[i];
+      if (outrec->pts == nullptr) continue;
+
+      if (include_open && outrec->is_open)
+      {
+        BuildPath64Direct(outrec->pts, reverse_solution_, true, ctx, alloc_fn, finish_fn);
+      }
+      else if (!outrec->is_open)
+      {
+        CleanCollinear(outrec);
+        BuildPath64Direct(outrec->pts, reverse_solution_, false, ctx, alloc_fn, finish_fn);
+      }
+    }
   }
 
   void Clipper64::BuildPaths64(Paths64& solutionClosed, Paths64* solutionOpen)
