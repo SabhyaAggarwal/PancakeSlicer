@@ -5504,10 +5504,20 @@ namespace ProcessLayer
         unsigned int                                             current_extruder_id,
         unsigned int                                             first_extruder_id,
         bool                                                     is_bbl_printer,
-        const PrintConfig                                       &config)
+        const PrintConfig                                       &config,
+        int                                                      resume_temp)
     {
         std::string gcode;
         if (custom_gcode != nullptr) {
+            const double z         = gcodegen.writer().get_position().z();
+            const double high      = std::min(z + 10., config.printable_height.value);
+            const bool   can_lift  = high > z + EPSILON && !config.belt_printer && !gcodegen.writer().has_axis_remap() && gcodegen.writer().tool_kinematics().rotary_count() == 0;
+            const auto   go_to     = [&config](double height) {
+                const double speed = config.travel_speed_z.get_at(0) > 0. ? config.travel_speed_z.get_at(0) : 10.;
+                return Slic3r::format("G1 Z%1$.3f F%2$.0f\n", height, 60. * speed);
+            };
+            const auto   heat      = [&]() { return resume_temp > 0 ? gcodegen.writer().set_temperature(resume_temp, true, current_extruder_id) : std::string(); };
+            const auto   lift_heat = [&]() { return resume_temp > 0 && can_lift ? go_to(high) + heat() + go_to(z) : heat(); };
             gcodegen.writer().limit_next_travel_z();
             assert(custom_gcode->type != CustomGCode::ToolChange);
             const CustomGCode::Type gcode_type = custom_gcode->type;
@@ -5526,21 +5536,15 @@ namespace ProcessLayer
                     gcode += "M600\n";
                     gcodegen.writer().unretract();
                 }
+                gcode += lift_heat();
             } else {
                 if (gcode_type == CustomGCode::PausePrint)
                 {
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Pause_Print) + "\n";
                     const std::string pause = gcodegen.placeholder_parser_process("machine_pause_gcode", config.machine_pause_gcode, current_extruder_id) + "\n";
-                    const double      z     = gcodegen.writer().get_position().z();
-                    const double      high  = std::min(z + 10., config.printable_height.value);
                     const bool        parks = is_bbl_printer || pause.find("M601") != std::string::npos;
-                    const bool        lift  = !parks && pause.find_first_not_of(" \t\r\n") != std::string::npos && high > z + EPSILON &&
-                                              !config.belt_printer && !gcodegen.writer().has_axis_remap() && gcodegen.writer().tool_kinematics().rotary_count() == 0;
-                    const auto        go_to = [&config](double height) {
-                        const double speed = config.travel_speed_z.get_at(0) > 0. ? config.travel_speed_z.get_at(0) : 10.;
-                        return Slic3r::format("G1 Z%1$.3f F%2$.0f\n", height, 60. * speed);
-                    };
-                    gcode += lift ? go_to(high) + pause + go_to(z) : pause;
+                    const bool        waits = pause.find_first_not_of(" \t\r\n") != std::string::npos;
+                    gcode += can_lift && waits && !parks ? go_to(high) + pause + heat() + go_to(z) : pause + lift_heat();
                 }
                 else {
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code) + "\n";
@@ -6501,22 +6505,21 @@ LayerResult GCode::process_layer(
     if (single_object_instance_idx == size_t(-1)) {
         const PrintConfig &config = print.config();
         const int filament_id = int(m_writer.filament()->id());
-        if (m_hot_filament >= 0) {
+        if (m_hot_filament >= 0 && (!m_ooze_prevention.enable || m_hot_filament == filament_id)) {
             const int hot_id = config.single_extruder_multi_material.value ? filament_id : m_hot_filament;
             gcode += m_writer.set_temperature(config.nozzle_temperature.get_at(get_filament_config_index(hot_id)), false, hot_id);
-            m_hot_filament = -1;
         }
+        m_hot_filament = -1;
         const size_t filament_index = get_filament_config_index(filament_id);
         const int    normal_temp    = config.nozzle_temperature.get_at(filament_index);
         const int    hotend_limit   = print.is_BBL_printer() ? 300 : config.gcode_flavor.value == gcfKlipper ? 240 : 250;
         const int    hot_temp       = std::min({ normal_temp + 20, config.nozzle_temperature_range_high.get_at(filament_index), hotend_limit });
         const bool   paused         = layer_tools.custom_gcode != nullptr &&
             (layer_tools.custom_gcode->type == CustomGCode::PausePrint || layer_tools.custom_gcode->type == CustomGCode::ColorChange);
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, filament_id, first_extruder_id, print.is_BBL_printer(), config);
-        if (config.hot_layer_after_pause.value && paused && !first_layer && normal_temp > 0 && hot_temp > normal_temp) {
+        if (config.hot_layer_after_pause.value && paused && !first_layer && int(first_extruder_id) == filament_id && normal_temp > 0 && hot_temp > normal_temp)
             m_hot_filament = filament_id;
-            gcode += m_writer.set_temperature(hot_temp, true, filament_id);
-        }
+        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, filament_id, first_extruder_id, print.is_BBL_printer(), config,
+                                                             m_hot_filament >= 0 ? hot_temp : 0);
         if (layer_tools.custom_gcode && pressure_advance_pattern_supported(*layer_tools.custom_gcode, m_writer, print.config())) {
             const Vec3d position = m_writer.get_position();
             m_nominal_z = position.z() - m_writer.get_zhop();

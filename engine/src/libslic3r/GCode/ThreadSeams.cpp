@@ -50,7 +50,7 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
                 center += cross2(a, b) * (a + b) / 6.f;
                 length += (b - a).norm();
             }
-            if (length <= 0.f || 4.f * float(PI) * std::abs(area) < 0.9f * length * length)
+            if (length <= 0.f || 4.f * float(PI) * std::abs(area) < 0.8f * length * length)
                 continue;
             center = origin + center / area;
             float least = std::numeric_limits<float>::max(), most = 0.f;
@@ -61,23 +61,26 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
             }
             rings[i].push_back({ start, center, most - least > 0.1f });
         }
+        std::sort(rings[i].begin(), rings[i].end(), [](const Ring &a, const Ring &b) { return a.center.x() < b.center.x(); });
     });
     std::vector<char> has_round(layers.size(), 0), wanted(layers.size(), 0);
     std::vector<std::vector<size_t>> threaded(layers.size());
-    for (size_t i = 0; i < layers.size(); ++i) {
+    tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
         const auto wanders = [&](const Ring &ring) {
             for (size_t j : { i - 1, i + 1 })
                 if (j < layers.size())
-                    for (const Ring &other : rings[j])
-                        if (const float shift = (other.center - ring.center).norm(); shift > 0.003f && shift < 1.f)
+                    for (auto other = std::lower_bound(rings[j].begin(), rings[j].end(), ring.center.x() - 1.f, [](const Ring &a, float x) { return a.center.x() < x; });
+                         other != rings[j].end() && other->center.x() < ring.center.x() + 1.f; ++other)
+                        if (const float shift = (other->center - ring.center).norm(); shift > 0.003f && shift < 1.f)
                             return true;
             return false;
         };
         for (const Ring &ring : rings[i])
             if (ring.lobed || wanders(ring))
                 threaded[i].push_back(ring.start);
+        std::sort(threaded[i].begin(), threaded[i].end());
         has_round[i] = !threaded[i].empty();
-    }
+    });
     for (size_t i = 0; i < layers.size(); ++i)
         if (has_round[i]) {
             for (size_t j = i + 1; j-- > 0 && po.layers()[i]->print_z - po.layers()[j]->print_z < reach;)
@@ -201,7 +204,7 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
                         }
                     }
                 const float step = turn + off;
-                if (next == nullptr || std::abs(step) < 0.07f || (thread.size() > 1 && std::abs(off) > 0.03f + 0.25f * std::abs(turn)))
+                if (next == nullptr || std::abs(step) < 0.02f || (thread.size() > 1 && std::abs(off) > 0.03f + 0.25f * std::abs(turn)))
                     break;
                 turn += off / float(thread.size());
                 turned += std::abs(step);

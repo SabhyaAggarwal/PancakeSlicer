@@ -278,7 +278,8 @@ static std::vector<VolumeSlices> slice_volumes_inner(
                 out.pop_back();
         }
 
-    if (print_object_config.round_coarse_curves.value)
+    if (print_object_config.round_coarse_curves.value && !is_mm_painted &&
+        std::none_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_fuzzy_skin_painted(); }))
         for (VolumeSlices &volume : out)
             tbb::parallel_for(size_t(0), volume.slices.size(), [&volume](size_t i) { round_coarse_curves(volume.slices[i]); });
 
@@ -701,6 +702,8 @@ void reGroupingLayerPolygons(std::vector<groupedVolumeSlices>& gvss, ExPolygons 
                         epsIndex[ie] = iv;
                     }
                 }
+                if (epsIndex[ie] < 0 && !gvssc.empty())
+                    epsIndex[ie] = 0;
             }
         });
 

@@ -8352,7 +8352,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->category = L("Others");
     def->tooltip = L("Print the first layer after a pause or a manual color change up to 20 degrees hotter, within the range of the filament, so it melts into the "
                      "layer that went cold while the printer was waiting. "
-                     "The nozzle heats up after you resume, and goes back to its normal temperature on the next layer.");
+                     "The nozzle heats up after you resume, and goes back to its normal temperature on the next layer. "
+                     "It never goes above 300 degrees on Bambu printers, 240 on Klipper printers and 250 on others, and does nothing when the layer starts with another filament.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -9946,7 +9947,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->label = L("Round off coarse curves");
     def->category = L("Quality");
     def->tooltip = L("Models saved with few segments print round holes, pins and rounded corners as visible flats, and the holes come out too tight. "
-                     "This puts the true curve back. Shapes with 12 sides or fewer, such as hexagon pockets, stay as drawn.");
+                     "This puts the true curve back. Shapes with 12 sides or fewer, such as hexagon pockets, stay as drawn. "
+                     "Does nothing on objects with painted colors or painted fuzzy skin.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
