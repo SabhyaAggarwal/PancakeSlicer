@@ -56,7 +56,9 @@ bool colour_bands_enabled(const Print &print)
            !has_any_mixed_filament(config.filament_is_mixed.values) && print.calib_mode() == CalibMode::Calib_None &&
            !(config.skirt_loops > 0 && config.skirt_height > 1) && !print.has_infinite_skirt() &&
            print.model().get_curr_plate_custom_gcodes().gcodes.empty() &&
-           std::none_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) { return object->config().flush_into_objects.value; });
+           std::none_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) {
+               return object->config().flush_into_objects.value || object->config().pause_for_inserts.value;
+           });
 }
 
 static double gap_between(const Polygon &a, const Polygon &b)

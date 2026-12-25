@@ -8344,7 +8344,7 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def = this->add("pause_for_inserts", coBool);
     def->label = L("Pause for nuts and magnets");
     def->category = L("Others");
-    def->tooltip = L("Find the closed pockets in the part and pause the print right before each one is covered, so a nut, magnet or bearing can be dropped in. "
+    def->tooltip = L("Find the closed pockets with a flat roof in the part and pause the print right before each one is covered, so a nut, magnet or bearing can be dropped in. "
                      "Pockets that stay open to a side or to the bottom do not cause a pause, and supports are kept out of the pockets. "
                      "Needs printing by layer.");
     def->mode = comSimple;

@@ -4,6 +4,7 @@
 #include "ExPolygon.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "Flow.hpp"
+#include "Geometry.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "Layer.hpp"
 #include "Model.hpp"
@@ -65,6 +66,11 @@ static Section section_of(const ExPolygon &island)
     return s;
 }
 
+static Point to_point(const Vec2d &p)
+{
+    return Point(scale_(p.x()), scale_(p.y()));
+}
+
 struct Room
 {
     Polygons                 beds;
@@ -84,7 +90,7 @@ struct Room
                 return false;
         for (const Point &p : hull.equally_spaced_points(scale_(1.)))
             for (const BoundingBox &other : others)
-                if (std::max(distance(own, p) + scale_(0.5), clearance) > distance(other, p))
+                if (distance(own, p) + std::max(scale_(0.5), clearance) > distance(other, p))
                     return false;
         return true;
     }
@@ -99,6 +105,16 @@ static Room room_around(const PrintObject &object)
     room.own = object.bounding_box();
     if (print.config().print_sequence == PrintSequence::ByObject)
         room.clearance = scale_(print.config().extruder_clearance_radius.value);
+    BoundingBox tower;
+    if (const WipeTowerData &data = print.wipe_tower_data(print.extruders(true).size()); print.has_wipe_tower() && data.depth > 0.f) {
+        const PrintConfig &config = print.config();
+        const size_t       plate  = size_t(print.get_plate_index());
+        const Vec2d        corner(config.wipe_tower_x.get_at(plate) + origin.x(), config.wipe_tower_y.get_at(plate) + origin.y());
+        Polygon            rect({ to_point(corner), to_point(corner + Vec2d(data.width, 0.)), to_point(corner + Vec2d(data.width, data.depth)),
+                                  to_point(corner + Vec2d(0., data.depth)) });
+        rect.rotate(Geometry::deg2rad(config.wipe_tower_rotation_angle.value), to_point(corner));
+        tower = get_extents(rect).inflated(scale_(std::max(0.f, data.brim_width)));
+    }
     for (const PrintObject *copy : print.objects()) {
         if (copy != &object && copy->get_shared_object() != &object)
             continue;
@@ -106,6 +122,11 @@ static Room room_around(const PrintObject &object)
             if (!bed.empty()) {
                 room.beds.emplace_back(bed);
                 room.beds.back().translate(Point(scale_(origin.x()), scale_(origin.y())) - instance.shift);
+            }
+            if (tower.defined) {
+                BoundingBox box = tower;
+                box.translate(-instance.shift);
+                room.others.emplace_back(box);
             }
             for (const PrintObject *other : print.objects())
                 for (const PrintInstance &neighbour : other->instances())
@@ -117,11 +138,6 @@ static Room room_around(const PrintObject &object)
         }
     }
     return room;
-}
-
-static Point to_point(const Vec2d &p)
-{
-    return Point(scale_(p.x()), scale_(p.y()));
 }
 
 struct Brace
@@ -156,19 +172,33 @@ static ExPolygons printable(ExPolygons &&pieces, float inset)
     return std::move(pieces);
 }
 
+static ExPolygons plastic_around(const Layer &layer, int own, const Point &start)
+{
+    ExPolygons filled;
+    for (size_t i = 0; i < layer.lslices.size(); ++i) {
+        ExPolygon &island = filled.emplace_back(layer.lslices[i].contour);
+        if (int(i) != own)
+            for (const Polygon &hole : layer.lslices[i].holes)
+                if (hole.contains(start))
+                    island.holes.emplace_back(hole);
+    }
+    return union_ex(filled);
+}
+
 static bool build_brace(const LayerPtrs &layers, const Tower &tower, const BraceSite &site, float line, Brace &brace)
 {
     const size_t top    = tower.front().first;
     const double height = layers[top]->print_z;
     const auto   shape  = [&](size_t l) { return wedge(site, std::clamp(0.12 * height, 4., 15.) * (1. - 0.75 * layers[l]->print_z / height) + 0.5); };
-    const auto   own    = [&](size_t l) -> const ExPolygon & { return layers[l]->lslices[tower[top - l].second]; };
+    const auto   own    = [&](size_t l) { return ExPolygon(layers[l]->lslices[tower[top - l].second].contour); };
+    const auto   around = [&](size_t l) { return plastic_around(*layers[l], top - l < tower.size() ? int(tower[top - l].second) : -1, to_point(site.start)); };
     const float  gap    = float(scale_(0.3));
     brace.pieces.assign(top + 1, {});
     brace.tabs.assign(top + 1, {});
     brace.on_feet.assign(top + 1, false);
     brace.bottom = top + 1;
     for (size_t l = top + 1; l-- > 0;) {
-        ExPolygons piece = printable(diff_ex(Polygons{ shape(l) }, offset(layers[l]->lslices, gap)), line / 2.f);
+        ExPolygons piece = printable(diff_ex(Polygons{ shape(l) }, offset(around(l), gap)), line / 2.f);
         if (top - l < tower.size() && area(piece) < 0.95 * area(diff_ex(Polygons{ shape(l) }, offset(own(l), gap))))
             return false;
         if (piece.empty())
@@ -193,7 +223,7 @@ static bool build_brace(const LayerPtrs &layers, const Tower &tower, const Brace
                 tabs.emplace_back(Points{ to_point(site.start + (at - 0.45) * side), to_point(site.start + (at - 0.45) * side + 200. * site.ahead),
                                           to_point(site.start + (at + 0.45) * side + 200. * site.ahead), to_point(site.start + (at + 0.45) * side) });
             const Polygons reach = top - l < tower.size() ? offset(own(l), 1.5f * gap) : Polygons{ shape(l) };
-            brace.tabs[l] = diff_ex(intersection(intersection(union_(tabs), Polygons{ shape(l) }), reach), offset(layers[l]->lslices, -float(scale_(0.05))));
+            brace.tabs[l] = diff_ex(intersection(intersection(union_(tabs), Polygons{ shape(l) }), reach), offset(around(l), -float(scale_(0.05))));
         }
     return true;
 }
@@ -351,6 +381,11 @@ bool add_tear_off_braces(PrintObject &object)
         for (size_t l = brace.bottom; l < brace.pieces.size(); ++l)
             if (!brace.pieces[l].empty())
                 lay_brace(*layers[l], brace.pieces[l], brace.tabs[l], brace.on_feet[l]);
+    for (Layer *layer : layers) {
+        layer->lslices_bboxes.clear();
+        for (const ExPolygon &island : layer->lslices)
+            layer->lslices_bboxes.emplace_back(get_extents(island));
+    }
     return !crowded;
 }
 

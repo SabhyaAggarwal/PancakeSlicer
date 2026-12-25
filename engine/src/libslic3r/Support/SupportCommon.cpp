@@ -559,7 +559,7 @@ std::vector<Polygons> self_supporting_hole_roofs(const PrintObject &object)
                     loose += line.length();
                 Polygons held;
                 for (const Polyline &line : intersection_pl(edge, anchors))
-                    append(held, offset(line, float(scale_(loose < scale_(12.) ? 3. : 1.5))));
+                    append(held, offset(line, float(scale_(loose < scale_(12.) ? 3. : 2. * width))));
                 bool holds = !held.empty() && offset_ex(diff_ex(ExPolygons{ roof }, held), -float(scale_(0.2))).empty();
                 if (holds) {
                     if (ceilings.empty()) {

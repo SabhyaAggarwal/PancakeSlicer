@@ -3584,6 +3584,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     std::vector<BandStep>                                       band_steps;
     const auto &seq_dynamic_orderings   = print.sequential_dynamic_orderings();
     const bool  use_seq_dynamic_cache   = print.is_dynamic_group_reorder() && !seq_dynamic_orderings.empty();
+    if (print.config().print_sequence != PrintSequence::ByObject &&
+        print.config().machine_pause_gcode.value.find_first_not_of(" \t\r\n") == std::string::npos)
+        for (const PrintObject *object : print.objects())
+            if (object->config().pause_for_inserts.value && !insert_pockets(*object).empty())
+                print.active_step_add_warning(PrintStateBase::WarningLevel::CRITICAL,
+                    WarningCode{ "insert_pauses_no_command", warning_object(object->model_object()->name) },
+                    Slic3r::format(_u8L("%1%: this printer has no pause command, so nut and magnet pockets will be closed without stopping. Add one under Printer, Machine G-code."), object->model_object()->name));
     if (print.config().print_sequence == PrintSequence::ByObject) {
         print_object_instances_ordering = sort_object_instances_by_model_order(print);
         for (const PrintObject *object : print.objects())
@@ -5523,7 +5530,17 @@ namespace ProcessLayer
                 if (gcode_type == CustomGCode::PausePrint)
                 {
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Pause_Print) + "\n";
-                    gcode += gcodegen.placeholder_parser_process("machine_pause_gcode", config.machine_pause_gcode, current_extruder_id) + "\n";
+                    const std::string pause = gcodegen.placeholder_parser_process("machine_pause_gcode", config.machine_pause_gcode, current_extruder_id) + "\n";
+                    const double      z     = gcodegen.writer().get_position().z();
+                    const double      high  = std::min(z + 10., config.printable_height.value);
+                    const bool        parks = is_bbl_printer || pause.find("M601") != std::string::npos;
+                    const bool        lift  = !parks && pause.find_first_not_of(" \t\r\n") != std::string::npos && high > z + EPSILON &&
+                                              !config.belt_printer && !gcodegen.writer().has_axis_remap() && gcodegen.writer().tool_kinematics().rotary_count() == 0;
+                    const auto        go_to = [&config](double height) {
+                        const double speed = config.travel_speed_z.get_at(0) > 0. ? config.travel_speed_z.get_at(0) : 10.;
+                        return Slic3r::format("G1 Z%1$.3f F%2$.0f\n", height, 60. * speed);
+                    };
+                    gcode += lift ? go_to(high) + pause + go_to(z) : pause;
                 }
                 else {
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code) + "\n";

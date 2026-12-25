@@ -128,6 +128,12 @@ static ExPolygons get_print_object_bottom_layer_expolygons(const PrintObject &pr
     ExPolygons ex_polygons;
     for (LayerRegion *region : print_object.layers().front()->regions())
         Slic3r::append(ex_polygons, closing_ex(region->slices.surfaces, float(SCALED_EPSILON)));
+    if (print_object.config().brace_tall_parts.value) {
+        const Polygons part = to_polygons(ex_polygons);
+        for (const ExPolygon &island : print_object.layers().front()->lslices)
+            if (intersection_ex(ExPolygons{ island }, part).empty())
+                ex_polygons.emplace_back(island);
+    }
     return ex_polygons;
 }
 double getadhesionCoeff(const PrintObject* printObject)
