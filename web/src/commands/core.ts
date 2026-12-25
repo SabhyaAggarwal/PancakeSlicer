@@ -88,6 +88,7 @@ export const CORE: Command[] = [
   { id: 'obj.remove', title: 'Remove instance', group: 'Object', keys: '-', enabled: noProject(editable), run: removeInstance },
   { id: 'obj.count', title: 'Set number of instances…', group: 'Object', enabled: noProject(editable), run: () => void setInstanceCount() },
   { id: 'obj.fill', title: 'Fill bed with instances', group: 'Object', enabled: noProject(editable), run: fillBed },
+  { id: 'obj.stack', title: 'Stack copies…', group: 'Object', keywords: 'pile tower on top of each other batch', enabled: noProject(editable), run: () => void import('../plater/stack').then((m) => m.openStack(s().selected!.object)) },
   { id: 'obj.split', title: 'Split to objects', group: 'Object', enabled: noProject(editable), run: () => toolbarOperation('split') },
   { id: 'obj.splitparts', title: 'Split to parts', group: 'Object', enabled: noProject(editable), run: () => toolbarOperation('split-parts') },
   { id: 'obj.printable', title: 'Printable on / off', group: 'Object', keys: 'V', enabled: selection, run: () => { const sel = s().selected; if (sel) togglePrintable(sel.object, sel.allInstances ? undefined : sel.instance); } },

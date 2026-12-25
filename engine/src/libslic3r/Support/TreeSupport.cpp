@@ -33,6 +33,7 @@
 #include "Fill/FillBase.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "MinimumSpanningTree.hpp"
 #include "Print.hpp"
 #include "ShortestPath.hpp"
@@ -847,11 +848,11 @@ void TreeSupport::detect_overhangs(bool check_support_necessity )
                     continue;
                 }
 
-                Layer* lower_layer = layer->lower_layer;
+                const Layer* lower_layer = layer_rested_on(*layer);
                 coordf_t lower_layer_offset = layer_nr < enforce_support_layers ? -0.15 * extrusion_width : (float)lower_layer->height / tan(threshold_rad);
                 coordf_t support_offset_scaled = scale_(lower_layer_offset);
                 ExPolygons& curr_polys = layer->lslices_extrudable;
-                ExPolygons& lower_polys = lower_layer->lslices_extrudable;
+                const ExPolygons& lower_polys = lower_layer->lslices_extrudable;
 
                 ExPolygons shifted_lower;
                 if (belt_ovh_active || has_tilt) {

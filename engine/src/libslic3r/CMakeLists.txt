@@ -386,6 +386,8 @@ set(lisbslic3r_sources
     KDTreeIndirect.hpp
     Layer.cpp
     Layer.hpp
+    LayerGaps.cpp
+    LayerGaps.hpp
     LayerRegion.cpp
     ZRivets.cpp
     ZRivets.hpp

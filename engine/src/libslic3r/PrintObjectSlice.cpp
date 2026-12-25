@@ -32,6 +32,7 @@
 #include "I18N.hpp"
 #include "InsertPauses.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "Model.hpp"
 #include "GCode/ClearanceRepair.hpp"
 #include "Nonplanar/HeadEnvelope.hpp"
@@ -914,10 +915,11 @@ void PrintObject::slice()
     m_belt_min_z              = 0.;
     m_belt_global_z_offset    = 0.;
     this->clear_layers();
-    const auto object_layers = generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value);
+    const auto object_layers = generate_object_layers(*this, m_slicing_params, layer_height_profile);
     m_auto_z_contouring = Nonplanar::auto_z_contouring(*this, object_layers);
     m_layers = new_layers(this, object_layers);
     settle_flat_faces(*this);
+    keep_layer_gaps_open(*this, m_layers);
     this->slice_volumes();
     m_print->throw_if_canceled();
     extend_hovering_feet(*this);

@@ -1,0 +1,129 @@
+#include "LayerGaps.hpp"
+
+#include "Layer.hpp"
+#include "Model.hpp"
+#include "Print.hpp"
+#include "TriangleMesh.hpp"
+#include "libslic3r.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace Slic3r {
+
+static std::vector<std::pair<double, double>> air_gaps(const PrintObject &object, double height)
+{
+    constexpr double Step = 0.02;
+    const size_t     count = size_t(height / Step) + 2;
+    const auto       at    = [count](double z) { return std::min(size_t(std::max(z, 0.) / Step), count - 1); };
+    std::vector<int>    opened(count + 1);
+    std::vector<double> lowest(count, std::numeric_limits<double>::max()), highest(count);
+    for (const ModelVolume *volume : object.model_object()->volumes) {
+        if (!volume->is_model_part())
+            continue;
+        const Transform3d           trafo = object.trafo_centered() * volume->get_matrix();
+        const indexed_triangle_set &its   = volume->mesh().its;
+        std::vector<double>         zs;
+        zs.reserve(its.vertices.size());
+        for (const stl_vertex &v : its.vertices)
+            zs.push_back((trafo * v.cast<double>()).z());
+        for (const stl_triangle_vertex_indices &f : its.indices) {
+            const auto [lo, hi] = std::minmax({ zs[f[0]], zs[f[1]], zs[f[2]] });
+            if (hi < 0.)
+                continue;
+            ++opened[at(lo)];
+            --opened[at(hi) + 1];
+            lowest[at(lo)]  = std::min(lowest[at(lo)], lo);
+            highest[at(hi)] = std::max(highest[at(hi)], hi);
+        }
+    }
+    std::vector<std::pair<double, double>> gaps;
+    double                                 top = -1.;
+    int                                    open = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const bool was_open = open > 0;
+        open += opened[i];
+        if (was_open && open == 0)
+            top = highest[i - 1];
+        else if (!was_open && open > 0 && top > 0. && lowest[i] - top < WidestLayerGap)
+            gaps.emplace_back(top, lowest[i]);
+    }
+    return gaps;
+}
+
+static void end_at(std::vector<coordf_t> &layers, double top, double tallest, bool keep_first)
+{
+    const auto movable = [&] { return std::min<size_t>(5, std::max<size_t>(1, layers.size() / 2 - keep_first)); };
+    const double last = layers.back() - *(layers.end() - 2);
+    if (last + (top - layers.back()) / movable() > tallest + EPSILON) {
+        layers.push_back(layers.back());
+        layers.push_back(layers.back() + last);
+    }
+    const size_t n = movable(), first = layers.size() - 2 * n;
+    const double error = top - layers.back();
+    for (size_t i = 0; i < n; ++i) {
+        layers[first + 2 * i] += error * i / n;
+        layers[first + 2 * i + 1] += error * (i + 1) / n;
+    }
+}
+
+std::vector<coordf_t> generate_object_layers(const PrintObject &object, const SlicingParameters &params, const std::vector<coordf_t> &profile)
+{
+    const double height      = params.object_print_z_height();
+    const Print &print       = *object.print();
+    const bool   shared_grid = print.objects().size() > 1 && print.has_wipe_tower() && (print.enable_timelapse_print() || print.extruders(true).size() > 1);
+    std::vector<std::pair<double, double>> parts;
+    if (!print.config().belt_printer.value && !shared_grid)
+        parts = air_gaps(object, height);
+    if (parts.empty())
+        return generate_object_layers(params, profile, object.config().precise_z_height.value);
+    parts.emplace_back(height, height);
+    std::vector<coordf_t> out;
+    double                base = 0.;
+    for (const auto &[top, next] : parts) {
+        SlicingParameters part  = params;
+        part.object_print_z_min = 0.;
+        part.object_print_z_max = top - base - 0.001;
+        if (base > 0.)
+            part.base_raft_layers = 1;
+        std::vector<coordf_t> heights = profile;
+        for (size_t i = 0; i < heights.size(); i += 2)
+            heights[i] -= base / params.object_shrinkage_compensation_z;
+        std::vector<coordf_t> layers = generate_object_layers(part, heights, false);
+        if (!layers.empty())
+            end_at(layers, top - base, params.max_layer_height, part.first_object_layer_height_fixed());
+        for (coordf_t z : layers)
+            out.push_back(base + z);
+        if (next > top && !out.empty()) {
+            const coordf_t below = out.back();
+            out.push_back(below);
+            out.push_back(next);
+        }
+        base = next;
+    }
+    return out;
+}
+
+void keep_layer_gaps_open(const PrintObject &object, const std::vector<Layer *> &layers)
+{
+    if (layers.empty() || object.print()->config().belt_printer.value)
+        return;
+    for (const auto &[top, next] : air_gaps(object, object.slicing_parameters().object_print_z_height())) {
+        const double middle  = 0.5 * (top + next);
+        Layer       *nearest = *std::min_element(layers.begin(), layers.end(), [middle](const Layer *a, const Layer *b) {
+            return std::abs(a->slice_z - middle) < std::abs(b->slice_z - middle);
+        });
+        if (nearest->slice_z < top + 0.01 || nearest->slice_z > next - 0.01)
+            nearest->slice_z = middle;
+    }
+}
+
+const Layer *layer_rested_on(const Layer &layer)
+{
+    const Layer *lower = layer.lower_layer;
+    return lower != nullptr && lower->lower_layer != nullptr && lower->lslices.empty() && lower->height <= WidestLayerGap ? lower->lower_layer : lower;
+}
+
+} // namespace Slic3r

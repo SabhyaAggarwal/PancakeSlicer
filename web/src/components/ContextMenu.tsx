@@ -65,6 +65,7 @@ export default function ContextMenu() {
       { label: 'Remove instance', shortcut: '-', action: removeInstance, disabled: o.instances.length < 2, tip: 'Remove one instance of the selected object' },
       { label: 'Set number of instances...', action: () => void setInstanceCount(), disabled: !editable, tip: 'Change the number of instances of the selected object' },
       { label: 'Fill bed with instances...', action: fillBed, disabled: !editable, tip: 'Fill the remaining space on the bed with copies of the selected object' },
+      { label: 'Stack copies...', action: () => void import('../plater/stack').then((m) => m.openStack(o.id)), disabled: !editable || !!o.project, tip: 'Print copies on top of each other, with a thin gap so they come apart' },
       'sep' as const,
     ]),
     ...(all && !s.project ? [{ label: 'Assemble', tip: 'Combine the selected objects into a single multi-part object', disabled: ids.length < 2,

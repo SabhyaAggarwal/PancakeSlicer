@@ -28,6 +28,7 @@
 #include <ostream>
 #include "ExPolygon.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "FilamentGroup.hpp"
 #include <memory>
 #include "FilamentGroupUtils.hpp"
@@ -2078,7 +2079,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             effective_max_z = raw_z;
             have_height     = raw_z > 0;
         } else {
-            auto layers = generate_object_layers(print_object.slicing_parameters(), layer_height_profile(print_object_idx), print_object.config().precise_z_height.value);
+            auto layers = generate_object_layers(print_object, print_object.slicing_parameters(), layer_height_profile(print_object_idx));
             if (!layers.empty()) {
                 effective_max_z      = layers.back();
                 last_layer_below_max = layers.size() >= 2 &&

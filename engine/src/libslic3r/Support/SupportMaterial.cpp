@@ -4,6 +4,7 @@
 #include "ExtrusionEntityCollection.hpp"
 #include "libslic3r/Flow.hpp"
 #include "Layer.hpp"
+#include "LayerGaps.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "Print.hpp"
@@ -1871,6 +1872,8 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::top_contact_layers(
                     , iRun
 #endif
                 );
+                if (const Layer *rested_on = layer_rested_on(layer); rested_on != layer.lower_layer)
+                    overhangs_per_layers[layer_id] = diff_ex(overhangs_per_layers[layer_id], offset_ex(rested_on->lslices, scaled<float>(0.4)));
 
                 if (!overhangs_per_layers[layer_id].empty() && !layer.wave_overhang_covered_polygons.empty()) {
                     bool wave_support_gate = false;
