@@ -316,6 +316,8 @@ set(lisbslic3r_sources
     GCode/ToolOrdering.hpp
     GCode/MoveArchive.cpp
     GCode/MoveArchive.hpp
+    GCode/TimeEstimate.cpp
+    GCode/TimeEstimate.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
     GCode/WallContinuity.hpp

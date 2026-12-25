@@ -5115,11 +5115,12 @@ private:
 template<typename OutputStream, typename Estimated>
 static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycled, Estimated estimated)
 {
-    using Parsed = GCodeReader::ParsedBuffer;
-    using Masses = GCodeProcessor::ExtrudedMasses;
-    using Moves  = GCodeProcessorResult::Moves;
+    using Parsed   = GCodeReader::ParsedBuffer;
+    using Estimate = GCodeProcessor::EstimatePtr;
+    using Moves    = GCodeProcessorResult::Moves;
     constexpr size_t max_spare_chunks = 3;
     const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
+    GCodeProcessor &processor = output_stream.processor();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
                [spare_chunks, &recycled](std::string gcode) -> Parsed {
                    CNumericLocalesSetter locales_setter;
@@ -5132,16 +5133,36 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    output_stream.write_file(gcode.text);
                    return gcode;
                }) &
-           tbb::make_filter<Parsed, Masses>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream, &recycled, spare_chunks](Parsed gcode) -> Masses {
-                   output_stream.take_spare_move_chunks(max_spare_chunks, [&spare_chunks](Moves::Chunk &chunk) { return spare_chunks->try_pop(chunk); });
-                   Masses extruded = output_stream.process(gcode);
+           tbb::make_filter<Parsed, Estimate>(slic3r_tbb_filtermode::serial_in_order,
+               [&processor, &recycled](Parsed gcode) -> Estimate {
+                   Estimate estimate = processor.scan_layer(gcode);
                    recycled.give(std::move(gcode));
-                   return extruded;
+                   return estimate;
                }) &
-           tbb::make_filter<Masses, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream, estimated](const Masses &extruded) {
-                   output_stream.add_object_masses(extruded);
+           tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::parallel,
+               [&processor](Estimate estimate) -> Estimate {
+                   processor.estimate_motion(*estimate);
+                   return estimate;
+               }) &
+           tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
+               [&processor](Estimate estimate) -> Estimate {
+                   processor.plan_speeds(*estimate);
+                   return estimate;
+               }) &
+           tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::parallel,
+               [&processor](Estimate estimate) -> Estimate {
+                   processor.finish_moves(*estimate);
+                   return estimate;
+               }) &
+           tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
+               [&processor, spare_chunks](Estimate estimate) -> Estimate {
+                   processor.take_spare_move_chunks(max_spare_chunks, [&spare_chunks](Moves::Chunk &chunk) { return spare_chunks->try_pop(chunk); });
+                   processor.commit(*estimate);
+                   return estimate;
+               }) &
+           tbb::make_filter<Estimate, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&processor, estimated](Estimate estimate) {
+                   processor.add_object_masses(std::move(estimate));
                    estimated();
                });
 }

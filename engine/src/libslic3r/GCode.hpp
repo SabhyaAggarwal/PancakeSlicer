@@ -378,9 +378,7 @@ protected:
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
         void write_file(const std::string& gcode) { fwrite(gcode.data(), 1, gcode.size(), this->f); }
-        template<typename TakeChunk> void take_spare_move_chunks(size_t count, TakeChunk take_chunk) { m_processor.take_spare_move_chunks(count, take_chunk); }
-        GCodeProcessor::ExtrudedMasses process(const GCodeReader::ParsedBuffer& gcode) { return m_processor.process_parsed(gcode); }
-        void add_object_masses(const GCodeProcessor::ExtrudedMasses& extruded) { m_processor.add_object_masses(extruded); }
+        GCodeProcessor &processor() { return m_processor; }
 
         void writeln(const std::string& what);
 
