@@ -13714,7 +13714,11 @@ const CLIActionsConfigDef    cli_actions_config_def;
 const CLITransformConfigDef  cli_transform_config_def;
 const CLIMiscConfigDef       cli_misc_config_def;
 
-DynamicPrintAndCLIConfig::PrintAndCLIConfigDef DynamicPrintAndCLIConfig::s_def;
+const ConfigDef* DynamicPrintAndCLIConfig::def() const
+{
+    static const PrintAndCLIConfigDef config_def;
+    return &config_def;
+}
 
 void DynamicPrintAndCLIConfig::handle_legacy(t_config_option_key &opt_key, std::string &value) const
 {

@@ -2311,7 +2311,7 @@ public:
     DynamicPrintAndCLIConfig() {}
     DynamicPrintAndCLIConfig(const DynamicPrintAndCLIConfig &other) : DynamicPrintConfig(other) {}
 
-    const ConfigDef*        def() const override { return &s_def; }
+    const ConfigDef*        def() const override;
 
     void                    handle_legacy(t_config_option_key &opt_key, std::string &value) const override;
 
@@ -2329,7 +2329,6 @@ private:
         }
         ~PrintAndCLIConfigDef() { this->options.clear(); }
     };
-    static PrintAndCLIConfigDef s_def;
 };
 
 bool is_XL_printer(const DynamicPrintConfig &cfg);
