@@ -1,4 +1,5 @@
 import { appUrl } from '../app-url';
+import { bootConnections } from '../boot-shape';
 import { onLiveEvent } from '../live-events';
 import { mutation, responseError } from '../api/access';
 import { getState, setState } from '../state/store';
@@ -10,8 +11,9 @@ export type ConnectionKind = 'bambu-lan' | 'bambu-connect' | 'moonraker' | 'octo
 export interface PrinterConnection {
   printer: string; id: string; name: string; kind: ConnectionKind;
   host?: string; serial?: string; model?: string; url?: string; auth?: string; username?: string; slug?: string; limited_controls?: boolean; no_telemetry?: boolean;
-  has_secret: boolean; trust?: string; web_ui?: string;
+  has_secret: boolean; trust?: string; web_ui?: string; cameras?: Camera[];
 }
+export interface Camera { id: string; name: string; format: 'mjpeg' | 'mp4'; url: string }
 export interface Temp { actual: number; target: number }
 export interface NozzleStatus { id: number; extruder: number; diameter: number; type?: string; flow?: string; rack?: boolean; abnormal?: boolean; legacy?: boolean }
 export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; active?: boolean }
@@ -34,6 +36,7 @@ export interface PrinterConnections {
   status: Record<string, PrinterStatus>;
   transfers: Transfer[];
 }
+export type ConnectionSnapshot = Omit<PrinterConnections, 'live' | 'status'> & { status: PrinterStatus[] };
 
 export const KIND_LABEL: Record<ConnectionKind, string> = {
   'bambu-lan': 'Bambu Lab (LAN)', 'bambu-connect': 'Bambu Connect', moonraker: 'Klipper (Moonraker)',
@@ -44,6 +47,14 @@ export const connectionOutput = (kind: ConnectionKind) => (kind === 'bambu-lan' 
 export const connectionOf = (c: PrinterConnections, printer: string) => c.connections.find((x) => x.printer === printer);
 export const unassigned = (c: PrinterConnections) => c.connections.filter((x) => !x.printer);
 
+const liveConnections = (snap: ConnectionSnapshot): PrinterConnections => ({ enabled: snap.enabled, live: true, connections: snap.connections, transfers: snap.transfers,
+  status: Object.fromEntries(snap.status.map((s) => [s.printer, s])) });
+
+export function hydrateConnections() {
+  const snap = bootConnections();
+  if (snap && getState().printerConnections.enabled === null) setState({ printerConnections: liveConnections(snap) });
+}
+
 let following = false;
 export function followConnections() {
   if (import.meta.env.MODE === 'demo') {
@@ -53,9 +64,7 @@ export function followConnections() {
   if (following || getState().api?.mock) return;
   following = true;
   onLiveEvent('connections', (data) => {
-    const snap = JSON.parse(data) as Omit<PrinterConnections, 'live' | 'status'> & { status: PrinterStatus[] };
-    setState({ printerConnections: { enabled: snap.enabled, live: true, connections: snap.connections, transfers: snap.transfers,
-      status: Object.fromEntries(snap.status.map((s) => [s.printer, s])) } });
+    setState({ printerConnections: liveConnections(JSON.parse(data) as ConnectionSnapshot) });
   });
   onLiveEvent('up', () => {
     const c = getState().printerConnections;

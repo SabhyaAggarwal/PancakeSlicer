@@ -43,159 +43,175 @@ type cameraPacket struct {
 }
 type cameraFeed struct {
 	cfg     *PrinterConfig
-	cancel  context.CancelFunc
+	camera  cameraSource
+	cancel  context.CancelCauseFunc
 	viewers map[chan cameraPacket]bool
 	init    []byte
 	last    []byte
+	wake    chan struct{}
+	done    chan struct{}
 }
 type cameraHub struct {
-	mu    sync.Mutex
-	feeds map[string]*cameraFeed
-	warm  map[*PrinterConfig]context.CancelFunc
+	hub     *statusHub
+	mu      sync.Mutex
+	closed  bool
+	feeds   map[string]*cameraFeed
+	keepers map[string]*cameraKeeper
+	warm    map[string]*cameraSource
+	failed  map[string]string
+	running sync.WaitGroup
 }
 
-const cameraWarmRetry, cameraWarmRest = 15 * time.Second, 5 * time.Minute
+type cameraTap struct {
+	emit    func(data []byte, init bool)
+	watched func() bool
+	wake    <-chan struct{}
+}
 
-func (h *cameraHub) keepWarm(conns []*PrinterConfig) {
+const cameraStall = 45 * time.Second
+
+var errCameraStalled = errors.New("the camera stopped sending video")
+
+func newCameraHub(hub *statusHub) *cameraHub {
+	return &cameraHub{hub: hub, feeds: map[string]*cameraFeed{}, keepers: map[string]*cameraKeeper{}, warm: map[string]*cameraSource{}, failed: map[string]string{}}
+}
+
+func cameraKey(p *PrinterConfig, camera cameraSource) string { return p.Printer + "\x00" + camera.ID }
+
+func (f *cameraFeed) serves(p *PrinterConfig, camera cameraSource) bool {
+	return f.camera == camera && f.cfg.Kind == p.Kind && f.cfg.Host == p.Host && f.cfg.Serial == p.Serial && f.cfg.URL == p.URL && f.cfg.CredentialFile == p.CredentialFile
+}
+
+func (h *cameraHub) drop(key string, f *cameraFeed) {
+	f.cancel(nil)
+	for ch := range f.viewers {
+		close(ch)
+		delete(f.viewers, ch)
+	}
+	if h.feeds[key] == f {
+		delete(h.feeds, key)
+	}
+}
+
+func (h *cameraHub) settle(key string) {
+	f := h.feeds[key]
+	if f == nil || len(f.viewers) > 0 {
+		return
+	}
+	if own := h.warm[key]; own == nil || *own != f.camera {
+		h.drop(key, f)
+	}
+}
+
+func (h *cameraHub) open(p *PrinterConfig, camera cameraSource) *cameraFeed {
+	key := cameraKey(p, camera)
+	if f := h.feeds[key]; f != nil {
+		if f.serves(p, camera) {
+			return f
+		}
+		h.drop(key, f)
+	}
+	if h.closed {
+		return nil
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	f := &cameraFeed{cfg: p, camera: camera, cancel: cancel, viewers: map[chan cameraPacket]bool{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	h.feeds[key] = f
+	h.running.Add(1)
+	go h.run(ctx, key, f)
+	return f
+}
+
+func (h *cameraHub) run(ctx context.Context, key string, f *cameraFeed) {
+	defer h.running.Done()
+	defer close(f.done)
+	stall := time.AfterFunc(cameraStall, func() { f.cancel(errCameraStalled) })
+	defer stall.Stop()
+	err := f.cfg.driver().stream(ctx, f.cfg, f.camera, cameraTap{
+		emit: func(data []byte, init bool) {
+			stall.Reset(cameraStall)
+			h.publish(key, f, data, init)
+		},
+		watched: func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return len(f.viewers) > 0
+		},
+		wake: f.wake,
+	})
+	if context.Cause(ctx) == errCameraStalled {
+		err = errCameraStalled
+	} else if err == nil {
+		err = io.EOF
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for p, stop := range h.warm {
-		if !slices.Contains(conns, p) {
-			stop()
-			delete(h.warm, p)
+	if h.feeds[key] != f {
+		return
+	}
+	if reason := lastClause(err); h.failed[key] != reason {
+		h.failed[key] = reason
+		log.Printf("printer %s: camera %s stopped: %v", f.cfg.Printer, f.camera.ID, err)
+	}
+	for out := range f.viewers {
+		select {
+		case out <- cameraPacket{err: err}:
+		default:
 		}
 	}
-	for _, p := range conns {
-		if p.Printer == "" || p.capabilities().external || h.warm[p] != nil {
-			continue
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		if h.warm == nil {
-			h.warm = map[*PrinterConfig]context.CancelFunc{}
-		}
-		h.warm[p] = cancel
-		go h.holdOpen(ctx, p)
-	}
+	h.drop(key, f)
 }
 
-func (h *cameraHub) holdOpen(ctx context.Context, p *PrinterConfig) {
-	wait := cameraWarmRetry
-	for {
-		look, cancel := context.WithTimeout(ctx, 10*time.Second)
-		sources, err := p.driver().cameras(look, p)
-		cancel()
-		if err == nil && len(sources) > 0 && ctx.Err() == nil {
-			packets, leave := h.subscribe(p, sources[0])
-			if watchCamera(ctx, packets) {
-				wait = cameraWarmRetry
-			}
-			leave()
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		wait = min(2*wait, cameraWarmRest)
+func (h *cameraHub) publish(key string, f *cameraFeed, data []byte, init bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.feeds[key] != f {
+		return
 	}
-}
-
-func watchCamera(ctx context.Context, packets <-chan cameraPacket) (streamed bool) {
-	for {
+	if init {
+		f.init, f.last = data, nil
+	} else {
+		f.last = data
+		delete(h.failed, key)
+	}
+	for out := range f.viewers {
 		select {
-		case <-ctx.Done():
-			return streamed
-		case packet, ok := <-packets:
-			if !ok || packet.err != nil {
-				return streamed
-			}
-			streamed = true
+		case out <- cameraPacket{data: data}:
+		default:
+			close(out)
+			delete(f.viewers, out)
 		}
 	}
+	h.settle(key)
 }
 
 func (h *cameraHub) subscribe(p *PrinterConfig, camera cameraSource) (<-chan cameraPacket, func()) {
-	key := p.Printer + "\x00" + camera.ID
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	feed := h.feeds[key]
-	if feed != nil && (feed.cfg.Kind != p.Kind || feed.cfg.Host != p.Host || feed.cfg.Serial != p.Serial || feed.cfg.URL != p.URL || feed.cfg.CredentialFile != p.CredentialFile) {
-		feed.cancel()
-		for ch := range feed.viewers {
-			close(ch)
-			delete(feed.viewers, ch)
-		}
-		delete(h.feeds, key)
-		feed = nil
-	}
 	ch := make(chan cameraPacket, 8)
-	if feed == nil {
-		ctx, cancel := context.WithCancel(context.Background())
-		feed = &cameraFeed{cfg: p, cancel: cancel, viewers: map[chan cameraPacket]bool{}}
-		h.feeds[key] = feed
-		go func(f *cameraFeed) {
-			emit := func(data []byte, init bool) {
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				if h.feeds[key] != f {
-					return
-				}
-				if init {
-					f.init = data
-				} else if camera.Format == "mjpeg" {
-					f.last = data
-				}
-				for out := range f.viewers {
-					select {
-					case out <- cameraPacket{data: data}:
-					default:
-						close(out)
-						delete(f.viewers, out)
-					}
-				}
-				if len(f.viewers) == 0 {
-					f.cancel()
-				}
-			}
-			err := p.driver().stream(ctx, p, camera, emit)
-			if ctx.Err() == nil {
-				log.Printf("printer %s: camera %s stopped: %v", p.Printer, camera.ID, err)
-			}
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if h.feeds[key] != f {
-				return
-			}
-			for out := range f.viewers {
-				select {
-				case out <- cameraPacket{err: err}:
-				default:
-				}
-				close(out)
-				delete(f.viewers, out)
-			}
-			delete(h.feeds, key)
-		}(feed)
+	f := h.open(p, camera)
+	if f == nil {
+		close(ch)
+		return ch, func() {}
 	}
-	feed.viewers[ch] = true
-	for _, data := range [][]byte{feed.init, feed.last} {
+	f.viewers[ch] = true
+	for _, data := range [][]byte{f.init, f.last} {
 		if len(data) > 0 {
 			ch <- cameraPacket{data: data}
 		}
 	}
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
 	return ch, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if feed.viewers[ch] {
-			delete(feed.viewers, ch)
+		if f.viewers[ch] {
+			delete(f.viewers, ch)
 			close(ch)
 		}
-		if len(feed.viewers) == 0 {
-			feed.cancel()
-			if h.feeds[key] == feed {
-				delete(h.feeds, key)
-			}
-		}
+		h.settle(cameraKey(p, camera))
 	}
 }
 
@@ -205,24 +221,23 @@ func (s *Server) printerCameras(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "printer_doesnt_have_network")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	cameras, err := p.driver().cameras(ctx, p)
+	cameras, err := s.sends.cameras.sources(r.Context(), p)
 	if err != nil {
 		fail(w, 502, "couldnt_read_camera_settings")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"cameras": cameras})
 }
+
+const cameraPart = "--orca-camera\r\nContent-Type: image/jpeg\r\n\r\n"
+
 func (s *Server) printerCamera(w http.ResponseWriter, r *http.Request) {
 	p := s.sends.printer(r.PathValue("printer"))
 	if p == nil {
 		fail(w, 404, "printer_doesnt_have_network")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	sources, err := p.driver().cameras(ctx, p)
-	cancel()
+	sources, err := s.sends.cameras.sources(r.Context(), p)
 	if err != nil {
 		fail(w, 502, "couldnt_read_camera_settings")
 		return
@@ -278,21 +293,21 @@ func (s *Server) printerCamera(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", content)
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Accel-Buffering", "no")
-			first = false
 		}
 		if err := controller.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return
 		}
-		if camera.Format == "mjpeg" {
-			if _, err := fmt.Fprintf(w, "--orca-camera\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(packet.data)); err != nil {
+		if camera.Format == "mjpeg" && first {
+			if _, err := io.WriteString(w, cameraPart); err != nil {
 				return
 			}
 		}
+		first = false
 		if _, err := w.Write(packet.data); err != nil {
 			return
 		}
 		if camera.Format == "mjpeg" {
-			if _, err := io.WriteString(w, "\r\n"); err != nil {
+			if _, err := io.WriteString(w, "\r\n"+cameraPart); err != nil {
 				return
 			}
 		}
@@ -375,7 +390,7 @@ func recoverCameraIntermediates(config *tls.Config, dialMQTT func(*tls.Config) (
 	}
 }
 
-func jpegCamera(ctx context.Context, p *PrinterConfig, secret string, emit func([]byte, bool)) error {
+func jpegCamera(ctx context.Context, p *PrinterConfig, secret string, tap cameraTap) error {
 	if len(secret) > 32 {
 		return errors.New("Invalid camera access code.")
 	}
@@ -410,10 +425,16 @@ func jpegCamera(ctx context.Context, p *PrinterConfig, secret string, emit func(
 		if !bytes.HasPrefix(frame, []byte{255, 216}) || !bytes.HasSuffix(frame, []byte{255, 217}) {
 			return errors.New("invalid JPEG camera frame")
 		}
-		emit(frame, false)
+		tap.emit(frame, false)
 	}
 }
-func httpCamera(ctx context.Context, p *PrinterConfig, typed string, emit func([]byte, bool)) error {
+
+const (
+	cameraSnapshotInterval = time.Second
+	cameraIdleInterval     = 10 * time.Second
+)
+
+func httpCamera(ctx context.Context, p *PrinterConfig, typed string, tap cameraTap) error {
 	u, err := url.Parse(typed)
 	if err != nil {
 		return err
@@ -457,9 +478,15 @@ func httpCamera(ctx context.Context, p *PrinterConfig, typed string, emit func([
 				}
 				part.Close()
 				if len(frame) > 3 && bytes.HasPrefix(frame, []byte{255, 216}) {
-					emit(frame, false)
+					tap.emit(frame, false)
+					if !tap.watched() {
+						break
+					}
 				}
 			}
+			resp.Body.Close()
+			rest(ctx, cameraIdleInterval, tap.wake)
+			continue
 		}
 		frame, err := io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
 		resp.Body.Close()
@@ -469,12 +496,12 @@ func httpCamera(ctx context.Context, p *PrinterConfig, typed string, emit func([
 		if len(frame) > 16<<20 || !bytes.HasPrefix(frame, []byte{255, 216}) {
 			return errors.New("The webcam URL didn't return a supported JPEG or MJPEG stream.")
 		}
-		emit(frame, false)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
+		tap.emit(frame, false)
+		wait := cameraIdleInterval
+		if tap.watched() {
+			wait = cameraSnapshotInterval
 		}
+		rest(ctx, wait, tap.wake)
 	}
 	return ctx.Err()
 }
@@ -546,7 +573,7 @@ func cameraRTSPCommand(ctx context.Context, executable string, target url.URL, p
 	if help, err := probe.Output(); err == nil && bytes.Contains(help, []byte("-tls_verify ")) {
 		args = append(args, "-tls_verify", "0")
 	}
-	args = append(args, "-i", target.String(), "-map", "0:v:0", "-an", "-c:v", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", "-f", "mp4", "pipe:1")
+	args = append(args, "-i", target.String(), "-map", "0:v:0", "-an", "-c:v", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof+skip_trailer", "-flush_packets", "1", "-f", "mp4", "pipe:1")
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.WaitDelay = 5 * time.Second
 	// FFmpeg's RTSPS transport uses CONNECT. Keeping the printer URI in FFmpeg
@@ -583,7 +610,7 @@ func systemLibraryPath(env []string) []string {
 	return out
 }
 
-func rtspCamera(ctx context.Context, p *PrinterConfig, secret string, emit func([]byte, bool)) error {
+func rtspCamera(ctx context.Context, p *PrinterConfig, secret string, tap cameraTap) error {
 	executable, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return errors.New("Streaming RTSPS camera video requires ffmpeg to be installed on the server.")
@@ -614,7 +641,7 @@ func rtspCamera(ctx context.Context, p *PrinterConfig, secret string, emit func(
 	if err = cmd.Start(); err != nil {
 		return err
 	}
-	err = readCameraMP4(pipe, emit)
+	err = readCameraMP4(pipe, tap.emit)
 	cmd.Process.Kill()
 	waitErr := cmd.Wait()
 	if ctx.Err() == nil && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
@@ -704,14 +731,19 @@ func readCameraMP4(pipe io.Reader, emit func([]byte, bool)) (err error) {
 func (h *cameraHub) disconnect(printer string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for key, feed := range h.feeds {
-		if feed.cfg.Printer == printer {
-			feed.cancel()
-			for out := range feed.viewers {
-				close(out)
-				delete(feed.viewers, out)
-			}
-			delete(h.feeds, key)
+	for key, f := range h.feeds {
+		if f.cfg.Printer == printer {
+			h.drop(key, f)
 		}
 	}
+}
+
+func (h *cameraHub) close() {
+	h.mu.Lock()
+	h.closed = true
+	for key, f := range h.feeds {
+		h.drop(key, f)
+	}
+	h.mu.Unlock()
+	h.keep(nil)
 }

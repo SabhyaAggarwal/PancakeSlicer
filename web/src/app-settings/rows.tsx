@@ -71,7 +71,7 @@ export const SECTIONS: readonly Section[] = [
   ] },
   { category: 'printers', title: 'Status and cameras', rows: [
     server('background_printers', 'Stay connected in the background', 'keep alive keepalive always on active status', { needs: 'printer_network' }),
-    server('warm_cameras', 'Keep cameras running', 'warm video stream instant', { needs: 'printer_network' }),
+    server('warm_cameras', 'Keep cameras running', 'warm video stream instant', { needs: ['printer_network', 'background_printers'] }),
     server('camera_timeout_s', 'Camera timeout', 'wait video stream', { unit: 'seconds', needs: 'printer_network' }),
   ] },
   { category: 'storage', title: 'Disk use', rows: [

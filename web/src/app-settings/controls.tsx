@@ -64,7 +64,7 @@ export interface ServerRowProps {
   unit?: string; scale?: number; zero?: string; step?: number; placeholder?: string;
   options?: readonly (readonly [string, string])[];
   on?: SettingValue; off?: SettingValue;
-  needs?: string;
+  needs?: string | readonly string[];
 }
 
 export function ServerRow({ setting: key, label, unit, scale, zero, step, placeholder, options, on, off, needs }: ServerRowProps) {
@@ -72,7 +72,8 @@ export function ServerRow({ setting: key, label, unit, scale, zero, step, placeh
   const s = data?.settings[key];
   if (!s) return null;
   const save = (value: SettingValue) => void saveServerSetting(key, value);
-  const error = errors[key], disabled = s.lockedByEnv || !!needs && [false, 'off'].includes(data!.settings[needs]?.value as string | boolean);
+  const req = needs ? (Array.isArray(needs) ? needs : [needs]) : [];
+  const error = errors[key], disabled = s.lockedByEnv || req.some((k) => [false, 'off'].includes(data!.settings[k]?.value as string | boolean));
   const note = error ?? (s.lockedByEnv ? `Set by ${s.lockedBy}` : s.pending ? 'Restart the server to apply' : undefined);
   const tone = error ? 'error' as const : s.pending && !s.lockedByEnv ? 'warn' as const : undefined;
   const reset = <span className="as-reset">{s.source === 'saved' && !s.lockedByEnv && <button type="button" className="reset-icon" aria-label={`Reset ${label} to its default`} onClick={() => void saveServerSetting(key, null)}><Glyph name="undo" /></button>}</span>;

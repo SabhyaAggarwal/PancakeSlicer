@@ -11,6 +11,7 @@ import { loadTab } from './options';
 import { initialiseSavedPreferences } from './saved-preferences';
 import { preloadViews, whenIdle } from './preloadable';
 import { preloadCovers, preloadImages, printerCatalog } from './profiles/catalog-reads';
+import { hydrateConnections } from './printers/connections';
 import { printerCover } from './profiles/metadata';
 import { listProfiles } from './profiles/pickerSource';
 import { documentGeneration } from './state/history';
@@ -74,6 +75,7 @@ function startLaunchImports() {
 }
 
 export function start() {
+  hydrateConnections();
   void initialiseSavedPreferences().catch(() => {});
 
   void loadTab('process').catch(() => {});

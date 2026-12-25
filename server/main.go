@@ -195,8 +195,8 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	flags.IntVar(&c.UploadCacheMB, "upload-cache-mb", envInt("ORCA_WEB_UPLOAD_CACHE_MB", 8192), "uploaded model cache in MB (ORCA_WEB_UPLOAD_CACHE_MB)")
 	flags.BoolVar(&c.PrinterDiscovery, "printer-discovery", envSwitch("ORCA_WEB_PRINTER_DISCOVERY", true), "search the network for printers when asked (ORCA_WEB_PRINTER_DISCOVERY)")
 	subnets := flags.String("discovery-subnets", env("ORCA_WEB_DISCOVERY_SUBNETS", ""), "comma-separated subnets printer discovery also searches (ORCA_WEB_DISCOVERY_SUBNETS)")
-	flags.BoolVar(&c.BackgroundPrinters, "background-printers", envBool("ORCA_WEB_BACKGROUND_PRINTERS"), "stay connected to printers while no page is open (ORCA_WEB_BACKGROUND_PRINTERS)")
-	flags.BoolVar(&c.WarmCameras, "warm-cameras", envBool("ORCA_WEB_WARM_CAMERAS"), "keep printer cameras streaming while nobody watches (ORCA_WEB_WARM_CAMERAS)")
+	flags.BoolVar(&c.BackgroundPrinters, "background-printers", envSwitch("ORCA_WEB_BACKGROUND_PRINTERS", true), "stay connected to printers while no page is open (ORCA_WEB_BACKGROUND_PRINTERS)")
+	flags.BoolVar(&c.WarmCameras, "warm-cameras", envSwitch("ORCA_WEB_WARM_CAMERAS", true), "keep printer cameras streaming while nobody watches (ORCA_WEB_WARM_CAMERAS)")
 	flags.DurationVar(&c.PrinterTimeout, "printer-timeout", envDuration("ORCA_WEB_PRINTER_TIMEOUT", 5*time.Second), "how long to wait for a printer to accept a connection (ORCA_WEB_PRINTER_TIMEOUT)")
 	flags.DurationVar(&c.CameraTimeout, "camera-timeout", envDuration("ORCA_WEB_CAMERA_TIMEOUT", 30*time.Second), "how long to wait for a camera picture (ORCA_WEB_CAMERA_TIMEOUT)")
 	c.StageCacheMB = envInt("PANCAKE_STAGE_CACHE_MAX_MB", 1024)
@@ -357,7 +357,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := &http.Server{Addr: cfg.Listen, Handler: NewServer(cfg, jobs, catalog), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, MaxHeaderBytes: 2 << 20}
+	handler, closePrinters := NewServer(cfg, jobs, catalog)
+	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, MaxHeaderBytes: 2 << 20}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -369,6 +370,7 @@ func main() {
 		jobs.Shutdown()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		closePrinters(shutdownCtx)
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Printf("HTTP shutdown: %v", err)
 			srv.Close()

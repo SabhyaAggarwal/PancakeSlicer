@@ -160,11 +160,19 @@ func hostFailure(err error) PrinterTest {
 	return PrinterTest{Stage: stage, Message: err.Error()}
 }
 
+func (h *hostSession) persist() {
+	if t, ok := h.client.Transport.(*http.Transport); ok {
+		t.DisableKeepAlives, t.MaxIdleConnsPerHost, t.IdleConnTimeout = false, 1, time.Minute
+	}
+}
+
 func pollHTTP(ctx context.Context, mon *monitor, secret string, status func(context.Context, *hostSession, *url.URL) (PrinterStatus, error)) error {
 	h, base, err := httpSession(ctx, mon.cfg, secret)
 	if err != nil {
 		return err
 	}
+	h.persist()
+	defer h.client.CloseIdleConnections()
 	return mon.poll(ctx, 10*time.Second, func(ctx context.Context) (PrinterStatus, error) { return status(ctx, h, base) })
 }
 

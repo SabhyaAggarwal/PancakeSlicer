@@ -47,7 +47,7 @@ type Server struct {
 	meter         storageMeter
 }
 
-func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handler {
+func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handler, func(context.Context)) {
 	s := &Server{cfg: c, jobs: jobs, catalog: catalog, library: &libraryStore{dir: c.DataDir}, sends: NewSendManager(c.PrinterStore), filamentSlots: newFilamentSlotStore(filepath.Join(c.DataDir, "printers")),
 		bambuIDs: loadBambuFilamentIDs(c.Resources)}
 	var err error
@@ -63,7 +63,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		log.Printf("token store: %v", err)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "http_internal", "Token storage is unavailable.")
-		})
+		}), func(context.Context) {}
 	}
 	s.library.swap, s.library.catalog = catalog.Swap, catalog
 	s.library.extruders = func(variant string) int {
@@ -93,7 +93,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 			go s.blobs.evict()
 		}
 	})
-	s.sends.hub.changed()
+	s.sends.hub.reconcile()
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
 	mux := http.NewServeMux()
@@ -201,7 +201,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	if c.Metrics {
 		mux.HandleFunc("GET /metrics", s.metrics)
 	}
-	return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))
+	return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux)))), s.sends.close
 }
 
 func underBasePath(base string, next http.Handler) http.Handler {
