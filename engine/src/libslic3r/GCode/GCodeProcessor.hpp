@@ -1453,7 +1453,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void finish_moves(Estimate& estimate) const;
         void commit(Estimate& estimate);
         void place_moves(Estimate& estimate) const;
-        void settle(Estimate& estimate);
+        void settle(EstimatePtr estimate);
         void add_object_masses(const Estimate& estimate);
         static bool is_scanned(const Estimate& estimate);
         template<typename TakeChunk> void take_spare_move_chunks(size_t count, TakeChunk take_chunk)
@@ -1633,7 +1633,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
         unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state, bool scanned);
-        void archive_finished_moves(size_t end, bool is_final);
+        void archive_finished_moves(size_t end, bool is_final, Estimate* estimate = nullptr);
         bool keep_joints() const { return m_tool_kinematics != nullptr || m_keep_tips; }
         static bool has_object_mass(ExtrusionRole role, float volume);
         MassStyle mass_style(int filament_id, ExtrusionRole role, float height, size_t layer) const;

@@ -5173,7 +5173,7 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    return estimate;
                }) &
            tbb::make_filter<Estimate, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&processor](Estimate estimate) { processor.settle(*estimate); });
+               [&processor](Estimate estimate) { processor.settle(std::move(estimate)); });
 }
 
 static auto cooling_filters(CoolingBuffer &cooling_buffer)

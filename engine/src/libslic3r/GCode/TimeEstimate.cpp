@@ -1,5 +1,4 @@
 #include "TimeEstimate.hpp"
-#include "MoveArchive.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <algorithm>
@@ -764,7 +763,9 @@ GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer
     if (!m_estimator)
         start_estimator();
     Estimator& scan = *m_estimator;
-    EstimatePtr estimate = std::make_shared<Estimate>();
+    EstimatePtr estimate = scan.spare_estimates.take();
+    if (!estimate)
+        estimate = std::make_shared<Estimate>();
     Estimate& e = *estimate;
     e.scanned = !scan.serial;
     if (scan.serial) {
@@ -1065,8 +1066,9 @@ void GCodeProcessor::finish_moves(Estimate& e) const
         known_states = e.states.size();
         flush.changed_states = e.changed_states.size();
     }
-    for (CarriedVector<PlannedBlock>& blocks : e.blocks)
-        m_estimator->spare_blocks.give(blocks);
+    for (size_t mode = 0; mode < 2; ++mode)
+        if (estimates(mode))
+            m_estimator->spare_blocks.give(std::move(e.blocks[mode]));
 }
 
 void GCodeProcessor::commit(Estimate& e)
@@ -1102,7 +1104,7 @@ void GCodeProcessor::commit(Estimate& e)
         add_state(scanned_states);
 
     if (m_compact)
-        archive_finished_moves(m_estimator->placed_moves.load(std::memory_order_acquire), false);
+        archive_finished_moves(m_estimator->placed_moves.load(std::memory_order_acquire), false, &e);
     GCodeProcessorResult::Moves& moves = m_result.moves;
     constexpr size_t chunk_size = GCodeProcessorResult::Moves::chunk_size;
     static_assert(chunk_size == decltype(m_result.joints)::chunk_size);
@@ -1149,6 +1151,8 @@ void GCodeProcessor::place_moves(Estimate& e) const
 {
     if (!e.scanned)
         return;
+    for (MoveArchive::Block* block : e.archived)
+        m_result.archive->close(*block, false);
     constexpr size_t chunk_size = GCodeProcessorResult::Moves::chunk_size;
     const bool with_joints = keep_joints();
     size_t next = e.first_move % chunk_size;
@@ -1199,12 +1203,29 @@ void GCodeProcessor::place_moves(Estimate& e) const
         place(move, record.end);
     }
     assert(next == e.first_move % chunk_size + e.finished_moves && result == e.results.cend());
-    m_estimator->spare_records.give(e.records);
-    m_estimator->spare_results.give(e.results);
+    m_estimator->spare_records.give(std::move(e.records));
+    m_estimator->spare_results.give(std::move(e.results));
 }
 
-void GCodeProcessor::settle(Estimate& e)
+void GCodeProcessor::Estimate::clear()
 {
+    jumps.clear();
+    styles.clear();
+    contexts.clear();
+    states.clear();
+    flushes.clear();
+    steps = 0;
+    speeds.clear();
+    changed_states.clear();
+    temperature_states.clear();
+    move_chunks.clear();
+    joint_chunks.clear();
+    archived.clear();
+}
+
+void GCodeProcessor::settle(EstimatePtr estimate)
+{
+    Estimate& e = *estimate;
     if (e.scanned) {
         for (const auto& [id, feedrate] : e.speeds)
             if (id == e.boundary)
@@ -1213,8 +1234,11 @@ void GCodeProcessor::settle(Estimate& e)
         if (e.serial_from != size_t(-1))
             e.tail.resume(*this);
     }
-    if (e.serial_from == size_t(-1))
+    if (e.serial_from == size_t(-1)) {
+        e.clear();
+        m_estimator->spare_estimates.give(std::move(estimate));
         return;
+    }
 
     settings_changed();
     size_t line_id = 0;

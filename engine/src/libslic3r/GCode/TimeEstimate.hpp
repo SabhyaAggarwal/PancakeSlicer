@@ -2,6 +2,7 @@
 #define slic3r_TimeEstimate_hpp_
 
 #include "GCodeProcessor.hpp"
+#include "MoveArchive.hpp"
 
 #include <algorithm>
 #include <array>
@@ -68,11 +69,10 @@ public:
         m_buffers.pop_back();
         return buffer;
     }
-    void give(Buffer &buffer)
+    void give(Buffer buffer)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_buffers.emplace_back(std::move(buffer));
-        buffer = {};
     }
 
 private:
@@ -241,6 +241,9 @@ struct GCodeProcessor::Estimate
     std::vector<Move *>       move_chunks;
     std::vector<JointPose *>  joint_chunks;
 
+    std::vector<MoveArchive::Block *> archived;
+
+    void            clear();
     static Move     vertex(const GCodeProcessor &processor, const Record &record, const Style &style, const AxisCoords &delta);
     static uint64_t temperature_key(unsigned int state, float temperature)
     {
@@ -269,6 +272,7 @@ struct GCodeProcessor::Estimator
         bool         stealth_arc_continuation{ false };
     };
 
+    SpareBuffers<EstimatePtr>                     spare_estimates;
     SpareBuffers<CarriedVector<Estimate::Record>> spare_records;
     SpareBuffers<CarriedVector<PlannedBlock>>     spare_blocks;
     SpareBuffers<std::vector<Estimate::Result>>   spare_results;

@@ -59,20 +59,25 @@ public:
 
     size_t blocks() const { return m_blocks.size(); }
     bool   has_joints() const { return m_joints; }
+    struct Block;
     void   append(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints, bool finished);
+    Block &open(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints);
+    void   close(Block &block, bool finished);
     void   finish() { m_tasks.wait(); }
     template<class Moves, class Joints> void reclaim(Moves &moves, Joints &joints)
     {
+        const auto reuse = [](auto &chunks, auto &items) {
+            for (; !chunks.empty(); chunks.pop_back())
+                if (items.spare_chunks() < MaxSpares)
+                    items.add_spare_chunk(std::move(chunks.back()));
+        };
         std::lock_guard<std::mutex> lock(m_mutex);
-        for (; !m_free_moves.empty(); m_free_moves.pop_back())
-            moves.add_spare_chunk(std::move(m_free_moves.back()));
-        for (; !m_free_joints.empty(); m_free_joints.pop_back())
-            joints.add_spare_chunk(std::move(m_free_joints.back()));
+        reuse(m_free_moves, moves);
+        reuse(m_free_joints, joints);
     }
     void   renumber(LineMap lines) { m_lines = std::move(lines); }
     void   read(size_t block, Move *moves, JointPose *joints) const;
 
-private:
     struct Block
     {
         std::unique_ptr<Move[]>                     open_moves;
@@ -83,11 +88,14 @@ private:
         std::vector<uint16_t>                       single_precision;
         std::vector<std::pair<uint32_t, JointPose>> joints;
     };
+
+private:
     void      pack(Block &block);
     void      seek(size_t offset) const;
     JointPose expected_joint(const Move &move, int single_precision_axes = 0) const;
 
-    static constexpr int MaxPending = 8;
+    static constexpr int    MaxPending = 8;
+    static constexpr size_t MaxSpares  = 16;
 
     std::vector<Vec3d>   m_offsets;
     bool                 m_joints;

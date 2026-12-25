@@ -450,24 +450,38 @@ JointPose MoveArchive::expected_joint(const Move &move, int single_precision_axe
     return joint;
 }
 
-void MoveArchive::append(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints, bool finished)
+MoveArchive::Block &MoveArchive::open(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints)
 {
-    if (m_pending.fetch_add(1) >= MaxPending)
-        m_tasks.wait();
     Block &block      = m_blocks.emplace_back();
     block.open_moves  = std::move(moves);
     block.open_joints = std::move(joints);
+    return block;
+}
+
+void MoveArchive::close(Block &block, bool finished)
+{
+    if (!finished)
+        std::for_each_n(block.open_moves.get(), block_size, finish_move);
+    this->pack(block);
+    std::fill_n(block.open_moves.get(), block_size, Move());
+    if (block.open_joints)
+        std::fill_n(block.open_joints.get(), block_size, JointPose());
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_free_moves.emplace_back(std::move(block.open_moves));
+    if (block.open_joints)
+        m_free_joints.emplace_back(std::move(block.open_joints));
+}
+
+void MoveArchive::append(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints, bool finished)
+{
+    Block &block = this->open(std::move(moves), std::move(joints));
+    if (m_pending.load() >= MaxPending) {
+        this->close(block, finished);
+        return;
+    }
+    ++m_pending;
     m_tasks.run([this, &block, finished]() {
-        if (!finished)
-            std::for_each_n(block.open_moves.get(), block_size, finish_move);
-        this->pack(block);
-        std::fill_n(block.open_moves.get(), block_size, Move());
-        if (block.open_joints)
-            std::fill_n(block.open_joints.get(), block_size, JointPose());
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_free_moves.emplace_back(std::move(block.open_moves));
-        if (block.open_joints)
-            m_free_joints.emplace_back(std::move(block.open_joints));
+        this->close(block, finished);
         --m_pending;
     });
 }

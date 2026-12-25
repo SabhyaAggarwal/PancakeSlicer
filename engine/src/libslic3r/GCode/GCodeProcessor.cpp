@@ -3531,7 +3531,7 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
-void GCodeProcessor::archive_finished_moves(size_t end, bool is_final)
+void GCodeProcessor::archive_finished_moves(size_t end, bool is_final, Estimate* estimate)
 {
     constexpr size_t block_size = MoveArchive::block_size;
     GCodeProcessorResult::Moves& moves = m_result.moves;
@@ -3552,7 +3552,11 @@ void GCodeProcessor::archive_finished_moves(size_t end, bool is_final)
     MoveArchive& archive = *m_result.archive;
     while ((archive.blocks() + 1) * block_size <= open) {
         const size_t block = archive.blocks();
-        archive.append(moves.take_chunk(block), archive.has_joints() ? m_result.joints.take_chunk(block) : nullptr, is_final);
+        auto joints = archive.has_joints() ? m_result.joints.take_chunk(block) : nullptr;
+        if (estimate != nullptr)
+            estimate->archived.push_back(&archive.open(moves.take_chunk(block), std::move(joints)));
+        else
+            archive.append(moves.take_chunk(block), std::move(joints), is_final);
     }
     archive.reclaim(moves, m_result.joints);
 }
