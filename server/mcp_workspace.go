@@ -480,7 +480,7 @@ func (p *mcpPlate) update(object mcpDoc, edit mcpArgs) error {
 }
 
 func (p *mcpPlate) spec() (SliceSpec, error) {
-	spec := SliceSpec{Printer: &ProfileRef{Name: mcpGet[string](p.doc, "printer")}, Settings: map[string]json.RawMessage{}}
+	spec := SliceSpec{Printer: &ProfileRef{Name: mcpGet[string](p.doc, "printer")}, Settings: map[string]json.RawMessage{}, Filename: presetFileName(p.name[:min(len(p.name), 200)])}
 	if process := mcpGet[string](p.doc, "process"); process != "" {
 		spec.Process = &ProfileRef{Name: process}
 	}
@@ -600,12 +600,12 @@ func (a *mcpAPI) slicePlate(in mcpArgs, id string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	view, err := a.submit(spec, mcpWait(in, 25))
+	view, raw, err := a.submit(spec, mcpWait(in, 25))
 	if err != nil {
 		return nil, err
 	}
 	if in.on("verbose") {
-		return view, nil
+		return raw, nil
 	}
 	row := mcpSliceView(view, false)
 	row.Model = plate.name

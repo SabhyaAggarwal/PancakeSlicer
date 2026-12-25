@@ -62,6 +62,34 @@ type mcpNames struct {
 	at     time.Time
 	list   []ConnectionView
 	labels map[string]string
+	own    map[string]string
+	read   time.Time
+	option map[string]mcpOption
+}
+
+type mcpOption struct {
+	Type       string   `json:"type"`
+	Label      string   `json:"label"`
+	Category   string   `json:"category"`
+	Default    any      `json:"default"`
+	EnumValues []string `json:"enum_values"`
+}
+
+func (a *mcpAPI) options() (map[string]mcpOption, error) {
+	n := a.names
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.option != nil && time.Since(n.read) < 10*time.Minute {
+		return n.option, nil
+	}
+	var wire struct {
+		Options map[string]mcpOption `json:"options"`
+	}
+	if err := a.get("/api/v1/options", &wire); err != nil {
+		return nil, err
+	}
+	n.option, n.read = wire.Options, time.Now()
+	return n.option, nil
 }
 
 type mcpUpload struct {
@@ -223,7 +251,11 @@ func (a *mcpAPI) connections() ([]ConnectionView, error) {
 
 func (n *mcpNames) label(list []ConnectionView) []ConnectionView {
 	out := append([]ConnectionView{}, list...)
+	n.own = map[string]string{}
 	for i := range out {
+		if out[i].Printer != "" {
+			n.own[out[i].Printer] = out[i].Name
+		}
 		out[i].Name = cmp.Or(n.labels[out[i].Printer], out[i].Name, out[i].Printer)
 	}
 	return out
@@ -300,8 +332,11 @@ func (a *mcpAPI) connection(name string) (*ConnectionView, error) {
 
 func (a *mcpAPI) match(name string, list []ConnectionView) (*ConnectionView, error) {
 	ids, names := make([]string, 0, len(list)), map[string]string{}
+	a.names.mu.Lock()
+	own := a.names.own
+	a.names.mu.Unlock()
 	for i, c := range list {
-		if name != "" && (c.ID == name || c.Printer == name) {
+		if name != "" && (c.ID == name || c.Printer == name || strings.EqualFold(own[c.Printer], name)) {
 			return &list[i], nil
 		}
 		if c.Printer != "" {
@@ -457,6 +492,7 @@ func (h *mcpHost) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	inner.Header = maps.Clone(req.Header)
 	for _, name := range mcpCarried {
+		inner.Header.Del(name)
 		if v := h.from.Header.Values(name); len(v) > 0 {
 			inner.Header[name] = v
 		}

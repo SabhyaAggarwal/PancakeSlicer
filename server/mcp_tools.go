@@ -55,12 +55,16 @@ func (t *mcpTool) schema(files bool) map[string]any {
 			s["type"], s["items"] = "array", map[string]string{"type": "number"}
 		case "objects":
 			s["type"], s["items"] = "array", map[string]string{"type": "object"}
-		case "any":
+		case "json":
+			s["type"] = "object"
 		default:
 			s["type"] = p.kind
 		}
 		if p.text != "" {
 			s["description"] = p.text
+			if !files {
+				s["description"] = strings.ReplaceAll(p.text, "|file_path", "")
+			}
 		}
 		if len(p.enum) > 0 {
 			s["enum"] = p.enum
@@ -326,8 +330,19 @@ func (p mcpArg) fit(raw json.RawMessage) (json.RawMessage, bool) {
 	return raw, true
 }
 
+func (t *mcpTool) usesFiles(in mcpArgs) bool {
+	model := false
+	for _, p := range t.args {
+		if p.files && in.has(p.name) {
+			return true
+		}
+		model = model || p.name == "sha256"
+	}
+	return model && !in.has("sha256") && !in.has("url") && !in.has("content_base64") || bytes.Contains(in["edits"], []byte(`"file_path"`))
+}
+
 func (m *mcpServer) forward(a *mcpAPI, t *mcpTool, in mcpArgs) (any, bool) {
-	if m == nil || a.host != nil || slices.ContainsFunc(t.args, func(p mcpArg) bool { return p.files && in.has(p.name) }) {
+	if m == nil || a.host != nil || t.usesFiles(in) {
 		return nil, false
 	}
 	m.mu.Lock()

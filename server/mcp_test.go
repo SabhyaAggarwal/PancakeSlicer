@@ -333,7 +333,7 @@ func TestMCPPrinters(t *testing.T) {
 		talk.fails(t, "printer_control", map[string]any{"printer": "workshop", "action": "pause"}, "confirm_required", "confirm=true")
 		talk.fails(t, "printer_macro", map[string]any{"printer": "workshop", "name": "NOPE", "confirm": true}, "macro_unknown", "lists the macros")
 		talk.fails(t, "printer_device", map[string]any{"printer": "workshop", "target": "light", "value": "dim"}, "argument_invalid", "on or off")
-		talk.works(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": "55"})
+		talk.works(t, "printer_device", map[string]any{"printer": "workshop", "target": "bed", "value": 55})
 		talk.works(t, "printer_macro", map[string]any{"printer": "workshop", "name": "CLEAN_NOZZLE", "confirm": "true"})
 		rig.printer.mu.Lock()
 		scripts := strings.Join(rig.printer.scripts, "\n")
@@ -481,6 +481,16 @@ func TestMCPWorkspace(t *testing.T) {
 	if !strings.HasPrefix(bad.fields["error"].(string), "edit 2") {
 		t.Errorf("a bad edit = %v", bad.fields)
 	}
+	local := filepath.Join(t.TempDir(), "local.stl")
+	if err := os.WriteFile(local, []byte("solid y\nendsolid y\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fromDisk := []any{map[string]any{"op": "add", "file_path": local, "x": 10, "y": 10}}
+	talk.fails(t, "workspace", map[string]any{"action": "edit", "edits": fromDisk}, "no_shared_files", "/api/v1/files")
+	near := mcpOverStdio(t, rig.server.URL, "")
+	near.works(t, "workspace", map[string]any{"action": "edit", "edits": fromDisk})
+	near.works(t, "workspace", map[string]any{"action": "edit", "edits": []any{map[string]any{"op": "remove", "object": "local.stl"}}})
+	near.fails(t, "slice_model", map[string]any{"printer": "x"}, "model_missing", "file_path")
 	view := talk.works(t, "workspace", nil)
 	if text := view.Content[0].Text; !strings.Contains(text, `{"x":70,"y":60,"rot_z":90}`) || !strings.Contains(text, `"scale":[2,2,2]`) || !strings.Contains(text, `"process":{"wall_loops":3}`) {
 		t.Errorf("workspace = %s", text)

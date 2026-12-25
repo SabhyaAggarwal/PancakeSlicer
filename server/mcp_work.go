@@ -788,16 +788,8 @@ func mcpListProfiles(a *mcpAPI, in mcpArgs) (any, error) {
 		}
 		return a.pass("GET", "/api/v1/methods"+mcpQuery("printer", printer), nil)
 	case "settings":
-		var wire struct {
-			Options map[string]struct {
-				Type       string   `json:"type"`
-				Label      string   `json:"label"`
-				Category   string   `json:"category"`
-				Default    any      `json:"default"`
-				EnumValues []string `json:"enum_values"`
-			} `json:"options"`
-		}
-		if err := a.get("/api/v1/options", &wire); err != nil {
+		options, err := a.options()
+		if err != nil {
 			return nil, err
 		}
 		type option struct {
@@ -809,7 +801,7 @@ func mcpListProfiles(a *mcpAPI, in mcpArgs) (any, error) {
 			rank    int
 		}
 		hits := []option{}
-		for key, o := range wire.Options {
+		for key, o := range options {
 			if text := key + " " + strings.ReplaceAll(key, "_", " ") + " " + o.Label; fits(text + " " + o.Category) {
 				hits = append(hits, option{key, o.Label, o.Type, o.Default, o.EnumValues, boolInt(!fits(text))*1000 + len(key)})
 			}
@@ -1200,7 +1192,7 @@ func mcpWorkTools() []mcpTool {
 			arg("action", "string", "Default list", "list", "create", "revoke"), arg("name", "string", ""), arg("scopes", "strings", "read, slice, print, admin"), arg("id", "string", ""), confirm}, mcpTokens},
 		{"status", "Server version, engine health and load.", "read", []mcpArg{verbose}, mcpStatus},
 		{"api", "Any other endpoint of the HTTP API. api path=/openapi.json select=paths lists them.", "danger", []mcpArg{
-			arg("path", "string", "Like /projects", "required"), arg("method", "string", "Default GET", "GET", "POST", "PUT", "PATCH", "DELETE"), arg("body", "any", "JSON"), arg("headers", "object", ""),
+			arg("path", "string", "Like /projects", "required"), arg("method", "string", "Default GET", "GET", "POST", "PUT", "PATCH", "DELETE"), arg("body", "json", ""), arg("headers", "object", ""),
 			arg("select", "string", "Part of the answer, like settings.max_jobs or 0.id or *.name"), arg("max_bytes", "integer", "Default 20000")}, mcpAPITool},
 	}
 }

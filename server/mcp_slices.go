@@ -210,16 +210,41 @@ type mcpSliceRow struct {
 	Next     string          `json:"next,omitempty"`
 }
 
-func mcpSliceView(view SliceView, listed bool) mcpSliceRow {
-	row := mcpSliceRow{ID: view.ID, State: view.LifecycleState, Error: view.Error, Code: view.ErrorCode, Ignored: view.Request.IgnoredSettings}
+type mcpSliceWire struct {
+	ID       string    `json:"id"`
+	State    JobState  `json:"lifecycle_state"`
+	Created  time.Time `json:"created"`
+	Stage    string    `json:"stage"`
+	Progress *float64  `json:"progress"`
+	Queue    int       `json:"queue_position"`
+	ETA      *float64  `json:"eta_seconds"`
+	Error    string    `json:"error"`
+	Code     string    `json:"error_code"`
+	Request  struct {
+		Files      []string `json:"files"`
+		Ignored    []string `json:"ignored_settings"`
+		Submission struct {
+			Printer string `json:"printer"`
+		} `json:"submission"`
+	} `json:"request"`
+	Result *SliceResult    `json:"result"`
+	Record json.RawMessage `json:"record"`
+}
+
+func (a *mcpAPI) slice(method, path string, body any, headers map[string]string) (view mcpSliceWire, raw json.RawMessage, err error) {
+	if err = a.do(method, path, body, headers, &raw); err == nil {
+		err = json.Unmarshal(raw, &view)
+	}
+	return view, raw, err
+}
+
+func mcpSliceView(view mcpSliceWire, listed bool) mcpSliceRow {
+	row := mcpSliceRow{ID: view.ID, State: view.State, Error: view.Error, Code: view.Code, Ignored: view.Request.Ignored, Printer: view.Request.Submission.Printer}
 	if len(view.Request.Files) > 0 {
 		row.Model = view.Request.Files[0]
 	}
-	if sub := view.Request.Submission; sub != nil {
-		row.Printer = sub.Printer
-	}
-	if !view.LifecycleState.Finished() {
-		row.Stage, row.Progress, row.Queue, row.ETA = view.Stage, view.Progress, view.QueuePosition, view.ETA
+	if !view.State.Finished() {
+		row.Stage, row.Progress, row.Queue, row.ETA = view.Stage, view.Progress, view.Queue, view.ETA
 	}
 	if r := view.Result; r != nil {
 		row.Method, row.File, row.Bytes, row.TimeS, row.Clear, row.Warnings = r.Method, r.File, r.Bytes, r.TimeS, r.Clearance.Verdict, r.Warnings
@@ -242,7 +267,7 @@ func mcpSliceView(view SliceView, listed bool) mcpSliceRow {
 		return row
 	}
 	switch {
-	case !view.LifecycleState.Finished():
+	case !view.State.Finished():
 		row.Next = "get_job with wait_seconds"
 	case row.Code != "":
 		row.Next = mcpAdvice[row.Code]
@@ -257,10 +282,9 @@ func mcpWait(in mcpArgs, fallback int) map[string]string {
 	return map[string]string{}
 }
 
-func (a *mcpAPI) submit(spec any, wait map[string]string) (SliceView, error) {
-	var view SliceView
+func (a *mcpAPI) submit(spec any, wait map[string]string) (mcpSliceWire, json.RawMessage, error) {
 	wait["Idempotency-Key"] = "mcp-" + randomText(12)
-	return view, a.do("POST", "/api/v1/slices", spec, wait, &view)
+	return a.slice("POST", "/api/v1/slices", spec, wait)
 }
 
 func mcpSlice(a *mcpAPI, in mcpArgs) (any, error) {
@@ -297,12 +321,12 @@ func mcpSlice(a *mcpAPI, in mcpArgs) (any, error) {
 			return nil, err
 		}
 	}
-	view, err := a.submit(spec, mcpWait(in, 25))
+	view, raw, err := a.submit(spec, mcpWait(in, 25))
 	if err != nil {
 		return nil, err
 	}
 	if in.on("verbose") {
-		return view, nil
+		return raw, nil
 	}
 	return mcpSliceView(view, false), nil
 }
@@ -374,17 +398,17 @@ func mcpFitting(list []mcpPlacement) int {
 }
 
 func (a *mcpAPI) placements(spec SliceSpec) ([]mcpPlacement, error) {
-	view, err := a.submit(spec, map[string]string{"Prefer": "wait=55"})
+	view, _, err := a.submit(spec, map[string]string{"Prefer": "wait=55"})
 	if err != nil {
 		return nil, err
 	}
-	if err := a.do("GET", "/api/v1/slices/"+view.ID+"?full=1", nil, map[string]string{"Prefer": "wait=30"}, &view); err != nil {
+	if view, _, err = a.slice("GET", "/api/v1/slices/"+view.ID+"?full=1", nil, map[string]string{"Prefer": "wait=30"}); err != nil {
 		return nil, err
 	}
 	var out struct {
 		Objects []mcpPlacement `json:"objects"`
 	}
-	if view.State != StateDone || json.Unmarshal(view.Slice, &out) != nil || len(out.Objects) == 0 {
+	if view.State != StateDone || json.Unmarshal(view.Record, &out) != nil || len(out.Objects) == 0 {
 		return nil, mcpBad("arrange_failed", "check the model and the printer", "couldn't place the model on the plate: %s", cmp.Or(view.Error, string(view.State)))
 	}
 	return out.Objects, nil
@@ -395,27 +419,27 @@ func mcpJobPath(in mcpArgs, tail string) string {
 }
 
 func mcpGetJob(a *mcpAPI, in mcpArgs) (any, error) {
-	var view SliceView
 	query := map[bool]string{true: "?full=1"}[in.on("verbose")]
-	if err := a.do("GET", mcpJobPath(in, query), nil, mcpWait(in, 0), &view); err != nil {
+	view, raw, err := a.slice("GET", mcpJobPath(in, query), nil, mcpWait(in, 0))
+	if err != nil {
 		return nil, err
 	}
 	if in.on("verbose") {
-		return view, nil
+		return raw, nil
 	}
 	return mcpSliceView(view, false), nil
 }
 
 func mcpListJobs(a *mcpAPI, in mcpArgs) (any, error) {
-	var views []SliceView
+	var views []mcpSliceWire
 	if err := a.get("/api/v1/slices", &views); err != nil {
 		return nil, err
 	}
 	rows, state, limit := []mcpSliceRow{}, in.text("state"), max(1, in.whole("limit", 10))
 	total := 0
 	for _, view := range views {
-		active := !view.LifecycleState.Finished()
-		if state != "" && !(state == "active" && active) && string(view.LifecycleState) != state {
+		active := !view.State.Finished()
+		if state != "" && !(state == "active" && active) && string(view.State) != state {
 			continue
 		}
 		if total++; len(rows) < limit {
@@ -432,8 +456,8 @@ func mcpCancelJob(a *mcpAPI, in mcpArgs) (any, error) {
 		}
 		return a.pass("DELETE", mcpJobPath(in, ""), nil)
 	}
-	var view SliceView
-	if err := a.do("POST", mcpJobPath(in, "/cancel"), nil, nil, &view); err != nil {
+	view, _, err := a.slice("POST", mcpJobPath(in, "/cancel"), nil, nil)
+	if err != nil {
 		return nil, err
 	}
 	return mcpSliceView(view, false), nil
