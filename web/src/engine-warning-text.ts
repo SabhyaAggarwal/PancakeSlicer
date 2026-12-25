@@ -90,3 +90,7 @@ export function plainWarnings(warnings: EngineWarning[], objectNames: string[]):
     return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
   });
 }
+
+export const RISKS = new Set(['object_warning', 'clearance_hits', 'clearance_residual_hits']);
+export const riskTexts = (warnings: EngineWarning[] | undefined, objectNames: string[]) =>
+  [...new Set(plainWarnings(warnings ?? [], objectNames).flatMap((w) => w.text && RISKS.has(w.code) ? [w.text] : []))];

@@ -20,13 +20,14 @@ import { useSmoothestShare } from '../smoothest-alternative';
 import { canScaleTogether, effectiveConfig, getState, mapPaint, printerPreset, setState, useStore, type Gizmo } from '../state/store';
 import { IconButton } from './Icon';
 import { Caret } from './Caret';
+import { ViewMenu } from './CanvasTools';
 import { canPerformCut, cutBlocked, initialCut, setCut, toggleCut } from '../plater/cut';
 import { closeSlantPlane, commitSlant, resetSlantAuto, setSlant } from '../plater/slant';
 import { InTopLayer } from './Modal';
 import { useTier } from '../breakpoints';
 import { SliceFailed } from './Notices';
 import { bareName } from '../engine-warnings';
-import { plainWarnings, type PlainWarning } from '../engine-warning-text';
+import { plainWarnings, RISKS, type PlainWarning } from '../engine-warning-text';
 
 const OrientConfirm = preloadable(() => import('./OrientConfirm').then((m) => ({ default: m.OrientConfirm })));
 const RemapFilaments = preloadable(() => import('./RemapFilaments'));
@@ -121,6 +122,7 @@ export function CanvasToolbar() {
     {arranging && <ArrangeOptions at={arrangeAt.current}/>}
     <ToolButton icon="orient" name="Auto orient" keys="Q" unavailable={!hasObjects ? 'add an object' : project && 'not in an opened 3MF project'} onClick={e => toolbarOperation('orient', e.shiftKey)}/>
     <MenuButton className="btn-ghost canvas-more" label="Model tools" items={rare}>Tools<Caret/></MenuButton>
+    <ViewMenu hasObjects={hasObjects}/>
   </div>;
 }
 
@@ -206,7 +208,6 @@ function WarningLines({ warnings, open, onToggle }: { warnings: PlainWarning[]; 
 }
 
 const TRANSIENT_MS = 8000;
-const RISKS = new Set(['object_warning', 'clearance_hits', 'clearance_residual_hits']);
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 function ObjectNotice({ name, result, warnings, inPreview, open, onToggle, close, compare }: { name: string; result?: PlateResult; warnings: PlainWarning[]; inPreview: boolean; open: boolean; onToggle(): void; close: ReactNode; compare: ReactNode }) {
