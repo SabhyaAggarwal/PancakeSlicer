@@ -22,7 +22,7 @@ if (ORCA_TOOLS)
     target_compile_definitions(generate_system_cache PRIVATE ${_DEV_DEFS})
 
     add_executable(texture_unwrap_dump texture_unwrap_dump.cpp)
-    target_link_libraries(texture_unwrap_dump libslic3r boost_headeronly nanosvg)
+    target_link_libraries(texture_unwrap_dump libslic3r_texture boost_headeronly nanosvg)
     target_compile_definitions(texture_unwrap_dump PRIVATE ${_DEV_DEFS})
 
     add_executable(profile_include_dump EXCLUDE_FROM_ALL profile_include_dump.cpp)

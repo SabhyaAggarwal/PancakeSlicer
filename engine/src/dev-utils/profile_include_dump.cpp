@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/DynamicPrintConfig.hpp"
 
 using namespace Slic3r;
 namespace fs = boost::filesystem;
