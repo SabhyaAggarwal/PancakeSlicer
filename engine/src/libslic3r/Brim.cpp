@@ -633,6 +633,10 @@ static ExPolygons outer_inner_brim_area(Print& print,
             map_it->second.clear();
 
             const PreparedClip other_brims(otherExPolys);
+            std::vector<BoundingBox> boxes;
+            boxes.reserve(tempArea.size());
+            for (const ExPolygon &area : tempArea)
+                boxes.emplace_back(get_extents(area));
             std::vector<char>  touches(tempArea.size(), 0);
             tbb::parallel_for(size_t(0), tempArea.size(), [&](size_t ia) {
                 const ExPolygons offsetedTa = offset_ex(tempArea[ia], print.brim_flow().scaled_spacing() * 2, jtRound, SCALED_RESOLUTION);
@@ -640,6 +644,21 @@ static ExPolygons outer_inner_brim_area(Print& print,
                     touches[ia] = 1;
                     return;
                 }
+                const auto meets_nearby = [&](float slack) {
+                    const ExPolygons  reach     = offset_ex(tempArea[ia], print.brim_flow().scaled_spacing() * 2 + slack, jtRound, SCALED_RESOLUTION);
+                    const BoundingBox reach_box = get_extents(reach);
+                    ExPolygons        nearby;
+                    for (size_t iao = 0; iao != tempArea.size(); ++iao)
+                        if (iao != ia && boxes[iao].overlap(reach_box))
+                            nearby.push_back(tempArea[iao]);
+                    return !nearby.empty() && !intersection_ex(reach, nearby).empty();
+                };
+                if (meets_nearby(-2 * SCALED_RESOLUTION)) {
+                    touches[ia] = 1;
+                    return;
+                }
+                if (!meets_nearby(2 * SCALED_RESOLUTION))
+                    return;
                 ExPolygons otherExPoly;
                 otherExPoly.reserve(tempArea.size() - 1);
                 for (size_t iao = 0; iao != tempArea.size(); ++iao)
