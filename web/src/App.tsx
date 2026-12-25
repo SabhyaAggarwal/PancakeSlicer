@@ -333,7 +333,7 @@ export default function App() {
           <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
           {sidebarHidden && tab === 'preview' && <RailSwitch/>}
           {sidebarHidden && tab !== 'preview' && (
-            <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Printer and settings</button>
+            <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Settings</button>
           )}
           <div style={{ display: tab === 'prepare' ? 'contents' : 'none' }}>
             {platerLoaded && <Suspense fallback={null}><Plater3D /></Suspense>}
