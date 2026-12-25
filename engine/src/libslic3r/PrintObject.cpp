@@ -4150,11 +4150,18 @@ void PrintObject::bridge_over_infill()
                 lower_layer_solids = expand(lower_layer_solids, (1 + expansion_multiplier) * spacing);
                 unsupported_area   = shrink(unsupported_area, expansion_multiplier * spacing);
                 unsupported_area   = diff(unsupported_area, lower_layer_solids);
+                std::vector<BoundingBox> unsupported_boxes;
+                unsupported_boxes.reserve(unsupported_area.size());
+                for (const Polygon &polygon : unsupported_area)
+                    unsupported_boxes.emplace_back(get_extents(polygon));
                 
                 for (const LayerRegion *region : layer->regions()) {
                     SurfacesPtr region_internal_solids = region->fill_surfaces.filter_by_type(stInternalSolid);
                     for (const Surface *s : region_internal_solids) {
-                        Polygons unsupported         = intersection(to_polygons(s->expolygon), unsupported_area);
+                        const BoundingBox surface_box = get_extents(s->expolygon);
+                        const bool        reaches     = std::any_of(unsupported_boxes.begin(), unsupported_boxes.end(),
+                                                                    [&surface_box](const BoundingBox &box) { return box.overlap(surface_box); });
+                        Polygons unsupported         = reaches ? intersection(to_polygons(s->expolygon), unsupported_area) : Polygons{};
                         
                         if (po->config().dont_filter_internal_bridges.value == ibfNofilter){
                             unsupported = expand(unsupported, 4 * spacing);
@@ -4393,9 +4400,7 @@ void PrintObject::bridge_over_infill()
         return diff(layers_sparse_infill, not_sparse_infill);
     };
 
-    auto determine_bridging_angle = [](const Polygons &bridged_area, const Lines &anchors) {
-        AABBTreeLines::LinesDistancer<Line> lines_tree(anchors);
-
+    auto determine_bridging_angle = [](const Polygons &bridged_area, const AABBTreeLines::LinesDistancer<Line> &lines_tree) {
         std::map<double, int> counted_directions;
         for (const Polygon &p : bridged_area) {
             double acc_distance = 0;
@@ -4748,6 +4753,13 @@ void PrintObject::bridge_over_infill()
                            to_lines(total_fill_area), to_lines(expansion_area), to_lines(deep_infill_area), to_lines(anchors));
 #endif
 
+                std::optional<AABBTreeLines::LinesDistancer<Line>> anchors_tree;
+                auto anchored_direction = [&](const Polygons &bridged_area) {
+                    if (!anchors_tree)
+                        anchors_tree.emplace(to_lines(anchors));
+                    return determine_bridging_angle(bridged_area, *anchors_tree);
+                };
+
                 std::vector<CandidateSurface> expanded_surfaces;
                 expanded_surfaces.reserve(surfaces_by_layer.at(lidx).size());
                 for (const CandidateSurface &candidate : surfaces_by_layer.at(lidx)) {
@@ -4779,7 +4791,7 @@ void PrintObject::bridge_over_infill()
                         },
                         [&]() {
                             if (!anchors.empty() && !turning_pattern)
-                                anchored_angle = determine_bridging_angle(area_to_be_bridge, to_lines(anchors));
+                                anchored_angle = anchored_direction(area_to_be_bridge);
                         });
 
 #ifdef DEBUG_BRIDGE_OVER_INFILL
@@ -4810,7 +4822,9 @@ void PrintObject::bridge_over_infill()
                     if (!anchors.empty() && !turning_pattern)
                         bridging_angle = anchored_angle;
                     else if (bridging_angle < 0.)
-                        bridging_angle = determine_bridging_angle(area_to_be_bridge, to_lines(anchors.empty() ? boundary_plines : anchors));
+                        bridging_angle = anchors.empty() ?
+                            determine_bridging_angle(area_to_be_bridge, AABBTreeLines::LinesDistancer<Line>(to_lines(boundary_plines))) :
+                            anchored_direction(area_to_be_bridge);
                     
                     if (candidate.region->region().config().internal_bridge_angle.value > 0) {
                         const double custom_angle_rad   = Geometry::deg2rad(region_config.internal_bridge_angle.value);
@@ -4832,11 +4846,12 @@ void PrintObject::bridge_over_infill()
                     const coord_t scan_spacing = std::max(coord_t(1), flow.scaled_spacing() / (turning_pattern ? 4 : 1));
                     Polygons bridging_area = construct_anchored_polygon(area_to_be_bridge, to_lines(boundary_plines), flow, bridging_angle, scan_spacing);
 
-                    {
+                    if (!expanded_surfaces.empty()) {
                         bool     reconstruct       = false;
                         Polygons tmp_expanded_area = expand(bridging_area, 3.0f * flow.scaled_spacing());
+                        const BoundingBox tmp_box  = get_extents(tmp_expanded_area);
                         for (const CandidateSurface &s : expanded_surfaces) {
-                            if (!intersection(s.new_polys, tmp_expanded_area).empty()) {
+                            if (get_extents(s.new_polys).overlap(tmp_box) && !intersection(s.new_polys, tmp_expanded_area).empty()) {
                                 bridging_angle = s.bridge_angle;
                                 reconstruct    = true;
                                 break;
