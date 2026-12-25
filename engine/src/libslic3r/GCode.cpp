@@ -2642,10 +2642,15 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
         for (size_t instance = 0; instance < object->instances().size(); ++instance)
             object_masses[o.first_instance + instance].assembly = assembly;
         bodies_total += int(count * object->instances().size());
-        for (const Layer *layer : layers) {
-            const LoadedLayer loaded(*layer, Layer::Slices);
-            o.print_zs.emplace_back(layer->print_z);
-            o.islands.emplace_back(layer->lslices, scaled<coord_t>(1.));
+        std::vector<std::optional<IslandLocator>> islands(layers.size());
+        tbb::parallel_for(size_t(0), layers.size(), [&layers, &islands](size_t i) {
+            const LoadedLayer loaded(*layers[i], Layer::Slices);
+            islands[i].emplace(layers[i]->lslices, scaled<coord_t>(1.));
+        });
+        o.islands.reserve(layers.size());
+        for (size_t i = 0; i < layers.size(); ++i) {
+            o.print_zs.emplace_back(layers[i]->print_z);
+            o.islands.emplace_back(std::move(*islands[i]));
         }
     }
     if (objects.empty())
