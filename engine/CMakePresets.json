@@ -15,7 +15,7 @@
         "CMAKE_PROJECT_OrcaSlicer_INCLUDE": "${sourceDir}/dev.cmake",
         "CMAKE_BUILD_TYPE": "Release",
         "SLIC3R_GUI": "OFF",
-        "SLIC3R_CAD": "OFF",
+        "SLIC3R_FAST_LINKER": "ON",
         "SLIC3R_PCH": "OFF",
         "BUILD_TESTS": "OFF",
         "SLIC3R_BUILD_SLICE_TOOL": "ON"
