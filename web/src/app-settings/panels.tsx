@@ -145,7 +145,7 @@ export function McpConfig() {
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
     const server = access ? { command: access.binaryPath, args: ['mcp'] }
-      : { command: 'pancakeslicer', args: ['mcp', '--url', appUrl('/').replace(/\/$/, '')], ...(serverUsesAccessTokens() ? { env: { PANCAKE_TOKEN: 'YOUR_ACCESS_TOKEN' } } : {}) };
+      : { command: 'pancake', args: ['mcp', '--url', appUrl('/').replace(/\/$/, '')], ...(serverUsesAccessTokens() ? { env: { PANCAKE_TOKEN: 'YOUR_ACCESS_TOKEN' } } : {}) };
     if (!await writeClipboard(JSON.stringify({ mcpServers: { pancakeslicer: server } }, null, 2))) return void toast('browser_blocked_clipboard_access');
     setCopied(true);
     timer.current = window.setTimeout(() => setCopied(false), 1500);
