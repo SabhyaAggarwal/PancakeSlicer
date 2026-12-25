@@ -165,7 +165,7 @@ function postChunk(c: MoveChunk, stats: ChunkStats, lod1: Uint32Array, lod1Block
   const transfers: Transferable[] = [
     c.buffer,
     lod1.buffer, lod1Blocks.buffer, lod2.buffer, lod2Blocks.buffer, blockBoxes.buffer,
-    stats.optionIds.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
+    stats.optionIds.buffer, stats.retractIds.buffer, stats.retractDe.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
   ];
   post({ kind: 'chunk', segIndex, chunk: c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes, states, statesAt, bytes }, transfers);
 }

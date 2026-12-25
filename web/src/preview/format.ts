@@ -154,6 +154,8 @@ export interface ChunkStats {
   bboxMin: [number, number, number];
   bboxMax: [number, number, number];
   optionIds: Uint32Array;
+  retractIds: Uint32Array;
+  retractDe: Float32Array;
   layerRuns: LayerRun[];
   ranges: RangeBuckets;
   hasClearance: boolean;

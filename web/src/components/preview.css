@@ -100,6 +100,24 @@
 :where(.orca-parity) .np-table td:first-child { color: var(--ink-2); }
 :where(.orca-parity) .np-good { color: var(--accent-text); font-weight: 600; }
 :where(.orca-parity) .np-warn img { margin-right: var(--s-3); }
+:where(.orca-parity) .ph-env { display: grid; gap: var(--s-1); }
+:where(.orca-parity) .ph-slider { display: grid; grid-template-columns: 76px minmax(0, 1fr) 64px; align-items: center; gap: var(--s-3); min-height: 28px; }
+:where(.orca-parity) .ph-slider input[type='range'] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent-text); }
+:where(.orca-parity) .ph-slider .ph-drop { grid-column: 2 / 4; height: var(--h-compact); min-height: 0; }
+:where(.orca-parity) .ph-slider-k { color: var(--ink-2); white-space: nowrap; }
+:where(.orca-parity) .ph-slider-v { text-align: right; white-space: nowrap; }
+:where(.orca-parity) .ph-finding { padding: var(--s-2) 0; }
+:where(.orca-parity) .ph-finding + .ph-finding { margin-top: var(--s-2); }
+:where(.orca-parity) .ph-title { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+:where(.orca-parity) .ph-title:hover { text-decoration: underline; }
+:where(.orca-parity) .ph-where { color: var(--ink-2); margin-bottom: var(--s-1); }
+:where(.orca-parity) .ph-fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'label act' 'out act'; column-gap: var(--s-3); align-items: center; padding: var(--s-1) 0; }
+:where(.orca-parity) .ph-fix-label { grid-area: label; }
+:where(.orca-parity) .ph-fix-out { grid-area: out; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+:where(.orca-parity) .ph-fix-out.good { color: var(--success); }
+:where(.orca-parity) .ph-fix-act { grid-area: act; display: flex; gap: var(--s-2); }
+:where(.orca-parity) .ph-fix-act .btn.small { min-height: 0; height: 24px; padding: 0 var(--s-3); font: var(--t-small); }
+:where(.orca-parity) .ph-fix-act .btn.small[aria-pressed='true'] { border-color: var(--accent-text); color: var(--accent-text); }
 
 :where(.orca-parity) .layer-slider { position: absolute; right: var(--pv-inset); top: var(--pv-top); bottom: var(--pv-floor); width: 36px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
   padding: var(--s-2) 0 0; background: var(--panel); border: 1px solid var(--panel); border-radius: var(--r-3); user-select: none; font: var(--t-small); font-variant-numeric: tabular-nums; }

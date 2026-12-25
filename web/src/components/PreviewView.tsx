@@ -15,6 +15,8 @@ import { PreviewScene } from '../preview/PreviewScene';
 import { loadSurfaceGrid, useSurfaceGrid } from '../preview/surface-grid';
 import { clearanceScale, loadClearanceScale } from '../preview/clearance';
 import { Legend } from './PreviewLegend';
+import { usePhysics } from './PhysicsPanel';
+import type { PhysicsColors } from '../preview/colors';
 import { LayerSlider } from './PreviewSliders';
 import { EventList, EventMenu, eventTicks } from './LayerEvents';
 import { ownsKeys } from '../keys';
@@ -42,9 +44,9 @@ const ToolPosition = preloadable(() => import('./ToolPosition'));
 
 export const jobColours = () => slotFilaments(getState()).map((_, i) => filamentColor(getState(), i + 1));
 
-export function colorContext(d: PreviewData, ui: Pick<PreviewUi, 'view' | 'nonplanar'>, ranges: Ranges): ColorContext {
+export function colorContext(d: PreviewData, ui: Pick<PreviewUi, 'view' | 'nonplanar'>, ranges: Ranges, physics?: PhysicsColors | null): ColorContext {
   const extruderColors = (d.meta.extruder_colors?.length ? d.meta.extruder_colors : jobColours()).map(hexToRgb);
-  return { view: ui.view, nonplanar: ui.nonplanar, ranges, extruderColors, colorPrintColors: (d.meta.color_print_colors ?? []).map(hexToRgb), clearance: clearanceScale() };
+  return { view: ui.view, nonplanar: ui.nonplanar, ranges, extruderColors, colorPrintColors: (d.meta.color_print_colors ?? []).map(hexToRgb), clearance: clearanceScale(), physics: physics ?? undefined };
 }
 
 let current: { key: string; file?: File; data: PreviewData; cancel(): void } | null = null;
@@ -213,7 +215,10 @@ export function PreviewView() {
   useEffect(() => sceneRef.current?.setBed(machine), [machine, epoch]);
   useEffect(() => sceneRef.current?.setShells(objects, ui.shells), [objects, ui.shells, epoch]);
 
-  const colorCtx = (d: PreviewData) => colorContext(d, ui, ranges.current!);
+  const physics = usePhysics(data, ui.view === 'physics');
+  const physicsColors = useRef<PhysicsColors | null>(null);
+  physicsColors.current = ui.view === 'physics' ? physics.colors : null;
+  const colorCtx = (d: PreviewData) => colorContext(d, ui, ranges.current!, physicsColors.current);
   const other = useStandardData();
   const comparingRef = useRef(false);
   const recolor = (d: PreviewData) => {
@@ -304,7 +309,25 @@ export function PreviewView() {
     recolor(data);
     bump();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ui.view, ui.nonplanar, ui.vis]);
+  }, [ui.view, ui.nonplanar, ui.vis, physics.colors]);
+
+  const deformBase = useRef<{ data: PreviewData; pos: Float32Array } | null>(null);
+  useEffect(() => {
+    const scene = sceneRef.current, d = data, base = deformBase.current;
+    const disp = physics.shown?.disp;
+    const want = !!d?.done && ui.view === 'physics' && physics.deform > 0 && !!disp && disp.length === d.loaded * 3;
+    if (base && (base.data !== d || !want)) {
+      base.data.pos.set(base.pos);
+      deformBase.current = null;
+      if (scene && base.data === d && scene.holds(d)) scene.updatePositions();
+    }
+    if (!want || !scene || !d || !disp) return;
+    if (!deformBase.current) deformBase.current = { data: d, pos: d.pos.slice(0, d.loaded * 3) };
+    const src = deformBase.current.pos, k = physics.deform;
+    for (let i = 0; i < d.loaded * 3; ++i) d.pos[i] = src[i] + disp[i] * k;
+    scene.updatePositions();
+  }, [ui.view, physics.deform, physics.shown, data, data?.done]);
+  useEffect(() => () => { const b = deformBase.current; if (b) b.data.pos.set(b.pos); deformBase.current = null; }, []);
 
   const layerCount = data?.layers.length ?? 0;
   const hi = Math.min(layers[1], Math.max(0, layerCount - 1));
@@ -358,9 +381,10 @@ export function PreviewView() {
     const [s0] = layerCount ? data.layerSpan(lo, hi) : [1];
     const s1 = topFirst + pos;
     drawRange.current = [s0, s1];
-    scene.setDrawState({ range: [s0, s1], ...drawMasks(ui.vis, !!grid) }, pos < topMoves ? s1 - 1 : null);
+    const vis = ui.view === 'physics' && physics.channel === 'string' ? { ...ui.vis, travel: true } : ui.vis;
+    scene.setDrawState({ range: [s0, s1], ...drawMasks(vis, !!grid) }, pos < topMoves ? s1 - 1 : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, data?.loaded, data?.done, lo, hi, pos, topFirst, topMoves, ui.vis, ui.surface, layerCount, job.status, grid, epoch]);
+  }, [data, data?.loaded, data?.done, lo, hi, pos, topFirst, topMoves, ui.vis, ui.surface, ui.view, physics.channel, layerCount, job.status, grid, epoch]);
 
   (window as unknown as { __preview: unknown }).__preview = {
     scene: sceneRef.current,
@@ -518,6 +542,7 @@ export function PreviewView() {
           setUi={setUi}
           loaded={data.loaded}
           ranges={ranges.current}
+          physics={physics}
           scene={sceneRef.current}
           explainOnly={!!grid || methods}
           summary={before ? <Suspense fallback={null}><SliceDiffSummary record={record!} /></Suspense> : undefined}

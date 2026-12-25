@@ -73,6 +73,8 @@ export class PreviewData {
   filamentMm: number[] = [];
   bbox = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   optionIds: number[] = [];
+  retractIds: number[] = [];
+  retractDe: number[] = [];
 
   statistics(record?: Record<string, unknown>) {
     return readStatistics(record?.statistics) ?? this.meta.statistics;
@@ -223,6 +225,8 @@ export class PreviewData {
     }
     const opts = stats.optionIds;
     for (let k = 0; k < opts.length; ++k) this.optionIds.push(opts[k]);
+    const rIds = stats.retractIds, rDe = stats.retractDe;
+    for (let k = 0; k < rIds.length; ++k) { this.retractIds.push(rIds[k]); this.retractDe.push(rDe[k]); }
     mergeRangeBuckets(this.rangeBuckets, stats.ranges);
 
     this.loaded = end;

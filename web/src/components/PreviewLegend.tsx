@@ -21,6 +21,7 @@ import { RailSwitch } from './RailSwitch';
 import { objectTotals } from '../preview/by-object';
 import { Sep } from '../separator';
 import { slotFilaments } from '../profiles/slots';
+import { PhysicsKey, type Physics } from './PhysicsPanel';
 
 const css = (c: RGB) => `rgb(${c[0]},${c[1]},${c[2]})`;
 
@@ -102,6 +103,7 @@ export const Legend = memo(function Legend(props: {
   ui: PreviewUi;
   setUi(f: (u: PreviewUi) => PreviewUi): void;
   ranges: Ranges | null;
+  physics?: Physics;
   scene: PreviewScene | null;
   explain?: ReactNode;
   explainOnly?: boolean;
@@ -230,6 +232,7 @@ export const Legend = memo(function Legend(props: {
           </table>
         );
       }
+      case 'physics': return props.physics ? <PhysicsKey p={props.physics} /> : null;
       case 'nonplanar': return <NonplanarKey d={d} ui={ui} setUi={setUi} ranges={ranges} mode={String((record as { inputs?: { mode?: unknown } } | undefined)?.inputs?.mode ?? '')} />;
     }
   };

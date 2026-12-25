@@ -215,6 +215,9 @@ export function gcodeToStream(text: string): ArrayBuffer {
     filament_names: (config.get('filament_settings_id') ?? '').split(';').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean),
     estimated_times: total === null ? [] : [{ time: total, prepare_time: 0 }],
     belt_tilt_angle: 0, belt_z_origin: 0, machine_frame_transform_active: false,
+    config: Object.fromEntries(['filament_type', 'curr_bed_type', 'hot_plate_temp', 'cool_plate_temp', 'eng_plate_temp', 'textured_plate_temp', 'supertack_plate_temp',
+      'textured_cool_plate_temp', 'chamber_temperature', 'chamber_temperatures', 'filament_max_volumetric_speed', 'retraction_length', 'filament_retraction_length']
+      .flatMap((k) => config.has(k) ? [[k === 'chamber_temperatures' ? 'chamber_temperature' : k, config.get(k)!]] : [])),
   }));
 
   const size = 64 + states.length * STATE + moveCount * MOVE + layers.length * LAYER + meta.length;

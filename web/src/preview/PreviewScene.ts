@@ -298,6 +298,12 @@ export class PreviewScene {
     this.requestLoading();
   }
 
+  updatePositions() {
+    if (!this.data) return;
+    this.segments.updatePositions();
+    this.request();
+  }
+
   setColors(ctx: ColorContext) {
     const key = colorKey(ctx);
     const same = key !== null && key === this.colorKeyed;

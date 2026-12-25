@@ -62,7 +62,7 @@ self.onmessage = (e: MessageEvent<SegWorkerIn>) => {
     const transfers: Transferable[] = [
       c.buffer,
       lod1.buffer, lod1Blocks.buffer, lod2.buffer, lod2Blocks.buffer, blockBoxes.buffer,
-      stats.optionIds.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
+      stats.optionIds.buffer, stats.retractIds.buffer, stats.retractDe.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
     ];
     (self as unknown as Worker).postMessage(
       { kind: 'decoded', segIndex: m.segIndex, chunk: c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes } satisfies SegWorkerOut,

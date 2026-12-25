@@ -176,7 +176,7 @@ export function roundToBin(value: number): number {
 export type ViewType =
   | 'feature' | 'filament' | 'speed' | 'height' | 'width' | 'flow' | 'layer_time' | 'layer_time_log'
   | 'fan' | 'temperature' | 'acceleration' | 'jerk' | 'pressure_advance' | 'nonplanar'
-  | 'actual_speed' | 'actual_flow' | 'clearance';
+  | 'actual_speed' | 'actual_flow' | 'clearance' | 'physics';
 
 export const EXTENDED_VIEWS = new Set<ViewType>(['actual_speed', 'actual_flow', 'clearance']);
 
@@ -198,6 +198,7 @@ export const VIEW_TYPES: { key: ViewType; label: string }[] = [
   { key: 'fan', label: 'Fan speed' },
   { key: 'temperature', label: 'Temperature' },
   { key: 'pressure_advance', label: 'Pressure advance' },
+  { key: 'physics', label: 'Physics sim' },
 ];
 
 export type NonplanarColor = 'shell' | 'band' | 'patch' | 'bead_height' | 'slope' | 'curved';
@@ -308,7 +309,36 @@ export function computeRanges(d: PreviewData, vis: Visibility): Ranges {
   return r;
 }
 
+export interface PhysicsColors {
+  key: string;
+  values: Float32Array;
+  lo: number;
+  hi: number;
+  map: 'turbo' | 'inferno';
+  travel: boolean;
+}
+
+const TURBO: RGB[] = [[48, 18, 59], [70, 107, 227], [41, 187, 236], [49, 241, 152], [164, 252, 60], [237, 208, 58], [251, 128, 34], [213, 49, 6], [122, 4, 3]];
+const INFERNO: RGB[] = [[0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99], [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164]];
+const lut = (stops: RGB[]) => {
+  const out = new Uint32Array(256);
+  for (let i = 0; i < 256; ++i) {
+    const t = (i / 255) * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(t)), u = t - k;
+    const c = [0, 1, 2].map((j) => Math.round(stops[k][j] * (1 - u) + stops[k + 1][j] * u));
+    out[i] = c[0] | (c[1] << 8) | (c[2] << 16) | 0xff000000;
+  }
+  return out;
+};
+export const PHYSICS_LUT = { turbo: lut(TURBO), inferno: lut(INFERNO) };
+export const physicsColor = (map: 'turbo' | 'inferno', t: number): RGB => {
+  const p = PHYSICS_LUT[map][Math.max(0, Math.min(255, Math.round(t * 255)))];
+  return [p & 255, (p >> 8) & 255, (p >> 16) & 255];
+};
+export const PHYSICS_IDLE: RGB = [150, 150, 150];
+const PHYSICS_IDLE_PACKED = packRGB(PHYSICS_IDLE);
+
 export interface ColorContext {
+  physics?: PhysicsColors;
   view: ViewType;
   nonplanar: NonplanarColor;
   ranges: Ranges;
@@ -325,7 +355,7 @@ export function colorKey(c: ColorContext): string | null {
     ? (c.nonplanar === 'bead_height' ? r.beadHeight : r.shell)
     : ({ height: r.height, width: r.width, speed: r.speed, actual_speed: r.actualSpeed, actual_flow: r.actualFlow, acceleration: r.acceleration,
       jerk: r.jerk, fan: r.fan, temperature: r.temperature, pressure_advance: r.pa, flow: r.flow } as Partial<Record<ViewType, ColorRange>>)[c.view];
-  return JSON.stringify([c.view, c.nonplanar, range?.min, range?.max, c.clearance]);
+  return JSON.stringify([c.view, c.nonplanar, range?.min, range?.max, c.clearance, c.view === 'physics' ? c.physics?.key ?? null : null]);
 }
 
 export function clearanceColor(clearance: number, margin: number, floor: number): RGB {
@@ -371,6 +401,32 @@ export function colorVertices(d: PreviewData, c: ColorContext, out: Uint8Array, 
     for (let i = from; i < to; ++i) {
       const t = ty[i] & 0x7f;
       words[base + i] = t === MoveType.Extrude ? ROLE_PACKED[roleArr[i]] : OPTION_PACKED[t];
+    }
+    return;
+  }
+
+  if (view === 'physics') {
+    const ph = c.physics;
+    if (!ph) {
+      for (let i = from; i < to; ++i) {
+        const t = ty[i] & 0x7f;
+        words[base + i] = t === MoveType.Noop ? DUMMY_PACKED : (t === MoveType.Travel || t === MoveType.Wipe || (t >= MoveType.Retract && t <= MoveType.CustomGCode)) ? OPTION_PACKED[t] : PHYSICS_IDLE_PACKED;
+      }
+      return;
+    }
+    const vals = ph.values, lo = ph.lo, span = ph.hi - lo, inv = span > 0 ? 255 / span : 0;
+    const lut = PHYSICS_LUT[ph.map], travelMode = ph.travel;
+    for (let i = from; i < to; ++i) {
+      const t = ty[i] & 0x7f;
+      if (t === MoveType.Noop) { words[base + i] = DUMMY_PACKED; continue; }
+      const extr = t === MoveType.Extrude, travel = t === MoveType.Travel;
+      if (!(extr || (travel && travelMode)) || (extr && travelMode)) {
+        words[base + i] = travel || t === MoveType.Wipe || (t >= MoveType.Retract && t <= MoveType.CustomGCode) ? OPTION_PACKED[t] : PHYSICS_IDLE_PACKED;
+        continue;
+      }
+      if (travel && !(vals[i] > 0.02)) { words[base + i] = TRAVEL_PACKED; continue; }
+      const u = inv > 0 ? (vals[i] - lo) * inv : 0;
+      words[base + i] = lut[u <= 0 ? 0 : u >= 255 ? 255 : u | 0];
     }
     return;
   }

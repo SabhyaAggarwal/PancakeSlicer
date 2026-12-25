@@ -259,6 +259,8 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const opts: number[] = [];
+  const retIds: number[] = [];
+  const retDe: number[] = [];
   const runs: LayerRun[] = [];
   const ranges = emptyRangeBuckets();
   let hasClearance = false, hasExtruder = false, hasCp = false;
@@ -390,6 +392,7 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
         addStat(ranges.jerkTravel, states.jerk[st]);
       }
     } else if (t === MoveType.Wipe) {
+      if (deArr[i] < 0) { retIds.push(v); retDe.push(deArr[i]); }
       const f = feedArr[i];
       if (f !== lastFeedWipe) { lastFeedWipe = f; addStat(ranges.speedWipe, f); }
       if (ext && actArr[i] !== lastActWipe) { lastActWipe = actArr[i]; addStat(ranges.actualSpeedWipe, lastActWipe); }
@@ -400,6 +403,7 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
       }
     } else if (t >= MoveType.Retract && t <= MoveType.CustomGCode) {
       opts.push(v);
+      if (t === MoveType.Retract || t === MoveType.Unretract) { retIds.push(v); retDe.push(deArr[i]); }
       if (t === MoveType.PausePrint || t === MoveType.CustomGCode) curRun.colorPrintOpt = true;
     }
   }
@@ -416,6 +420,8 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
     bboxMin: [minX, minY, minZ],
     bboxMax: [maxX, maxY, maxZ],
     optionIds: Uint32Array.from(opts),
+    retractIds: Uint32Array.from(retIds),
+    retractDe: Float32Array.from(retDe),
     layerRuns: runs,
     ranges,
     hasClearance,

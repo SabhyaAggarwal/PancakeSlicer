@@ -556,6 +556,28 @@ export class SegmentRenderer {
     this.renderer.resetState();
   }
 
+  updatePositions() {
+    const d = this.data;
+    if (!d || !d.loaded) return;
+    this.uploadPackedPositions(d, 0, d.loaded);
+    for (const blk of this.blocks) {
+      let loX = Infinity, loY = Infinity, loZ = Infinity, hiX = -Infinity, hiY = -Infinity, hiZ = -Infinity, pad = 0;
+      for (let s = Math.max(1, blk.first - 1); s < blk.end; ++s) {
+        if ((d.type[s] & 0x7f) === MoveType.Noop) continue;
+        const o = s * 3;
+        const vx = d.pos[o], vy = d.pos[o + 1], vz = d.pos[o + 2];
+        if (vx < loX) loX = vx; if (vx > hiX) hiX = vx;
+        if (vy < loY) loY = vy; if (vy > hiY) hiY = vy;
+        if (vz < loZ) loZ = vz; if (vz > hiZ) hiZ = vz;
+        if (d.width[s] > pad) pad = d.width[s];
+      }
+      blk.box.min.set(loX, loY, loZ);
+      blk.box.max.set(hiX, hiY, hiZ);
+      blk.box.expandByScalar(3 * Math.min(pad, 2));
+    }
+    this.renderer.resetState();
+  }
+
   setDiff(flags: Uint8Array | null) {
     const gl = this.gl;
     this.hasDiff = !!flags && !!this.data;
