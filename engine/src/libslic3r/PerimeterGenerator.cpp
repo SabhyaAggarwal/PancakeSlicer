@@ -41,6 +41,7 @@
 #include "BoundingBox.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "SurfaceCollection.hpp"
+#include <oneapi/tbb/parallel_invoke.h>
 static const int overhang_sampling_number = 6;
 static const double narrow_loop_length_threshold = 10;
 static constexpr double SMALLER_EXT_INSET_OVERLAP_TOLERANCE = 0.22;
@@ -1388,13 +1389,31 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
             for (const ExtrusionPaths &paths : extra_perimeters) {
                 new_perimeters.append(paths);
             }
+            Polygons fill_carve = filled_area;
             if (use_wave_overhangs && !filled_area.empty()) {
                 const Polygons island_polys = to_polygons(ExPolygons{island_region});
                 const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                const Polygons overhang_zone = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, coord_t(this->overhang_flow.scaled_width() / 2));
-                const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
-                const Polygons     clip_polygons = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), filled_area);
-                const BoundingBox  clip_bbox     = get_extents(clip_polygons);
+                const coord_t  half_width   = coord_t(this->overhang_flow.scaled_width() / 2);
+                const Polygons overhang_zone = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, half_width);
+                const Polygons &painted = filled_area;
+                Polygons       clip_polygons, carved_overhang, carved_fill;
+                tbb::parallel_invoke(
+                    [&]() {
+                        const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
+                        clip_polygons = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), painted);
+                    },
+                    [&]() {
+                        const coord_t fill_overshoot_compensation = coord_t(this->overhang_flow.scaled_width() * 1.25);
+                        if (! overhang_zone.empty())
+                            carved_overhang = expand(overhang_zone, fill_overshoot_compensation, jtRound, 0.);
+                    },
+                    [&]() {
+                        if (! overhang_zone.empty())
+                            carved_fill = expand(painted, half_width, jtRound, 0.);
+                    });
+                if (! overhang_zone.empty())
+                    fill_carve = union_(carved_overhang, carved_fill);
+                const BoundingBox  clip_bbox = get_extents(clip_polygons);
                 const PreparedClip clip_region(clip_polygons);
                 ExtrusionEntityCollection clipped =
                     clip_inner_perimeters_in_zone(*this_islands_perimeters, clip_region, clip_bbox, wave_outer);
@@ -1407,18 +1426,6 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 new_perimeters.append(this_islands_perimeters->entities);
             }
             this_islands_perimeters->swap(new_perimeters);
-
-            Polygons fill_carve = filled_area;
-            if (use_wave_overhangs && this->lower_slices != nullptr) {
-                const Polygons island_polys = to_polygons(ExPolygons{island_region});
-                const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                Polygons raw_overhang       = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, coord_t(this->overhang_flow.scaled_width() / 2));
-                if (! raw_overhang.empty()) {
-                    const coord_t fill_overshoot_compensation = coord_t(this->overhang_flow.scaled_width() * 1.25);
-                    fill_carve = expand(raw_overhang, fill_overshoot_compensation, jtRound, 0.);
-                    fill_carve = union_(fill_carve, expand(filled_area, coord_t(this->overhang_flow.scaled_width() / 2), jtRound, 0.));
-                }
-            }
 
             SurfaceCollection orig_surfaces = *this->fill_surfaces;
             this->fill_surfaces->clear();
