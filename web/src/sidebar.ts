@@ -41,10 +41,6 @@ export function setRailWidth(next: number | null, persist = true) {
 export const useRailWidth = () => useSyncExternalStore(subscribe, () => width);
 export const railWidthNow = () => width;
 
-export type RailProfile = 'machine' | 'filament' | 'process';
-let profile: RailProfile = 'process';
-export const setRailProfile = (next: RailProfile) => { profile = next; listeners.forEach((l) => l()); };
-export const useRailProfile = () => useSyncExternalStore(subscribe, () => profile);
 
 export const OBJECTS_ROW = 24, OBJECTS_MIN = OBJECTS_ROW * 2, OBJECTS_MAX = OBJECTS_ROW * 12, OBJECTS_DEFAULT = OBJECTS_ROW * 4;
 const OBJECTS_KEY = 'orca.web.railObjects';
@@ -55,7 +51,6 @@ export function setObjectsHeight(next: number, persist = true) {
   if (persist) savePreferences({[OBJECTS_KEY]: objectsHeight});
   listeners.forEach((l) => l());
 }
-export const useObjectsHeight = () => useSyncExternalStore(subscribe, () => objectsHeight);
 
 observePreference(KEY, () => { hidden = preferenceText(KEY) === 'hidden'; listeners.forEach(l => l()); });
 observePreference(PREVIEW_KEY, () => { shownInPreview = preferenceText(PREVIEW_KEY) === 'shown'; listeners.forEach(l => l()); });

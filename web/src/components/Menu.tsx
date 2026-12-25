@@ -1,5 +1,5 @@
 import { disabledCommandReason } from './control-reason';
-import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { edgeOf, type Edge } from './anchor';
 import { DropdownMenu as Menu } from 'radix-ui';
 import { createPortal } from 'react-dom';
@@ -7,9 +7,6 @@ import './menu.css';
 import { Caret } from './Caret';
 import { InLayer } from './PageLayer';
 
-export const MenuSurface = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function MenuSurface({ className = '', ...props }, ref) {
-  return <div {...props} ref={ref} data-menu-family="orca" className={`orca-menu ${className}`} />;
-});
 export function MenuGroup({ children }: { children: ReactNode; level?: 1 | 2 }) { return <Menu.Label className="orca-menu-group">{children}</Menu.Label>; }
 export function MenuSeparator() { return <Menu.Separator className="menu-sep" />; }
 export type MenuEntry = 'sep' | { label: string; shortcut?: string; action?(): void; disabled?: boolean; reason?: string; checked?: boolean; role?: 'menuitem' | 'menuitemcheckbox' | 'menuitemradio'; tip?: string; sub?: MenuEntry[]; header?: boolean; level?: 1 | 2; keepOpen?: boolean; icon?: ReactNode;

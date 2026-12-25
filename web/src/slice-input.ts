@@ -23,8 +23,6 @@ export function outputKind(s = getState()): 'gcode' | 'gcode.3mf' {
   return m?.vendor === 'BBL' ? 'gcode.3mf' : 'gcode';
 }
 
-export const MIX_KEYS = ['filament_is_mixed', 'filament_mixed_components', 'filament_mixed_sublayer_ratios', 'filament_mixed_gradient',
-  'filament_mixed_gradient_range', 'filament_mixed_gradient_curve', 'filament_mixed_gradient_per_part'];
 
 export function projectValues(s = getState()): ProjectValues {
   const own = (c: Config): Config => {

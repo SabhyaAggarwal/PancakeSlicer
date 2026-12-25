@@ -31,15 +31,10 @@
 :where(.orca-parity) .object-info-error { white-space: normal; color: var(--danger); font: var(--t-small); }
 
 :where(.orca-parity) .canvas-toolbar { background: var(--panel); border: 1px solid var(--panel); border-radius: var(--r-3); box-shadow: none; max-width: calc(100% - 2 * var(--s-4)); }
-:where(.orca-parity) .tb-items { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; height: 32px; overflow: hidden; }
-:where(.orca-parity) .canvas-toolbar.open .tb-items { height: auto; }
-:where(.orca-parity) .tb-items > * { height: 32px; }
 :where(.orca-parity) .tb-sep { background: var(--line); align-self: center; height: 20px; }
-:where(.orca-parity) .tb-more { flex: none; align-self: flex-start; width: 32px; height: 32px; padding: 0; border: 0; border-left: 1px solid var(--line); background: none; color: var(--ink-2); font: var(--t-title); cursor: pointer; }
-:where(.orca-parity) .tb-more:hover, :where(.orca-parity) .canvas-toolbar.open .tb-more { color: var(--ink); background: var(--sunken); }
 
 :where(.orca-parity) .nav3d-face:hover { background: var(--hover); }
-:where(.orca-parity) .tb-items { flex: 1 1 auto; } :where(.orca-parity) .canvas-toolbar.open { align-items: flex-start; }
+:where(.orca-parity) .canvas-toolbar.open { align-items: flex-start; }
 :where(.orca-parity) .ol-cell { display: inline-flex; flex: none; align-items: center; }
 
 :where(.orca-parity) .xf-btn { display: grid; place-items: center; width: var(--h-compact); height: var(--h-compact); padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); cursor: pointer; }

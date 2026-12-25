@@ -91,7 +91,6 @@ export function useAsks(asks: ProfileAsk[]): void {
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 export const distinctAsks = (asks: ProfileAsk[]) => asks.filter((a, i) => asks.findIndex((b) => sameAsk(a, b)) === i);
-export const currentAsks = () => distinctAsks(getState().resolveAsks);
 
 export interface ProfileInfo {
   type: PresetType; id: string; name: string; record?: ProfileRecord; archived: boolean;

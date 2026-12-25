@@ -187,8 +187,6 @@
 :where(.orca-parity) .gcode-no { flex: none; min-width: 7ch; margin-right: var(--s-3); color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .gcode-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 :where(.orca-parity) .gcode-status { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-3) var(--s-4); color: var(--ink-2); font: var(--t-small); }
-
-:where(.orca-parity) .event-menu { position: fixed; left: auto; z-index: 50; min-width: 220px; }
 :where(.orca-parity) .events-panel { position: absolute; right: var(--pv-slider); bottom: var(--pv-floor); padding: var(--s-3) var(--s-4); font: var(--t-small);
   min-width: 220px; max-width: 320px; max-height: 120px; overflow: auto; }
 :where(.orca-parity) .events-title { font: var(--t-small); font-weight: 600; color: var(--ink-2); margin-bottom: var(--s-2); }

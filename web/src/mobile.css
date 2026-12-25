@@ -79,7 +79,7 @@
   :where(.orca-parity) .fr-drop-title, :where(.orca-parity) .fr-drop .fr-add kbd { display: none; }
   :where(.orca-parity) .fr-drop .fr-actions { margin-top: 0; }
   :root.orca-parity :is(.text, input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea, select) { font-size: 16px !important; }
-  :where(.orca-parity) .pf-facet-choice, :where(.orca-parity) .select-row { min-height: 44px; align-items: center; }
+  :where(.orca-parity) .select-row { min-height: 44px; align-items: center; }
   :where(.orca-parity) .pf-row-check { opacity: 1; }
   :where(.orca-parity) .orca-menu .menu-item { min-height: 44px; }
   :where(.orca-parity) .app { --canvas-chip: 44px; }
@@ -230,7 +230,6 @@
   :root.orca-parity :is(.opt-field > .field-reset, .optgroup-headrow > .section-reset, .pf-rename, .color-trigger:not(.is-empty), .rail-changed, .pf-change > .reset-icon)::before {
     content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
   :root.orca-parity .sidebar { --rail-tail: 44px; }
-  :root.orca-parity .rail-changed { height: 20px; min-height: 20px; min-width: 20px; }
   :root.orca-parity .pf-changes-pop :is(button, .dropdown) { min-height: 44px; }
   :root.orca-parity .sidebar .rail-row { height: auto; min-height: 44px; }
   :root.orca-parity .layer-heights .seg { --seg-h: 44px; height: auto; }

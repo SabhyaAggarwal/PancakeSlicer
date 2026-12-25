@@ -336,10 +336,6 @@ export function primitiveGeometry(shape: 'Cube' | 'Cylinder' | 'Sphere' | 'Cone'
   return volumeGeometry(welded.attributes.position.array as Float32Array, welded.index!.array as Uint32Array);
 }
 
-export function objectSize(o: PlateObject): THREE.Vector3 {
-  const b = transformedBox(o.geometry, tiltScale(o), `${o.rotX},${o.rotY},${o.scale}`);
-  return b.getSize(new T3.Vector3());
-}
 
 export function bakeStl(o: PlateObject, matrix = objectMatrix(o)): Promise<Blob> {
   return bake(o.geometry, matrix);

@@ -52,7 +52,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .app { display: flex; flex-direction: column; height: 100%; }
 
 :where(.orca-parity) .topbar { height: 32px; flex: none; background: var(--topbar); color: var(--on-chrome); display: flex; align-items: center; padding: 0 8px; gap: 2px; position: relative; z-index: 20; }
-:where(.orca-parity) .topbar-logo { margin-right: 8px; }
 :where(.orca-parity) .mock-badge { font: var(--t-label); text-transform: none; color: var(--on-chrome-dim); border: 1px solid var(--on-chrome-dim); border-radius: var(--r-1); padding: 0 var(--s-3); cursor: help; }
 :where(.orca-parity) .menu { position: relative; display: inline-flex; }
 :where(.orca-parity) .tabbar { height: 40px; flex: none; background: var(--tabbar); display: flex; align-items: stretch; justify-content: space-between; padding: 0 0 0 4px; }
@@ -91,34 +90,14 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .rail-switch { flex: none; display: flex; align-items: center; height: 52px; padding: 0 var(--s-4); }
 :where(.orca-parity) .canvas-area > .rail-switch { position: absolute; z-index: 8; top: 0; left: 0; }
 :where(.orca-parity) .sidebar > .rail-switch { margin-bottom: calc(-1 * var(--s-3)); }
-:where(.orca-parity) .side-section { flex: none; }
-:where(.orca-parity) .np-result .side-title { cursor: pointer; }
-:where(.orca-parity) .clearance-warning { padding: 8px; border-bottom: 1px solid var(--line-e4); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-:where(.orca-parity) .clearance-warning-text { color: var(--danger); font-size: 12px; }
-:where(.orca-parity) .np-result-text { white-space: pre-line; font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line-e4); }
-:where(.orca-parity) .side-title { height: 32px; display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--s-3) 0 var(--s-4); background: var(--panel); border-top: 1px solid var(--line); }
-:where(.orca-parity) .side-section:first-child > .side-title { border-top: 0; }
-:where(.orca-parity) .side-title-text { flex: 1; white-space: normal; font: var(--t-label); text-transform: none; color: var(--ink-2); }
-:where(.orca-parity) .side-title-tools { display: flex; align-items: center; gap: var(--s-2); }
-:where(.orca-parity) .side-content { padding: var(--s-2) var(--s-4) var(--s-3); }
-:where(.orca-parity) .printer-content { display: flex; gap: var(--s-3); align-items: center; }
-:where(.orca-parity) .printer-cover { width: 52px; height: 52px; flex: none; object-fit: contain; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--sunken); }
-:where(.orca-parity) .printer-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-:where(.orca-parity) .combo-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
-:where(.orca-parity) .printer-sub { display: flex; gap: 6px; align-items: center; }
 :where(.orca-parity) .chip { font-size: 12px; color: var(--text-dim); border: 1px solid var(--line-e4); border-radius: 3px; padding: 2px 6px; white-space: normal; }
-:where(.orca-parity) .bed-combo { flex: 1; min-width: 0; }
 :where(.orca-parity) .filament-list { display: flex; flex-direction: column; gap: 4px; }
-:where(.orca-parity) .filament-row { display: flex; align-items: center; gap: 6px; }
 :where(.orca-parity) .filament-swatch { width: 24px; height: 24px; border-radius: 3px; flex: none; display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 600; text-shadow: -1px 0 #111111, 1px 0 #111111, 0 -1px #111111, 0 1px #111111;  border: 1px solid rgba(0, 0, 0, 0.15); }
-
-:where(.orca-parity) .process-title { border-top: 1px solid var(--line-a6); }
 
 :where(.orca-parity) .object-list { flex: 0 1 auto; max-height: 30%; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); min-height: 96px; }
 :where(.orca-parity) .search-bar { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); margin: 0; padding: 4px 8px; }
 :where(.orca-parity) .search-bar:focus-within { border-color: var(--ink); }
 :where(.orca-parity) .search-bar input { border: 0; outline: 0; flex: 1; font-size: 13px; }
-:where(.orca-parity) .ol-header { display: flex; justify-content: space-between; padding: 3px 10px; color: var(--text-dim); font-size: 12px; border-bottom: 1px solid var(--line-eee); }
 :where(.orca-parity) .ol-body { overflow: auto; }
 :where(.orca-parity) .ol-row { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px 0 4px; font: var(--t-body); cursor: pointer; user-select: none; }
 :where(.orca-parity) .ol-row:hover { background: var(--hover); }
@@ -150,7 +129,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .text.num { max-width: 110px; font: var(--t-num); }
 :where(.orca-parity) .text.bad { border-color: var(--danger); background: var(--bad-bg); }
 :where(.orca-parity) .text.multiline { height: 160px; font: 400 12px/16px var(--font-mono); padding: 4px 6px; resize: vertical; white-space: pre; }
-:where(.orca-parity) .chk { width: 16px; height: 16px; accent-color: var(--accent-text); margin: 0; }
 :where(.orca-parity) .color { width: 44px; height: 24px; border: 1px solid var(--border); padding: 0 2px; background: var(--bg); }
 
 :where(.orca-parity) .canvas-area { flex: 1; position: relative; min-width: 0; background: var(--canvas); overflow: clip; }
@@ -220,28 +198,18 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .notif-cancel.icon-btn { width: 28px; height: 28px; min-width: 0; min-height: 0; margin: -5px -5px -5px auto; color: var(--ink-3); }
 :where(.orca-parity) .progress-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 :where(.orca-parity) .progress-row .progress { flex: 1; margin-top: 0; }
-:where(.orca-parity) .notif-pct { color: var(--text-dim); font-size: 12px; }
 :where(.orca-parity) .progress { height: 4px; background: var(--line-e4); border-radius: 3px; margin-top: 8px; overflow: hidden; }
 :where(.orca-parity) .progress-fill { height: 100%; background: var(--accent-line); transition: width 0.4s ease-out; }
 :where(.orca-parity) .notif-link { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 3px; }
 
 
 :where(.orca-parity) .notif-group { display: contents; }
-
-:where(.orca-parity) .menu-label { display: inline-flex; align-items: center; gap: 8px; }
-:where(.orca-parity) .menu-caption { padding: 4px 14px; font-size: 12px; color: var(--text-dim); }
 :where(.orca-parity) .menu-swatch { width: 12px; height: 12px; border-radius: 2px; border: 1px solid rgba(0, 0, 0, 0.2); }
-:where(.orca-parity) .opt-remove { font-size: 15px; line-height: 1; color: var(--text-dim); }
-:where(.orca-parity) .menu-pop-right { left: auto; right: 0; top: 24px; z-index: 30; min-width: 220px; max-height: 60vh; overflow: auto; }
 
 :where(.orca-parity) .filament-swatch { position: relative; cursor: pointer; }
 :where(.orca-parity) .filament-swatch input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
-:where(.orca-parity) .flush-btn { height: 22px; padding: 0 8px; margin-left: 6px; border-radius: 4px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font-size: 12px; cursor: pointer; }
-:where(.orca-parity) .flush-btn:hover { background: var(--accent-hover); }
-:where(.orca-parity) .flush-btn.modified { background: var(--bg); color: var(--text); border-color: var(--accent-text); }
 
 :where(.orca-parity) .multiplier-input { width: 64px; }
-:where(.orca-parity) .normal-text { font-size: 12px; }
 :where(.orca-parity) .warning-text { font-size: 12px; color: var(--error); }
 :where(.orca-parity) .hint-text { font-size: 12px; color: var(--text-666); }
 
@@ -267,20 +235,15 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 }
 
 :where(.orca-parity) label.side-btn { display: inline-flex; align-items: center; justify-content: center; }
-:where(.orca-parity) .ol-header { padding-left: 4px; padding-right: 8px; align-items: center; }
 :where(.orca-parity) .ol-status, :where(.orca-parity) .ol-printable { width: 28px; flex: none; display: flex; align-items: center; justify-content: center; }
 :where(.orca-parity) .ol-printable, :where(.orca-parity) .ol-sinking { padding: 0; border: 0; background: transparent; height: 22px; cursor: pointer; }
 :where(.orca-parity) .ol-sinking:disabled { cursor: default; opacity: 1; }
-:where(.orca-parity) .ol-menu { position: fixed; z-index: 200; min-width: 170px; }
 
 :where(.orca-parity) .plate-choice { --plates-left: calc(var(--cv-inset) + clamp(240px, 34cqw, 304px) + var(--s-3)); position: absolute; left: var(--plates-left); top: var(--cv-below); display: flex; gap: 6px; max-width: calc(100% - var(--plates-left) - var(--cv-inset)); overflow-x: auto; z-index: 5; }
 :where(.orca-parity) .plate-choice.in-preview { left: 340px; top: 12px; max-width: calc(100% - 32px); }
 :where(.orca-parity) .plate-choice button { min-height: var(--h-control); padding: 0 var(--s-4); border: 1px solid var(--border-control); border-radius: var(--control-radius); background: var(--control-bg); color: var(--ink); font: var(--t-body); white-space: normal; cursor: pointer; }
 :where(.orca-parity) .plate-choice button:hover:not(:disabled) { background: var(--hover); }
 :where(.orca-parity) .plate-choice button[aria-pressed="true"] { background: var(--segment-active); color: var(--selected-foreground); }
-
-
-:where(.orca-parity) .prefs-body { padding: 14px 18px; }
 :where(.orca-parity) .prefs-row { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
 :where(.orca-parity) .prefs-row input { accent-color: var(--accent-text); margin: 0; }
 :where(.orca-parity) .keys { display: inline-flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
@@ -305,52 +268,18 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
   :where(.orca-parity) .search-bar input { height: 28px; }
   :where(.orca-parity) .select-row input, :where(.orca-parity) .prefs-row input { width: 22px; height: 22px; }
   :where(.orca-parity) .combo, :where(.orca-parity) .text { height: 32px; }
-  :where(.orca-parity) .chk { width: 24px; height: 24px; }
   :where(.orca-parity) .btn, :where(.orca-parity) .side-btn { min-height: 36px; }
   :where(.orca-parity) .notifications { right: 184px; bottom: 76px; max-width: calc(100% - 200px); }
-  :where(.orca-parity) .flush-btn { height: 32px; }
   :where(.orca-parity) .table-input { height: 32px; }
 }
-
-:where(.orca-parity) .ctx-menu { position: fixed; z-index: 200; min-width: 210px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; }
-:where(.orca-parity) .ctx-entry { position: relative; }
-:where(.orca-parity) .ctx-sub { position: fixed; min-width: 170px; z-index: 201; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; }
 :where(.orca-parity) .ol-rename { flex: 1; min-width: 0; height: 20px; font: inherit; padding: 0 3px; }
-
-:where(.orca-parity) .topbar .topbar-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
-:where(.orca-parity) .topbar .topbar-btn:disabled { opacity: 1; }
-
-:where(.orca-parity) .session-thumb { width: 160px; height: 100px; object-fit: cover; border: 1px solid var(--border); flex: none; background: var(--panel-alt); }
-:where(.orca-parity) .session-name { display: block; font-weight: 600; margin-bottom: 4px; overflow-wrap: anywhere; }
-:where(.orca-parity) .session-meta { display: block; font-size: 12px; color: var(--text-dim); }
 :where(.orca-parity) .session-list { overflow: auto; padding: 4px 0; display: flex; flex-direction: column; }
-:where(.orca-parity) .session-row { display: flex; align-items: center; padding-right: 8px; }
-:where(.orca-parity) .session-row:hover { background: var(--hover); }
-:where(.orca-parity) .session-open { flex: 1; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; background: none; padding: 4px 12px; cursor: pointer; color: inherit; font: inherit; }
-:where(.orca-parity) .session-open .session-thumb { width: 64px; height: 40px; }
-
-
-:where(.orca-parity) .np-summary { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px; font-size: 12px; color: var(--text-666, #666); min-width: 0; }
-:where(.orca-parity) .np-summary-text { overflow: hidden; overflow-wrap: anywhere; white-space: normal; flex: 1; min-width: 0; }
-:where(.orca-parity) .np-summary-explain { flex: none; width: 18px; height: 18px; border-radius: 2px; border: 1px solid var(--line-999, #999); background: var(--bg, #fff); color: var(--text); font-size: 11px; line-height: 1; cursor: pointer; padding: 0; }
 :where(.orca-parity) .head-combo { width: 100%; max-width: 330px; }
 
 :where(.orca-parity) .np-dialog-body { padding: 12px 16px; overflow: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 10px; }
-:where(.orca-parity) .np-buttons { justify-content: flex-end; }
-:where(.orca-parity) .np-buttons .spacer { flex: 1; }
-:where(.orca-parity) .np-dialog label.row { display: flex; align-items: center; gap: 8px; }
-:where(.orca-parity) .np-warning { color: var(--modified, var(--accent-text)); }
 :where(.orca-parity) .np-error { color: var(--error, var(--danger)); }
 
 :where(.orca-parity) .head-plot { margin: 0; width: 300px; flex: none; text-align: center; font-size: 12px; color: var(--text-666, #666); }
-:where(.orca-parity) .head-provenance p { white-space: pre-wrap; font-size: 12px; color: var(--text-666, #666); }
-
-:where(.orca-parity) .np-dialog .np-table { border-collapse: collapse; font-size: 12px; width: 100%; }
-:where(.orca-parity) .np-dialog .np-table th, :where(.orca-parity) .np-dialog .np-table td { border: 1px solid var(--line-ddd, #ddd); padding: 2px 6px; text-align: left; vertical-align: top; }
-:where(.orca-parity) .np-dialog .np-table thead th { position: sticky; top: 0; background: var(--title-bg, #f1f1f1); z-index: 1; }
-:where(.orca-parity) .np-dialog .np-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
-:where(.orca-parity) .np-dialog .np-table .diff-new { color: var(--accent-text); }
-:where(.orca-parity) .np-dialog .np-table tr.group-row td { background: var(--bg-f6, #f6f6f6); font-weight: 600; }
 :where(.orca-parity) .head-plot .plot-grid { stroke: var(--line-aaa, #aaa); }
 :where(.orca-parity) .canvas-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 :where(.orca-parity) .plate-icons { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -365,26 +294,8 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .canvas-label { position: absolute; left: 0; top: 0; padding: 1px 6px; border-radius: 3px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12px; white-space: normal; }
 :where(.orca-parity) .paint-filament { width: 22px; height: 22px; border-radius: 3px; border: 1px solid var(--line-aaa); color: #fff; font-size: 11px; text-shadow: 0 0 2px #000; cursor: pointer; padding: 0; }
 :where(.orca-parity) .paint-filament.active { outline: 2px solid var(--accent-text); outline-offset: 1px; }
-
-:where(.orca-parity) .np-field { display: flex; flex-direction: column; gap: 4px; }
-:where(.orca-parity) .np-parent { font-size: 12px; }
 :where(.orca-parity) .np-warn-text { color: var(--modified, var(--accent-text)); }
-:where(.orca-parity) .np-dialog .row { display: flex; align-items: center; gap: 8px; }
 :where(.orca-parity) .diff-scroll { overflow: auto; min-height: 0; max-height: 56vh; border: 1px solid var(--line-ddd, #ddd); }
-:where(.orca-parity) .diff-table td:first-child { white-space: normal; }
-:where(.orca-parity) .diff-table td { max-width: 320px; overflow-wrap: anywhere; }
-:where(.orca-parity) .compare-pickers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-:where(.orca-parity) .compare-pickers .combo { flex: 1; min-width: 160px; }
-:where(.orca-parity) .compare-pickers .combo:first-child { flex: none; min-width: 90px; }
-
-:where(.orca-parity) .search-input { height: 32px; font-size: 13px; }
-:where(.orca-parity) .search-results { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; }
-:where(.orca-parity) .search-hit { display: flex; align-items: center; gap: var(--s-3); padding: 5px var(--s-3); border-radius: var(--r-1); cursor: pointer; }
-:where(.orca-parity) .search-hit.active { background: var(--sunken); }
-:where(.orca-parity) .search-hit.dim .search-path, :where(.orca-parity) .search-hit.dim .search-value { color: var(--ink-3); }
-:where(.orca-parity) .search-path { flex: 1; min-width: 0; color: var(--ink-2); overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
-:where(.orca-parity) .search-path b { color: var(--ink); font-weight: 600; }
-:where(.orca-parity) .search-meta { flex: none; font: var(--t-small); font-size: 12px; color: var(--ink-3); max-width: 45%; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
 
 @keyframes search-flash { 0%, 60% { background: var(--selection-fill); } 100% { background: transparent; } }
 :where(.orca-parity) .opt-line.search-flash { animation: search-flash 2s ease-out; border-radius: 3px; }
@@ -433,7 +344,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .modal .page-body { min-height: 120px; }
 :where(.orca-parity) .toast, :where(.orca-parity) .toast-stack { z-index: 2000; }
 :where(.orca-parity) .filament-swatch input[type=color] { width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
-:where(.orca-parity) .pf-mark::after { border-radius: 0; width: 8px; height: 2px; }
 :where(.orca-parity) .pf-changes-pop { z-index: 1100; border: 1px solid var(--border); border-radius: 4px; }
 :where(.orca-parity) .pf-table td, :where(.orca-parity) .pf-table th { white-space: normal; overflow-wrap: anywhere; }
 :where(.orca-parity) .scope { display: flex; align-items: center; justify-content: center; }
@@ -498,7 +408,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 
 
 :where(.orca-parity) .rail-section { flex: none; padding: var(--s-4) 0; }
-:where(.orca-parity) .rail-skeleton { display: contents; }
 :where(.orca-parity) .skel-block, :where(.orca-parity) .skel-line { display: block; border-radius: var(--control-radius); background: var(--sunken); animation: skel-pulse 1.4s var(--ease) infinite; }
 @keyframes skel-pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { :where(.orca-parity) .skel-block, :where(.orca-parity) .skel-line { animation: none; } }
@@ -520,8 +429,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 }
 :where(.orca-parity) .rail-title-text { flex: none; }
 :where(.orca-parity) .rail-summary { flex: 1 1 auto; min-width: 0; color: var(--ink-3); font: var(--t-body); white-space: normal; overflow-wrap: anywhere; text-align: left; }
-:where(.orca-parity) .rail-summary-slot + .rail-summary-slot { margin-left: var(--s-3); }
-:where(.orca-parity) .rail-summary-slot .slot-chip { margin-right: var(--s-2); vertical-align: middle; }
 :where(.orca-parity) .rail-section.opening > :not(.rail-head) { animation: rail-unfold 120ms var(--ease); }
 @keyframes rail-unfold { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { :where(.orca-parity) .rail-section.opening > :not(.rail-head) { animation: none; } }
@@ -637,7 +544,6 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .pk-empty { color: var(--ink-3); }
 :where(.orca-parity) .rail-cover { grid-column: 1; justify-self: start; width: 40px; height: 40px; object-fit: contain; }
 :where(.orca-parity) .sidebar :is(.pk-name, .pk-trigger .dropdown-value) { font-weight: 400; }
-:where(.orca-parity) .rail-changed { flex: none; min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: var(--control-radius); background: none; color: var(--changed); font: var(--t-small); line-height: 20px; text-align: center; cursor: pointer; }
 :where(.orca-parity) .rail-plate > .combo { grid-column: 2; min-width: 0; }
 :where(.orca-parity) .rail-row.rail-plate { margin-top: var(--s-2); }
 :where(.orca-parity) .pf-skeleton-row { cursor: default; }

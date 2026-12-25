@@ -20,7 +20,6 @@ onShellsChecked(refresh);
 subscribeStore(refresh);
 
 let explain: typeof import('./preview/explain-record') | null = null;
-export const explainRecord = () => explain;
 subscribeStore(() => {
   if (explain || getState().job.state !== 'done') return;
   void import('./preview/explain-record').then((m) => { if (!explain) { explain = m; kept = null; setState({}); } });
@@ -122,7 +121,6 @@ export function curveFailures(s: State): CurveFailure[] {
   keptFailures = { results, record, out };
   return out;
 }
-export const hasCurveFailure = (s: State) => curveFailures(s).length > 0;
 
 export function slicedFlatReason(s: State, objectId: number): { why: string; head: boolean; tryDuct: boolean; limit?: ObjectResult['limit'] } | null {
   const failure = curveFailures(s).find((f) => f.objectId === objectId);

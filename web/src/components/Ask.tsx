@@ -27,8 +27,6 @@ export const numberDialog = (title: string, prompt: string, value: number, min: 
 export const checksDialog = (title: string, message: string, checks: { id: string; label: string }[], checked: string[], buttons?: [string, string]) =>
   ask({ title, message, checks, value: JSON.stringify(checked), buttons }).then((v) => (v === null ? null : JSON.parse(v) as string[]));
 
-export const choiceDialog = (title: string, message: string, choices: string[]) =>
-  ask({ title, message, value: '0', choices }).then((v) => (v === null ? null : Number(v)));
 
 const SKIPPED: Record<string, string> = {
   settings: "the project's print settings",
