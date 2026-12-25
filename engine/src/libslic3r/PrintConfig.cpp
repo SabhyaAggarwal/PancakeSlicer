@@ -1171,6 +1171,16 @@ void PrintConfigDef::init_common_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("extend_hovering_feet", coBool);
+    def->label = L("Extend hovering feet to the bed");
+    def->category = L("Quality");
+    def->tooltip = L("Paws, toes or folds of a figure that end up to 1 mm above the bed start in the air. This continues them straight "
+                     "down to the bed, so more of the part stands on it. Bits under 2 mm² and gaps inside the part, such as moving "
+                     "joints, stay as they are. Raised details in a recessed bottom also reach the bed. Has no effect with a raft or "
+                     "in vase mode.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("layer_height", coFloat);
     def->label = L("Layer height");
     def->category = L("Quality");

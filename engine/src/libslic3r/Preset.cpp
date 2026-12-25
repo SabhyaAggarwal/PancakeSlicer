@@ -1240,6 +1240,7 @@ static std::vector<std::string> s_Preset_print_options{
     "elefant_foot_compensation_layers",
     "elefant_foot_layers_density",
     "widen_round_bottom",
+    "extend_hovering_feet",
     "xy_contour_compensation",
     "xy_hole_compensation",
     "resolution",

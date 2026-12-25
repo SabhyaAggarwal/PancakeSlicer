@@ -21,6 +21,7 @@
 "elefant_foot_layers_density",
 "first_layer_holes_last",
 "widen_round_bottom",
+"extend_hovering_feet",
 "max_bridge_length",
 "line_width",
 "interface_shells",

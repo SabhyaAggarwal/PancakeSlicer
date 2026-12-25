@@ -2152,6 +2152,7 @@ bool PrintObject::invalidate_state_by_config_options(
                opt_key == "elefant_foot_compensation"
             || opt_key == "elefant_foot_compensation_layers"
             || opt_key == "elefant_foot_layers_density"
+            || opt_key == "extend_hovering_feet"
             || opt_key == "support_top_z_distance"
             || opt_key == "support_bottom_z_distance"
             || opt_key == "xy_hole_compensation"

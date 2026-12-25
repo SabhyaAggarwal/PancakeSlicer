@@ -404,6 +404,7 @@
             "elefant_foot_layers_density",
             "elefant_foot_compensation_layers",
             "widen_round_bottom",
+            "extend_hovering_feet",
             "precise_outer_wall",
             "precise_z_height",
             "adaptive_layer_height_error",
@@ -495,6 +496,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "widen_round_bottom": "Simple"
+              }
+            },
+            {
+              "options": [
+                "extend_hovering_feet"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "extend_hovering_feet": "Simple"
               }
             },
             {
@@ -5176,6 +5186,7 @@
     "elefant_foot_layers_density": "Expert",
     "elefant_foot_compensation_layers": "Advanced",
     "widen_round_bottom": "Simple",
+    "extend_hovering_feet": "Simple",
     "precise_outer_wall": "Simple",
     "precise_z_height": "Advanced",
     "adaptive_layer_height_error": "Advanced",

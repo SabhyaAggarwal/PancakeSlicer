@@ -104,6 +104,8 @@ set(lisbslic3r_sources
     TearOffBraces.hpp
     HiddenColours.cpp
     HiddenColours.hpp
+    HoveringFeet.cpp
+    HoveringFeet.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

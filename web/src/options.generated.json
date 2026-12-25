@@ -253,6 +253,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "extend_hovering_feet": {
+    "key": "extend_hovering_feet",
+    "type": "Bool",
+    "label": "Extend hovering feet to the bed",
+    "full_label": "",
+    "tooltip": "Paws, toes or folds of a figure that end up to 1 mm above the bed start in the air. This continues them straight down to the bed, so more of the part stands on it. Bits under 2 mm² and gaps inside the part, such as moving joints, stay as they are. Raised details in a recessed bottom also reach the bed. Has no effect with a raft or in vase mode.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "layer_height": {
     "key": "layer_height",
     "type": "Float",

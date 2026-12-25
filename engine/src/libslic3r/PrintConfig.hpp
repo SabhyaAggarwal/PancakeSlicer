@@ -1153,6 +1153,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,             elefant_foot_layers_density))
     ((ConfigOptionBool,                first_layer_holes_last))
     ((ConfigOptionBool,                widen_round_bottom))
+    ((ConfigOptionBool,                extend_hovering_feet))
     ((ConfigOptionFloat,               max_bridge_length))
     ((ConfigOptionFloatOrPercent,      line_width))
     ((ConfigOptionBool,                interface_shells))
