@@ -34,6 +34,7 @@ import './settings.css';
 import { Glyph, type GlyphName } from './Glyph';
 import { AutoInputs } from '../profiles/AutoInputs';
 import { PrinterLive } from '../printers/PrinterLive';
+import { FilamentColourMenu } from '../profiles/FilamentColourMenu';
 import { slotFilaments, slotMixes } from '../profiles/slots';
 import { useMachine } from '../flow/fsm';
 import { project } from '../flow/project';
@@ -73,8 +74,8 @@ function PrinterSummary() {
 function RailAction({glyph, label, disabled, onClick}: {glyph: GlyphName; label: string; disabled?: boolean; onClick(): void}) {
   return <button type="button" className="icon-btn rail-act" aria-label={label} disabled={disabled} onClick={onClick}><Glyph name={glyph}/></button>;
 }
-function RailEdit({label, text = 'Edit', disabled, onClick}: {label: string; text?: string; disabled?: boolean; onClick(): void}) {
-  return <button type="button" className="rail-menu rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>{text}</button>;
+function RailEdit({label, text = label, disabled, onClick}: {label: string; text?: string; disabled?: boolean; onClick(): void}) {
+  return <button type="button" className="text-action rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>{text}</button>;
 }
 const edit = (type: PresetType, name?: string) => name && openSlideOutEditor(type, name);
 
@@ -150,14 +151,14 @@ function SlotRows() {
     const type = isMix ? 'Mix' : picked ? (types[i] === undefined ? '\u00a0' : types[i] || '\u2014') : r?.tray.type || 'Empty';
     const warn = (!isMix && !picked && !!r?.tray.type) || (!!slots[i] && !!r?.tray.type && mismatch(r.tray.type, types[i] ?? ''));
     const left = r && r.remaining != null && r.remaining >= 0 ? `${Math.min(100, r.remaining)}%` : '';
-    return <button key={i} type="button" className="rail-tile" data-slot={i} aria-pressed={i === at} aria-label={`${slotName(printer, physical, i)}: ${isMix ? 'mix' : picked ? names[i] || type : 'empty'}${left ? `, ${left}` : ''}`}
+    return <span key={i} className="rail-tile-cell"><button type="button" className="rail-tile" data-slot={i} aria-pressed={i === at} aria-label={`${slotName(printer, physical, i)}: ${isMix ? 'mix' : picked ? names[i] || type : 'empty'}${left ? `, ${left}` : ''}`}
       tabIndex={i === at ? 0 : -1} onClick={() => choose(i)}>
       <span className={`rail-tile-swatch${colour ? '' : ' is-empty'}`} style={colour ? { backgroundColor: colour } : undefined} data-ink={colour ? inkOn(colour) : undefined}>
         <span className="rail-tile-n">{i + 1}</span>{off && <span className="rail-tile-loaded" style={{ backgroundColor: loaded }}/>}
       </span>
       <span className={`rail-tile-type${warn ? ' is-warn' : !picked && !r?.tray.type ? ' is-off' : ''}`}>{type}</span>
       {live && <span className={`rail-tile-left${r?.remaining === 0 ? ' is-warn' : ''}`}>{left || '\u00a0'}</span>}
-    </button>;
+    </button>{i === at && !isMix && <FilamentColourMenu slot={i} band/>}</span>;
   };
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
@@ -185,10 +186,10 @@ function SlotRows() {
         {mix ? <>
           <span className="color-trigger" data-ink={inkOn(colours[at])} style={{ backgroundColor: colours[at], cursor: 'default' }} aria-hidden="true">{at + 1}</span>
           <span className="rail-mix-parts">Slots {mix.components.join(' + ')}</span>
-        </> : <PresetCombo type="filament" slot={at}/>}
+        </> : <PresetCombo type="filament" slot={at} bare/>}
         <span className="rail-tail">
           {mix ? <RailAction glyph="edit" label="Edit mixed filaments" onClick={() => setState({ appDialog: 'mixed' })}/>
-            : <><ChangesMark type="filament" slot={at} compact/><RailEdit label={`Edit ${name} filament`} disabled={!slots[at]} onClick={() => edit('filament', slots[at])}/></>}
+            : <><ChangesMark type="filament" slot={at} compact/><RailEdit label={`Edit ${name} filament`} text="Edit filament" disabled={!slots[at]} onClick={() => edit('filament', slots[at])}/></>}
           {removable && <RailAction glyph="trash" label={`Remove ${name}`} onClick={() => removeSlot(at)}/>}
         </span>
       </div>

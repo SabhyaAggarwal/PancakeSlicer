@@ -85,7 +85,7 @@ function filamentGroups(slot: number | null): PickerGroup[] {
   return groups;
 }
 
-export function FilamentPicker({ slot }: { slot: number }) {
+export function FilamentPicker({ slot, bare = false }: { slot: number; bare?: boolean }) {
   const name = useStore((s) => slotFilaments(s)[slot] ?? '');
   useStore((s) => s.filamentEdits);
   useStore((s) => s.records);
@@ -94,7 +94,7 @@ export function FilamentPicker({ slot }: { slot: number }) {
   const b = brandName(label, resolved.base?.vendor ?? ''), pending = usePickerPending(!!resolved.name);
   return (
     <span className="pk-slot">
-      <FilamentColourMenu slot={slot}/>
+      {!bare && <FilamentColourMenu slot={slot}/>}
       <Picker label={`Filament ${slot + 1}`} value={name} sections memory="orca.web.picker.filament" facetHeads groups={sameStateGroups(`filament:${slot}`, () => filamentGroups(slot))}
         empty={listProfiles('filament').length ? 'No filaments here yet' : 'No filaments in your library yet'}
         onPick={(id) => id !== name && requestPreset('filament', slot, id)} footer={[addFilament, presets('filament', name)]}>
