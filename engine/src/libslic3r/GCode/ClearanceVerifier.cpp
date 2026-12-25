@@ -579,7 +579,7 @@ private:
 
     void ensure_cells() const
     {
-        std::call_once(m_cells_once, [this] { lay_cells(); });
+        std::call_once(m_cells_once, [this] { tbb::this_task_arena::isolate([this] { lay_cells(); }); });
     }
     void lay_cells() const
     {
