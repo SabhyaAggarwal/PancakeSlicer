@@ -2854,7 +2854,7 @@ void wipe_tower_only(const Args &args, const Model &model, const DynamicPrintCon
 void arrange_only(const Args &args, Model &model, const DynamicPrintConfig &config)
 {
     arrangement::ArrangePolygons items;
-    std::vector<ModelInstance *> instances;
+    ModelInstancePtrs instances;
     for (ModelObject *object : model.objects)
         for (ModelInstance *instance : object->instances) {
             arrangement::ArrangePolygon item = get_instance_arrange_poly(instance, config);
@@ -2862,6 +2862,8 @@ void arrange_only(const Args &args, Model &model, const DynamicPrintConfig &conf
             items.push_back(std::move(item));
             instances.push_back(instance);
         }
+    if (config.opt_enum<PrintSequence>("print_sequence") != PrintSequence::ByObject)
+        add_outlines(items, instances);
     arrangement::ArrangeParams params;
     params.allow_rotations         = args.arrange_rotation;
     params.allow_multi_materials_on_same_plate = args.arrange_multi_materials;
@@ -3007,7 +3009,10 @@ void arrange_only(const Args &args, Model &model, const DynamicPrintConfig &conf
             place["plate"] = item.bed_idx + 1;
             place["x"]     = box.center().x();
             place["y"]     = box.center().y();
-            place["rot"]   = Geometry::rad2deg(item.rotation);
+            const Matrix3d turned = instance->get_matrix().linear();
+            const bool upright = turned.col(2).normalized().z() > 1. - 1e-9 && turned.determinant() > 0.;
+            const double turn = upright ? std::atan2(turned(1, 0), turned(0, 0)) : item.rotation;
+            place["rot"]   = Geometry::rad2deg(turn < -1e-9 ? turn + 2. * PI : turn);
             plates         = std::max(plates, item.bed_idx + 1);
         }
         if (clearance) {
