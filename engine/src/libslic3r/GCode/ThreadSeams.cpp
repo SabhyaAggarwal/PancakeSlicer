@@ -30,7 +30,33 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
     using Outlines = std::vector<AABBTreeLines::LinesDistancer<Linef>>;
     Outlines outsides(layers.size()), holes(layers.size());
     std::vector<std::vector<Groove>> grooves(layers.size());
+    const auto roundness = [](const std::vector<SeamCandidate> &points, size_t start, size_t count) {
+        const Vec2f origin = points[start].position.head<2>();
+        float area = 0.f, length = 0.f;
+        for (size_t k = 0; k < count; ++k) {
+            const Vec2f a = points[start + k].position.head<2>() - origin, b = points[start + (k + 1) % count].position.head<2>() - origin;
+            area += 0.5f * cross2(a, b);
+            length += (b - a).norm();
+        }
+        return 4.f * float(PI) * std::abs(area) / std::max(length * length, 1e-6f);
+    };
+    std::vector<char> has_round(layers.size(), 0), wanted(layers.size(), 0);
     tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        for (const Perimeter &perimeter : layers[i].perimeters)
+            has_round[i] |= roundness(layers[i].points, perimeter.start_index, perimeter.end_index - perimeter.start_index) >= 0.9f;
+    });
+    for (size_t i = 0; i < layers.size(); ++i)
+        if (has_round[i]) {
+            for (size_t j = i + 1; j-- > 0 && po.layers()[i]->print_z - po.layers()[j]->print_z < reach;)
+                wanted[j] = 1;
+            for (size_t j = i; j < layers.size() && po.layers()[j]->print_z - po.layers()[i]->print_z < reach; ++j)
+                wanted[j] = 1;
+        }
+    if (std::find(has_round.begin(), has_round.end(), 1) == has_round.end())
+        return;
+    tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        if (!wanted[i])
+            return;
         ExPolygons outside, hole;
         for (const ExPolygon &island : po.layers()[i]->lslices) {
             outside.emplace_back(island.contour);
@@ -41,6 +67,8 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
         holes[i] = AABBTreeLines::LinesDistancer<Linef>(to_unscaled_linesf(hole));
     });
     tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        if (!has_round[i])
+            return;
         const std::vector<SeamCandidate> &points = layers[i].points;
         for (size_t start = 0, end; start < points.size(); start = end) {
             Perimeter &perimeter = points[start].perimeter;
@@ -50,22 +78,22 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
             const Vec2f origin = at(0).position.head<2>();
             std::vector<float> walked{ 0.f };
             Vec2f center = Vec2f::Zero();
-            float area = 0.f, bend = 0.f;
+            float area = 0.f;
             bool painted = false;
             for (size_t k = 0; k < count; ++k) {
                 const Vec2f a = at(k).position.head<2>() - origin, b = at(k + 1).position.head<2>() - origin;
                 area += 0.5f * cross2(a, b);
                 center += cross2(a, b) * (a + b) / 6.f;
                 walked.push_back(walked.back() + (b - a).norm());
-                bend += at(k).local_ccw_angle;
                 painted |= at(k).type != EnforcedBlockedSeamPoint::Neutral;
             }
             const float length = walked.back();
-            if (painted || perimeter.precise_seam_point || 4.f * float(PI) * area < 0.9f * length * length)
+            if (painted || perimeter.precise_seam_point || 4.f * float(PI) * std::abs(area) < 0.9f * length * length)
                 continue;
             center = origin + center / area;
 
-            const bool is_hole = bend < 0.f;
+            const Vec2d edge_point = at(0).position.head<2>().cast<double>();
+            const bool is_hole = holes[i].distance_from_lines<false>(edge_point) < outsides[i].distance_from_lines<false>(edge_point);
             const Outlines &outlines = is_hole ? holes : outsides;
             auto bump = [&](const Vec2d &point, int step) {
                 float peak = 0.f, back = 0.f;
@@ -80,11 +108,20 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
                 }
                 return std::make_pair(back, layers_to_crest);
             };
+            const auto depth_at = [&](size_t k) {
+                const Vec2d point = at(k).position.head<2>().cast<double>();
+                return std::max(bump(point, 1), bump(point, -1));
+            };
+            const size_t stride = std::max<size_t>(1, count / 24);
+            bool grooved = false;
+            for (size_t k = 0; k < count && !grooved; k += stride)
+                grooved = depth_at(k).first >= shallowest;
+            if (!grooved)
+                continue;
             std::vector<float> depth;
             std::vector<int> layers_to_crest;
             for (size_t k = 0; k < count; ++k) {
-                const Vec2d point = at(k).position.head<2>().cast<double>();
-                const auto [deep, layers_away] = std::max(bump(point, 1), bump(point, -1));
+                const auto [deep, layers_away] = depth_at(k);
                 depth.push_back(deep);
                 layers_to_crest.push_back(layers_away);
             }

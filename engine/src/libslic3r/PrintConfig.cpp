@@ -7910,7 +7910,7 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->category = L("Quality");
     def->tooltip = L("Start and stop each wall where the part carries the least load: at outside corners, or else where the most plastic lies "
                      "behind the wall. Seams normally hide in inside corners, which is where parts crack first. The seam can be easier to see. "
-                     "Painted seams still win.");
+                     "Painted seams still win. Does nothing when the seam position is Back or Random.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
     

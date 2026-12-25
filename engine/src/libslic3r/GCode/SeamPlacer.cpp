@@ -655,7 +655,7 @@ void add_load_penalty(PrintObjectSeamData::LayerSeams &layer, const AABBTreeLine
       const Vec2d right = Vec2d((in + out).y(), -(in + out).x()).normalized() * farthest;
       const auto wall_behind = [&](const Vec2d &towards) {
         const auto hits = outline.intersections_with_line<true>(Linef(here, here + towards));
-        return hits.empty() ? 0.0 : (hits.front().first - here).norm();
+        return hits.empty() ? farthest : (hits.front().first - here).norm();
       };
       const double to_right = wall_behind(right), to_left = wall_behind(-right);
       depth[i] = std::max(to_right, to_left);
@@ -1218,11 +1218,16 @@ void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, 
   float rand = std::abs(sin(pseudornd_seed.dot(Vec3f(12.9898f,78.233f, 133.3333f))) * 43758.5453f);
   rand = rand - (int) rand;
 
+  const auto free_length = [&](size_t index, const Vec3f &edge) {
+    const SeamCandidate &next = perimeter_points[index == end_index - 1 ? start_index : index + 1];
+    return next.type == EnforcedBlockedSeamPoint::Blocked && perimeter_points[index].type != EnforcedBlockedSeamPoint::Blocked ? 0.f : edge.norm();
+  };
+
   for (size_t index = start_index; index < end_index; ++index) {
     if (comparator.are_similar(perimeter_points[index], perimeter_points[viable_example_index])) {
       Vec3f edge_to_next { perimeter_points[index == end_index - 1 ? start_index : index + 1].position
                          - perimeter_points[index].position };
-      float dist_to_next = edge_to_next.norm();
+      float dist_to_next = free_length(index, edge_to_next);
       viables.push_back( { index, dist_to_next, edge_to_next });
     } else if (comparator.is_first_not_much_worse(perimeter_points[viable_example_index],
                                                   perimeter_points[index])) {
@@ -1232,7 +1237,7 @@ void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, 
 
       Vec3f edge_to_next = (perimeter_points[index == end_index - 1 ? start_index : index + 1].position
                             - perimeter_points[index].position);
-      float dist_to_next = edge_to_next.norm();
+      float dist_to_next = free_length(index, edge_to_next);
       viables.push_back( { index, dist_to_next, edge_to_next });
     }
   }
@@ -1256,28 +1261,28 @@ void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, 
 }
 
 }
-static bool faces_wall_across_gap(const AABBTreeLines::LinesDistancer<Linef> &outline, const Vec2d &point, double half_width) {
+static bool faces_wall_across_gap(const AABBTreeLines::LinesDistancer<Linef> &outline, const Vec2d &point, double half_width, double inset) {
   const auto front = [](const Linef &line, const Vec2d &p) {
     const Vec2d along = (line.b - line.a).normalized();
     return std::pair<Vec2d, double>(Vec2d(along.y(), -along.x()), cross2(p - line.a, along));
   };
-  const std::vector<size_t> near = outline.all_lines_in_radius(point, 0.7 + half_width);
+  const std::vector<size_t> near = outline.all_lines_in_radius(point, 0.7 + half_width + inset);
   for (size_t own : near) {
     const auto [own_normal, own_front] = front(outline.get_line(own), point);
-    if (own_front > 0. || line_alg::distance_to(outline.get_line(own), point) > 1.5 * half_width)
+    if (own_front > 0. || line_alg::distance_to(outline.get_line(own), point) > 1.5 * half_width + inset)
       continue;
     for (size_t other : near) {
       const auto [other_normal, other_front] = front(outline.get_line(other), point);
-      if (other_front > half_width + 0.05 && own_normal.dot(other_normal) < -0.85)
+      if (other_front > half_width + inset + 0.05 && own_normal.dot(other_normal) < -0.85)
         return true;
     }
   }
   return false;
 }
 
-static bool split_beside_gaps(Polygon &polygon, const AABBTreeLines::LinesDistancer<Linef> &outline, double half_width) {
-  const auto in_gap = [&](const Point &point) { return faces_wall_across_gap(outline, unscaled(point), half_width); };
-  if (std::none_of(polygon.points.begin(), polygon.points.end(), in_gap))
+static bool split_beside_gaps(Polygon &polygon, const AABBTreeLines::LinesDistancer<Linef> &outline, double half_width, double inset, bool corners_only) {
+  const auto in_gap = [&](const Point &point) { return faces_wall_across_gap(outline, unscaled(point), half_width, inset); };
+  if (corners_only && std::none_of(polygon.points.begin(), polygon.points.end(), in_gap))
     return false;
   Points points;
   for (const Line &line : polygon.lines()) {
@@ -1285,10 +1290,30 @@ static bool split_beside_gaps(Polygon &polygon, const AABBTreeLines::LinesDistan
     for (int k = 0; k < parts; ++k)
       points.emplace_back(lerp(line.a, line.b, double(k) / parts));
   }
-  if (std::all_of(points.begin(), points.end(), in_gap))
+  const size_t beside = std::count_if(points.begin(), points.end(), in_gap);
+  if (beside == 0 || beside == points.size())
     return false;
   polygon.points = std::move(points);
   return true;
+}
+
+static void block_points_in_gaps(SeamPlacerImpl::Perimeter &perimeter, std::vector<SeamPlacerImpl::SeamCandidate> &points,
+                                 const AABBTreeLines::LinesDistancer<Linef> &outline, double half_width, double inset) {
+  using namespace SeamPlacerImpl;
+  std::vector<size_t> in_gap;
+  size_t open = 0;
+  for (size_t i = perimeter.start_index; i < perimeter.end_index; ++i) {
+    if (points[i].type == EnforcedBlockedSeamPoint::Blocked)
+      continue;
+    if (points[i].type == EnforcedBlockedSeamPoint::Neutral &&
+        faces_wall_across_gap(outline, points[i].position.head<2>().cast<double>(), half_width, inset))
+      in_gap.push_back(i);
+    else
+      ++open;
+  }
+  if (open > 0)
+    for (size_t i : in_gap)
+      points[i].type = EnforcedBlockedSeamPoint::Blocked;
 }
 
 void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info,
@@ -1311,17 +1336,18 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
                         std::optional<AABBTreeLines::LinesDistancer<Linef>> outline;
                         if (po->config().seam_avoid_gaps.value)
                           outline.emplace(to_unscaled_linesf(layer->lslices));
+                        const bool corners_only = !po->config().strong_seams.value && po->config().seam_position.value != spRandom;
+                        const int inset_layers = po->config().elefant_foot_compensation_layers.value;
+                        const double inset = po->config().raft_layers.value == 0 && int(layer_idx) < inset_layers ?
+                            po->config().elefant_foot_compensation.value * (1. - double(layer_idx) / inset_layers) : 0.;
                         for (size_t poly_index = 0; poly_index < polygons.size(); ++poly_index) {
                           const double half_width = regions[poly_index] != nullptr ? 0.5 * regions[poly_index]->flow(FlowRole::frExternalPerimeter).width() : 0.;
-                          const bool beside_gap = outline && half_width > 0. && split_beside_gaps(polygons[poly_index], *outline, half_width);
+                          const bool beside_gap = outline && half_width > 0. && split_beside_gaps(polygons[poly_index], *outline, half_width, inset, corners_only);
                           process_perimeter_polygon(polygons[poly_index], unscaled_z,
                                                     regions[poly_index], global_model_info, layer_seams,
                                                     warnings);
                           if (beside_gap)
-                            for (size_t i = layer_seams.perimeters.back().start_index; i < layer_seams.perimeters.back().end_index; ++i)
-                              if (SeamCandidate &point = layer_seams.points[i]; point.type == EnforcedBlockedSeamPoint::Neutral &&
-                                  faces_wall_across_gap(*outline, point.position.head<2>().cast<double>(), half_width))
-                                point.type = EnforcedBlockedSeamPoint::Blocked;
+                            block_points_in_gaps(layer_seams.perimeters.back(), layer_seams.points, *outline, half_width, inset);
                         }
                         auto functor = SeamCandidateCoordinateFunctor { layer_seams.points };
                         seam_data.layers[layer_idx].points_tree =

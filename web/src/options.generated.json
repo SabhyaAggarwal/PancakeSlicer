@@ -13544,7 +13544,7 @@
     "type": "Bool",
     "label": "Keep seams out of weak spots",
     "full_label": "",
-    "tooltip": "Start and stop each wall where the part carries the least load: at outside corners, or else where the most plastic lies behind the wall. Seams normally hide in inside corners, which is where parts crack first. The seam can be easier to see. Painted seams still win.",
+    "tooltip": "Start and stop each wall where the part carries the least load: at outside corners, or else where the most plastic lies behind the wall. Seams normally hide in inside corners, which is where parts crack first. The seam can be easier to see. Painted seams still win. Does nothing when the seam position is Back or Random.",
     "category": "Quality",
     "sidetext": "",
     "enum_values": [],
