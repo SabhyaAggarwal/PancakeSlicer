@@ -32,7 +32,7 @@ export default function ToolPosition({ data, at, view }: { data: PreviewData; at
       case 'flow': return `Flow: ${ifExtrusion(flow, '')}`;
       case 'fan': return `Fan: ${st.fan[s].toFixed(0)}`;
       case 'temperature': return `Temperature: ${st.temp[s].toFixed(0)}`;
-      case 'layer_time': case 'layer_time_log': return `Layer Time: ${(data.layerTimes[data.layer[i]] ?? 0).toFixed(1)}`;
+      case 'layer_time': case 'layer_time_log': return `Layer Time: ${(data.layerTimes[data.layerAt(i)] ?? 0).toFixed(1)}`;
       case 'filament': return `Tool: ${(data.extruder.length ? data.extruder[i] : 0) + 1}`;
       case 'acceleration': return `Acceleration: ${st.accel[s].toFixed(0)}`;
       case 'jerk': return `Jerk: ${st.jerk[s].toFixed(1)}`;
@@ -59,7 +59,7 @@ export default function ToolPosition({ data, at, view }: { data: PreviewData; at
     ['Width', ifExtrusion(data.width[i], ' mm', 3)],
     ['Height', ifExtrusion(data.height[i], ' mm', 3)],
     ['Length', length],
-    ['Layer', String(data.layer[i] + 1)],
+    ['Layer', String(data.layerAt(i) + 1)],
     ['Speed', `${data.feed[i].toFixed(1)} mm/s`],
     ['Acceleration', `${st.accel[s].toFixed(0)} mm/s²`],
     ['Jerk', `${st.jerk[s].toFixed(1)} mm/s`],

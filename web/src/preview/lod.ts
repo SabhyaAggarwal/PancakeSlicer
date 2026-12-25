@@ -1,4 +1,4 @@
-import { BLOCK, MoveType, ROLE_COUNT, allocStateArray, type ChunkStats, type LayerRun, type MoveChunk, type RangeBuckets, type RangeStat, type States } from './format';
+import { BLOCK, MoveType, ROLE_COUNT, chunkBytes, chunkOn, type ChunkStats, type LayerRun, type MoveChunk, type RangeBuckets, type RangeStat, type States } from './format';
 
 const LOD1_TOL2 = 0.05 * 0.05;
 const LOD2_TOL2 = 0.35 * 0.35;
@@ -52,29 +52,15 @@ function roundToBin(value: number): number {
   return Math.floor(value * 1000000 + 0.5) / 1000000;
 }
 
-export function allocChunk(start: number, count: number, extended: boolean, oriented: boolean, stateCount: number): MoveChunk {
-  const ext = extended ? count : 0;
-  return {
-    orientation: new Float32Array(oriented ? count * 3 : 0),
-    inverseTime: new Float32Array(oriented ? count : 0),
-    actual: new Float32Array(ext),
-    clearance: new Float32Array(ext),
-    start, count,
-    pos: new Float32Array(count * 3),
-    type: new Uint8Array(count),
-    role: new Uint8Array(count),
-    extruder: new Uint8Array(count),
-    cp: new Uint8Array(count),
-    de: new Float32Array(count),
-    feed: new Float32Array(count),
-    width: new Float32Array(count),
-    height: new Float32Array(count),
-    mm3: new Float32Array(count),
-    time: new Float32Array(count),
-    state: allocStateArray(count, stateCount),
-    gcode: new Uint32Array(count),
-    layer: new Uint32Array(count),
-  };
+let scratchDe = new Float32Array(0);
+let scratchLayer = new Uint32Array(0);
+
+export function allocChunk(start: number, count: number, extended: boolean, oriented: boolean, stateCount: number, recycled?: ArrayBuffer): MoveChunk {
+  const need = chunkBytes(count, extended, oriented, stateCount);
+  const buffer = recycled && recycled.byteLength >= need ? recycled : new ArrayBuffer(need);
+  if (scratchDe.length < count) scratchDe = new Float32Array(count);
+  if (scratchLayer.length < count) scratchLayer = new Uint32Array(count);
+  return chunkOn(buffer, start, count, extended, oriented, stateCount, scratchDe.subarray(0, count), scratchLayer.subarray(0, count));
 }
 
 let keepBuf = new Uint8Array(BLOCK + 2);
@@ -83,7 +69,7 @@ let keptVerts = new Int32Array(BLOCK + 2);
 let out1Buf = new Uint32Array(BLOCK * 2);
 let out2Buf = new Uint32Array(BLOCK * 2);
 
-const near = (a: number, b: number) => Math.abs(a - b) <= 0.05 * Math.max(Math.abs(a), Math.abs(b));
+const near = (a: number, b: number) => a === b || Math.abs(a - b) <= 0.05 * Math.max(Math.abs(a), Math.abs(b));
 
 export function buildChunkGeometry(c: MoveChunk, prev: [number, number, number]): {
   lod1: Uint32Array;
@@ -277,6 +263,11 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
   let hasClearance = false, hasExtruder = false, hasCp = false;
   let curRun: LayerRun | null = null;
   let curLayerId = -1, curShell = 0xff;
+  let lastH = NaN, lastBeadH = NaN, lastWMain = NaN, lastFlowMain = NaN, lastActFlowMain = NaN;
+  let lastWCustom = NaN, lastFlowCustom = NaN, lastActFlowCustom = NaN;
+  let lastFeedExt = NaN, lastActExt = NaN, lastExtSt = -1;
+  let lastFeedTrv = NaN, lastActTrv = NaN, lastTrvSt = -1;
+  let lastFeedWipe = NaN, lastActWipe = NaN, lastWipeSt = -1;
 
   for (let i = 0; i < count; ++i) {
     const v = start + i;
@@ -330,42 +321,62 @@ export function summarizeChunk(c: MoveChunk, states: States, shellLayers: boolea
       if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
       if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
 
-      const hBin = roundToBin(hArr[i]);
-      addStat(ranges.height, hBin);
-      const wBin = roundToBin(wArr[i]);
-      const flowBin = roundToBin(mm3Arr[i] * feedArr[i]);
+      const h = hArr[i], w = wArr[i], f = feedArr[i], m = mm3Arr[i];
+      if (h !== lastH) {
+        lastH = h;
+        addStat(ranges.height, roundToBin(h));
+      }
+      const flow = m * f;
       if (r !== CUSTOM_ROLE) {
-        addStat(ranges.widthMain, wBin);
-        addStat(ranges.flowMain, flowBin);
-        if (ext) addStat(ranges.actualFlowMain, roundToBin(mm3Arr[i] * actArr[i]));
+        if (w !== lastWMain) { lastWMain = w; addStat(ranges.widthMain, roundToBin(w)); }
+        if (flow !== lastFlowMain) { lastFlowMain = flow; addStat(ranges.flowMain, roundToBin(flow)); }
+        if (ext) {
+          const af = m * actArr[i];
+          if (af !== lastActFlowMain) { lastActFlowMain = af; addStat(ranges.actualFlowMain, roundToBin(af)); }
+        }
       } else {
-        addStat(ranges.widthCustom, wBin);
-        addStat(ranges.flowCustom, flowBin);
-        if (ext) addStat(ranges.actualFlowCustom, roundToBin(mm3Arr[i] * actArr[i]));
+        if (w !== lastWCustom) { lastWCustom = w; addStat(ranges.widthCustom, roundToBin(w)); }
+        if (flow !== lastFlowCustom) { lastFlowCustom = flow; addStat(ranges.flowCustom, roundToBin(flow)); }
+        if (ext) {
+          const af = m * actArr[i];
+          if (af !== lastActFlowCustom) { lastActFlowCustom = af; addStat(ranges.actualFlowCustom, roundToBin(af)); }
+        }
       }
-      addStat(ranges.fan, roundToBin(states.fan[st]));
-      addStat(ranges.temperature, roundToBin(states.temp[st]));
-      if (sh !== 0xff) {
-        addStat(ranges.shell, sh);
-        addStat(ranges.beadHeight, hBin);
+      if (st !== lastExtSt) {
+        lastExtSt = st;
+        addStat(ranges.fan, roundToBin(states.fan[st]));
+        addStat(ranges.temperature, roundToBin(states.temp[st]));
+        if (sh !== 0xff) addStat(ranges.shell, sh);
+        const pa = states.pa[st];
+        if (pa >= 0) addStat(ranges.pa, pa);
+        addStat(ranges.accelExt, states.accel[st]);
+        addStat(ranges.jerkExt, states.jerk[st]);
       }
-      const pa = states.pa[st];
-      if (pa >= 0) addStat(ranges.pa, pa);
-      addStat(ranges.speedExt, feedArr[i]);
-      if (ext) addStat(ranges.actualSpeedExt, actArr[i]);
-      addStat(ranges.accelExt, states.accel[st]);
-      addStat(ranges.jerkExt, states.jerk[st]);
+      if (sh !== 0xff && h !== lastBeadH) {
+        lastBeadH = h;
+        addStat(ranges.beadHeight, roundToBin(h));
+      }
+      if (f !== lastFeedExt) { lastFeedExt = f; addStat(ranges.speedExt, f); }
+      if (ext && actArr[i] !== lastActExt) { lastActExt = actArr[i]; addStat(ranges.actualSpeedExt, lastActExt); }
     } else if (t === MoveType.Travel) {
       travelTime += dt;
-      addStat(ranges.speedTravel, feedArr[i]);
-      if (ext) addStat(ranges.actualSpeedTravel, actArr[i]);
-      addStat(ranges.accelTravel, states.accel[st]);
-      addStat(ranges.jerkTravel, states.jerk[st]);
+      const f = feedArr[i];
+      if (f !== lastFeedTrv) { lastFeedTrv = f; addStat(ranges.speedTravel, f); }
+      if (ext && actArr[i] !== lastActTrv) { lastActTrv = actArr[i]; addStat(ranges.actualSpeedTravel, lastActTrv); }
+      if (st !== lastTrvSt) {
+        lastTrvSt = st;
+        addStat(ranges.accelTravel, states.accel[st]);
+        addStat(ranges.jerkTravel, states.jerk[st]);
+      }
     } else if (t === MoveType.Wipe) {
-      addStat(ranges.speedWipe, feedArr[i]);
-      if (ext) addStat(ranges.actualSpeedWipe, actArr[i]);
-      addStat(ranges.accelWipe, states.accel[st]);
-      addStat(ranges.jerkWipe, states.jerk[st]);
+      const f = feedArr[i];
+      if (f !== lastFeedWipe) { lastFeedWipe = f; addStat(ranges.speedWipe, f); }
+      if (ext && actArr[i] !== lastActWipe) { lastActWipe = actArr[i]; addStat(ranges.actualSpeedWipe, lastActWipe); }
+      if (st !== lastWipeSt) {
+        lastWipeSt = st;
+        addStat(ranges.accelWipe, states.accel[st]);
+        addStat(ranges.jerkWipe, states.jerk[st]);
+      }
     } else if (t >= MoveType.Retract && t <= MoveType.CustomGCode) {
       opts.push(v);
       if (t === MoveType.PausePrint || t === MoveType.CustomGCode) curRun.colorPrintOpt = true;

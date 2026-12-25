@@ -3,7 +3,7 @@ import { pauseViewer, playViewer, scrubViewer } from '../flow/viewer';
 import { useStore } from '../state/store';
 import { Dropdown } from './Dropdown';
 import { Glyph } from './Glyph';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { PreviewData } from '../preview/data';
 import { layerOfMove } from '../preview/jump';
 import { spacedTime } from '../preview/format';
@@ -12,14 +12,6 @@ import { getState } from '../state/store';
 import { playback, usePlayback } from '../flow/playback';
 
 const RATES = [10, 60, 300, 1800];
-
-export function useElapsed(d: PreviewData): Float64Array {
-  return useMemo(() => {
-    const e = new Float64Array(d.loaded);
-    for (let i = 1; i < d.loaded; ++i) e[i] = e[i - 1] + d.time[i];
-    return e;
-  }, [d, d.loaded]);
-}
 
 export function OrderBar({ data, at, onSeek, gcodeOpen, onGcode, oneLayer, onOneLayer }: {
   data: PreviewData;

@@ -4,7 +4,7 @@ import type { ChunkStats, Header, MoveChunk } from './format';
 
 export type SegWorkerIn =
   | { kind: 'init'; header: Header; stateBytes: Uint8Array; shellLayers: boolean }
-  | { kind: 'decode'; segIndex: number; segStart: number; segMoves: number; segBlocks: number; body: Uint8Array };
+  | { kind: 'decode'; segIndex: number; segStart: number; segMoves: number; segBlocks: number; body: Uint8Array; buffer?: ArrayBuffer };
 
 export type SegWorkerOut =
   | {
@@ -44,7 +44,7 @@ self.onmessage = (e: MessageEvent<SegWorkerIn>) => {
       dv.getInt32(36, true) / 1000,
       dv.getInt32(40, true) / 1000,
     ];
-    const c = allocChunk(m.segStart, m.segMoves, h.extended, !!h.oriented, h.stateCount);
+    const c = allocChunk(m.segStart, m.segMoves, h.extended, !!h.oriented, h.stateCount, m.buffer);
     let pos = 68, off = 0;
     for (let b = 0; b < m.segBlocks; ++b) {
       const n = dv.getUint32(pos, true);
@@ -57,22 +57,16 @@ self.onmessage = (e: MessageEvent<SegWorkerIn>) => {
     if (off !== m.segMoves) throw new Error('invalid segment move count');
     const stats = summarizeChunk(c, pm.states, shellLayers);
     const { lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes } = buildChunkGeometry(c, prev);
-    if (!stats.hasClearance) c.clearance = new Float32Array(0);
-    if (!stats.hasExtruder) c.extruder = new Uint8Array(0);
-    if (!stats.hasCp) c.cp = new Uint8Array(0);
     c.de = new Float32Array(0);
+    c.layer = new Uint32Array(0);
     const transfers: Transferable[] = [
-      c.pos.buffer, c.type.buffer, c.role.buffer, c.extruder.buffer, c.cp.buffer,
-      c.orientation.buffer, c.inverseTime.buffer, c.actual.buffer, c.clearance.buffer,
-      c.feed.buffer, c.width.buffer, c.height.buffer, c.mm3.buffer, c.time.buffer,
-      c.state.buffer, c.gcode.buffer, c.layer.buffer,
+      c.buffer,
       lod1.buffer, lod1Blocks.buffer, lod2.buffer, lod2Blocks.buffer, blockBoxes.buffer,
       stats.optionIds.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
     ];
-    const unique = Array.from(new Set(transfers));
     (self as unknown as Worker).postMessage(
       { kind: 'decoded', segIndex: m.segIndex, chunk: c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes } satisfies SegWorkerOut,
-      unique,
+      transfers,
     );
   } catch (err) {
     (self as unknown as Worker).postMessage({ kind: 'error', message: String(err instanceof Error ? err.message : err) } satisfies SegWorkerOut);

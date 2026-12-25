@@ -1,5 +1,5 @@
 import { timeInteraction } from '../interaction-metrics';
-import { CUM_TIME_STRIDE, MoveType, ROLE_COUNT, allocStateArray, putStates, readStatistics, type ChunkStats, type Header, type LayerArray, type LayerRec, type MoveChunk, type RangeBuckets, type StateArray, type States, type StreamMeta } from './format';
+import { CUM_TIME_STRIDE, MoveType, ROLE_COUNT, allocStateArray, putStates, readStatistics, type ChunkStats, type Header, type LayerRec, type MoveChunk, type RangeBuckets, type StateArray, type States, type StreamMeta } from './format';
 import { emptyRangeBuckets, mergeRangeBuckets } from './lod';
 import type { WorkerIn, WorkerOut } from './loader.worker';
 import type { SegWorkerIn, SegWorkerOut } from './segment.worker';
@@ -40,7 +40,6 @@ export class PreviewData {
   extruder = new Uint8Array(0);
   cp = new Uint8Array(0);
   orientation = new Float32Array(0);
-  inverseTime = new Float32Array(0);
   actual = new Float32Array(0);
   clearance = new Float32Array(0);
   feed = new Float32Array(0);
@@ -52,7 +51,6 @@ export class PreviewData {
   totalElapsed = 0;
   state: StateArray = new Uint8Array(0);
   gcode = new Uint32Array(0);
-  layer: LayerArray = new Uint16Array(0);
   slope: Float32Array | null = null;
   private slopeLoaded = 0;
 
@@ -97,7 +95,6 @@ export class PreviewData {
     this.extruder = new Uint8Array(0);
     this.cp = new Uint8Array(0);
     this.orientation = new Float32Array(h.oriented ? n * 3 : 0);
-    this.inverseTime = new Float32Array(h.oriented ? n : 0);
     this.actual = new Float32Array(h.extended ? n : 0);
     this.clearance = new Float32Array(0);
     this.feed = new Float32Array(n);
@@ -109,7 +106,6 @@ export class PreviewData {
     this.totalElapsed = 0;
     this.state = allocStateArray(n, h.stateCount);
     this.gcode = new Uint32Array(n);
-    this.layer = h.layerCount < 65536 && !shellLayers ? new Uint16Array(n) : new Uint32Array(n);
     this.rangeBuckets = emptyRangeBuckets();
     this.vgcodeZ = [];
     this.lastLayerId = -1;
@@ -122,20 +118,17 @@ export class PreviewData {
     this.pos.set(c.pos, s * 3);
     this.type.set(c.type, s);
     this.role.set(c.role, s);
-    if (c.extruder.length) {
+    if (stats.hasExtruder) {
       if (!this.extruder.length) this.extruder = new Uint8Array(this.n);
       this.extruder.set(c.extruder, s);
     }
-    if (c.cp.length) {
+    if (stats.hasCp) {
       if (!this.cp.length) this.cp = new Uint8Array(this.n);
       this.cp.set(c.cp, s);
     }
-    if (c.orientation.length) {
-      this.orientation.set(c.orientation, s * 3);
-      this.inverseTime.set(c.inverseTime, s);
-    }
+    if (c.orientation.length) this.orientation.set(c.orientation, s * 3);
     if (c.actual.length) this.actual.set(c.actual, s);
-    if (c.clearance.length) {
+    if (stats.hasClearance) {
       if (!this.clearance.length) {
         this.clearance = new Float32Array(this.n);
         this.clearance.fill(NaN);
@@ -151,36 +144,27 @@ export class PreviewData {
     this.gcode.set(c.gcode, s);
 
     const runs = stats.layerRuns;
-    const globalMap = new Uint32Array(Math.max(1, runs.length));
     for (let r = 0; r < runs.length; ++r) {
       const run = runs[r];
       const last = this.layers[this.layers.length - 1];
       const curved = this.shellLayers && run.shell !== 0xff;
+      let idx: number;
       if (!last || this.lastLayerId !== run.id || (curved && run.shell !== this.lastShell)) {
-        const idx = this.layers.length;
+        idx = this.layers.length;
         this.layers.push({ id: this.shellLayers ? idx : run.id, first: run.first, z: run.z });
         this.vgcodeZ.push(run.hasExtZ ? run.extZ : 0);
         this.layerTimes.push(run.time);
         this.lastLayerId = run.id;
         if (curved) this.lastShell = run.shell;
-        globalMap[r] = idx;
       } else {
-        const idx = this.layers.length - 1;
+        idx = this.layers.length - 1;
         if (run.z > last.z) last.z = run.z;
         if (run.hasExtZ) this.vgcodeZ[idx] = run.extZ;
         this.layerTimes[idx] = (this.layerTimes[idx] ?? 0) + run.time;
         if (curved) this.lastShell = run.shell;
-        globalMap[r] = idx;
       }
-      if (run.colorPrintOpt) this.colorPrintOptionLayers.add(globalMap[r]);
+      if (run.colorPrintOpt) this.colorPrintOptionLayers.add(idx);
     }
-    if (this.layers.length >= 65536 && this.layer instanceof Uint16Array) {
-      const wide = new Uint32Array(this.n);
-      wide.set(this.layer.subarray(0, this.loaded));
-      this.layer = wide;
-    }
-    const layDst = this.layer, laySrc = c.layer;
-    for (let i = 0; i < count; ++i) layDst[s + i] = globalMap[laySrc[i]];
 
     let acc = this.totalElapsed;
     const timeArr = this.time, blocks = this.cumTimeBlocks;
@@ -266,6 +250,17 @@ export class PreviewData {
       if (acc >= t) return i;
     }
     return end;
+  }
+
+  layerAt(i: number): number {
+    const layers = this.layers;
+    if (!layers.length) return 0;
+    let lo = 0, hi = layers.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (layers[mid].first <= i) lo = mid; else hi = mid - 1;
+    }
+    return lo;
   }
 
   setLayers(layers: LayerRec[]) {
@@ -373,6 +368,7 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
   let active = true;
   const pool: { w: Worker; busy: boolean }[] = [];
   const segQueue: { segIndex: number; segStart: number; segMoves: number; segBlocks: number; body: Uint8Array }[] = [];
+  const freeSegBuffers: ArrayBuffer[] = [];
   const decodedPending = new Map<number, Extract<SegWorkerOut, { kind: 'decoded' }>>();
   let nextSegToCommit = 0;
   let streamDone: { layers: LayerRec[]; meta: StreamMeta; bytes: number; totalSegments?: number } | null = null;
@@ -382,6 +378,7 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
     for (const p of pool) p.w.terminate();
     pool.length = 0;
     segQueue.length = 0;
+    freeSegBuffers.length = 0;
     decodedPending.clear();
   };
   const wake = (e: Event) => { if (e.type === 'online' || !document.hidden) worker.postMessage({ kind: 'wake' }); };
@@ -433,8 +430,10 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
       decodedPending.delete(nextSegToCommit);
       ++nextSegToCommit;
       d.onChunk(m.chunk, m.stats, m.lod1, m.lod1Blocks, m.lod2, m.lod2Blocks, m.blockBoxes);
+      if (freeSegBuffers.length < pool.length) freeSegBuffers.push(m.chunk.buffer);
       on.chunk(d, m.chunk.start, m.chunk.count);
       worker.postMessage({ kind: 'ready' });
+      if (segQueue.length) pumpPool();
       if (decodedPending.has(nextSegToCommit) && performance.now() - t0 >= 12) {
         scheduleCommit();
         return;
@@ -469,8 +468,10 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
     for (const slot of pool) {
       if (!slot.busy && segQueue.length) {
         const job = segQueue.shift()!;
+        const buffer = freeSegBuffers.pop();
         slot.busy = true;
-        slot.w.postMessage({ kind: 'decode', ...job } satisfies SegWorkerIn, [job.body.buffer]);
+        const transfers: Transferable[] = buffer ? [job.body.buffer, buffer] : [job.body.buffer];
+        slot.w.postMessage({ kind: 'decode', ...job, buffer } satisfies SegWorkerIn, transfers);
       }
     }
   };
@@ -498,7 +499,7 @@ export function loadMoves(src: WorkerIn, on: LoadHandlers, colours?: string[]): 
         if (m.segIndex === 0) ++nextSegToCommit;
         d.onChunk(m.chunk, m.stats, m.lod1, m.lod1Blocks, m.lod2, m.lod2Blocks, m.blockBoxes);
         on.chunk(d, m.chunk.start, m.chunk.count);
-        if (m.segIndex == null) worker.postMessage({ kind: 'ready' });
+        if (m.segIndex == null) worker.postMessage({ kind: 'ready', buffer: m.chunk.buffer }, [m.chunk.buffer]);
         commitPending();
       } else if (m.kind === 'done') {
         streamDone = { layers: m.layers, meta: m.meta, bytes: m.bytes, totalSegments: m.totalSegments };

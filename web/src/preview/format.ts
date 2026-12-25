@@ -90,7 +90,6 @@ export interface States {
 }
 
 export type StateArray = Uint8Array | Uint16Array | Uint32Array;
-export type LayerArray = Uint16Array | Uint32Array;
 
 export interface RangeStat {
   min: number;
@@ -154,6 +153,7 @@ export interface ChunkStats {
 }
 
 export interface MoveChunk {
+  buffer: ArrayBuffer;
   start: number;
   count: number;
   pos: Float32Array;
@@ -163,7 +163,6 @@ export interface MoveChunk {
   cp: Uint8Array;
   de: Float32Array;
   orientation: Float32Array;
-  inverseTime: Float32Array;
   actual: Float32Array;
   clearance: Float32Array;
   feed: Float32Array;
@@ -174,6 +173,49 @@ export interface MoveChunk {
   state: StateArray;
   gcode: Uint32Array;
   layer: Uint32Array;
+}
+
+export function chunkBytes(count: number, extended: boolean, oriented: boolean, stateCount: number): number {
+  const stateBytes = stateCount <= 256 ? 1 : stateCount <= 65536 ? 2 : 4;
+  return count * (40 + (oriented ? 12 : 0) + (extended ? 8 : 0) + stateBytes);
+}
+
+export function chunkOn(
+  buffer: ArrayBuffer,
+  start: number,
+  count: number,
+  extended: boolean,
+  oriented: boolean,
+  stateCount: number,
+  de: Float32Array,
+  layer: Uint32Array,
+): MoveChunk {
+  let at = 0;
+  const take = (bytes: number) => (at += bytes) - bytes;
+  const f32 = (n: number) => new Float32Array(buffer, take(n * 4), n);
+  const u32 = (n: number) => new Uint32Array(buffer, take(n * 4), n);
+  const ext = extended ? count : 0;
+  const pos = f32(count * 3);
+  const feed = f32(count);
+  const width = f32(count);
+  const height = f32(count);
+  const mm3 = f32(count);
+  const time = f32(count);
+  const gcode = u32(count);
+  const orientation = f32(oriented ? count * 3 : 0);
+  const actual = f32(ext);
+  const clearance = f32(ext);
+  let state: StateArray;
+  if (stateCount > 65536) state = u32(count);
+  else if (stateCount > 256) state = new Uint16Array(buffer, take(count * 2), count);
+  else state = new Uint8Array(buffer, take(count), count);
+  const u8 = () => new Uint8Array(buffer, take(count), count);
+  return {
+    buffer, start, count, pos, feed, width, height, mm3, time, gcode,
+    orientation, actual, clearance, state,
+    type: u8(), role: u8(), extruder: u8(), cp: u8(),
+    de, layer,
+  };
 }
 
 export interface LayerRec {

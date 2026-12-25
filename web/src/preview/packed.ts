@@ -39,27 +39,36 @@ class Recent {
   }
 }
 
-class Pick {
-  cost = new Int32Array(9);
+class Picks {
+  private cost: Int32Array;
+  private n: number;
   level = 0;
+  constructor(sets: number, n: number) {
+    this.cost = new Int32Array(sets * n);
+    this.n = n;
+  }
   reset() {
     this.cost.fill(0);
     this.level = 0;
   }
-  best(n: number) {
-    const c = this.cost;
-    let b = 0, bv = c[0];
+  best(set: number) {
+    const cost = this.cost, n = this.n, at = set * n;
+    let b = 0, bv = cost[at];
     for (let k = 1; k < n; ++k) {
-      const cv = c[k];
+      const cv = cost[at + k];
       if (cv < bv) { b = k; bv = cv; }
     }
     const lv = bv >> 7;
     this.level = lv < 15 ? lv : 15;
     return b;
   }
-  learn(k: number, miss: number) {
-    const c = this.cost;
-    c[k] += (((32 - Math.clz32(miss)) << 7) - c[k]) >> 2;
+  learn(set: number, k: number, miss: number) {
+    const cost = this.cost, at = set * this.n + k;
+    cost[at] += (((32 - Math.clz32(miss)) << 7) - cost[at]) >> 2;
+  }
+  first(set: number, a: number, b: number) {
+    const at = set * this.n;
+    return this.cost[at + a] < this.cost[at + b];
   }
 }
 
@@ -112,10 +121,10 @@ export class PackedMoves {
   private d6 = 0; private d7 = 0;
   private d9 = 0; private d10 = 0;
   private lastZ = 0;
-  private xyPick = Array.from({ length: 16 }, () => new Pick());
-  private minorPick = Array.from({ length: 16 }, () => new Pick());
-  private zPick = Array.from({ length: 32 }, () => new Pick());
-  private twinPick = new Pick();
+  private xyPick = new Picks(16, 9);
+  private minorPick = new Picks(16, 5);
+  private zPick = new Picks(32, 4);
+  private twinPick = new Picks(1, 2);
   private guess = new Int32Array(18);
   private side = new Int32Array(5);
   private lift = new Int32Array(4);
@@ -225,8 +234,9 @@ export class PackedMoves {
     this.count = 0; this.match = -1; this.matched = 0; this.trail = 0;
     this.d0 = this.d1 = this.d2 = this.d3 = this.d4 = this.d6 = this.d7 = this.d9 = this.d10 = 0;
     this.lastZ = 0;
-    for (let i = 0; i < 16; ++i) { this.xyPick[i].reset(); this.minorPick[i].reset(); }
-    for (let i = 0; i < 32; ++i) this.zPick[i].reset();
+    this.xyPick.reset();
+    this.minorPick.reset();
+    this.zPick.reset();
     this.twinPick.reset();
     this.recentFlags.reset(); this.recentState.reset();
     for (let i = 0; i < 8; ++i) this.recentDef[i].reset();
@@ -333,31 +343,51 @@ export class PackedMoves {
     return high + v;
   }
 
+  private walk(at: number, n: number): number {
+    const probs = this.probs, buf = this.buf;
+    let width = this.rWidth, code = this.rCode, pos = this.pos, node = 1;
+    for (; n > 0; --n) {
+      const k = at + node, s = probs[k], p = s >>> 4;
+      const r = (s & 15) < 4 ? (s & 15) + 1 : 4;
+      const bound = Math.imul(width >>> 12, p >>> 4 || 1) >>> 0;
+      node <<= 1;
+      if (code < bound) {
+        width = bound;
+        probs[k] = ((p + ((65535 - p) >> r)) << 4) | r;
+      } else {
+        code = (code - bound) >>> 0;
+        width = (width - bound) >>> 0;
+        probs[k] = ((p - (p >> r)) << 4) | r;
+        node |= 1;
+      }
+      if (width < 0x1000000) {
+        do {
+          width = (width << 8) >>> 0;
+          code = ((code << 8) | buf[pos++]) >>> 0;
+        } while (width < 0x1000000);
+      }
+    }
+    this.rWidth = width;
+    this.rCode = code;
+    this.pos = pos;
+    return node;
+  }
+
   private tree(at: number, n: number): number {
-    let node = 1;
-    for (let i = 0; i < n; ++i) node = (node << 1) | this.bit(at + node);
-    return node - (1 << n);
+    return this.walk(at, n) - (1 << n);
   }
 
   private num(at: number): number {
     if (!this.bit(at)) return 0;
-    let node = 1;
-    node = (node << 1) | this.bit(at + node);
-    node = (node << 1) | this.bit(at + node);
-    node = (node << 1) | this.bit(at + node);
-    node = (node << 1) | this.bit(at + node);
-    node = (node << 1) | this.bit(at + node);
-    const l = node - 32;
+    const l = this.walk(at, 5) - 32;
     const k = l < 2 ? l : 2;
-    let tnode = 1;
-    const base = at + 32 + l * 4;
-    if (k >= 1) tnode = (tnode << 1) | this.bit(base + tnode);
-    if (k === 2) tnode = (tnode << 1) | this.bit(base + tnode);
-    const top = (1 << k) | (tnode - (1 << k));
+    const top = this.walk(at + 32 + l * 4, k);
     const rem = l - k;
-    let v: number;
-    if (rem > 0) v = l < 30 ? ((top << rem) | this.raw(rem)) >>> 0 : top * 2 ** rem + this.raw(rem);
-    else v = top;
+    if (l < 30) {
+      const v = rem > 0 ? (top << rem) | this.raw(rem) : top;
+      return (v >>> 1) ^ -(v & 1);
+    }
+    const v = top * 2 ** rem + this.raw(rem);
     return v & 1 ? -((v + 1) / 2) : v / 2;
   }
 
@@ -417,9 +447,9 @@ export class PackedMoves {
       g[12] = -this.d9; g[13] = -this.d10;
       g[14] = this.d9; g[15] = this.d10;
       g[16] = dx; g[17] = dy;
-      const pick = this.xyPick[t], sel = pick.best(9);
+      const xyPick = this.xyPick, sel = xyPick.best(t);
       const a = Math.abs(by) > Math.abs(bx) ? 1 : 0, b = 1 - a;
-      const miss = this.num(c.major + (sel * 16 + pick.level) * NUM);
+      const miss = this.num(c.major + (sel * 16 + xyPick.level) * NUM);
       const da = g[sel * 2 + a] + miss;
       const side = this.side;
       side[0] = g[sel * 2 + b];
@@ -432,12 +462,12 @@ export class PackedMoves {
       if (wa) { const v = Math.floor((da * wb) / wa + 0.5); if (Math.abs(v) < 2097152) side[3] = v; }
       wa = a ? ny : nx; wb = b ? ny : nx;
       if (wa) { const v = Math.floor((da * wb) / wa + 0.5); if (Math.abs(v) < 2097152) side[4] = v; }
-      const minor = this.minorPick[t], s = minor.best(5);
-      const db = side[s] + this.num(c.minor + ((s * 16 + minor.level) * 2 + (miss ? 0 : 1)) * NUM);
-      for (let k = 0; k < 5; ++k) minor.learn(k, Math.abs(db - side[k]));
+      const minorPick = this.minorPick, s = minorPick.best(t);
+      const db = side[s] + this.num(c.minor + ((s * 16 + minorPick.level) * 2 + (miss ? 0 : 1)) * NUM);
+      for (let k = 0; k < 5; ++k) minorPick.learn(t, k, Math.abs(db - side[k]));
       dx = a ? db : da;
       dy = a ? da : db;
-      for (let k = 0; k < 9; ++k) pick.learn(k, Math.abs(dx - g[k * 2]) + Math.abs(dy - g[k * 2 + 1]));
+      for (let k = 0; k < 9; ++k) xyPick.learn(t, k, Math.abs(dx - g[k * 2]) + Math.abs(dy - g[k * 2 + 1]));
       const still = !dx && !dy ? 1 : 0, lift = this.lift;
       lift[1] = -this.lastZ;
       lift[2] = this.lastZ;
@@ -446,9 +476,9 @@ export class PackedMoves {
         const v = Math.floor((this.d2 * Math.sqrt(dx * dx + dy * dy)) / la + 0.5);
         if (Math.abs(v) < 2097152) lift[3] = v;
       }
-      const zs = this.zPick[t * 2 + still], u = zs.best(4);
-      dz = lift[u] + this.num(c.z + (zs.level * 4 + still * 2 + (this.d2 ? 1 : 0)) * NUM);
-      for (let k = 0; k < 4; ++k) zs.learn(k, Math.abs(dz - lift[k]));
+      const zs = t * 2 + still, zPick = this.zPick, u = zPick.best(zs);
+      dz = lift[u] + this.num(c.z + (zPick.level * 4 + still * 2 + (this.d2 ? 1 : 0)) * NUM);
+      for (let k = 0; k < 4; ++k) zPick.learn(zs, k, Math.abs(dz - lift[k]));
       this.corners[cell] = this.count;
     }
     const rx = prX + dx, ry = prY + dy, rz = prZ + dz;
@@ -801,18 +831,17 @@ export class PackedMoves {
         const plan = round(Math.max(low, Math.min(high, limits[i], pSpeed[i])) * 100);
         const twin = rTwin[i];
         const told = twin < 0 ? 0 : hv[twin], apart = twin >= 0 && Math.abs(told - plan) > 1 + Math.floor(plan / 2000);
-        const how = twin < 0 ? 0 : !apart ? 1 : twinPick.cost[1] < twinPick.cost[0] ? 3 : 2;
+        const how = twin < 0 ? 0 : !apart ? 1 : twinPick.first(0, 1, 0) ? 3 : 2;
         const off = this.num(c.speed + (((t * 16 + nt) * 2 + missed) * 4 + how) * NUM);
         missed = off ? 1 : 0;
         this.v = (how === 3 ? told : plan) + off;
         if (apart) {
-          twinPick.learn(0, Math.abs(this.v - plan));
-          twinPick.learn(1, Math.abs(this.v - told));
+          twinPick.learn(0, 0, Math.abs(this.v - plan));
+          twinPick.learn(0, 1, Math.abs(this.v - told));
         }
         const v1 = this.v / 100;
         top = Math.max(v0, v1, Math.min(pCruise[i], Math.sqrt(accel * len + (v0 * v0 + v1 * v1) / 2)));
         if (top <= 0) top = 0.01;
-        this.motion(accel, len, v0, v1, top, t >= 8);
         if (this.bit(c.kind + t)) {
           top = (round(top * 100) + this.num(c.cruise)) / 100;
           this.motion(accel, len, v0, v1, top, t >= 8);
@@ -832,7 +861,10 @@ export class PackedMoves {
             const a = round((top * top - (v0 * v0 + v1 * v1) / 2) / len / 10) * 10;
             if (a > 0) this.zAccel = a;
           }
-        } else dt = this.took;
+        } else {
+          this.motion(accel, len, v0, v1, top, t >= 8);
+          dt = this.took;
+        }
       } else this.v += this.num(c.idle + t * NUM);
       dt += this.num(c.time + t * NUM) / 1e4;
       hv[(base + i) & MASK] = Math.max(this.v, 0);

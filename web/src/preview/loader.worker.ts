@@ -160,19 +160,14 @@ function readMeta(bytes: Uint8Array): StreamMeta {
 }
 
 function postChunk(c: MoveChunk, stats: ChunkStats, lod1: Uint32Array, lod1Blocks: Uint32Array, lod2: Uint32Array, lod2Blocks: Uint32Array, blockBoxes: Float32Array, states: States | null, statesAt: number, bytes: number, segIndex?: number) {
-  if (!stats.hasClearance) c.clearance = new Float32Array(0);
-  if (!stats.hasExtruder) c.extruder = new Uint8Array(0);
-  if (!stats.hasCp) c.cp = new Uint8Array(0);
   c.de = new Float32Array(0);
+  c.layer = new Uint32Array(0);
   const transfers: Transferable[] = [
-    c.pos.buffer, c.type.buffer, c.role.buffer, c.extruder.buffer, c.cp.buffer,
-    c.orientation.buffer, c.inverseTime.buffer, c.actual.buffer, c.clearance.buffer,
-    c.feed.buffer, c.width.buffer, c.height.buffer, c.mm3.buffer, c.time.buffer,
-    c.state.buffer, c.gcode.buffer, c.layer.buffer,
+    c.buffer,
     lod1.buffer, lod1Blocks.buffer, lod2.buffer, lod2Blocks.buffer, blockBoxes.buffer,
     stats.optionIds.buffer, stats.roleTime.buffer, stats.roleFilament.buffer,
   ];
-  post({ kind: 'chunk', segIndex, chunk: c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes, states, statesAt, bytes }, Array.from(new Set(transfers)));
+  post({ kind: 'chunk', segIndex, chunk: c, stats, lod1, lod1Blocks, lod2, lod2Blocks, blockBoxes, states, statesAt, bytes }, transfers);
 }
 
 async function run(src: WorkerIn, wire: Wire) {
@@ -279,7 +274,7 @@ async function run(src: WorkerIn, wire: Wire) {
         scanPos += size;
       }
       if (!frameMeta.length) return;
-      const c = allocChunk(parsed, batchMoves, h.extended, !!h.oriented, h.stateCount);
+      const c = allocChunk(parsed, batchMoves, h.extended, !!h.oriented, h.stateCount, freeBuffers.pop());
       const known = packed?.stateCount ?? 0;
       let off = 0;
       for (const fm of frameMeta) {
@@ -313,7 +308,6 @@ async function run(src: WorkerIn, wire: Wire) {
             if (h.oriented) {
               const at = o + h.moveStride - 16;
               for (let k = 0; k < 3; ++k) c.orientation[idx * 3 + k] = dv.getFloat32(at + k * 4, true);
-              c.inverseTime[idx] = dv.getFloat32(at + 12, true);
             }
             c.layer[idx] = dv.getUint32(o + 44, true);
             let st = dv.getUint32(o + 48, true);
@@ -430,9 +424,11 @@ async function load(src: WorkerIn) {
 
 let inFlight = 0;
 let resume: (() => void) | null = null;
-self.onmessage = (e: MessageEvent<WorkerIn | { kind: 'ready' | 'wake' }>) => {
+const freeBuffers: ArrayBuffer[] = [];
+self.onmessage = (e: MessageEvent<WorkerIn | { kind: 'ready'; buffer?: ArrayBuffer } | { kind: 'wake' }>) => {
   if ('kind' in e.data) {
     if (e.data.kind === 'wake') return wakeWire();
+    if (e.data.buffer && freeBuffers.length < 4) freeBuffers.push(e.data.buffer);
     if (inFlight > 0) --inFlight;
     if (inFlight < 10 && resume) {
       const next = resume;
@@ -442,5 +438,6 @@ self.onmessage = (e: MessageEvent<WorkerIn | { kind: 'ready' | 'wake' }>) => {
     return;
   }
   inFlight = 0;
+  freeBuffers.length = 0;
   load(e.data).catch((err) => post({ kind: 'error', message: String(err?.message ?? err) }));
 };

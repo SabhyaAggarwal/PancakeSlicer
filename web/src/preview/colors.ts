@@ -450,17 +450,21 @@ export function colorVertices(d: PreviewData, c: ColorContext, out: Uint8Array, 
 
   if (view === 'layer_time' || view === 'layer_time_log') {
     const range = view === 'layer_time' ? r.layerTime : r.layerTimeLog;
-    const layArr = d.layer;
-    const nLay = d.layerTimes.length;
+    const layers = d.layers, nLayers = layers.length, nLay = d.layerTimes.length;
     const layColors = new Uint32Array(Math.max(1, nLay));
     for (let k = 0; k < nLay; ++k) layColors[k] = range.packedAt(d.layerTimes[k] ?? 0);
     const def = range.packedAt(0);
+    let lay = d.layerAt(from);
+    let layEnd = lay + 1 < nLayers ? layers[lay + 1].first : Infinity;
+    let layCol = lay < nLay ? layColors[lay] : def;
     for (let i = from; i < to; ++i) {
+      if (i >= layEnd) {
+        while (lay + 1 < nLayers && i >= layers[lay + 1].first) ++lay;
+        layEnd = lay + 1 < nLayers ? layers[lay + 1].first : Infinity;
+        layCol = lay < nLay ? layColors[lay] : def;
+      }
       const t = ty[i] & 0x7f;
-      if (t === MoveType.Extrude) {
-        const l = layArr[i];
-        words[base + i] = l < nLay ? layColors[l] : def;
-      } else words[base + i] = OPTION_PACKED[t];
+      words[base + i] = t === MoveType.Extrude ? layCol : OPTION_PACKED[t];
     }
     return;
   }
@@ -470,12 +474,21 @@ export function colorVertices(d: PreviewData, c: ColorContext, out: Uint8Array, 
     const pal = new Uint32Array(Math.max(1, palSrc.length));
     for (let k = 0; k < palSrc.length; ++k) pal[k] = packRGB(palSrc[k]);
     if (!palSrc.length) pal[0] = DUMMY_PACKED;
-    const cpArr = d.cp, hasCp = cpArr.length > 0, layArr = d.layer, cpOpt = d.colorPrintOptionLayers;
+    const cpArr = d.cp, hasCp = cpArr.length > 0, cpOpt = d.colorPrintOptionLayers;
     const hasOpt = cpOpt.size > 0, palLen = pal.length;
+    const layers = d.layers, nLayers = layers.length;
+    let lay = hasOpt ? d.layerAt(from) : 0;
+    let layEnd = hasOpt && lay + 1 < nLayers ? layers[lay + 1].first : Infinity;
+    let optLay = hasOpt && cpOpt.has(lay);
     for (let i = from; i < to; ++i) {
+      if (i >= layEnd) {
+        while (lay + 1 < nLayers && i >= layers[lay + 1].first) ++lay;
+        layEnd = lay + 1 < nLayers ? layers[lay + 1].first : Infinity;
+        optLay = cpOpt.has(lay);
+      }
       const t = ty[i] & 0x7f;
-      if (t === MoveType.Extrude) {
-        words[base + i] = hasOpt && cpOpt.has(layArr[i]) ? DUMMY_PACKED : pal[hasCp ? cpArr[i] % palLen : 0];
+      if (t === MoveType.Extrude || t === MoveType.Travel) {
+        words[base + i] = optLay ? DUMMY_PACKED : pal[hasCp ? cpArr[i] % palLen : 0];
       } else words[base + i] = OPTION_PACKED[t];
     }
     return;
