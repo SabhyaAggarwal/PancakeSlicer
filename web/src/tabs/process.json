@@ -147,6 +147,7 @@
           "title": "Seam",
           "options": [
             "seam_position",
+            "seam_avoid_gaps",
             "staggered_inner_seams",
             "seam_gap",
             "seam_slope_type",
@@ -175,6 +176,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:2823",
               "modes": {
                 "seam_position": "Simple"
+              }
+            },
+            {
+              "options": [
+                "seam_avoid_gaps"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "seam_avoid_gaps": "Simple"
               }
             },
             {
@@ -5004,6 +5014,7 @@
     "support_line_width": "Advanced",
     "bridge_line_width": "Advanced",
     "seam_position": "Simple",
+    "seam_avoid_gaps": "Simple",
     "staggered_inner_seams": "Advanced",
     "seam_gap": "Advanced",
     "seam_slope_type": "Advanced",

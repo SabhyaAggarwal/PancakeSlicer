@@ -7359,6 +7359,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("seam_avoid_gaps", coBool);
+    def->label    = L("Keep seams out of joints");
+    def->category = L("Quality");
+    def->tooltip  = L("Do not start walls where they face another wall across a gap narrower than 0.7 mm, so the small bump at "
+                      "the seam cannot weld hinges, joints and sliding parts together. Outlines that are inside such a gap all "
+                      "the way around are not changed.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("reinforce_holes", coBool);
     def->label    = L("Reinforce screw holes");
     def->category = L("Strength");

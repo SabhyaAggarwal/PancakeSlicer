@@ -12191,6 +12191,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "seam_avoid_gaps": {
+    "key": "seam_avoid_gaps",
+    "type": "Bool",
+    "label": "Keep seams out of joints",
+    "full_label": "",
+    "tooltip": "Do not start walls where they face another wall across a gap narrower than 0.7 mm, so the small bump at the seam cannot weld hinges, joints and sliding parts together. Outlines that are inside such a gap all the way around are not changed.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "reinforce_holes": {
     "key": "reinforce_holes",
     "type": "Bool",

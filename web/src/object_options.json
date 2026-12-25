@@ -32,6 +32,7 @@
 "raft_layers",
 "seam_position",
 "staggered_inner_seams",
+"seam_avoid_gaps",
 "slice_closing_radius",
 "slicing_mode",
 "enable_support",
