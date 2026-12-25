@@ -227,7 +227,7 @@ export function TabBar() {
   const tier = useTier(), wide = tier === 'wide', coarse = window.matchMedia('(pointer: coarse)').matches, folded = tier === 'narrow' || tier === 'phone' || (tier === 'medium' && coarse);
   const sliced = job.state === 'done' && !job.stale && exportEnabled, ready = sliced && !folded, next = sliced && folded;
   const online = useStore((s) => s.printerConnections.enabled && s.printerConnections.status[s.printer]?.online === true) && !undecided;
-  const working = tab === 'prepare' || tab === 'preview', exportKind = ready && working && !online ? 'btn-primary' : 'btn', sliceKind = ready || !working ? 'btn' : 'btn-primary';
+  const working = tab === 'prepare' || tab === 'preview', exportKind = ready && !online ? 'btn-primary' : 'btn', sliceKind = ready ? 'btn' : 'btn-primary';
   const sliceClass = `${sliceKind} slant${busy ? ' slicing' : ''}`, exportClass = `${exportKind} slant`;
   const send = () => setState({ appDialog: 'send' });
   const progress = busy ? { '--p': `${Math.round(job.pct)}%` } as CSSProperties : undefined;
@@ -257,18 +257,18 @@ export function TabBar() {
           <span>Preview</span>
         </button>
         <button type="button" aria-label="Device" aria-pressed={tab === 'device'} className="view-tab" onClick={() => setState({ tab: 'device' })}>
-          <span>Device</span>
+          <span>Device</span><PrintingChip/>
         </button>
         <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>
         </button>
       </div>
-      <div className="title-zone"><ProjectTitle/><PrintingChip/></div>
-      <div className="tabbar-actions">
+      <div className="title-zone"><ProjectTitle/></div>
+      {working && <div className="tabbar-actions">
         {undecided && !DEMO && <span className="demo-result-notice" role="note" data-offer-undecided>{OFFER_UNDECIDED}</span>}
         {DEMO ? <><span className="demo-result-notice" role="note">{NO_ENGINE}</span>
           <button className={sliceClass} disabled>{tier === 'phone' ? 'Slice' : 'Slice plate'}</button></> : <>
-        {next ? <button className={`${working ? 'btn-primary' : 'btn'} slant`} onClick={() => online ? send() : void download()}>{online ? 'Send' : tier === 'phone' ? 'Export' : exportLabel}</button> : allSlice ? (
+        {next ? <button className="btn-primary slant" onClick={() => online ? send() : void download()}>{online ? 'Send' : tier === 'phone' ? 'Export' : exportLabel}</button> : allSlice ? (
           <button className={sliceClass} style={progress} disabled={!printer || busy} onClick={() => void sliceAll()}>Slice all</button>
         ) : (
           <button className={sliceClass} style={progress} disabled={!hasObjects || !printer || busy || !!outside} onClick={() => void slice()}>
@@ -293,14 +293,14 @@ export function TabBar() {
           actions={kind === 'gcode.3mf' ? [exportPlainGcode] : []}
           disabled={!exportEnabled && !(wide && plates && exportAllEnabled)} />}
         {hasPrinters && (
-          <button className={`${ready && working && online ? 'btn-primary' : 'btn'} slant`} disabled={!exportEnabled || undecided} onClick={send}>
+          <button className={`${ready && online ? 'btn-primary' : 'btn'} slant`} disabled={!exportEnabled || undecided} onClick={send}>
             Send
           </button>
         )}
         </span>}
         {more.length > 0 && <MenuButton className="btn slant output-overflow" label="More output actions" items={more}><Glyph name="more"/></MenuButton>}
         </>}
-      </div>
+      </div>}
     </div>
   );
 }
