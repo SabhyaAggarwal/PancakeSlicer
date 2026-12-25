@@ -2,7 +2,10 @@
 #define slic3r_CoolingBuffer_hpp_
 
 #include "../Point.hpp"
+#include <array>
 #include <cstddef>
+#include <deque>
+#include <mutex>
 #include <map>
 #include <string>
 #include <cfloat>
@@ -17,53 +20,106 @@ class PrintConfig;
 struct PerExtruderAdjustments;
 
 class CoolingBuffer {
-    struct SpareLines;
+    struct Scratch;
+    struct Lines;
 public:
+    struct Fans
+    {
+        int speed{ -1 };
+        int additional{ -1 };
+        int current{ -1 };
+    };
+    struct Feeds
+    {
+        bool   found{ false };
+        double nominal{ 0. };
+        double emitted{ 0. };
+    };
+    struct Job
+    {
+        std::string          gcode;
+        std::string          out;
+        size_t               layer_id{ 0 };
+        bool                 flush{ false };
+        bool                 last_layer{ false };
+        bool                 written{ false };
+        std::array<bool, 5>  position_seen{};
+        std::array<float, 5> last_position{};
+        int                  last_extruder{ -1 };
+        std::array<float, 7> position{};
+        std::array<float, 7> end_position{};
+        std::array<bool, 2>  center_seen{};
+        bool                 reads_old_center{ false };
+        bool                 bare_start{ false };
+        bool                 whole_fan_speed{ true };
+        bool                 belt_band_active{ false };
+        bool                 inverse_time{ false };
+        bool                 capped{ false };
+        unsigned int         extruder{ 0 };
+        unsigned int         extruder_after{ 0 };
+        Fans                 first_fans;
+        Fans                 fans;
+        Feeds                feeds;
+        float                layer_time{ 0.f };
+        float                fan_layer_time{ 0.f };
+        bool                 continues_below{ false };
+        bool                 continues_above{ false };
+        std::shared_ptr<Lines> lines;
+    };
+
     static constexpr const char *ZaaMaxFeedTag = ";_ZAA_MAX_FEED:";
     CoolingBuffer(GCode &gcodegen);
     ~CoolingBuffer();
     void        reset(const Vec3d &position);
-    void        set_current_extruder(unsigned int extruder_id, unsigned int nozzle_id) { m_current_extruder = m_parsed_extruder = extruder_id; m_current_nozzle = nozzle_id; }
-    std::string process_layer(std::string &&gcode, size_t layer_id, bool flush, bool last_layer);
+    void        set_current_extruder(unsigned int extruder_id, unsigned int nozzle_id);
+    Job         scan(std::string &&gcode, size_t layer_id, bool flush, bool last_layer) const;
+    void        chain(Job &job);
+    void        read(Job &job) const;
+    std::vector<Job> smooth(Job job);
+    void        write(std::vector<Job> &jobs) const;
+    std::string finish(std::vector<Job> jobs);
 
 private:
 	CoolingBuffer& operator=(const CoolingBuffer&) = delete;
-    struct PendingLayer;
+    void        read_lines(Job &job) const;
+    void        write_layer(Job &job, const Fans *fans) const;
     void        connect_walls();
-    std::string release_layer();
-    std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time, unsigned int &current_extruder);
-    float       calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
-    float       apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
-    std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float fan_layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    Job         release_layer();
+    std::vector<PerExtruderAdjustments> parse_layer_gcode(Job &job, Scratch &scratch) const;
+    float       calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments) const;
+    float       apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments) const;
+    std::string apply_layer_cooldown(Job &job, const Fans *known_fans, std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
+                                     Scratch &scratch) const;
 
-    std::string apply_zaa_feed_limits(std::string &&gcode);
+    std::string apply_zaa_feed_limits(std::string &&gcode, bool capped, const Feeds &feeds);
     double m_nominal_feed = 0.;
     double m_emitted_feed = 0.;
+
+    std::unique_ptr<Scratch> take_scratch() const;
+    void                     give_scratch(std::unique_ptr<Scratch> scratch) const;
+    mutable std::mutex                            m_scratch_mutex;
+    mutable std::vector<std::unique_ptr<Scratch>> m_scratch;
 
     float                       m_wall_speed_ratio;
     float                       m_layer_time_ratio;
     size_t                      m_lookahead;
-    std::vector<PendingLayer>   m_pending;
+    std::deque<Job>             m_waiting;
     float                       m_fan_layer_time;
     float                       m_min_layer_time;
 
-    std::string                 m_gcode;
-    std::string                 m_spare_gcode;
-    std::shared_ptr<SpareLines> m_spare_lines;
-    std::vector<char>           m_axis;
-    std::vector<float>          m_current_pos;
+    Job                         m_pending;
+    std::array<float, 7>        m_next_pos{};
+    unsigned int                m_next_extruder{ 0 };
+    std::array<float, 7>        m_current_pos{};
     bool                        m_inverse_time = false;
-    int                         m_fan_speed;
-    int                         m_additional_fan_speed;
+    Fans                        m_fans;
     std::vector<unsigned int>   m_extruder_ids;
     unsigned int                m_num_extruders { 0 };
     const std::string           m_toolchange_prefix;
     const PrintConfig          &m_config;
     const GCode                &m_gcodegen;
     unsigned int                m_current_extruder;
-    unsigned int                m_parsed_extruder;
     unsigned int                m_current_nozzle;
-    int                         m_current_fan_speed;
     bool                        m_belt_band_active = false;
 };
 

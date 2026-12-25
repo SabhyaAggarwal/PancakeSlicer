@@ -4874,6 +4874,17 @@ std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vect
     return out;
 }
 
+static const Layer *first_layer_of(const std::vector<GCode::LayerToPrint> &layers)
+{
+    for (const GCode::LayerToPrint &layer : layers)
+        if (layer.object_layer != nullptr)
+            return layer.object_layer;
+    for (const GCode::LayerToPrint &layer : layers)
+        if (layer.support_layer != nullptr)
+            return layer.support_layer;
+    return nullptr;
+}
+
 static void unpack_layers(const Print &print, const std::pair<coordf_t, std::vector<GCode::LayerToPrint>> &group)
 {
     const auto unpack = [](const Layer *layer) {
@@ -5050,6 +5061,37 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                });
 }
 
+static auto cooling_filters(CoolingBuffer &cooling_buffer)
+{
+    using Job  = CoolingBuffer::Job;
+    using Jobs = std::vector<Job>;
+    return tbb::make_filter<LayerResult, Job>(slic3r_tbb_filtermode::parallel,
+               [&cooling_buffer](LayerResult in) -> Job {
+                   if (in.nop_layer_result)
+                       return {};
+                   return cooling_buffer.scan(std::move(in.gcode), in.layer_id, in.cooling_buffer_flush, in.last_layer);
+               }) &
+           tbb::make_filter<Job, Job>(slic3r_tbb_filtermode::serial_in_order,
+               [&cooling_buffer](Job job) -> Job {
+                   cooling_buffer.chain(job);
+                   return job;
+               }) &
+           tbb::make_filter<Job, Job>(slic3r_tbb_filtermode::parallel,
+               [&cooling_buffer](Job job) -> Job {
+                   cooling_buffer.read(job);
+                   return job;
+               }) &
+           tbb::make_filter<Job, Jobs>(slic3r_tbb_filtermode::serial_in_order,
+               [&cooling_buffer](Job job) -> Jobs { return cooling_buffer.smooth(std::move(job)); }) &
+           tbb::make_filter<Jobs, Jobs>(slic3r_tbb_filtermode::parallel,
+               [&cooling_buffer](Jobs jobs) -> Jobs {
+                   cooling_buffer.write(jobs);
+                   return jobs;
+               }) &
+           tbb::make_filter<Jobs, std::string>(slic3r_tbb_filtermode::serial_in_order,
+               [&cooling_buffer](Jobs jobs) -> std::string { return cooling_buffer.finish(std::move(jobs)); });
+}
+
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
 {
     return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
@@ -5065,11 +5107,18 @@ void GCode::process_layers(
     size_t layer_to_print_idx = 0;
     RecycledBuffers recycled;
     PrintedLayers printed_layers(m_release_printed, layers_to_print.size(), m_seam_placer, m_extrusion_quality_estimator);
-    std::vector<int> layer_indices;
-    layer_indices.reserve(layers_to_print.size());
-    for (const auto &layer : layers_to_print)
-        layer_indices.emplace_back((layer_indices.empty() ? m_layer_index : layer_indices.back()) +
-                                   (m_layer_count > 0 && !tool_ordering.tools_for_layer(layer.first).extruders.empty() ? 1 : 0));
+    std::vector<std::pair<int, float>> layer_starts;
+    layer_starts.reserve(layers_to_print.size());
+    int   layer_index = m_layer_index;
+    float below_z     = m_last_layer_z;
+    for (const auto &[z, layers] : layers_to_print) {
+        const Layer *layer = first_layer_of(layers);
+        const bool   used  = layer != nullptr && !tool_ordering.tools_for_layer(z).extruders.empty();
+        const float  top_z = used ? static_cast<float>(layer->print_z) : below_z;
+        layer_index += used && m_layer_count > 0 ? 1 : 0;
+        layer_starts.emplace_back(layer_index, top_z - below_z);
+        below_z = top_z;
+    }
     const std::unique_ptr<GCode>        ahead_model = this->can_write_ahead(print) ? this->make_ahead_writer() : nullptr;
     std::mutex                          ahead_mutex;
     std::vector<std::unique_ptr<GCode>> ahead_writers;
@@ -5088,7 +5137,7 @@ void GCode::process_layers(
         }
         try {
             layer.ahead = writer->write_layer_ahead(print, layers, tool_ordering.tools_for_layer(layers_to_print[layer.index].first),
-                layer_indices[layer.index], &print_object_instances_ordering, layer.overhang_layers, recycled.text());
+                layer_starts[layer.index].first, layer_starts[layer.index].second, &print_object_instances_ordering, layer.overhang_layers, recycled.text());
         } catch (const std::exception &) {
             return;
         }
@@ -5144,12 +5193,7 @@ void GCode::process_layers(
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
             return pressure_equalizer->process_layer(std::move(in));
         });
-    const auto cooling = tbb::make_filter<LayerResult, std::string>(slic3r_tbb_filtermode::serial_in_order,
-        [&cooling_buffer = *this->m_cooling_buffer.get()](LayerResult in) -> std::string {
-        	if (in.nop_layer_result)
-                return in.gcode;
-            return cooling_buffer.process_layer(std::move(in.gcode), in.layer_id, in.cooling_buffer_flush, in.last_layer);
-        });
+    const auto cooling = cooling_filters(*m_cooling_buffer);
     const auto pa_processor_filter = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&pa_processor = *this->m_pa_processor](std::string in) -> std::string {
                 return pa_processor.process_layer(std::move(in));
@@ -5246,12 +5290,7 @@ void GCode::process_layers(
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
              return pressure_equalizer->process_layer(std::move(in));
         });
-    const auto cooling = tbb::make_filter<LayerResult, std::string>(slic3r_tbb_filtermode::serial_in_order,
-        [&cooling_buffer = *this->m_cooling_buffer.get()](LayerResult in)->std::string {
-            if (in.nop_layer_result)
-                return in.gcode;
-            return cooling_buffer.process_layer(std::move(in.gcode), in.layer_id, in.cooling_buffer_flush, in.last_layer);
-        });
+    const auto cooling = cooling_filters(*m_cooling_buffer);
     const auto pa_processor_filter = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&pa_processor = *this->m_pa_processor](std::string in) -> std::string {
             return pa_processor.process_layer(std::move(in));
@@ -6472,19 +6511,11 @@ std::unique_ptr<GCode> GCode::make_ahead_writer() const
 }
 
 std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
-                                                            int layer_index, const std::vector<const PrintInstance *> *ordering,
+                                                            int layer_index, float height, const std::vector<const PrintInstance *> *ordering,
                                                             std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers,
                                                             std::string buffer)
 {
-    const Layer *layer = nullptr;
-    for (const LayerToPrint &l : layers)
-        if (l.object_layer != nullptr) {
-            layer = l.object_layer;
-            break;
-        }
-    for (const LayerToPrint &l : layers)
-        if (layer == nullptr && l.support_layer != nullptr)
-            layer = l.support_layer;
+    const Layer *layer = first_layer_of(layers);
     if (layer == nullptr || layer_tools.extruders.empty())
         return nullptr;
 
@@ -6509,6 +6540,7 @@ std::unique_ptr<GCode::LayerAhead> GCode::write_layer_ahead(const Print &print, 
 
     m_cur_layer_idx = layer->id();
     m_layer_index   = layer_index;
+    m_last_height   = height;
     m_writer.filament()->set_config_index((int) get_filament_config_index((int) filament_id));
     m_writer.set_is_first_layer(false);
     m_config.apply(layer->object()->config(), true);

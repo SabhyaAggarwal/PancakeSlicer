@@ -13,6 +13,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/log/trivial.hpp>
+#include <tbb/parallel_for.h>
 #include <cstddef>
 #include <cstdlib>
 #include <cmath>
@@ -46,16 +47,22 @@ void CoolingBuffer::reset(const Vec3d &position)
 {
     m_nominal_feed = m_emitted_feed = 0.;
     m_belt_band_active = false;
-    m_current_pos.assign(7, 0.f);
+    m_current_pos.fill(0.f);
     m_current_pos[0] = float(position.x());
     m_current_pos[1] = float(position.y());
     m_current_pos[2] = float(position.z());
     m_current_pos[4] = float(m_config.travel_speed.get_at(m_current_nozzle));
-    m_fan_speed = -1;
-    m_additional_fan_speed = -1;
-    m_current_fan_speed = -1;
+    m_fans          = { -1, -1, -1 };
+    m_next_pos      = m_current_pos;
+    m_next_extruder = m_current_extruder;
     m_fan_layer_time = std::numeric_limits<float>::infinity();
     m_min_layer_time = 0.f;
+}
+
+void CoolingBuffer::set_current_extruder(unsigned int extruder_id, unsigned int nozzle_id)
+{
+    m_current_extruder = m_next_extruder = extruder_id;
+    m_current_nozzle                     = nozzle_id;
 }
 
 struct CoolingLine
@@ -119,6 +126,11 @@ struct CoolingLine
     float   value2 = 0.f;
     int     wall   = -1;
 };
+
+static unsigned int part_cooling_fan_min_pwm(const PrintConfig &config)
+{
+    return static_cast<unsigned int>(std::max(0, config.part_cooling_fan_min_pwm.value));
+}
 
 struct PerExtruderAdjustments
 {
@@ -244,10 +256,16 @@ struct PerExtruderAdjustments
     size_t                      idx_line_end        = 0;
 };
 
-struct CoolingBuffer::SpareLines
+struct CoolingBuffer::Scratch
 {
     std::vector<std::vector<CoolingLine>> by_extruder;
     std::vector<const CoolingLine *>      sorted;
+    std::string                           gcode;
+};
+
+struct CoolingBuffer::Lines
+{
+    std::vector<PerExtruderAdjustments> by_extruder;
 };
 
 float new_feedrate_to_reach_time_stretch(
@@ -299,21 +317,11 @@ finished:
 	return new_feedrate;
 }
 
-struct CoolingBuffer::PendingLayer
-{
-    std::string                         gcode;
-    size_t                              layer_id;
-    float                               layer_time;
-    std::vector<PerExtruderAdjustments> adjustments;
-    bool                                continues_below = false;
-    bool                                continues_above = false;
-};
-
 static constexpr float  smoothed_range       = 10.f;
 static constexpr size_t max_layers_lookahead = 32;
 static constexpr float  min_stretched_speed  = 10.f;
 
-CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_parsed_extruder(0), m_current_nozzle(0), m_spare_lines(std::make_shared<SpareLines>())
+CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_gcodegen(gcodegen), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0), m_current_nozzle(0)
 {
     m_wall_speed_ratio = 1.f + 0.01f * float(m_config.max_outer_wall_speed_change.value);
     m_layer_time_ratio = 1.f + 0.01f * float(m_config.max_layer_time_change.value);
@@ -396,123 +404,333 @@ static float stretch_inner_lines(std::vector<PerExtruderAdjustments> &adjustment
     return added;
 }
 
-std::string CoolingBuffer::release_layer()
+std::unique_ptr<CoolingBuffer::Scratch> CoolingBuffer::take_scratch() const
 {
-    PendingLayer layer = std::move(m_pending.front());
-    m_pending.erase(m_pending.begin());
+    std::lock_guard<std::mutex> lock(m_scratch_mutex);
+    if (m_scratch.empty())
+        return std::make_unique<Scratch>();
+    std::unique_ptr<Scratch> scratch = std::move(m_scratch.back());
+    m_scratch.pop_back();
+    return scratch;
+}
+
+void CoolingBuffer::give_scratch(std::unique_ptr<Scratch> scratch) const
+{
+    std::lock_guard<std::mutex> lock(m_scratch_mutex);
+    m_scratch.emplace_back(std::move(scratch));
+}
+
+static bool is_position_line(std::string_view line)
+{
+    return line.size() > 3 && line[0] == 'G' && ((line[2] == ' ' && line[1] >= '0' && line[1] <= '3') || (line[1] == '9' && line[2] == '2' && line[3] == ' '));
+}
+
+template<typename Store> static void read_position_words(std::string_view line, Store store)
+{
+    static constexpr std::string_view axes = "XYZEF";
+    const char *c = line.data() + 3, *const end = line.data() + line.size();
+    for (;;) {
+        for (; c != end && (*c == ' ' || *c == '\t'); ++c);
+        if (c == end || *c == ';')
+            return;
+        if (const size_t axis = axes.find(*c); axis != std::string_view::npos) {
+            ++c;
+            store(axis, std::string_view(c, end - c));
+        }
+        for (; c != end && *c != ' ' && *c != '\t'; ++c);
+    }
+}
+
+static CoolingBuffer::Feeds last_feeds(std::string_view text)
+{
+    const auto is_move = [](std::string_view line) { return line.size() > 2 && line[0] == 'G' && line[1] >= '0' && line[1] <= '3' && line[2] == ' '; };
+    CoolingBuffer::Feeds feeds;
+    for (size_t f = text.rfind(" F"); f != std::string_view::npos;) {
+        const size_t           before = text.rfind('\n', f);
+        const size_t           start  = before == std::string_view::npos ? 0 : before + 1;
+        const std::string_view line   = text.substr(start, text.find('\n', f) - start);
+        if (const size_t first = line.find(" F"); is_move(line) && line.find(';') > first) {
+            const double feed = atof_decimal_point(line.substr(first + 2));
+            if (!feeds.found)
+                feeds.nominal = feed;
+            feeds.found = true;
+            if (feed > 0.) {
+                feeds.emitted = feed;
+                break;
+            }
+        }
+        if (start == 0)
+            break;
+        f = text.rfind(" F", start - 1);
+    }
+    return feeds;
+}
+
+CoolingBuffer::Job CoolingBuffer::scan(std::string &&gcode, size_t layer_id, bool flush, bool last_layer) const
+{
+    constexpr size_t                  max_lines = 4096;
+    static constexpr std::string_view axes      = "XYZEF";
+    Job job;
+    job.gcode      = std::move(gcode);
+    job.layer_id   = layer_id;
+    job.flush      = flush;
+    job.last_layer = last_layer;
+    const std::string_view text(job.gcode);
+    std::array<bool, 5>   &seen = job.position_seen;
+    const auto take = [&job, &seen](std::string_view line) {
+        std::array<bool, 5> here{};
+        read_position_words(line, [&job, &seen, &here](size_t axis, std::string_view word) {
+            if (seen[axis])
+                return;
+            const float value       = float(atof_decimal_point(word));
+            job.last_position[axis] = axis == 4 ? value / 60.f : value;
+            here[axis]              = true;
+        });
+        for (size_t axis = 0; axis < here.size(); ++axis)
+            seen[axis] = seen[axis] || here[axis];
+    };
+
+    size_t end = text.size();
+    for (size_t lines = 0; end > 0 && lines < max_lines && std::find(seen.begin(), seen.end(), false) != seen.end(); ++lines) {
+        const size_t before = end < 2 ? std::string_view::npos : text.rfind('\n', end - 2);
+        const size_t start  = before == std::string_view::npos ? 0 : before + 1;
+        if (const std::string_view line = text.substr(start, end - start - (text[end - 1] == '\n' ? 1 : 0)); is_position_line(line))
+            take(line);
+        end = start;
+    }
+    const std::string_view unread = text.substr(0, end);
+    for (size_t axis = 0; axis < axes.size(); ++axis) {
+        std::string_view last;
+        for (size_t at = seen[axis] ? std::string_view::npos : unread.find(axes[axis]); at != std::string_view::npos;) {
+            const size_t           before = unread.rfind('\n', at);
+            const size_t           start  = before == std::string_view::npos ? 0 : before + 1;
+            const size_t           next   = std::min(unread.find('\n', at), unread.size());
+            const std::string_view line   = unread.substr(start, next - start);
+            if (is_position_line(line))
+                read_position_words(line, [&last, line, axis](size_t word_axis, std::string_view) { last = word_axis == axis ? line : last; });
+            at = unread.find(axes[axis], next);
+        }
+        if (!last.empty()) {
+            read_position_words(last, [&job, axis](size_t word_axis, std::string_view word) {
+                if (word_axis == axis) {
+                    const float value       = float(atof_decimal_point(word));
+                    job.last_position[axis] = axis == 4 ? value / 60.f : value;
+                }
+            });
+            seen[axis] = true;
+        }
+    }
+
+    if (m_num_extruders > 1)
+        for (size_t at = 0; (at = text.find(m_toolchange_prefix, at)) != std::string_view::npos; at += m_toolchange_prefix.size())
+            if (at == 0 || text[at - 1] == '\n') {
+                unsigned int extruder = 0;
+                if (std::from_chars(text.data() + at + m_toolchange_prefix.size(), text.data() + text.size(), extruder).ec != std::errc::invalid_argument &&
+                    extruder < m_num_extruders)
+                    job.last_extruder = int(extruder);
+            }
+    return job;
+}
+
+void CoolingBuffer::chain(Job &job)
+{
+    job.position = m_next_pos;
+    job.extruder = m_next_extruder;
+    for (size_t axis = 0; axis < job.position_seen.size(); ++axis)
+        if (job.position_seen[axis])
+            m_next_pos[axis] = job.last_position[axis];
+    if (job.last_extruder >= 0)
+        m_next_extruder = (unsigned int) job.last_extruder;
+    if (!m_pending.gcode.empty()) {
+        job.gcode    = m_pending.gcode.append(job.gcode);
+        job.position = m_pending.position;
+        job.extruder = m_pending.extruder;
+        m_pending    = Job();
+    }
+    job.flush |= job.last_layer && !job.gcode.empty();
+    if (!job.flush) {
+        const bool last_layer = job.last_layer;
+        m_pending      = std::exchange(job, Job());
+        job.last_layer = last_layer;
+    }
+}
+
+void CoolingBuffer::read_lines(Job &job) const
+{
+    std::unique_ptr<Scratch> scratch = this->take_scratch();
+    job.end_position       = job.position;
+    job.reads_old_center   = false;
+    job.lines              = std::make_shared<Lines>();
+    job.lines->by_extruder = this->parse_layer_gcode(job, *scratch);
+    job.layer_time         = this->calculate_layer_slowdown(job.lines->by_extruder);
+    job.layer_time += this->apply_nonplanar_pass_time(job.lines->by_extruder);
+    this->give_scratch(std::move(scratch));
+}
+
+void CoolingBuffer::read(Job &job) const
+{
+    if (job.flush && m_config.nonplanar_kinematics.value == RotaryLayout::None)
+        this->read_lines(job);
+}
+
+void CoolingBuffer::connect_walls()
+{
+    Job                                 &layer       = m_waiting.back();
+    std::vector<PerExtruderAdjustments> &adjustments = layer.lines->by_extruder;
+    for (size_t i = 0; i < adjustments.size(); ++i) {
+        LayerWalls &walls        = adjustments[i].walls;
+        float       cooled_speed = 0.f;
+        for (const CoolingLine &line : adjustments[i].lines)
+            if (line.wall >= 0 && line.slowdown)
+                cooled_speed = std::max(cooled_speed, line.feedrate);
+        if (cooled_speed > 0.f)
+            std::fill(walls.limits.begin(), walls.limits.end(), cooled_speed);
+        if (m_waiting.size() < 2)
+            continue;
+        LayerWalls &previous = m_waiting[m_waiting.size() - 2].lines->by_extruder[i].walls;
+        LayerWalls::stack(previous, walls);
+        walls.follow(walls.below, previous, m_wall_speed_ratio);
+        for (size_t k = m_waiting.size() - 1; k > 0; --k) {
+            LayerWalls &lower = m_waiting[k - 1].lines->by_extruder[i].walls;
+            if (!lower.follow(lower.above, m_waiting[k].lines->by_extruder[i].walls, m_wall_speed_ratio))
+                break;
+        }
+    }
+    if (m_waiting.size() > 1) {
+        layer.continues_below                           = mostly_continue(adjustments, &LayerWalls::below);
+        m_waiting[m_waiting.size() - 2].continues_above = mostly_continue(m_waiting[m_waiting.size() - 2].lines->by_extruder, &LayerWalls::above);
+    }
+}
+
+CoolingBuffer::Job CoolingBuffer::release_layer()
+{
+    Job layer = std::move(m_waiting.front());
+    m_waiting.pop_front();
 
     if (m_wall_speed_ratio > 1.f)
-        for (PerExtruderAdjustments &adjustment : layer.adjustments)
+        for (PerExtruderAdjustments &adjustment : layer.lines->by_extruder)
             layer.layer_time += limit_wall_speed(adjustment);
     if (m_layer_time_ratio > 1.f && layer.layer_id > 0) {
         float time  = std::max(layer.layer_time, m_min_layer_time / m_layer_time_ratio);
         float ratio = m_layer_time_ratio;
-        for (const PendingLayer &next : m_pending) {
+        for (const Job &next : m_waiting) {
             time = std::max(time, next.layer_time / ratio);
             ratio *= m_layer_time_ratio;
         }
         m_min_layer_time = time;
         if (time > layer.layer_time)
-            layer.layer_time += stretch_inner_lines(layer.adjustments, time - layer.layer_time);
+            layer.layer_time += stretch_inner_lines(layer.lines->by_extruder, time - layer.layer_time);
     }
-    float fan_time = layer.layer_time;
+    layer.fan_layer_time = layer.layer_time;
     if (m_wall_speed_ratio > 1.f) {
+        float &fan_time = layer.fan_layer_time;
         if (layer.continues_below)
             fan_time = std::min(fan_time, m_fan_layer_time * m_wall_speed_ratio);
         float ratio     = m_wall_speed_ratio;
         bool  continues = layer.continues_above;
-        for (auto next = m_pending.begin(); next != m_pending.end() && continues; ++next) {
+        for (auto next = m_waiting.begin(); next != m_waiting.end() && continues; ++next) {
             fan_time  = std::min(fan_time, next->layer_time * ratio);
             ratio    *= m_wall_speed_ratio;
             continues = next->continues_above;
         }
         m_fan_layer_time = fan_time;
     }
-
-    std::string out = this->apply_zaa_feed_limits(this->apply_layer_cooldown(layer.gcode, layer.layer_id, fan_time, layer.adjustments));
-    m_spare_gcode = std::exchange(layer.gcode, {});
-    for (size_t i = 0; i < layer.adjustments.size(); ++i)
-        m_spare_lines->by_extruder[i] = std::move(layer.adjustments[i].lines);
-    return out;
+    return layer;
 }
 
-void CoolingBuffer::connect_walls()
+std::vector<CoolingBuffer::Job> CoolingBuffer::smooth(Job job)
 {
-    PendingLayer &layer = m_pending.back();
-    for (size_t i = 0; i < layer.adjustments.size(); ++i) {
-        LayerWalls &walls        = layer.adjustments[i].walls;
-        float       cooled_speed = 0.f;
-        for (const CoolingLine &line : layer.adjustments[i].lines)
-            if (line.wall >= 0 && line.slowdown)
-                cooled_speed = std::max(cooled_speed, line.feedrate);
-        if (cooled_speed > 0.f)
-            std::fill(walls.limits.begin(), walls.limits.end(), cooled_speed);
-        if (m_pending.size() < 2)
-            continue;
-        LayerWalls &previous = m_pending[m_pending.size() - 2].adjustments[i].walls;
-        LayerWalls::stack(previous, walls);
-        walls.follow(walls.below, previous, m_wall_speed_ratio);
-        for (size_t k = m_pending.size() - 1; k > 0; --k) {
-            LayerWalls &lower = m_pending[k - 1].adjustments[i].walls;
-            if (!lower.follow(lower.above, m_pending[k].adjustments[i].walls, m_wall_speed_ratio))
-                break;
+    const bool last_layer = job.last_layer;
+    if (job.flush) {
+        const bool relative_e  = m_config.use_relative_e_distances.value;
+        bool       as_expected = job.lines != nullptr && job.extruder == m_current_extruder;
+        for (size_t axis = 0; as_expected && axis < job.position.size(); ++axis)
+            as_expected = job.position[axis] == m_current_pos[axis] || (axis == 3 && relative_e) || (axis > 4 && !job.reads_old_center);
+        if (!as_expected) {
+            job.position     = m_current_pos;
+            job.extruder     = m_current_extruder;
+            job.inverse_time = m_inverse_time;
+            this->read_lines(job);
         }
-    }
-    if (m_pending.size() > 1) {
-        layer.continues_below                           = mostly_continue(layer.adjustments, &LayerWalls::below);
-        m_pending[m_pending.size() - 2].continues_above = mostly_continue(m_pending[m_pending.size() - 2].adjustments, &LayerWalls::above);
-    }
-}
-
-std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush, bool last_layer)
-{
-    if (m_gcode.empty())
-        m_gcode = std::move(gcode);
-    else
-        m_gcode += gcode;
-
-    if (flush || (last_layer && !m_gcode.empty())) {
-        PendingLayer layer;
-        layer.layer_id    = layer_id;
-        layer.adjustments = this->parse_layer_gcode(m_gcode, m_current_pos, m_inverse_time, m_parsed_extruder);
-        layer.layer_time  = this->calculate_layer_slowdown(layer.adjustments);
-        layer.layer_time += this->apply_nonplanar_pass_time(layer.adjustments);
-        layer.gcode = std::move(m_gcode);
-        m_gcode.clear();
-        m_pending.emplace_back(std::move(layer));
+        for (size_t axis = 0; axis < m_current_pos.size(); ++axis)
+            if (axis < 5 || job.center_seen[axis - 5])
+                m_current_pos[axis] = job.end_position[axis];
+        m_current_extruder = job.extruder_after;
+        m_inverse_time     = job.inverse_time;
+        m_waiting.emplace_back(std::move(job));
         if (m_wall_speed_ratio > 1.f)
             this->connect_walls();
     }
-    std::string out;
-    while (m_pending.size() > (last_layer ? 0 : m_lookahead))
-        out += this->release_layer();
-    return out;
+    std::vector<Job> released;
+    while (m_waiting.size() > (last_layer ? 0 : m_lookahead))
+        released.emplace_back(this->release_layer());
+    return released;
 }
 
-std::string CoolingBuffer::apply_zaa_feed_limits(std::string &&gcode)
+void CoolingBuffer::write_layer(Job &job, const Fans *fans) const
+{
+    std::unique_ptr<Scratch> scratch = this->take_scratch();
+    job.out     = this->apply_layer_cooldown(job, fans, job.lines->by_extruder, *scratch);
+    job.capped  = job.out.find(ZaaMaxFeedTag) != std::string::npos;
+    job.feeds   = last_feeds(job.out);
+    job.written = true;
+    this->give_scratch(std::move(scratch));
+}
+
+void CoolingBuffer::write(std::vector<Job> &jobs) const
+{
+    if (m_config.nonplanar_kinematics.value == RotaryLayout::None)
+        tbb::parallel_for(size_t(0), jobs.size(), [this, &jobs](size_t i) { this->write_layer(jobs[i], nullptr); });
+}
+
+std::string CoolingBuffer::finish(std::vector<Job> jobs)
+{
+    std::string text;
+    for (Job &job : jobs) {
+        bool        as_expected = job.written && !m_belt_band_active;
+        std::string first_commands;
+        if (as_expected) {
+            const Fans wanted = job.first_fans;
+            if (wanted.speed != m_fans.speed || wanted.speed != m_fans.current)
+                first_commands += GCodeWriter::set_fan(m_config.gcode_flavor, wanted.speed, part_cooling_fan_min_pwm(m_config));
+            if (wanted.additional != m_fans.additional && m_config.auxiliary_fan.value)
+                first_commands += GCodeWriter::set_additional_fan(wanted.additional);
+            as_expected = job.whole_fan_speed && (first_commands.empty() || !job.bare_start);
+        }
+        if (as_expected) {
+            if (!first_commands.empty())
+                job.out.insert(0, first_commands);
+        } else {
+            job.belt_band_active = m_belt_band_active;
+            this->write_layer(job, &m_fans);
+        }
+        m_belt_band_active = job.belt_band_active;
+        m_fans             = job.fans;
+        std::string out    = this->apply_zaa_feed_limits(std::move(job.out), job.capped, job.feeds);
+        if (text.empty())
+            text = std::move(out);
+        else
+            text += out;
+        std::unique_ptr<Scratch> scratch = this->take_scratch();
+        if (scratch->gcode.capacity() < job.gcode.capacity())
+            scratch->gcode = std::move(job.gcode);
+        scratch->by_extruder.resize(job.lines->by_extruder.size());
+        for (size_t i = 0; i < job.lines->by_extruder.size(); ++i)
+            scratch->by_extruder[i] = std::move(job.lines->by_extruder[i].lines);
+        this->give_scratch(std::move(scratch));
+        job = {};
+    }
+    return text;
+}
+
+std::string CoolingBuffer::apply_zaa_feed_limits(std::string &&gcode, bool capped, const Feeds &feeds)
 {
     const auto is_move = [](std::string_view line) { return line.size() > 2 && line[0] == 'G' && line[1] >= '0' && line[1] <= '3' && line[2] == ' '; };
-    if ((m_nominal_feed <= 0. || m_nominal_feed == m_emitted_feed) && gcode.find(ZaaMaxFeedTag) == std::string::npos) {
-        const std::string_view text(gcode);
-        bool                   found = false;
-        for (size_t f = text.rfind(" F"); f != std::string_view::npos;) {
-            const size_t           before = text.rfind('\n', f);
-            const size_t           start  = before == std::string_view::npos ? 0 : before + 1;
-            const std::string_view line   = text.substr(start, text.find('\n', f) - start);
-            if (const size_t first = line.find(" F"); is_move(line) && line.find(';') > first) {
-                const double feed = atof_decimal_point(line.substr(first + 2));
-                if (!found)
-                    m_nominal_feed = feed;
-                found = true;
-                if (feed > 0.) {
-                    m_emitted_feed = feed;
-                    break;
-                }
-            }
-            if (start == 0)
-                break;
-            f = text.rfind(" F", start - 1);
-        }
+    if ((m_nominal_feed <= 0. || m_nominal_feed == m_emitted_feed) && !capped) {
+        if (feeds.found)
+            m_nominal_feed = feeds.nominal;
+        if (feeds.emitted > 0.)
+            m_emitted_feed = feeds.emitted;
         return std::move(gcode);
     }
 
@@ -554,15 +772,18 @@ std::string CoolingBuffer::apply_zaa_feed_limits(std::string &&gcode)
     return out;
 }
 
-std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time, unsigned int &current_extruder)
+std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(Job &job, Scratch &scratch) const
 {
+    const std::string    &gcode        = job.gcode;
+    std::array<float, 7> &current_pos  = job.end_position;
+    bool                 &inverse_time = job.inverse_time;
     std::vector<PerExtruderAdjustments> per_extruder_adjustments(m_extruder_ids.size());
-    m_spare_lines->by_extruder.resize(m_extruder_ids.size());
+    scratch.by_extruder.resize(m_extruder_ids.size());
     std::vector<size_t>                 map_extruder_to_per_extruder_adjustment(m_num_extruders, 0);
     for (size_t i = 0; i < m_extruder_ids.size(); ++ i) {
         PerExtruderAdjustments &adj         = per_extruder_adjustments[i];
         unsigned int            extruder_id = m_extruder_ids[i];
-        adj.lines = std::move(m_spare_lines->by_extruder[i]);
+        adj.lines = std::move(scratch.by_extruder[i]);
         adj.lines.clear();
         adj.extruder_id               = extruder_id;
         adj.cooling_slow_down_enabled = m_config.slow_down_for_layer_cooling.get_at(extruder_id);
@@ -572,6 +793,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
         map_extruder_to_per_extruder_adjustment[extruder_id] = i;
     }
 
+    unsigned int      current_extruder  = job.extruder;
     PerExtruderAdjustments *adjustment  = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
     const char       *line_start = gcode.c_str();
     const char *const gcode_end  = line_start + std::strlen(line_start);
@@ -617,6 +839,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             const char *c = sline.data() + 3;
             bool  rotary = false;
             float inline_f = 0.f;
+            std::array<bool, 2> has_center{};
             for (;;) {
                 for (; c != text_end && (*c == ' ' || *c == '\t'); ++ c);
                 if (c == text_end || *c == ';')
@@ -637,6 +860,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                             line.type |= CoolingLine::TYPE_HAS_F;
                     } else if (axis == 5 || axis == 6) {
                         new_pos[axis] += current_pos[axis - 5];
+                        has_center[axis - 5] = true;
                     }
                 }
                 for (; c != text_end && *c != ' ' && *c != '\t'; ++ c);
@@ -655,6 +879,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     line.time = line.time_max = 0;
                 adjustment->lines.emplace_back(std::move(line));
                 continue;
+            }
+            for (size_t i = 0; i < has_center.size(); ++i) {
+                job.reads_old_center |= (line.type & (CoolingLine::TYPE_G2 | CoolingLine::TYPE_G3)) != 0 && !has_center[i] && !job.center_seen[i];
+                job.center_seen[i] |= has_center[i];
             }
             const size_t           comment_start = sline.find(';');
             const std::string_view comment       = comment_start == std::string_view::npos ? std::string_view() : sline.substr(comment_start);
@@ -810,6 +1038,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             adjustment->lines.emplace_back(std::move(line));
     }
 
+    job.extruder_after = current_extruder;
     return per_extruder_adjustments;
 }
 
@@ -877,7 +1106,7 @@ static inline void extruder_range_slow_down_non_proportional(
     }
 }
 
-float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
+float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments) const
 {
     float elapsed_time = 0.f, longest_limit = 0.f;
     for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
@@ -929,7 +1158,7 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
     return elapsed_time_total0;
 }
 
-float CoolingBuffer::apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
+float CoolingBuffer::apply_nonplanar_pass_time(std::vector<PerExtruderAdjustments> &per_extruder_adjustments) const
 {
     if (!m_config.nonplanar_road_cooling.value)
         return 0.f;
@@ -1025,12 +1254,21 @@ static void append_without_tags(std::string &out, std::string_view text, size_t 
 }
 
 std::string CoolingBuffer::apply_layer_cooldown(
-    const std::string                      &gcode,
-    size_t                                  layer_id,
-    float                                   fan_layer_time,
-    std::vector<PerExtruderAdjustments>    &per_extruder_adjustments)
+    Job                                    &job,
+    const Fans                             *known_fans,
+    std::vector<PerExtruderAdjustments>    &per_extruder_adjustments,
+    Scratch                                &scratch) const
 {
-    std::vector<const CoolingLine*> &lines = m_spare_lines->sorted;
+    const std::string &gcode            = job.gcode;
+    const size_t       layer_id         = job.layer_id;
+    const float        layer_time       = job.fan_layer_time;
+    unsigned int       current_extruder = job.extruder;
+    bool              &belt_band_active = job.belt_band_active;
+    Fans              &fans             = job.fans;
+    bool               fans_known       = known_fans != nullptr;
+    if (fans_known)
+        fans = *known_fans;
+    std::vector<const CoolingLine*> &lines = scratch.sorted;
     lines.clear();
     {
         size_t n_lines = 0;
@@ -1044,10 +1282,10 @@ std::string CoolingBuffer::apply_layer_cooldown(
         if (std::adjacent_find(lines.begin(), lines.end(), [&ascending](const CoolingLine *ln1, const CoolingLine *ln2) { return ! ascending(ln1, ln2); }) != lines.end())
             std::sort(lines.begin(), lines.end(), ascending);
     }
-    std::string new_gcode = std::move(m_spare_gcode);
+    std::string new_gcode = std::move(scratch.gcode);
     new_gcode.clear();
     new_gcode.reserve(gcode.size() + gcode.size() / 16);
-    const unsigned int part_cooling_fan_min_pwm = static_cast<unsigned int>(std::max(0, m_config.part_cooling_fan_min_pwm.value));
+    const unsigned int part_cooling_fan_min_pwm = Slic3r::part_cooling_fan_min_pwm(m_config);
     bool overhang_fan_control= false;
     int  overhang_fan_speed   = 0;
     bool internal_bridge_fan_control= false;
@@ -1058,15 +1296,15 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  ironing_fan_speed   = 0;
     int  np_fan_target = 0;
     int  np_hold_fan   = 0;
-    auto change_extruder_set_fan = [ this, layer_id, layer_time = fan_layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm, &job, &fans, &fans_known, &current_extruder,
         &np_fan_target, &np_hold_fan,
         &overhang_fan_control, &overhang_fan_speed,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed
     ](bool immediately_apply) {
-#define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
-        const size_t config_index = m_gcodegen.get_filament_config_index(m_current_extruder, layer_id);
+#define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(current_extruder)
+        const size_t config_index = m_gcodegen.get_filament_config_index(current_extruder, layer_id);
         float fan_min_speed = m_config.fan_min_speed.get_at(config_index);
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
         int additional_fan_speed_new = m_config.additional_cooling_fan_speed.get_at(config_index);
@@ -1141,18 +1379,25 @@ std::string CoolingBuffer::apply_layer_cooldown(
             ironing_fan_speed = 0;
         }
         const bool fans_on = (has_initial_layer_override && layer_id == 0) || int(layer_id) >= close_fan_the_first_x_layers;
-        np_fan_target      = fans_on && m_config.enable_overhang_bridge_fan.get_at(m_current_extruder) ? overhang_fan_speed : 0;
+        np_fan_target      = fans_on && m_config.enable_overhang_bridge_fan.get_at(current_extruder) ? overhang_fan_speed : 0;
         np_hold_fan        = fans_on ? int(m_config.fan_max_speed.get_at(config_index)) : 0;
-        if (fan_speed_new != m_fan_speed || (immediately_apply && m_current_fan_speed != fan_speed_new)) {
-            m_fan_speed = fan_speed_new;
-            m_current_fan_speed = fan_speed_new;
-            if (immediately_apply)
-                new_gcode  += GCodeWriter::set_fan(m_config.gcode_flavor, m_fan_speed, part_cooling_fan_min_pwm);
+        if (!fans_known) {
+            const int speed = int(fan_speed_new);
+            fans = job.first_fans = { speed, additional_fan_speed_new, speed };
+            job.whole_fan_speed   = float(speed) == fan_speed_new;
+            fans_known            = true;
+            return;
         }
-        if (additional_fan_speed_new != m_additional_fan_speed) {
-            m_additional_fan_speed = additional_fan_speed_new;
+        if (fan_speed_new != fans.speed || (immediately_apply && fans.current != fan_speed_new)) {
+            fans.speed = fan_speed_new;
+            fans.current = fan_speed_new;
+            if (immediately_apply)
+                new_gcode  += GCodeWriter::set_fan(m_config.gcode_flavor, fans.speed, part_cooling_fan_min_pwm);
+        }
+        if (additional_fan_speed_new != fans.additional) {
+            fans.additional = additional_fan_speed_new;
             if (immediately_apply && m_config.auxiliary_fan.value)
-                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
+                new_gcode += GCodeWriter::set_additional_fan(fans.additional);
         }
     };
 
@@ -1165,22 +1410,22 @@ std::string CoolingBuffer::apply_layer_cooldown(
                                                                {CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START, false},
                                                                {CoolingLine::TYPE_IRONING_FAN_START, false},
                                                                {CoolingLine::TYPE_FORCE_RESUME_FAN, false}};
-    bool need_set_fan = m_belt_band_active;
+    bool need_set_fan = belt_band_active;
     float np_level       = -1.f;
     int   np_aux_current = -1;
     int   loop_fan       = -1;
     auto  np_part_fan    = [&](int speed) {
-        if (np_level <= 0.f || np_fan_target <= m_fan_speed)
+        if (np_level <= 0.f || np_fan_target <= fans.speed)
             return speed;
-        return std::max(speed, int(std::lround(m_fan_speed + np_level * (np_fan_target - m_fan_speed))));
+        return std::max(speed, int(std::lround(fans.speed + np_level * (np_fan_target - fans.speed))));
     };
     auto  np_set_aux     = [&](float level) {
-        if (!m_config.auxiliary_fan.value || m_additional_fan_speed <= 0)
+        if (!m_config.auxiliary_fan.value || fans.additional <= 0)
             return;
-        const int target = level > 0.f && np_fan_target > m_additional_fan_speed ?
-                               int(std::lround(m_additional_fan_speed + level * (np_fan_target - m_additional_fan_speed))) : -1;
+        const int target = level > 0.f && np_fan_target > fans.additional ?
+                               int(std::lround(fans.additional + level * (np_fan_target - fans.additional))) : -1;
         if (target != np_aux_current) {
-            new_gcode += GCodeWriter::set_additional_fan(target >= 0 ? target : m_additional_fan_speed);
+            new_gcode += GCodeWriter::set_additional_fan(target >= 0 ? target : fans.additional);
             np_aux_current = target;
         }
     };
@@ -1194,10 +1439,10 @@ std::string CoolingBuffer::apply_layer_cooldown(
             unsigned int new_extruder = 0;
             auto ret = std::from_chars(line_start + m_toolchange_prefix.size(), line_end, new_extruder);
             if (std::errc::invalid_argument != ret.ec) {
-                if (new_extruder != m_current_extruder) {
-                    m_current_extruder = new_extruder;
+                if (new_extruder != current_extruder) {
+                    current_extruder = new_extruder;
                     change_extruder_set_fan(true);
-                    if (m_belt_band_active)
+                    if (belt_band_active)
                         need_set_fan = true;
                 }
             }
@@ -1243,21 +1488,21 @@ std::string CoolingBuffer::apply_layer_cooldown(
             }
             need_set_fan = true;
         } else if (line->type & CoolingLine::TYPE_FORCE_RESUME_FAN) {
-            if (m_fan_speed != -1 && !std::any_of(fan_speed_change_requests.begin(), fan_speed_change_requests.end(), [](const std::pair<int, bool>& p) { return p.second; })){
+            if (fans.speed != -1 && !std::any_of(fan_speed_change_requests.begin(), fan_speed_change_requests.end(), [](const std::pair<int, bool>& p) { return p.second; })){
                 fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] = true;
                 need_set_fan = true;
             }
-            if (m_additional_fan_speed != -1 && m_config.auxiliary_fan.value) {
-                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
+            if (fans.additional != -1 && m_config.auxiliary_fan.value) {
+                new_gcode += GCodeWriter::set_additional_fan(fans.additional);
                 np_aux_current = -1;
                 np_set_aux(np_level);
             }
         }
         else if (line->type & CoolingLine::TYPE_BELT_BAND_START) {
-            m_belt_band_active = true;
+            belt_band_active = true;
             need_set_fan       = true;
         } else if (line->type & CoolingLine::TYPE_BELT_BAND_END) {
-            m_belt_band_active = false;
+            belt_band_active = false;
             need_set_fan       = true;
         }
         else if (line->type & CoolingLine::TYPE_EXTRUDE_END) {
@@ -1272,17 +1517,17 @@ std::string CoolingBuffer::apply_layer_cooldown(
         } else if (line->type & (CoolingLine::TYPE_LOOP_FAN | CoolingLine::TYPE_LOOP_FAN_END)) {
             loop_fan     = line->type & CoolingLine::TYPE_LOOP_FAN ? int(line->value) : -1;
             need_set_fan = true;
-            if (m_config.auxiliary_fan.value && m_additional_fan_speed > std::max(0, int(line->value)))
-                new_gcode += GCodeWriter::set_additional_fan(loop_fan >= 0 ? loop_fan : m_additional_fan_speed);
+            if (m_config.auxiliary_fan.value && fans.additional > std::max(0, int(line->value)))
+                new_gcode += GCodeWriter::set_additional_fan(loop_fan >= 0 ? loop_fan : fans.additional);
         } else if (line->type & CoolingLine::TYPE_NP_PASS_HOLD) {
             char buf[96];
             std::snprintf(buf, sizeof(buf), "G1 Z%.3f F%d ; hold for the minimum pass time\n", line->value, int(line->value2));
             new_gcode += buf;
             current_feedrate = 0;
             if (line->time > 0.f) {
-                const int hold_fan = std::max(np_hold_fan, m_current_fan_speed);
+                const int hold_fan = std::max(np_hold_fan, fans.current);
                 new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, hold_fan, part_cooling_fan_min_pwm);
-                m_current_fan_speed = hold_fan;
+                fans.current = hold_fan;
                 std::snprintf(buf, sizeof(buf), "G4 P%d\n", int(std::lround(1000. * line->time)));
                 new_gcode += buf;
                 need_set_fan = true;
@@ -1328,6 +1573,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 if (fpos < end)
                     new_gcode.append(fpos, end - fpos);
                 else if (remove && new_gcode == "G1") {
+                    job.bare_start = true;
                     new_gcode.resize(new_gcode.size() - 2);
                     end = line_end;
                 }
@@ -1345,14 +1591,14 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
         if (need_set_fan) {
             const auto set_fan = [&](int speed) {
-                if (!m_belt_band_active)
+                if (!belt_band_active)
                     speed = np_part_fan(speed);
-                if (m_current_fan_speed != speed) {
+                if (fans.current != speed) {
                     new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, speed, part_cooling_fan_min_pwm);
-                    m_current_fan_speed = speed;
+                    fans.current = speed;
                 }
             };
-            if (m_belt_band_active) {
+            if (belt_band_active) {
                 set_fan(0);
                 fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] = false;
             } else if (loop_fan >= 0) {
@@ -1368,12 +1614,12 @@ std::string CoolingBuffer::apply_layer_cooldown(
             else if (fan_speed_change_requests[CoolingLine::TYPE_IRONING_FAN_START]){
                 set_fan(ironing_fan_speed);
             }
-            else if(fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] && m_current_fan_speed != -1){
-                new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, m_current_fan_speed, part_cooling_fan_min_pwm);
+            else if(fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] && fans.current != -1){
+                new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, fans.current, part_cooling_fan_min_pwm);
                 fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] = false;
             }
             else {
-                set_fan(m_fan_speed);
+                set_fan(fans.speed);
             }
             need_set_fan = false;
         }

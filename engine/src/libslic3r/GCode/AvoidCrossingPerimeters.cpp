@@ -1102,9 +1102,10 @@ void init_boundary(AvoidCrossingPerimeters::Boundary *boundary, Polygons &&bound
     init_boundary_distances(boundary);
 }
 
-static void init_boundary(AvoidCrossingPerimeters::Boundary *boundary, Polygons &&boundary_polygons, const std::vector<Point>& merge_poins)
+static void init_boundary(AvoidCrossingPerimeters::Boundary *boundary, Polygons &&boundary_polygons, const std::vector<Point>& merge_poins, const Layer &layer)
 {
     boundary->clear();
+    boundary->layer = &layer;
     boundary->boundaries = std::move(boundary_polygons);
 
     BoundingBox bbox(get_extents(boundary->boundaries));
@@ -1135,10 +1136,10 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
     bool                            is_support_layer = (dynamic_cast<const SupportLayer *>(gcodegen.layer()) != nullptr);
     if (!use_external && (is_support_layer || (!m_lslices_offset.empty() && !any_expolygon_contains(m_lslices_offset, m_lslices_offset_bboxes, m_grid_lslice, travel)))) {
         if (m_internal.boundaries.empty()) {
-            init_boundary(&m_internal, to_polygons(get_boundary(*gcodegen.layer(), get_perimeter_spacing(*gcodegen.layer()))), {start, end});
+            init_boundary(&m_internal, to_polygons(get_boundary(*gcodegen.layer(), get_perimeter_spacing(*gcodegen.layer()))), {start, end}, *gcodegen.layer());
         } else if (!(m_internal.bbox.contains(startf) && m_internal.bbox.contains(endf))) {
             m_internal.clear();
-            init_boundary(&m_internal, to_polygons(get_boundary(*gcodegen.layer(), get_perimeter_spacing(*gcodegen.layer()))), {start, end});
+            init_boundary(&m_internal, to_polygons(get_boundary(*gcodegen.layer(), get_perimeter_spacing(*gcodegen.layer()))), {start, end}, *gcodegen.layer());
         }
 
         if (!m_internal.boundaries.empty()) {
@@ -1148,10 +1149,10 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
         }
     } else if (use_external) {
         if (m_external.boundaries.empty()) {
-            init_boundary(&m_external, get_boundary_external(*gcodegen.layer()), {start, end});
+            init_boundary(&m_external, get_boundary_external(*gcodegen.layer()), {start, end}, *gcodegen.layer());
         } else if (!(m_external.bbox.contains(startf) && m_external.bbox.contains(endf))) {
             m_external.clear();
-            init_boundary(&m_external, get_boundary_external(*gcodegen.layer()), {start, end});
+            init_boundary(&m_external, get_boundary_external(*gcodegen.layer()), {start, end}, *gcodegen.layer());
         }
         
         if (!m_external.boundaries.empty()) 

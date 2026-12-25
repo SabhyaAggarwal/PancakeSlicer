@@ -658,7 +658,7 @@ protected:
     bool                        can_write_ahead(const Print &print) const;
     std::unique_ptr<GCode>      make_ahead_writer() const;
     std::unique_ptr<LayerAhead> write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
-                                                  int layer_index, const std::vector<const PrintInstance *> *ordering,
+                                                  int layer_index, float height, const std::vector<const PrintInstance *> *ordering,
                                                   std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers, std::string buffer);
     PathState                   path_state() const;
     void                        set_path_state(const PathState &state);
