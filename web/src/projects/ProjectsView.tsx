@@ -435,7 +435,7 @@ function Projects() {
           {crumbs.map((f,i)=>i<crumbs.length-1
             ? <span key={f.id}><span aria-hidden>›</span><button type="button" className="btn-ghost" onClick={()=>go({kind:'folder',id:f.id})}>{f.name}</button></span>
             : <span key={f.id}><span aria-hidden>›</span><h1>{f.name}</h1></span>)}
-        </nav> : null}
+        </nav> : <h1 className="pj-title">{title}</h1>}
         <input className="text pj-search" type="search" placeholder="Search" aria-label="Search all projects" value={query} onChange={e=>setProjectsQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape' && query){e.stopPropagation();setProjectsQuery('');}}}/>
         <div className="pj-tools">
           <Dropdown className="pj-sort" aria-label="Sort by" options={SORTS} value={sort} onValueChange={v=>savePreferences({'projects.sort':v})}/>
