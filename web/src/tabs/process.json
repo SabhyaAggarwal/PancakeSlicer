@@ -2679,6 +2679,7 @@
             "overhang_2_4_speed",
             "overhang_3_4_speed",
             "overhang_4_4_speed",
+            "max_overhang_speed_recovery",
             "bridge_speed",
             "internal_bridge_speed"
           ],
@@ -2716,6 +2717,15 @@
                 "overhang_2_4_speed": "Advanced",
                 "overhang_3_4_speed": "Advanced",
                 "overhang_4_4_speed": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "max_overhang_speed_recovery"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp:3106",
+              "modes": {
+                "max_overhang_speed_recovery": "Advanced"
               }
             },
             {
@@ -5181,6 +5191,7 @@
     "overhang_2_4_speed": "Advanced",
     "overhang_3_4_speed": "Advanced",
     "overhang_4_4_speed": "Advanced",
+    "max_overhang_speed_recovery": "Advanced",
     "bridge_speed": "Advanced",
     "internal_bridge_speed": "Advanced",
     "travel_speed": "Advanced",
@@ -8192,7 +8203,8 @@
     },
     {
       "options": [
-        "overhang_4_4_speed"
+        "overhang_4_4_speed",
+        "max_overhang_speed_recovery"
       ],
       "condition": "(enable_overhang_speed)",
       "effect": "visible",

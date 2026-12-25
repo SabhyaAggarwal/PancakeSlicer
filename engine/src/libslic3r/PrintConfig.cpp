@@ -2001,6 +2001,17 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
+    def = this->add("max_overhang_speed_recovery", coPercent);
+    def->label = L("Speed recovery above overhangs");
+    def->category = L("Speed");
+    def->tooltip = L("How much faster the outer wall may get on each layer above an overhang until it is back at full speed. "
+                     "Smaller values make the change softer but slow down more of the wall. Set to 0 to go straight back to full speed.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
     def->category = L("Speed");

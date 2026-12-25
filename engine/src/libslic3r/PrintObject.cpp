@@ -1959,6 +1959,7 @@ const std::unordered_set<std::string> &PrintObject::gcode_only_options()
         "overhang_2_4_speed",
         "overhang_3_4_speed",
         "overhang_4_4_speed",
+        "max_overhang_speed_recovery",
         "internal_bridge_speed",
         "bed_mesh_min",
         "bed_mesh_max",

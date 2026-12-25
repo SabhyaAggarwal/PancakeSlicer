@@ -6611,8 +6611,10 @@ LayerResult GCode::process_layer(
         return bool(region.region().config().enable_overhang_speed.get_at(get_nozzle_config_index(m_writer.filament()->id())));
     };
     for (const auto &layer_to_print : layers)
-        if (layer_to_print.object_layer && prepares_overhang_estimator(*layer_to_print.object_layer, overhang_fan, overhang_speed))
+        if (layer_to_print.object_layer && prepares_overhang_estimator(*layer_to_print.object_layer, overhang_fan, overhang_speed)) {
             m_extrusion_quality_estimator.prepare_for_new_layer(layer_to_print.original_object, layer_to_print.object_layer);
+            m_overhang_fade.next_layer(layer_to_print.original_object);
+        }
 
     std::map<unsigned int, std::vector<ObjectByExtruder>> by_extruder;
     std::map<std::pair<const SupportLayer *, ExtrusionRole>, unsigned int> support_filaments;
@@ -7148,6 +7150,7 @@ LayerResult GCode::process_layer(
                     m_writer.set_object_start_str(this->object_exclude_start(inst));
 
                 m_extrusion_quality_estimator.set_current_object(&instance_to_print.print_object);
+                m_overhang_fade.set_copy(&instance_to_print.print_object, &inst);
 
                 m_deferral_plan = nullptr;
                 if (const Layer *object_layer = layer_to_print.object_layer; object_layer && print_wipe_extrusions == 0)
@@ -7353,6 +7356,7 @@ LayerResult GCode::process_layer(
                     m_writer.set_object_start_str(this->object_exclude_start(inst));
 
                 m_extrusion_quality_estimator.set_current_object(&instance_to_print.print_object);
+                m_overhang_fade.set_copy(&instance_to_print.print_object, &inst);
 
                 const Point &offset = inst.shift;
                 std::pair<const PrintObject*, Point> this_object_copy(&instance_to_print.print_object, offset);
@@ -12200,6 +12204,15 @@ void GCode::_extrude(std::string &gcode, const ExtrusionPath &path, const std::s
             speed = std::min(speed, FILAMENT_CONFIG(filament_max_volumetric_speed) / _mm3_per_mm);
         variable_speed = false;
         new_points.clear();
+    }
+
+    if (const double recovery = m_config.max_overhang_speed_recovery.value;
+        recovery > 0. && (path.role() == erExternalPerimeter || path.role() == erOverhangPerimeter)) {
+        const bool   external   = path.role() == erExternalPerimeter;
+        const double full_speed = external || NOZZLE_CONFIG(outer_wall_speed) == 0 ? speed : NOZZLE_CONFIG(outer_wall_speed);
+        m_overhang_fade.apply(new_points, float(full_speed), path.width, float(1. + 0.01 * recovery), external);
+        variable_speed |= std::any_of(new_points.begin(), new_points.end(),
+                                      [speed](const ProcessedPoint &p) { return fabs(double(p.speed) - speed) > 1; });
     }
 
     double F = speed * 60;

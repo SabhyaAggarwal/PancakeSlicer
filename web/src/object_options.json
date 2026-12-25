@@ -270,6 +270,7 @@
 "overhang_2_4_speed",
 "overhang_3_4_speed",
 "overhang_4_4_speed",
+"max_overhang_speed_recovery",
 "only_one_wall_top",
 "min_width_top_surface",
 "only_one_wall_first_layer",

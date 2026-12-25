@@ -1903,6 +1903,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:2058",
     "type_id": 16389
   },
+  "max_overhang_speed_recovery": {
+    "key": "max_overhang_speed_recovery",
+    "type": "Percent",
+    "label": "Speed recovery above overhangs",
+    "full_label": "",
+    "tooltip": "How much faster the outer wall may get on each layer above an overhang until it is back at full speed. Smaller values make the change softer but slow down more of the wall. Set to 0 to go straight back to full speed.",
+    "category": "Speed",
+    "sidetext": "%",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": 0,
+    "max": 1000,
+    "mode": "Advanced",
+    "default": "0%",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp:2004",
+    "type_id": 4
+  },
   "bridge_speed": {
     "key": "bridge_speed",
     "type": "Floats",
@@ -3831,7 +3850,7 @@
     "default": "10%",
     "nullable": false,
     "readonly": false,
-    "source": "src/libslic3r/PrintConfig.cpp:2952",
+    "source": "src/libslic3r/PrintConfig.cpp:2963",
     "type_id": 4
   },
   "max_layer_time_change": {
@@ -3850,7 +3869,7 @@
     "default": "0%",
     "nullable": false,
     "readonly": false,
-    "source": "src/libslic3r/PrintConfig.cpp:2963",
+    "source": "src/libslic3r/PrintConfig.cpp:2974",
     "type_id": 4
   },
   "fan_cooling_layer_time": {

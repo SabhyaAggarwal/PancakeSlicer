@@ -1282,6 +1282,7 @@ static std::vector<std::string> s_Preset_print_options{
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "max_overhang_speed_recovery",
     "initial_layer_infill_speed",
     "only_one_wall_top",
     "timelapse_type",
