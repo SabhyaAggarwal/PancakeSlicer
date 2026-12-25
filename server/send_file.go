@@ -61,10 +61,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 		admissionFailure(w, err)
 		return
 	}
-	drop := func() {
-		s.jobs.releaseUpload(j)
-		s.jobs.Remove(j)
-	}
+	drop := func() { s.dropFinished(j) }
 	if t := requestToken(r); t != nil {
 		j.Owner = t.ID
 	}
@@ -89,16 +86,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 			log.Printf("job %s G-code left uncompressed: %v", j.ID, err)
 		}
 	}
-	j.mu.Lock()
-	j.setStateLocked(StateQueued, "")
-	j.setStateLocked(StatePreparing, "")
-	j.setStateLocked(StateDone, "")
-	j.resultReady = true
-	j.mu.Unlock()
-	s.jobs.mu.Lock()
-	delete(s.jobs.uploads, j.ID)
-	s.jobs.jobs[j.ID] = j
-	s.jobs.mu.Unlock()
+	s.jobs.addFinished(j)
 	body, _ := json.Marshal(map[string]any{"printer": p.Printer, "start": start, "filename": name})
 	forward, err := http.NewRequestWithContext(r.Context(), "POST", "/api/jobs/"+j.ID+"/send", bytes.NewReader(body))
 	if err != nil {

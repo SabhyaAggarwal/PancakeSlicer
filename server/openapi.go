@@ -70,6 +70,7 @@ func apiOperations() []apiOperation {
 		}{}, Transfer{}, ""},
 		{"get", "/slices/{id}/send", "sliceTransfer", nil, Transfer{}, ""},
 		{"get", "/slices/{id}/send/plan", "sendPlan", nil, object{}, ""},
+		{"get", "/slices/{id}/printers", "matchSlicePrinters", nil, printMatches{}, ""},
 		{"post", "/slices/{id}/send/cancel", "cancelSend", nil, Transfer{}, ""},
 		{"post", "/patch-preview", "patchPreview", SliceSpec{}, SliceView{}, ""},
 		{"post", "/top-surfaces", "topSurfaces", struct {
@@ -136,9 +137,17 @@ func apiOperations() []apiOperation {
 		{"delete", "/printer-slots/{printer}/{slot}", "clearSlotFilament", nil, object{}, ""},
 		{"post", "/slot-offer", "slotOffer", object{}, object{}, ""},
 		{"get", "/printer-sends", "listSends", nil, struct {
-			Sends []Transfer `json:"sends"`
+			Sends []sendView `json:"sends"`
 			Total int        `json:"total"`
 		}{}, ""},
+		{"get", "/print-queue", "listPrintQueue", nil, printQueueView{}, ""},
+		{"post", "/print-queue", "queuePrint", queueRequest{}, queuedPrint{}, ""},
+		{"patch", "/print-queue/{id}", "editQueuedPrint", queueEdit{}, queuedPrint{}, ""},
+		{"delete", "/print-queue/{id}", "removeQueuedPrint", nil, nil, ""},
+		{"post", "/print-queue/{id}/start", "startQueuedPrint", startRequest{}, Transfer{}, ""},
+		{"get", "/prints/{id}/printers", "matchPrinters", nil, printMatches{}, ""},
+		{"get", "/prints/{id}/thumbnail", "printThumbnail", nil, nil, "image/png"},
+		{"post", "/prints/{id}/start", "reprint", startRequest{}, Transfer{}, ""},
 		{"get", "/events", "liveEvents", nil, nil, "text/event-stream"},
 		{"get", "/projects", "listProjects", nil, object{}, ""},
 		{"get", "/projects/{id}", "getProject", nil, object{}, ""},
@@ -196,7 +205,7 @@ func apiOperations() []apiOperation {
 var apiQueries = map[string][]string{
 	"getSlice": {"request", "full"}, "listSlices": {"full"}, "downloadSlice": {"piece"}, "getSliceMoves": {"extended"}, "compareSlices": {"to"},
 	"renderSlice": {"mode", "layer", "z", "bbox", "zoom", "color_by", "show_travels", "compare_to"}, "getGcodeLines": {"block"},
-	"sendPlan": {"printer"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
+	"sendPlan": {"printer"}, "matchSlicePrinters": {"printer", "trays"}, "matchPrinters": {"printer", "trays"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
 	"sendFile": {"name", "start"}, "getLogs": {"lines", "download"}, "listProjects": {"archived"}, "getProject": {"archived"},
 }
 
@@ -258,10 +267,10 @@ func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
 		if route.method == "delete" && route.id != "clearSlotFilament" && route.output == nil || route.id == "signIn" || route.id == "releaseProjectLease" {
 			status = "204"
 		}
-		if route.id == "createToken" || route.id == "issueTicket" || route.id == "uploadFile" {
+		if route.id == "createToken" || route.id == "issueTicket" || route.id == "uploadFile" || route.id == "queuePrint" {
 			status = "201"
 		}
-		if route.id == "retrySlice" || route.id == "sendSlice" || route.id == "cancelSend" || route.id == "patchPreview" || route.id == "planTopSurfaces" {
+		if route.id == "retrySlice" || route.id == "sendSlice" || route.id == "startQueuedPrint" || route.id == "reprint" || route.id == "cancelSend" || route.id == "patchPreview" || route.id == "planTopSurfaces" {
 			status = "202"
 		}
 		ok := map[string]any{"description": "Success"}

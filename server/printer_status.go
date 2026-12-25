@@ -216,10 +216,11 @@ func (h *statusHub) reconcile() {
 	defer h.mu.Unlock()
 	conns := h.m.conns
 	h.keep = h.m.keeps(func(c *Config) bool { return c.BackgroundPrinters })
+	running := h.m.history.running()
 	want := map[string]*PrinterConfig{}
-	if !h.closed && (h.keep || h.watching()) {
+	if !h.closed {
 		for _, p := range conns {
-			if p.Printer != "" && !p.capabilities().external {
+			if p.Printer != "" && !p.capabilities().external && (h.keep || h.watching() || running[p.Printer]) {
 				want[p.Printer] = p
 			}
 		}
@@ -277,7 +278,7 @@ func (h *statusHub) set(from *monitor, st PrinterStatus) {
 	h.wake = make(chan struct{})
 	h.mu.Unlock()
 	if h.m.history.confirmStarted(st) || h.m.history.recordEnd(st) {
-		h.bump()
+		h.changed()
 	}
 }
 
@@ -418,11 +419,12 @@ type statusSnapshot struct {
 	Connections []ConnectionView `json:"connections"`
 	Status      []PrinterStatus  `json:"status"`
 	Transfers   []Transfer       `json:"transfers"`
+	Queue       uint64           `json:"queue"`
 }
 
 func (s *Server) snapshot() statusSnapshot {
 	m := s.sends
-	snap := statusSnapshot{Enabled: m.enabled(), Connections: []ConnectionView{}, Status: []PrinterStatus{}, Transfers: m.activeTransfers()}
+	snap := statusSnapshot{Enabled: m.enabled(), Connections: []ConnectionView{}, Status: []PrinterStatus{}, Transfers: m.activeTransfers(), Queue: m.queue.current()}
 	for _, p := range m.connections() {
 		view := p.view()
 		view.Cameras = m.cameras.known(p)
@@ -630,7 +632,7 @@ func (h *sendHistory) recordEnd(st PrinterStatus) bool {
 		end = "cancelled"
 	}
 	running := st.State == "printing" || st.State == "paused" || st.State == "busy"
-	if h == nil || !st.Online || end == "" && !running || st.File == "" {
+	if h == nil || !st.Online || end == "" && !running || running && st.File == "" {
 		return false
 	}
 	h.mu.Lock()
@@ -640,7 +642,7 @@ func (h *sendHistory) recordEnd(st PrinterStatus) bool {
 		if t.Printer != st.Printer || !t.Start {
 			continue
 		}
-		if t.Outcome != "printing" || t.JobEnd != "" || st.At.Before(t.Started) || sendStem(t.Filename) != sendStem(st.File) {
+		if t.Outcome != "printing" || t.JobEnd != "" || st.At.Before(t.Started) || st.File != "" && sendStem(t.Filename) != sendStem(st.File) {
 			return false
 		}
 		if running || !t.Running {
@@ -672,9 +674,62 @@ func (h *sendHistory) cards() map[string]string {
 		switch {
 		case !kindCapabilities(t.Kind).keepsCard || t.Printer == "":
 		case t.State == "done":
-			out[key] = t.Job
+			out[key] = cmpOr(t.Print, t.Job)
 		case t.Sent > 0 || t.State == "uploading" || t.State == "starting":
 			delete(out, key)
+		}
+	}
+	return out
+}
+
+const runningWindow = 7 * 24 * time.Hour
+const startingWindow = 2 * time.Minute
+
+func (h *sendHistory) running() map[string]bool {
+	out := map[string]bool{}
+	if h == nil {
+		return out
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	seen := map[string]bool{}
+	for i := len(h.list) - 1; i >= 0; i-- {
+		t := h.list[i]
+		if seen[t.Printer] || !t.Start {
+			continue
+		}
+		seen[t.Printer] = true
+		if (t.Outcome == "printing" || t.Outcome == "unconfirmed") && t.JobEnd == "" && time.Since(t.Started) < runningWindow {
+			out[t.Printer] = true
+		}
+	}
+	return out
+}
+
+func (h *sendHistory) starting(printer string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := len(h.list) - 1; i >= 0; i-- {
+		if t := h.list[i]; t.Printer == printer && t.Start {
+			return (t.Outcome == "printing" || t.Outcome == "unconfirmed") && !t.Running && t.JobEnd == "" && t.Finished != nil && time.Since(*t.Finished) < startingWindow
+		}
+	}
+	return false
+}
+
+func (h *sendHistory) prints() map[string]bool {
+	out := map[string]bool{}
+	if h == nil {
+		return out
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, t := range h.list {
+		if t.Print != "" {
+			out[t.Print] = true
 		}
 	}
 	return out
@@ -699,6 +754,11 @@ func (h *sendHistory) recent(age time.Duration) []Transfer {
 	return out
 }
 
+type sendView struct {
+	Transfer
+	Summary *printSummary `json:"summary,omitempty"`
+}
+
 func (s *Server) listSends(w http.ResponseWriter, r *http.Request) {
 	h := s.sends.history
 	out := []Transfer{}
@@ -721,5 +781,9 @@ func (s *Server) listSends(w http.ResponseWriter, r *http.Request) {
 		}
 		h.mu.Unlock()
 	}
-	writeJSON(w, 200, map[string]any{"sends": out, "total": total})
+	views := make([]sendView, len(out))
+	for i, t := range out {
+		views[i] = sendView{Transfer: t, Summary: s.sends.archive.summary(t.Print)}
+	}
+	writeJSON(w, 200, map[string]any{"sends": views, "total": total})
 }

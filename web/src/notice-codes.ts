@@ -103,6 +103,7 @@ export const NOTICES = {
   popped_off_xx_removed: { kind: 'info', text: (p: { numbers: Param; unit: Param; value: Param }) => `Popped off ${p.unit}: ${p.numbers}${p.value} removed.` },
   printing: { kind: 'success', text: (p: { name: Param }) => `Printing on ${p.name}`, ms: 8000, interrupt: true },
   uploaded: { kind: 'success', text: (p: { name: Param }) => `Uploaded to ${p.name}`, ms: 6000, interrupt: true },
+  added_to_queue: { kind: 'success', text: (p: { name: Param }) => `Queued for ${p.name}`, ms: 6000, interrupt: true },
   print_start_unconfirmed: { kind: 'warning', text: (p: { name: Param }) => `Sent to ${p.name}, still waiting to see it start`, ms: 8000 },
   upload_canceled: { kind: 'info', text: () => `Upload canceled`, ms: 10000 },
   couldnt_send_xx: { kind: 'error', text: (p: { name: Param; value: Param }) => `Couldn't send to ${p.name}${p.value}`, ms: 10000 },

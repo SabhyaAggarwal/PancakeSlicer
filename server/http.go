@@ -180,6 +180,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (http.Handl
 	mux.HandleFunc("POST /api/printer-connections/{printer}/files", s.sendFile)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
 	mux.HandleFunc("GET /api/printer-sends", s.listSends)
+	s.printQueueRoutes(mux)
 	s.printerSlotRoutes(mux)
 	s.catalogRoutes(mux)
 	s.updateRoutes(mux)

@@ -128,6 +128,9 @@ type Job struct {
 	objectsOnce sync.Once
 	objects     []PrintObject
 
+	printMu sync.Mutex
+	print   *printRecord
+
 	mu            sync.Mutex
 	transitions   []JobTransition
 	transitionSeq uint64
