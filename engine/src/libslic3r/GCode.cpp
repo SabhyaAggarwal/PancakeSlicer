@@ -6499,7 +6499,26 @@ LayerResult GCode::process_layer(
     }
 
     if (single_object_instance_idx == size_t(-1)) {
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.filament()->id(), first_extruder_id, print.is_BBL_printer(), print.config());
+        const PrintConfig &config = print.config();
+        const int filament_id = int(m_writer.filament()->id());
+        if (m_hot_filament >= 0) {
+            const int hot_id = config.single_extruder_multi_material.value ? filament_id : m_hot_filament;
+            gcode += m_writer.set_temperature(config.nozzle_temperature.get_at(get_filament_config_index(hot_id)), false, hot_id);
+            m_hot_filament = -1;
+        }
+        const size_t filament_index = get_filament_config_index(filament_id);
+        const int    normal_temp    = config.nozzle_temperature.get_at(filament_index);
+        const int    hotend_limit   = print.is_BBL_printer() ? 300 : config.gcode_flavor.value == gcfKlipper ? 240 : 250;
+        const int    hot_temp       = std::min({ normal_temp + 20, config.nozzle_temperature_range_high.get_at(filament_index), hotend_limit });
+        const bool   paused         = layer_tools.custom_gcode != nullptr &&
+            (layer_tools.custom_gcode->type == CustomGCode::PausePrint || layer_tools.custom_gcode->type == CustomGCode::ColorChange);
+        if (paused && !first_layer && normal_temp > 0 && hot_temp > normal_temp) {
+            m_hot_filament = filament_id;
+            gcode += m_writer.set_temperature(hot_temp, false, filament_id);
+        }
+        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, filament_id, first_extruder_id, print.is_BBL_printer(), config);
+        if (m_hot_filament >= 0)
+            gcode += m_writer.set_temperature(hot_temp, true, filament_id);
         if (layer_tools.custom_gcode && pressure_advance_pattern_supported(*layer_tools.custom_gcode, m_writer, print.config())) {
             const Vec3d position = m_writer.get_position();
             m_nominal_z = position.z() - m_writer.get_zhop();

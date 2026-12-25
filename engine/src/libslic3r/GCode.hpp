@@ -824,6 +824,7 @@ protected:
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
     bool                                m_brim_done;
     bool                                m_second_layer_things_done;
+    int                                 m_hot_filament = -1;
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
     int m_timelapse_warning_code = 0;
