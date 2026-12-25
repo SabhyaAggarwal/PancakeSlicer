@@ -13,12 +13,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/OrcaSlicer/OrcaSlicer/server/cli"
 	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
@@ -337,14 +337,7 @@ func startService(cfg *Config) (*JobManager, *resolve.Catalog, error) {
 
 func main() {
 	args := os.Args[1:]
-	if len(args) > 0 && (args[0] == "--version" || args[0] == "-version" || args[0] == "-v") {
-		os.Exit(runCLI([]string{"version"}))
-	}
-	if len(args) > 0 && args[0] != "serve" && (!strings.HasPrefix(args[0], "-") || slices.Contains([]string{"url", "token"}, strings.SplitN(strings.TrimLeft(args[0], "-"), "=", 2)[0])) {
-		args = takeGlobalFlags(args)
-		if len(args) == 0 {
-			args = []string{"help"}
-		}
+	if len(args) > 0 && args[0] != "serve" && cli.Starts(args[0]) {
 		os.Exit(runCLI(args))
 	}
 	if len(args) > 0 && args[0] == "serve" {
