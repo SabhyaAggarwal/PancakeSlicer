@@ -24,6 +24,8 @@
 #include "../BeltBrim.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 #include <initializer_list>
 #include <vector>
 #include <string>
@@ -814,8 +816,21 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     std::vector<int> firstLayerExtruders;
     firstLayerExtruders.clear();
 
-    for (auto layer : object.layers()) {
-        const LoadedLayer loaded(*layer);
+    const auto                                layers   = object.layers();
+    const size_t                              at_once  = 2 * size_t(tbb::this_task_arena::max_concurrency());
+    std::vector<std::unique_ptr<LoadedLayer>> loaded;
+    const auto unload = [&loaded]() {
+        tbb::parallel_for(size_t(0), loaded.size(), [&loaded](size_t i) { loaded[i].reset(); });
+    };
+    for (size_t layer_index = 0; layer_index < layers.size(); ++layer_index) {
+        if (layer_index % at_once == 0) {
+            unload();
+            loaded.resize(std::min(at_once, layers.size() - layer_index));
+            tbb::parallel_for(size_t(0), loaded.size(), [&loaded, &layers, layer_index](size_t i) {
+                loaded[i] = std::make_unique<LoadedLayer>(*layers[layer_index + i]);
+            });
+        }
+        const Layer *layer = layers[layer_index];
         LayerTools &layer_tools = this->tools_for_layer(layer->print_z);
 
         m_object_all_layer_indices[&object].push_back(
@@ -940,6 +955,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
         layerCount++;
     }
+    unload();
 
     sort_remove_duplicates(firstLayerExtruders);
     const_cast<PrintObject&>(object).object_first_layer_wall_extruders = firstLayerExtruders;
