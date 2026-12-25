@@ -7759,7 +7759,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "hot_layer_after_pause" || key == "brace_tall_parts" || key == "fewer_filament_changes" || key == "skip_hidden_colors" ||
             key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls" ||
             key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness" || key == "one_piece_colors" ||
-            key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers")
+            key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers" ||
+            key == "layer_time_by_height")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

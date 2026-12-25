@@ -2707,7 +2707,8 @@
             "support_speed",
             "support_interface_speed",
             "small_support_perimeter_speed",
-            "small_support_perimeter_threshold"
+            "small_support_perimeter_threshold",
+            "layer_time_by_height"
           ],
           "lines": [
             {
@@ -2834,6 +2835,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3095",
               "modes": {
                 "small_support_perimeter_threshold": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "layer_time_by_height"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "layer_time_by_height": "Simple"
               }
             }
           ],
@@ -5472,6 +5482,7 @@
     "support_interface_speed": "Advanced",
     "small_support_perimeter_speed": "Advanced",
     "small_support_perimeter_threshold": "Advanced",
+    "layer_time_by_height": "Simple",
     "enable_overhang_speed": "Advanced",
     "slowdown_for_curled_perimeters": "Advanced",
     "overhang_1_4_speed": "Advanced",

@@ -8292,6 +8292,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("layer_time_by_height", coBool);
+    def->label    = L("Layer time follows layer height");
+    def->category = L("Speed");
+    def->tooltip  = L("The layer time in the filament settings is meant for 0.2 mm layers. Give thinner layers less time and "
+                      "thicker layers more, so small parts grow at the same speed and stay equally warm at any layer height. Small "
+                      "parts with fine layers print much faster.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("minimum_sparse_infill_area", coFloat);
     def->label = L("Minimum sparse infill threshold");
     def->category = L("Strength");

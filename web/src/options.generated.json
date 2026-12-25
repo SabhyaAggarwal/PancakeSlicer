@@ -14276,6 +14276,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "layer_time_by_height": {
+    "key": "layer_time_by_height",
+    "type": "Bool",
+    "label": "Layer time follows layer height",
+    "full_label": "",
+    "tooltip": "The layer time in the filament settings is meant for 0.2 mm layers. Give thinner layers less time and thicker layers more, so small parts grow at the same speed and stay equally warm at any layer height. Small parts with fine layers print much faster.",
+    "category": "Speed",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "minimum_sparse_infill_area": {
     "key": "minimum_sparse_infill_area",
     "type": "Float",
