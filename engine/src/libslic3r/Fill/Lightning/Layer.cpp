@@ -146,44 +146,71 @@ GroundingLocation Layer::getBestGroundingLocation
 
     NodeSPtr sub_tree{nullptr};
     coord_t  current_dist = getWeightedDistance(node_location, unsupported_location);
-    if (current_dist >= wall_supporting_radius) {
+    if (current_dist >= wall_supporting_radius && !tree_node_locator.empty()) {
         const coord_t search_radius = std::min(current_dist, within_dist);
         BoundingBox region(unsupported_location - Point(search_radius, search_radius), unsupported_location + Point(search_radius + locator_cell_size(), search_radius + locator_cell_size()));
         region.min = to_grid_point(region.min, current_outlines_bbox);
         region.max = to_grid_point(region.max, current_outlines_bbox);
 
-        Point      current_dist_grid_addr{std::numeric_limits<coord_t>::lowest(), std::numeric_limits<coord_t>::lowest()};
-        std::mutex current_dist_mutex;
-        tbb::parallel_for(tbb::blocked_range2d<coord_t>(region.min.y(), region.max.y(), region.min.x(), region.max.x()), [&current_dist, current_dist_copy = current_dist, &current_dist_mutex, &sub_tree, &current_dist_grid_addr, &exclude_tree = std::as_const(exclude_tree), &outline_locator = std::as_const(outline_locator), &supporting_radius = std::as_const(supporting_radius), &tree_node_locator = std::as_const(tree_node_locator), &unsupported_location = std::as_const(unsupported_location)](const tbb::blocked_range2d<coord_t> &range) -> void {
-            for (coord_t grid_addr_y = range.rows().begin(); grid_addr_y < range.rows().end(); ++grid_addr_y)
-                for (coord_t grid_addr_x = range.cols().begin(); grid_addr_x < range.cols().end(); ++grid_addr_x) {
-                    const Point local_grid_addr{grid_addr_x, grid_addr_y};
-                    NodeSPtr    local_sub_tree{nullptr};
-                    coord_t     local_current_dist = current_dist_copy;
-                    const auto  it_range           = tree_node_locator.equal_range(local_grid_addr);
-                    for (auto it = it_range.first; it != it_range.second; ++it) {
-                        const NodeSPtr candidate_sub_tree = it->second.lock();
-                        if ((candidate_sub_tree && candidate_sub_tree != exclude_tree) &&
-                            !(exclude_tree && exclude_tree->hasOffspring(candidate_sub_tree)) &&
+        auto search_cell = [&](coord_t grid_addr_x, coord_t grid_addr_y, coord_t &best_dist, NodeSPtr &best_tree, Point &best_addr) {
+            const Point local_grid_addr{grid_addr_x, grid_addr_y};
+            NodeSPtr    local_sub_tree{nullptr};
+            coord_t     local_current_dist = best_dist;
+            const auto  it_range           = tree_node_locator.equal_range(local_grid_addr);
+            for (auto it = it_range.first; it != it_range.second; ++it) {
+                const NodeSPtr candidate_sub_tree = it->second.lock();
+                if (!candidate_sub_tree || candidate_sub_tree == exclude_tree)
+                    continue;
+                const coord_t candidate_dist = candidate_sub_tree->getWeightedDistance(unsupported_location, supporting_radius);
+                if (candidate_dist < local_current_dist || (candidate_dist == local_current_dist && !local_sub_tree)) {
+                    if (candidate_dist < best_dist || (candidate_dist == best_dist &&
+                        (grid_addr_y < best_addr.y() || (grid_addr_y == best_addr.y() && grid_addr_x < best_addr.x())))) {
+                        if (!(exclude_tree && exclude_tree->hasOffspring(candidate_sub_tree)) &&
                             !polygonCollidesWithLineSegment(unsupported_location, candidate_sub_tree->getLocation(), outline_locator)) {
-                            if (const coord_t candidate_dist = candidate_sub_tree->getWeightedDistance(unsupported_location, supporting_radius); candidate_dist < local_current_dist) {
-                                local_current_dist = candidate_dist;
-                                local_sub_tree     = candidate_sub_tree;
-                            }
-                        }
-                    }
-                    {
-                        std::lock_guard<std::mutex> lock(current_dist_mutex);
-                        if (local_current_dist < current_dist ||
-                            (local_current_dist == current_dist && (grid_addr_y < current_dist_grid_addr.y() ||
-                              (grid_addr_y == current_dist_grid_addr.y() && grid_addr_x < current_dist_grid_addr.x())))) {
-                            current_dist           = local_current_dist;
-                            sub_tree               = local_sub_tree;
-                            current_dist_grid_addr = local_grid_addr;
+                            local_current_dist = candidate_dist;
+                            local_sub_tree     = candidate_sub_tree;
                         }
                     }
                 }
-        });
+            }
+            if (local_sub_tree && (local_current_dist < best_dist ||
+                (local_current_dist == best_dist && (grid_addr_y < best_addr.y() ||
+                  (grid_addr_y == best_addr.y() && grid_addr_x < best_addr.x()))))) {
+                best_dist = local_current_dist;
+                best_tree = std::move(local_sub_tree);
+                best_addr = local_grid_addr;
+            }
+        };
+
+        Point current_dist_grid_addr{std::numeric_limits<coord_t>::lowest(), std::numeric_limits<coord_t>::lowest()};
+        const int64_t n_cells = int64_t(std::max<coord_t>(0, region.max.y() - region.min.y())) *
+                                int64_t(std::max<coord_t>(0, region.max.x() - region.min.x()));
+        if (n_cells <= 64) {
+            for (coord_t grid_addr_y = region.min.y(); grid_addr_y < region.max.y(); ++grid_addr_y)
+                for (coord_t grid_addr_x = region.min.x(); grid_addr_x < region.max.x(); ++grid_addr_x)
+                    search_cell(grid_addr_x, grid_addr_y, current_dist, sub_tree, current_dist_grid_addr);
+        } else {
+            std::mutex current_dist_mutex;
+            tbb::parallel_for(tbb::blocked_range2d<coord_t>(region.min.y(), region.max.y(), region.min.x(), region.max.x()),
+                [&current_dist, current_dist_copy = current_dist, &current_dist_mutex, &sub_tree, &current_dist_grid_addr, &search_cell](const tbb::blocked_range2d<coord_t> &range) -> void {
+                    NodeSPtr chunk_sub_tree{nullptr};
+                    coord_t  chunk_dist = current_dist_copy;
+                    Point    chunk_addr{std::numeric_limits<coord_t>::lowest(), std::numeric_limits<coord_t>::lowest()};
+                    for (coord_t grid_addr_y = range.rows().begin(); grid_addr_y < range.rows().end(); ++grid_addr_y)
+                        for (coord_t grid_addr_x = range.cols().begin(); grid_addr_x < range.cols().end(); ++grid_addr_x)
+                            search_cell(grid_addr_x, grid_addr_y, chunk_dist, chunk_sub_tree, chunk_addr);
+                    if (chunk_sub_tree) {
+                        std::lock_guard<std::mutex> lock(current_dist_mutex);
+                        if (chunk_dist < current_dist ||
+                            (chunk_dist == current_dist && (chunk_addr.y() < current_dist_grid_addr.y() ||
+                              (chunk_addr.y() == current_dist_grid_addr.y() && chunk_addr.x() < current_dist_grid_addr.x())))) {
+                            current_dist           = chunk_dist;
+                            sub_tree               = std::move(chunk_sub_tree);
+                            current_dist_grid_addr = chunk_addr;
+                        }
+                    }
+                });
+        }
     }
 
     return ! sub_tree ?

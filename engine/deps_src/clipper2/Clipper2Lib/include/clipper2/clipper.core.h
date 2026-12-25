@@ -1043,6 +1043,11 @@ namespace Clipper2Lib {
   inline bool SegmentsIntersect(const Point64& seg1a, const Point64& seg1b,
     const Point64& seg2a, const Point64& seg2b, bool inclusive = false)
   {
+    if ((std::max)(seg1a.x, seg1b.x) < (std::min)(seg2a.x, seg2b.x) ||
+        (std::max)(seg2a.x, seg2b.x) < (std::min)(seg1a.x, seg1b.x) ||
+        (std::max)(seg1a.y, seg1b.y) < (std::min)(seg2a.y, seg2b.y) ||
+        (std::max)(seg2a.y, seg2b.y) < (std::min)(seg1a.y, seg1b.y))
+      return false;
     double dy1 = static_cast<double>(seg1b.y - seg1a.y);
     double dx1 = static_cast<double>(seg1b.x - seg1a.x);
     double dy2 = static_cast<double>(seg2b.y - seg2a.y);

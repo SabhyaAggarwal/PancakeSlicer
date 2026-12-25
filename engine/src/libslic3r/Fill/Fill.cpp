@@ -1327,7 +1327,7 @@ static int infill_body(const Layer &layer, const SurfaceFill &fill, const ExPoly
         for (size_t i = 0; i < layer.lslices.size() && i < layer.lslices_separated_component_ids.size(); ++i) {
             if (! layer.lslices_bboxes[i].overlap(box))
                 continue;
-            const double overlap = area(intersection_ex(layer.lslices[i], expoly));
+            const double overlap = area(intersection(layer.lslices[i], expoly));
             if (overlap > best_overlap) {
                 best_overlap = overlap;
                 body         = int(layer.lslices_separated_component_ids[i]);
@@ -1478,20 +1478,16 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 			params.can_reverse = false;
 		auto &dst_entities = m_regions[surface_fill.region_id]->fills.entities;
 		const size_t wo_floor_dst_size_before = dst_entities.size();
+		const GapFillTarget gap_fill_target = f->print_object_config->gap_fill_target.value;
+		const bool may_gap_fill =
+			gap_fill_target != gftNowhere &&
+			!(surface_fill.surface.surface_type == stInternalSolid && gap_fill_target != gftEverywhere) &&
+			!is_bridge(params.extrusion_role);
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
             const int body = infill_body(*this, surface_fill, expoly);
             f->set_bounding_box(body >= 0 ? this->object()->separated_body_bboxes()[body] : bbox);
             f->adapt_fill_octree = octrees ? octrees->get(body) : nullptr;
-
-            f->no_overlap_expolygons = intersection_ex(surface_fill.no_overlap_expolygons, ExPolygons() = {expoly}, ApplySafetyOffset::Yes);
-            if (params.symmetric_infill_y_axis) {
-                params.symmetric_y_axis = f->extended_object_bounding_box().center().x();
-                expoly.symmetric_y(params.symmetric_y_axis);
-            }
-
-			f->spacing = surface_fill.params.spacing;
-			surface_fill.surface.expolygon = std::move(expoly);
 
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
@@ -1507,6 +1503,21 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
                 if (f->layer_id > 0 && f->layer_id <= elefant_layers)
                     params.density = 1.0f - (1.0f - elefant_density) * (elefant_layers - (f->layer_id - 1)) / elefant_layers;
             }
+
+            if (!surface_fill.no_overlap_expolygons.empty() &&
+                (surface_fill.params.pattern == ipConcentricInternal || (may_gap_fill && params.density >= 1.f)))
+                f->no_overlap_expolygons = intersection_ex(surface_fill.no_overlap_expolygons, expoly, ApplySafetyOffset::Yes);
+            else
+                f->no_overlap_expolygons.clear();
+
+            if (params.symmetric_infill_y_axis) {
+                params.symmetric_y_axis = f->extended_object_bounding_box().center().x();
+                expoly.symmetric_y(params.symmetric_y_axis);
+            }
+
+			f->spacing = surface_fill.params.spacing;
+			surface_fill.surface.expolygon = std::move(expoly);
+
             ExtrusionEntitiesPtr &region_fills = m_regions[surface_fill.region_id]->fills.entities;
             const size_t fills_begin = region_fills.size();
 			f->fill_surface_extrusion(&surface_fill.surface,
