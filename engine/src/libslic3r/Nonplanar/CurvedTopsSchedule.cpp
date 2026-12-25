@@ -19,6 +19,7 @@
 #include <memory>
 #include "libslic3r/Print.hpp"
 
+#include <boost/container/small_vector.hpp>
 #include <boost/functional/hash.hpp>
 #include <boost/log/trivial.hpp>
 #include <tbb/enumerable_thread_specific.h>
@@ -669,13 +670,16 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
         [](const NonplanarClearanceModel::Box &a, const NonplanarClearanceModel::Box &b) { return a.bottom < b.bottom; });
     const double full_ring_reach = ring_reach + 0.5 + model.sample_step;
     std::vector<double> local_top(grid.cell_count(), -std::numeric_limits<double>::max());
-    for (int ix = grid.x0(); ix <= grid.x1(); ++ix)
+    tbb::parallel_for(grid.x0(), grid.x1() + 1, [&](int ix) {
         for (int iy = grid.y0(); iy <= grid.y1(); ++iy) {
             const size_t cell = size_t(grid.cell_slot(ix, iy));
             if (fine_zmax[cell] == -std::numeric_limits<double>::max()) continue;
+            double top = -std::numeric_limits<double>::max();
             grid.visit_cells((ix + 0.5) * fine_cell, (iy + 0.5) * fine_cell, full_ring_reach + 0.5 * fine_cell + 1e-6,
-                [&](size_t k) { local_top[cell] = std::max(local_top[cell], fine_zmax[k]); });
+                [&](size_t k) { top = std::max(top, fine_zmax[k]); });
+            local_top[cell] = top;
         }
+    });
     auto reach = [&](int t, double material_top = std::numeric_limits<double>::max()) {
         const Sample &tool = all[size_t(t)];
         if (std::min(zmax, material_top) - tool.z <= threshold) return 0.;
@@ -695,6 +699,24 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
         box_x_min = std::min(box_x_min, b.x_min); box_x_max = std::max(box_x_max, b.x_max);
         box_y_min = std::min(box_y_min, b.y_min); box_y_max = std::max(box_y_max, b.y_max);
     }
+    struct BoxReach { double floor; int x0, x1, y0, y1; };
+    auto boxes_around = [&](const Sample &s0) {
+        boost::container::small_vector<BoxReach, 16> out;
+        for (const NonplanarClearanceModel::Box &b : boxes_by_bottom)
+            out.push_back({ s0.z + b.bottom - model.safety_mm + model.contact_tolerance,
+                            coarse.index(s0.x + b.x_min - 0.5), coarse.index(s0.x + b.x_max + 0.5),
+                            coarse.index(s0.y + b.y_min - 0.5), coarse.index(s0.y + b.y_max + 0.5) });
+        return out;
+    };
+    auto covers = [](const auto &boxes, int cx, int cy, double top) {
+        for (const BoxReach &b : boxes) {
+            if (top <= b.floor)
+                break;
+            if (cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1)
+                return true;
+        }
+        return false;
+    };
     auto visit_boxes = [&](int t, auto &&f) {
         if (model.boxes.empty())
             return;
@@ -704,27 +726,15 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
             lowest_floor = std::min(lowest_floor, s0.z + b.bottom - model.safety_mm + model.contact_tolerance);
         if (zmax <= lowest_floor)
             return;
-        for (double cx = std::max(std::floor((s0.x + box_x_min - 0.5) / coarse_cell), double(coarse.x0()));
-             cx <= std::min(std::floor((s0.x + box_x_max + 0.5) / coarse_cell), double(coarse.x1())); cx += 1.)
-            for (double cy = std::max(std::floor((s0.y + box_y_min - 0.5) / coarse_cell), double(coarse.y0()));
-                 cy <= std::min(std::floor((s0.y + box_y_max + 0.5) / coarse_cell), double(coarse.y1())); cy += 1.) {
-                const double x = (cx + 0.5) * coarse_cell, y = (cy + 0.5) * coarse_cell;
-                const int k = coarse_key(x, y);
-                if (k < 0 || ! coarse_used[size_t(k)] || coarse_zmax[size_t(k)] <= lowest_floor)
+        const auto boxes = boxes_around(s0);
+        const int cx_hi = std::min(coarse.index(s0.x + box_x_max + 0.5), coarse.x1()), cy_hi = std::min(coarse.index(s0.y + box_y_max + 0.5), coarse.y1());
+        for (int cx = std::max(coarse.index(s0.x + box_x_min - 0.5), coarse.x0()); cx <= cx_hi; ++ cx)
+            for (int cy = std::max(coarse.index(s0.y + box_y_min - 0.5), coarse.y0()); cy <= cy_hi; ++ cy) {
+                const int k = coarse.cell_slot(cx, cy);
+                if (! coarse_used[size_t(k)] || coarse_zmax[size_t(k)] <= lowest_floor)
                     continue;
-                const double cell_zmax = coarse_zmax[size_t(k)];
-                bool covered = false;
-                for (const NonplanarClearanceModel::Box &b : boxes_by_bottom) {
-                    if (cell_zmax <= s0.z + b.bottom - model.safety_mm + model.contact_tolerance)
-                        break;
-                    if (cx >= std::floor((s0.x + b.x_min - 0.5) / coarse_cell) && cx <= std::floor((s0.x + b.x_max + 0.5) / coarse_cell) &&
-                        cy >= std::floor((s0.y + b.y_min - 0.5) / coarse_cell) && cy <= std::floor((s0.y + b.y_max + 0.5) / coarse_cell)) {
-                        covered = true;
-                        break;
-                    }
-                }
-                if (covered)
-                    coarse.visit_z(x, y, 0., s0.z + block_dz_min, std::numeric_limits<double>::max(), z_of, f);
+                if (covers(boxes, cx, cy, coarse_zmax[size_t(k)]))
+                    coarse.visit_z((cx + 0.5) * coarse_cell, (cy + 0.5) * coarse_cell, 0., s0.z + block_dz_min, std::numeric_limits<double>::max(), z_of, f);
             }
     };
     auto i_is_conformal = [&](int i) { return size_t(i) >= first_conformal; };
