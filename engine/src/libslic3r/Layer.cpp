@@ -185,6 +185,30 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls;
 }
 
+static SurfaceCollection reach_neighbours(const Layer &layer, const LayerRegionPtrs &group, const SurfaceCollection &slices)
+{
+    Polygons neighbours;
+    for (const LayerRegion *other : layer.regions())
+        if (std::find(group.begin(), group.end(), other) == group.end())
+            polygons_append(neighbours, to_polygons(other->slices.surfaces));
+    if (neighbours.empty())
+        return slices;
+    const Flow        flow  = group.front()->flow(frExternalPerimeter);
+    const float       reach = 0.5f * float(flow.scaled_width() - flow.scaled_spacing());
+    SurfaceCollection out;
+    for (const Surface &surface : slices.surfaces) {
+        const Polygons nearby = ClipperUtils::clip_clipper_polygons_with_subject_bbox(neighbours, get_extents(surface.expolygon).inflated(scale_(1.)));
+        Polygons       grown  = intersection(offset(surface.expolygon, reach), nearby);
+        if (surface.is_nonplanar() || grown.empty()) {
+            out.surfaces.emplace_back(surface);
+            continue;
+        }
+        append(grown, to_polygons(surface.expolygon));
+        out.append(union_safety_offset_ex(grown), surface);
+    }
+    return out;
+}
+
 void Layer::make_perimeters()
 {
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
@@ -228,7 +252,7 @@ void Layer::make_perimeters()
 
 	        if (layerms.size() == 1) {
 	            (*layerm)->fill_surfaces.surfaces.clear();
-                (*layerm)->make_perimeters((*layerm)->slices, {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
+                (*layerm)->make_perimeters(reach_neighbours(*this, {*layerm}, (*layerm)->slices), {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
 	            (*layerm)->fill_expolygons = to_expolygons((*layerm)->fill_surfaces.surfaces);
 	        } else {
 	            clear_generated_extrusions(*layerm);
@@ -249,7 +273,7 @@ void Layer::make_perimeters()
 
 	            SurfaceCollection fill_surfaces;
                 ExPolygons fill_no_overlap;
-	            layerm_config->make_perimeters(new_slices, layerms, &fill_surfaces, &fill_no_overlap);
+	            layerm_config->make_perimeters(reach_neighbours(*this, layerms, new_slices), layerms, &fill_surfaces, &fill_no_overlap);
 
 	            if (!fill_surfaces.surfaces.empty()) {
 	                for (LayerRegionPtrs::iterator l = layerms.begin(); l != layerms.end(); ++l) {

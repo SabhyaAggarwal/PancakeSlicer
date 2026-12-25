@@ -220,6 +220,11 @@ static bool has_fine_details(const ExPolygon &island, float line)
     return std::any_of(thin.begin(), thin.end(), [line](const ExPolygon &piece) { return piece.contour.length() > 8. * line; });
 }
 
+static bool is_enclosed(const ExPolygon &island, const ExPolygons &layer_outline)
+{
+    return diff_ex(offset_ex(island, float(scale_(0.05))), layer_outline).empty();
+}
+
 void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
                                             const PrintRegionConfig *config_override, bool planar_neighbours)
 {
@@ -287,12 +292,15 @@ void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, con
         g.lower_slices = &lower_slices;
     }
 
-    if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
-        g.process_arachne();
-    else if (region_config.fine_detail_walls.value && !spiral_mode && planar_neighbours) {
-        SurfaceCollection bulk, details;
+    const bool arachne = this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode;
+    SurfaceCollection bulk, details;
+    if (!arachne && !spiral_mode && planar_neighbours && (region_config.fine_detail_walls.value || this->layer()->regions().size() > 1))
         for (const Surface &surface : slices.surfaces)
-            (has_fine_details(surface.expolygon, float(g.ext_perimeter_flow.scaled_spacing())) ? details : bulk).surfaces.push_back(surface);
+            (has_fine_details(surface.expolygon, float(g.ext_perimeter_flow.scaled_spacing())) &&
+                     (region_config.fine_detail_walls.value || is_enclosed(surface.expolygon, this->layer()->lslices)) ? details : bulk).surfaces.push_back(surface);
+    if (arachne)
+        g.process_arachne();
+    else if (!details.empty()) {
         g.slices = &bulk;
         g.process_classic();
         g.slices = &details;
