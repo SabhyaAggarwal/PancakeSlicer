@@ -37,6 +37,10 @@ contextBridge.exposeInMainWorld('orcaDesktop', {
   showDeviceUi: (address: string | null, apiAddress?: string): Promise<void> => ipcRenderer.invoke('orca-desktop:device-ui', address, apiAddress),
   localAccess: (): Promise<{ enabled: boolean; printerControl: boolean; url: string; binaryPath: string }> => ipcRenderer.invoke('orca-desktop:local-access'),
   setLocalAccess: (opts: { enabled: boolean; printerControl: boolean }): Promise<{ enabled: boolean; printerControl: boolean; url: string; binaryPath: string }> => ipcRenderer.invoke('orca-desktop:set-local-access', opts),
+  settings: () => ipcRenderer.invoke('orca-desktop:settings'),
+  setSettings: (patch: object) => ipcRenderer.invoke('orca-desktop:set-settings', patch),
+  chooseEngine: (): Promise<string | null> => ipcRenderer.invoke('orca-desktop:choose-engine'),
+  restart: (): Promise<void> => ipcRenderer.invoke('orca-desktop:restart'),
   onBeforeClose(handler: () => Promise<void>) {
     beforeClose.add(handler);
     markCloseReady();
