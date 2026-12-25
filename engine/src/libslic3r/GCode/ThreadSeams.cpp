@@ -216,6 +216,7 @@ void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamD
                     groove->perimeter->seam_index = groove->seam_index;
                     groove->perimeter->final_seam_position = groove->seam;
                     groove->perimeter->finalized = true;
+                    groove->perimeter->in_thread = true;
                 }
         }
 }

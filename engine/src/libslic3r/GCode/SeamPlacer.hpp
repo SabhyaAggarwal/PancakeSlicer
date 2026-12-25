@@ -47,6 +47,7 @@ struct Perimeter {
   float flow_width{};
 
   bool finalized = false;
+  bool in_thread = false;
   Vec3f final_seam_position = Vec3f::Zero();
 
   std::optional<Vec3f> precise_seam_point;
