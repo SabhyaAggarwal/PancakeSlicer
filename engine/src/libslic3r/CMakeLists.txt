@@ -315,6 +315,7 @@ set(lisbslic3r_sources
     GCode/MoveArchive.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
+    GCode/WallContinuity.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
     GCode/WipeTower.cpp

@@ -29,6 +29,7 @@ public:
 private:
 	CoolingBuffer& operator=(const CoolingBuffer&) = delete;
     struct PendingLayer;
+    void        connect_walls();
     std::string release_layer();
     std::vector<PerExtruderAdjustments> parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos, bool &inverse_time, unsigned int &current_extruder);
     float       calculate_layer_slowdown(std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
@@ -43,8 +44,6 @@ private:
     float                       m_layer_time_ratio;
     size_t                      m_lookahead;
     std::vector<PendingLayer>   m_pending;
-    std::vector<float>          m_wall_speed_limits;
-    std::vector<float>          m_wall_lengths;
     float                       m_fan_layer_time;
     float                       m_min_layer_time;
 
