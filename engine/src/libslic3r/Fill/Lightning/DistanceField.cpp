@@ -71,7 +71,16 @@ DistanceField::DistanceField(const coord_t& radius, const Polygons& current_outl
                     if (contour.size() > 2) {
                         Point prev = contour.points.back();
                         for (const Point &p2 : contour.points) {
-                            d2   = std::min(d2, Line::distance_to_squared(sp, prev, p2));
+                            const coord_t min_x = std::min(prev.x(), p2.x());
+                            const coord_t max_x = std::max(prev.x(), p2.x());
+                            const coord_t min_y = std::min(prev.y(), p2.y());
+                            const coord_t max_y = std::max(prev.y(), p2.y());
+                            const double dx = sp.x() < min_x ? double(min_x - sp.x()) :
+                                              (sp.x() > max_x ? double(sp.x() - max_x) : 0.);
+                            const double dy = sp.y() < min_y ? double(min_y - sp.y()) :
+                                              (sp.y() > max_y ? double(sp.y() - max_y) : 0.);
+                            if (dx * dx + dy * dy < d2)
+                                d2 = std::min(d2, Line::distance_to_squared(sp, prev, p2));
                             prev = p2;
                         }
                     }
