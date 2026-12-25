@@ -80,6 +80,7 @@
 #include "format.hpp"
 #include "AABBTreeIndirect.hpp"
 #include "AABBTreeLines.hpp"
+#include "VerticalScan.hpp"
 #include "libslic3r.h"
 
 #include <algorithm>
@@ -110,6 +111,8 @@
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/concurrent_vector.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_invoke.h>
+#include <oneapi/tbb/parallel_pipeline.h>
 #include <string_view>
 #include <tuple>
 #include <unordered_set>
@@ -4487,38 +4490,35 @@ void PrintObject::bridge_over_infill()
                 vertical_lines[i].b = Point{x, y_max};
             }
 
-            auto anchors_and_walls_tree = AABBTreeLines::LinesDistancer<Line>{std::move(anchors)};
-            auto bridged_area_tree      = AABBTreeLines::LinesDistancer<Line>{to_lines(bridged_area)};
+            VerticalScan anchors_and_walls(std::move(anchors), vertical_lines);
+            VerticalScan bridged_area_walls(to_lines(bridged_area), vertical_lines);
 
             std::vector<std::vector<Line>> polygon_sections(n_vlines);
+            Points                         anchors_intersections;
             for (size_t i = 0; i < n_vlines; i++) {
-                auto area_intersections = bridged_area_tree.intersections_with_line<true>(vertical_lines[i]);
-                for (int intersection_idx = 0; intersection_idx < int(area_intersections.size()) - 1; intersection_idx++) {
-                    if (bridged_area_tree.outside(
-                            (area_intersections[intersection_idx].first + area_intersections[intersection_idx + 1].first) / 2) < 0) {
-                        polygon_sections[i].emplace_back(area_intersections[intersection_idx].first,
-                                                         area_intersections[intersection_idx + 1].first);
-                    }
-                }
-                auto anchors_intersections = anchors_and_walls_tree.intersections_with_line<true>(vertical_lines[i]);
+                const std::vector<char> inside = bridged_area_walls.inside_after(i);
+                for (size_t hit = 0; hit < inside.size(); ++hit)
+                    if (inside[hit])
+                        polygon_sections[i].emplace_back(bridged_area_walls.point(i, hit), bridged_area_walls.point(i, hit + 1));
+                if (polygon_sections[i].empty())
+                    continue;
+                anchors_intersections.clear();
+                for (size_t hit = 0; hit < anchors_and_walls.size(i); ++hit)
+                    anchors_intersections.emplace_back(anchors_and_walls.point(i, hit));
 
                 for (Line &section : polygon_sections[i]) {
                     const coord_t overlap = restore_anchors ? bridging_flow.scaled_width() + SCALED_EPSILON : 0;
                     auto maybe_below_anchor = std::upper_bound(anchors_intersections.rbegin(), anchors_intersections.rend(), section.a + Point{0, overlap},
-                                                               [](const Point &a, const std::pair<Point, size_t> &b) {
-                                                                   return a.y() > b.first.y();
-                                                               });
+                                                               [](const Point &a, const Point &b) { return a.y() > b.y(); });
                     if (maybe_below_anchor != anchors_intersections.rend()) {
-                        section.a = maybe_below_anchor->first;
+                        section.a = *maybe_below_anchor;
                         section.a.y() -= bridging_flow.scaled_width() * (0.5 + 0.5);
                     }
 
                     auto maybe_upper_anchor = std::upper_bound(anchors_intersections.begin(), anchors_intersections.end(), section.b - Point{0, overlap},
-                                                               [](const Point &a, const std::pair<Point, size_t> &b) {
-                                                                   return a.y() < b.first.y();
-                                                               });
+                                                               [](const Point &a, const Point &b) { return a.y() < b.y(); });
                     if (maybe_upper_anchor != anchors_intersections.end()) {
-                        section.b = maybe_upper_anchor->first;
+                        section.b = *maybe_upper_anchor;
                         section.b.y() += bridging_flow.scaled_width() * (0.5 + 0.5);
                     }
                 }
@@ -4621,54 +4621,92 @@ void PrintObject::bridge_over_infill()
         return expanded_bridged_area;
     };
 
+    struct LayerAreas
+    {
+        size_t    job_idx = 0;
+        coordf_t  spacing = 0.;
+        coordf_t  target_flow_height = 0.;
+        Polygons  deep_infill_area;
+        Polygons  lightning_area;
+        Polygons  expansion_area;
+        Polygons  total_fill_area;
+        Polygons  total_top_area;
+        float     fill_boundary_delta = 0.f;
+        Polylines fill_boundary;
+    };
+
+    auto gather_layer_areas = [po = static_cast<const PrintObject *>(this), target_flow_height_factor, &surfaces_by_layer,
+                               gather_areas_w_depth](size_t lidx) {
+        LayerAreas                     areas;
+        const Layer                   *layer    = po->get_layer(lidx);
+        std::vector<CandidateSurface> &surfaces = surfaces_by_layer.at(lidx);
+        std::sort(surfaces.begin(), surfaces.end(),
+                  [](const CandidateSurface &left, const CandidateSurface &right) {
+                      auto a = get_extents(left.new_polys);
+                      auto b = get_extents(right.new_polys);
+
+                      if (a.min.x() == b.min.x()) {
+                          return a.min.y() < b.min.y();
+                      };
+                      return a.min.x() < b.min.x();
+                  });
+        if (surfaces.size() > 2) {
+            Vec2d origin = get_extents(surfaces.front().new_polys).max.cast<double>();
+            std::stable_sort(surfaces.begin() + 1, surfaces.end(),
+                             [origin](const CandidateSurface &left, const CandidateSurface &right) {
+                                 auto a = get_extents(left.new_polys);
+                                 auto b = get_extents(right.new_polys);
+
+                                 return (origin - a.min.cast<double>()).squaredNorm() <
+                                        (origin - b.min.cast<double>()).squaredNorm();
+                             });
+        }
+
+        const Flow bridging_flow = surfaces.front().region->bridging_flow(frSolidInfill, true);
+        areas.spacing            = bridging_flow.scaled_spacing();
+        areas.target_flow_height = bridging_flow.height() * target_flow_height_factor;
+        areas.deep_infill_area   = gather_areas_w_depth(po, lidx, areas.target_flow_height);
+
+        for (const LayerRegion *region : layer->regions()) {
+            append(areas.total_top_area, to_polygons(region->fill_surfaces.filter_by_types({stTop})));
+            append(areas.expansion_area, to_polygons(region->fill_surfaces.filter_by_types({stInternal, stInternalSolid})));
+            append(areas.total_fill_area, to_polygons(region->fill_expolygons));
+            if (region->region().config().sparse_infill_pattern == ipLightning)
+                append(areas.lightning_area, to_polygons(region->fill_surfaces.filter_by_type(stInternal)));
+        }
+        areas.total_fill_area     = closing(areas.total_fill_area, float(SCALED_EPSILON));
+        areas.expansion_area      = closing(areas.expansion_area, float(SCALED_EPSILON));
+        areas.fill_boundary_delta = 1.3f * bridging_flow.scaled_spacing();
+        areas.fill_boundary       = to_polylines(expand(areas.total_fill_area, areas.fill_boundary_delta));
+        return areas;
+    };
+
     tbb::parallel_for(tbb::blocked_range<size_t>(0, clustered_layers_for_threads.size()), [po = static_cast<const PrintObject *>(this),
-                                                                                           target_flow_height_factor, &surfaces_by_layer,
-                                                                                           &clustered_layers_for_threads,
-                                                                                           gather_areas_w_depth, &infill_lines,
+                                                                                           &surfaces_by_layer, &clustered_layers_for_threads,
+                                                                                           gather_layer_areas, &infill_lines,
                                                                                            determine_bridging_angle,
                                                                                            construct_anchored_polygon](
                                                                                               tbb::blocked_range<size_t> r) {
         PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
         for (size_t cluster_idx = r.begin(); cluster_idx < r.end(); cluster_idx++) {
-            for (size_t job_idx = 0; job_idx < clustered_layers_for_threads[cluster_idx].size(); job_idx++) {
-                size_t       lidx  = clustered_layers_for_threads[cluster_idx][job_idx];
-                const Layer *layer = po->get_layer(lidx);
-                std::sort(surfaces_by_layer[lidx].begin(), surfaces_by_layer[lidx].end(),
-                          [](const CandidateSurface &left, const CandidateSurface &right) {
-                              auto a = get_extents(left.new_polys);
-                              auto b = get_extents(right.new_polys);
-
-                              if (a.min.x() == b.min.x()) {
-                                  return a.min.y() < b.min.y();
-                              };
-                              return a.min.x() < b.min.x();
-                          });
-                if (surfaces_by_layer[lidx].size() > 2) {
-                    Vec2d origin = get_extents(surfaces_by_layer[lidx].front().new_polys).max.cast<double>();
-                    std::stable_sort(surfaces_by_layer[lidx].begin() + 1, surfaces_by_layer[lidx].end(),
-                                     [origin](const CandidateSurface &left, const CandidateSurface &right) {
-                                         auto a = get_extents(left.new_polys);
-                                         auto b = get_extents(right.new_polys);
-
-                                         return (origin - a.min.cast<double>()).squaredNorm() <
-                                                (origin - b.min.cast<double>()).squaredNorm();
-                                     });
-                }
-
-                coordf_t spacing            = surfaces_by_layer[lidx].front().region->bridging_flow(frSolidInfill, true).scaled_spacing();
-                coordf_t target_flow_height = surfaces_by_layer[lidx].front().region->bridging_flow(frSolidInfill, true).height() *
-                                              target_flow_height_factor;
-                Polygons deep_infill_area = gather_areas_w_depth(po, lidx, target_flow_height);
+            const std::vector<size_t> &cluster = clustered_layers_for_threads[cluster_idx];
+            auto expand_layer = [&](LayerAreas &areas) {
+                const size_t   job_idx            = areas.job_idx;
+                const size_t   lidx               = cluster[job_idx];
+                const Layer   *layer              = po->get_layer(lidx);
+                const coordf_t spacing            = areas.spacing;
+                const coordf_t target_flow_height = areas.target_flow_height;
+                Polygons       deep_infill_area   = std::move(areas.deep_infill_area);
 
                 {
                     Polygons filled_polyons_on_lower_layers;
                     double   bottom_z = layer->print_z - target_flow_height - EPSILON;
                     if (job_idx > 0) {
                         for (int lower_job_idx = job_idx - 1; lower_job_idx >= 0; lower_job_idx--) {
-                            size_t       lower_layer_idx = clustered_layers_for_threads[cluster_idx][lower_job_idx];
+                            size_t       lower_layer_idx = cluster[lower_job_idx];
                             const Layer *lower_layer     = po->get_layer(lower_layer_idx);
                             if (lower_layer->print_z >= bottom_z) {
-                                for (const auto &c : surfaces_by_layer[lower_layer_idx]) {
+                                for (const auto &c : surfaces_by_layer.at(lower_layer_idx)) {
                                     filled_polyons_on_lower_layers.insert(filled_polyons_on_lower_layers.end(), c.new_polys.begin(),
                                                                           c.new_polys.end());
                                 }
@@ -4682,27 +4720,18 @@ void PrintObject::bridge_over_infill()
 
                 deep_infill_area = expand(deep_infill_area, spacing * 1.5);
 
-                Polygons lightning_area;
-                Polygons expansion_area;
-                Polygons total_fill_area;
-                Polygons total_top_area;
-                for (const LayerRegion *region : layer->regions()) {
-                    Polygons top_polys = to_polygons(region->fill_surfaces.filter_by_types({stTop}));
-                    total_top_area.insert(total_top_area.end(), top_polys.begin(), top_polys.end());
-                    Polygons internal_polys = to_polygons(region->fill_surfaces.filter_by_types({stInternal, stInternalSolid}));
-                    expansion_area.insert(expansion_area.end(), internal_polys.begin(), internal_polys.end());
-                    Polygons fill_polys = to_polygons(region->fill_expolygons);
-                    total_fill_area.insert(total_fill_area.end(), fill_polys.begin(), fill_polys.end());
-                    if (region->region().config().sparse_infill_pattern == ipLightning) {
-                        Polygons l = to_polygons(region->fill_surfaces.filter_by_type(stInternal));
-                        lightning_area.insert(lightning_area.end(), l.begin(), l.end());
-                    }
-                }
-                total_fill_area   = closing(total_fill_area, float(SCALED_EPSILON));
-                expansion_area    = closing(expansion_area, float(SCALED_EPSILON));
-                expansion_area    = intersection(expansion_area, deep_infill_area);
-                const Polylines anchors = intersection_pl(infill_lines[lidx - 1], shrink(expansion_area, spacing));
-                Polygons internal_unsupported_area = shrink(deep_infill_area, spacing * 4.5);
+                const Polygons &lightning_area  = areas.lightning_area;
+                const Polygons &total_fill_area = areas.total_fill_area;
+                const Polygons &total_top_area  = areas.total_top_area;
+                Polygons        expansion_area;
+                Polylines       anchors;
+                Polygons        internal_unsupported_area;
+                tbb::parallel_invoke(
+                    [&]() {
+                        expansion_area = intersection(areas.expansion_area, deep_infill_area);
+                        anchors        = intersection_pl(infill_lines.at(lidx - 1), shrink(expansion_area, spacing));
+                    },
+                    [&]() { internal_unsupported_area = shrink(deep_infill_area, spacing * 4.5); });
 
 #ifdef DEBUG_BRIDGE_OVER_INFILL
                 debug_draw(std::to_string(lidx) + "_" + std::to_string(cluster_idx) + "_" + std::to_string(job_idx) + "_" + "_total_area",
@@ -4710,8 +4739,8 @@ void PrintObject::bridge_over_infill()
 #endif
 
                 std::vector<CandidateSurface> expanded_surfaces;
-                expanded_surfaces.reserve(surfaces_by_layer[lidx].size());
-                for (const CandidateSurface &candidate : surfaces_by_layer[lidx]) {
+                expanded_surfaces.reserve(surfaces_by_layer.at(lidx).size());
+                for (const CandidateSurface &candidate : surfaces_by_layer.at(lidx)) {
                     const auto &region_config = candidate.region->region().config();
                     const bool turning_pattern = region_config.sparse_infill_pattern == ipHilbertCurve ||
                                                  region_config.sparse_infill_pattern == ipOctagramSpiral;
@@ -4724,16 +4753,24 @@ void PrintObject::bridge_over_infill()
                                             bridge_components.end());
                     Polygons area_to_be_bridge = to_polygons(std::move(bridge_components));
 
-                    Polygons limiting_area = union_(area_to_be_bridge, expansion_area);
-
                     if (area_to_be_bridge.empty())
                         continue;
 
-                    Polylines boundary_plines = to_polylines(expand(total_fill_area, 1.3f * flow.scaled_spacing()));
-                    {
-                        Polylines limiting_plines = to_polylines(expand(limiting_area, 0.3f * flow.scaled_spacing()));
-                        boundary_plines.insert(boundary_plines.end(), limiting_plines.begin(), limiting_plines.end());
-                    }
+                    Polygons    limiting_area;
+                    Polylines   boundary_plines;
+                    double      anchored_angle = -1.;
+                    const float boundary_delta = 1.3f * flow.scaled_spacing();
+                    tbb::parallel_invoke(
+                        [&]() {
+                            limiting_area   = union_(area_to_be_bridge, expansion_area);
+                            boundary_plines = boundary_delta == areas.fill_boundary_delta ? areas.fill_boundary :
+                                                                                            to_polylines(expand(total_fill_area, boundary_delta));
+                            append(boundary_plines, to_polylines(expand(limiting_area, 0.3f * flow.scaled_spacing())));
+                        },
+                        [&]() {
+                            if (!anchors.empty() && !turning_pattern)
+                                anchored_angle = determine_bridging_angle(area_to_be_bridge, to_lines(anchors));
+                        });
 
 #ifdef DEBUG_BRIDGE_OVER_INFILL
                     int r = rand();
@@ -4760,7 +4797,9 @@ void PrintObject::bridge_over_infill()
                             break;
                         }
                     }
-                    if (bridging_angle < 0.)
+                    if (!anchors.empty() && !turning_pattern)
+                        bridging_angle = anchored_angle;
+                    else if (bridging_angle < 0.)
                         bridging_angle = determine_bridging_angle(area_to_be_bridge, to_lines(anchors.empty() ? boundary_plines : anchors));
                     
                     if (candidate.region->region().config().internal_bridge_angle.value > 0) {
@@ -4817,9 +4856,24 @@ void PrintObject::bridge_over_infill()
                     expanded_surfaces.push_back(CandidateSurface(candidate.original_surface, candidate.layer_index, bridging_area,
                                                                  candidate.region, bridging_angle));
                 }
-                surfaces_by_layer[lidx].swap(expanded_surfaces);
-                expanded_surfaces.clear();
-            }
+                surfaces_by_layer.at(lidx).swap(expanded_surfaces);
+            };
+
+            size_t next_job = 0;
+            tbb::parallel_pipeline(2 * size_t(tbb::this_task_arena::max_concurrency()),
+                tbb::make_filter<void, size_t>(tbb::filter_mode::serial_in_order, [&cluster, &next_job](tbb::flow_control &control) -> size_t {
+                    if (next_job == cluster.size())
+                        control.stop();
+                    return next_job < cluster.size() ? next_job++ : next_job;
+                }) &
+                tbb::make_filter<size_t, std::shared_ptr<LayerAreas>>(tbb::filter_mode::parallel, [&cluster, &gather_layer_areas](size_t job_idx) {
+                    auto areas     = std::make_shared<LayerAreas>(gather_layer_areas(cluster[job_idx]));
+                    areas->job_idx = job_idx;
+                    return areas;
+                }) &
+                tbb::make_filter<std::shared_ptr<LayerAreas>, void>(tbb::filter_mode::serial_in_order, [&expand_layer](std::shared_ptr<LayerAreas> areas) {
+                    tbb::this_task_arena::isolate([&]() { expand_layer(*areas); });
+                }));
         }
     });
 

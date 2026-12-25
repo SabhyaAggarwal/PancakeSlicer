@@ -581,6 +581,7 @@ set(lisbslic3r_sources
     TriangulateWall.hpp
     utils.cpp
     Utils.hpp
+    VerticalScan.hpp
     VariableWidth.cpp
     VariableWidth.hpp
     Zipper.cpp
