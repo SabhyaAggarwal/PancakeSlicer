@@ -40,17 +40,19 @@ void settle_flat_faces(PrintObject &object)
     std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) { return a.lo < b.lo; });
     for (Layer *layer : object.layers()) {
         const float z  = float(layer->slice_z);
-        float       lo = std::numeric_limits<float>::max(), hi = -lo, area = 0.f;
+        float       lo = std::numeric_limits<float>::max(), hi = -lo, area = 0.f, below = 0.f;
         for (auto it = std::lower_bound(faces.begin(), faces.end(), z - 3.f * Reach, [](const Face &f, float v) { return f.lo < v; });
              it != faces.end() && it->lo <= z + Reach; ++it)
             if (it->hi >= z - Reach) {
                 lo = std::min(lo, it->lo);
                 hi = std::max(hi, it->hi);
                 area += it->area;
+                if (it->lo + it->hi < 2.f * z)
+                    below += it->area;
             }
         if (area < MinArea || lo >= z || hi < z)
             continue;
-        layer->slice_z = hi >= top ? hi + Reach : lo - Reach;
+        layer->slice_z = hi >= top || below > 0.5f * area ? hi + Reach : lo - Reach;
     }
 }
 
