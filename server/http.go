@@ -154,6 +154,7 @@ func newServer(c Config, jobs *JobManager, catalog *resolve.Catalog) (*Server, h
 	mux.HandleFunc("POST /api/patch-preview", s.createJob)
 	mux.HandleFunc("POST /api/top-surfaces", s.topSurfaces)
 	mux.HandleFunc("POST /api/top-surfaces/plan", s.createJob)
+	mux.HandleFunc("POST /api/stress/inspect", s.inspectStress)
 	mux.HandleFunc("GET /api/jobs/{id}", s.getJob)
 	mux.HandleFunc("DELETE /api/jobs/{id}", s.deleteJob)
 	mux.HandleFunc("GET /api/jobs/{id}/events", s.events)

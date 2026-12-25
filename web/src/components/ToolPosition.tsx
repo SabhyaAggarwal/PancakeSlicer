@@ -38,6 +38,10 @@ export default function ToolPosition({ data, at, view }: { data: PreviewData; at
       case 'jerk': return `Jerk: ${st.jerk[s].toFixed(1)}`;
       case 'pressure_advance': return `PA: ${st.pa[s].toFixed(4)}`;
       case 'nonplanar': return extrusion ? (st.shell[s] !== 0xff ? `Patch ${st.patch[s]}, shell ${st.shell[s] + 1}` : 'Planar') : NA;
+      case 'visible_lines': {
+        const change = data.visibleLines?.change[i] ?? NaN;
+        return Number.isNaN(change) ? NA : `Change: ${(change * 100).toFixed(0)}%`;
+      }
       case 'clearance': {
         const c = data.clearance[i];
         return c === undefined || Number.isNaN(c) ? 'Not checked' : Number.isFinite(c) ? `Clearance: ${c.toFixed(3)} mm` : 'Nothing within reach';

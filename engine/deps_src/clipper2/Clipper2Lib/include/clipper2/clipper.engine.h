@@ -52,14 +52,20 @@ namespace Clipper2Lib {
 			*static_cast<void**>(node) = free_;
 			free_ = node;
 		}
+		void Reuse();
 		void Reset();
 	private:
 		void Grow();
-		size_t node_size_, alignment_, count_ = 16;
+		size_t node_size_, alignment_, count_ = 64, first_bytes_ = 0;
 		char* next_ = nullptr;
 		char* end_ = nullptr;
 		void* free_ = nullptr;
 		std::vector<void*> chunks_;
+	};
+
+	struct PathView64 {
+		const int64_t* xy;
+		size_t count;
 	};
 
 	struct Scanline;
@@ -73,7 +79,7 @@ namespace Clipper2Lib {
 	//Note: all clipping operations except for Difference are commutative.
 	enum class ClipType { NoClip, Intersection, Union, Difference, Xor };
 
-	enum class PathType { Subject, Clip };
+	enum class PathType : uint8_t { Subject, Clip };
 	enum class JoinWith : uint8_t { NoJoin, Left, Right };
 
 	enum class VertexFlags : uint32_t {
@@ -151,28 +157,21 @@ namespace Clipper2Lib {
 	struct alignas(64) Active {
 		Point64 bot;
 		Point64 top;
-		int64_t curr_x = 0;		//current (updated at every new scanline)
+		int64_t curr_x = 0;
 		double dx = 0.0;
-		//AEL: 'active edge list' (Vatti's AET - active edge table)
-		//     a linked list of all edges (from left to right) that are present
-		//     (or 'active') within the current scanbeam (a horizontal 'beam' that
-		//     sweeps from bottom to top over the paths in the clipping operation).
 		Active* next_in_ael = nullptr;
 		Active* prev_in_ael = nullptr;
-		//SEL: 'sorted edge list' (Vatti's ST - sorted table)
-		//     linked list used when sorting edges into their new positions at the
-		//     top of scanbeams, but also (re)used to process horizontals.
-		Active* prev_in_sel = nullptr;
-		Active* next_in_sel = nullptr;
-		Active* jump = nullptr;
 		OutRec* outrec = nullptr;
 		Vertex* vertex_top = nullptr;
-		LocalMinima* local_min = nullptr;  // the bottom of an edge 'bound' (also Vatti)
-		int wind_dx = 1;			//1 or -1 depending on winding direction
+		LocalMinima* local_min = nullptr;
+		Active* next_in_sel = nullptr;
+		int wind_dx = 1;
 		int wind_cnt = 0;
-		int wind_cnt2 = 0;		//winding count of the opposite polytype
+		int wind_cnt2 = 0;
 		bool is_left_bound = false;
 		JoinWith join_with = JoinWith::NoJoin;
+		PathType polytype = PathType::Subject;
+		bool is_open = false;
 	};
 
 	struct LocalMinima {
@@ -234,6 +233,46 @@ namespace Clipper2Lib {
 		void AddPaths(const Paths64& paths, PathType polytype, bool is_open);
 	};
 
+	class PathIndex64 {
+	public:
+		PathIndex64(std::vector<PathView64> paths, PathType polytype, bool is_open);
+		~PathIndex64();
+		PathIndex64(const PathIndex64&) = delete;
+		PathIndex64& operator=(const PathIndex64&) = delete;
+		void BuildAll();
+		static bool WorthNarrowing(ClipType ct, const PathIndex64& subject, const PathIndex64& clip);
+	private:
+		friend class ClipperBase;
+		struct Bound {
+			int64_t y, x;
+			LocalMinima* minima;
+			Vertex* base;
+			size_t count;
+			size_t path;
+			size_t reach[2];
+			int64_t peak[2];
+		};
+		void AddBounds(size_t path, Vertex*& vertices);
+		void Finish();
+		void Collect(const Rect64& zone, int64_t start);
+		int64_t LevelBelow(int64_t y) const;
+		bool IsScanned(size_t path) const;
+		double Work(const Rect64& zone) const;
+		Vertex* FindTop(const Bound& bound, int side, int64_t y) const;
+		std::vector<PathView64> paths_;
+		PathType polytype_;
+		bool is_open_;
+		bool complete_ = false;
+		size_t vertex_count_ = 0;
+		Rect64 box_{ false };
+		std::vector<Rect64> boxes_;
+		Vertex* vertices_ = nullptr;
+		LocalMinimaList minima_;
+		NodeArena minima_nodes_{ sizeof(LocalMinima), alignof(LocalMinima) };
+		std::vector<Bound> bounds_;
+		std::vector<int64_t> levels_;
+	};
+
 	// ClipperBase -------------------------------------------------------------
 
 	class ClipperBase {
@@ -250,34 +289,50 @@ namespace Clipper2Lib {
 		NodeArena minima_nodes_{ sizeof(LocalMinima), alignof(LocalMinima) };
 		LocalMinimaList::iterator current_locmin_iter_;
 		std::vector<Vertex*> vertex_lists_;
+		Vertex* vertex_slab_ = nullptr;
+		size_t vertex_slab_cap_ = 0;
+		size_t vertex_slab_used_ = 0;
 		std::vector<int64_t> scanline_list_;
 		LocalMinimaList::const_iterator scanline_locmin_iter_;
 		std::vector<Active*> ending_edges_;
 		size_t ending_count_ = 0;
 		size_t active_count_ = 0;
 		bool beam_sorted_ = false;
+		struct LevelRange { const int64_t* next; const int64_t* end; };
+		LevelRange levels_[2] = {};
+		size_t side_active_[2] = {};
+		size_t side_minima_[2] = {};
+		int64_t near_left_ = 0;
+		int64_t near_right_ = 0;
+		bool near_exact_ = false;
 		NodeArena active_nodes_{ sizeof(Active), alignof(Active) };
 		NodeArena outpt_nodes_{ sizeof(OutPt), alignof(OutPt) };
+		NodeArena outrec_nodes_{ sizeof(OutRec), alignof(OutRec) };
 		IntersectNodeList intersect_nodes_;
+		std::vector<int64_t> beam_x_;
+		std::vector<Active*> beam_edges_;
+		std::vector<uint64_t> node_keys_;
         HorzSegmentList horz_seg_list_;
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
 		inline void InsertScanline(int64_t y);
-		Active* NewActive() { ++active_count_; return new (active_nodes_.Take()) Active(); }
+		Active* NewActive() { return new (active_nodes_.Take()) Active(); }
 		OutPt* NewOutPt(const Point64& pt, OutRec* outrec) { return new (outpt_nodes_.Take()) OutPt(pt, outrec); }
 		inline OutPt* DuplicateOp(OutPt* op, bool insert_after);
 		inline OutPt* DisposeOutPt(OutPt* op);
 		inline bool PopScanline(int64_t &y);
 		inline bool PopLocalMinima(int64_t y, LocalMinima*& local_minima);
 		void DisposeAllOutRecs();
+		void DisposeAllOutRecsReuse();
 		void DisposeVerticesAndLocalMinima();
+		void DisposeVerticesAndLocalMinimaReuse();
 		inline void AddLocMin(Vertex &vert, PathType polytype, bool is_open);
 		bool IsContributingClosed(const Active &e) const;
 		inline bool IsContributingOpen(const Active &e) const;
 		void SetWindCountForClosedPathEdge(Active &edge);
 		void SetWindCountForOpenPathEdge(Active &e);
 		void InsertLocalMinimaIntoAEL(int64_t bot_y);
-		void InsertLeftEdge(Active &e);
+		void InsertLeftEdge(Active &e, Active* hint = nullptr);
 		inline void PushHorz(Active &e);
 		inline bool PopHorz(Active *&e);
 		inline OutPt* StartOpenPath(Active &e, const Point64& pt);
@@ -288,7 +343,16 @@ namespace Clipper2Lib {
 		inline void DoIntersections(const int64_t top_y);
 		void AddNewIntersectNode(Active &e1, Active &e2, const int64_t top_y);
 		bool BuildIntersectList(const int64_t top_y);
+		void ApplyIntersectNode(IntersectNode& node);
 		void ProcessIntersectList();
+		void FinishIntersectList(const int64_t top_y);
+		void ProcessManyIntersections();
+		bool PackNodeKeys(int& index_bits);
+		bool ProcessNearIntersectList();
+		bool NodesKeepOrder() const;
+		bool PopNearScanline(int64_t& y);
+		bool StartNear(const PathIndex64* const (&sides)[2], const Rect64& zone, int64_t start);
+		bool NearFinished(ClipType ct) const;
 		void SwapPositionsInAEL(Active& edge1, Active& edge2);
 		OutRec* NewOutRec();
 		OutPt* AddOutPt(const Active &e, const Point64& pt);
@@ -323,6 +387,7 @@ namespace Clipper2Lib {
 		bool succeeded_ = true;
 		OutRecList outrec_list_; //pointers in case list memory reallocated
 		bool ExecuteInternal(ClipType ct, FillRule ft, bool use_polytrees);
+		bool ExecuteNearInternal(ClipType ct, FillRule ft, bool use_polytrees, PathIndex64& subject, PathIndex64& clip);
 		void CleanCollinear(OutRec* outrec);
 		bool CheckBounds(OutRec* outrec);
 		bool CheckSplitOwner(OutRec* outrec, OutRecList* splits);
@@ -331,9 +396,11 @@ namespace Clipper2Lib {
 		ZCallback64 zCallback_ = nullptr;
 		void SetZ(const Active& e1, const Active& e2, Point64& pt);
 #endif
-		void CleanUp();  // unlike Clear, CleanUp preserves added paths
+		void CleanUp();
+		void CleanUpReuse();
 		void AddPath(const Path64& path, PathType polytype, bool is_open);
 		void AddPaths(const Paths64& paths, PathType polytype, bool is_open);
+		void AddPaths64View(const PathView64* paths, size_t path_count, PathType polytype, bool is_open);
 	public:
 		virtual ~ClipperBase();
 		int ErrorCode() const { return error_code_; };
@@ -342,6 +409,7 @@ namespace Clipper2Lib {
 		void ReverseSolution(bool val) { reverse_solution_ = val; };
 		bool ReverseSolution() const { return reverse_solution_; };
 		void Clear();
+		void ClearReuse();
 		void AddReuseableData(const ReuseableDataContainer64& reuseable_data);
 #ifdef USINGZ
 		int64_t DefaultZ = 0;
@@ -418,7 +486,7 @@ namespace Clipper2Lib {
 
 		PolyPath64* operator [] (size_t index) const
 		{
-			return childs_[index].get(); //std::unique_ptr
+			return childs_[index].get();
 		}
 
 		PolyPath64* Child(size_t index) const
@@ -466,7 +534,6 @@ namespace Clipper2Lib {
 		double scale_;
 		PathD polygon_;
 	public:
-		using PolyPath::AddChild;
 		explicit PolyPathD(PolyPathD* parent = nullptr) : PolyPath(parent)
 		{
 			scale_ = parent ? parent->scale_ : 1.0;
@@ -505,6 +572,7 @@ namespace Clipper2Lib {
 		void SetScale(double value) { scale_ = value; }
 		double Scale() const { return scale_; }
 
+		using PolyPath::AddChild;
 		PolyPathD* AddChild(const Path64& path) override
 		{
 			return childs_.emplace_back(std::make_unique<PolyPathD>(this, path)).get();
@@ -537,8 +605,12 @@ namespace Clipper2Lib {
 
 	class Clipper64 : public ClipperBase
 	{
+	public:
+		using AllocPath64Fn = int64_t*(*)(void* ctx, size_t count, bool is_open);
+		using FinishPath64Fn = void(*)(void* ctx, size_t actual_count, bool is_open);
 	private:
 		void BuildPaths64(Paths64& solutionClosed, Paths64* solutionOpen);
+		void BuildPaths64Direct(void* ctx, AllocPath64Fn alloc_fn, FinishPath64Fn finish_fn, bool include_open);
 		void BuildTree64(PolyPath64& polytree, Paths64& open_paths);
 	public:
 #ifdef USINGZ
@@ -556,6 +628,18 @@ namespace Clipper2Lib {
 		void AddClip(const Paths64& clips)
 		{
 			AddPaths(clips, PathType::Clip, false);
+		}
+		void AddSubjectView(const PathView64* subjects, size_t count)
+		{
+			AddPaths64View(subjects, count, PathType::Subject, false);
+		}
+		void AddOpenSubjectView(const PathView64* open_subjects, size_t count)
+		{
+			AddPaths64View(open_subjects, count, PathType::Subject, true);
+		}
+		void AddClipView(const PathView64* clips, size_t count)
+		{
+			AddPaths64View(clips, count, PathType::Clip, false);
 		}
 
 		bool Execute(ClipType clip_type,
@@ -576,10 +660,40 @@ namespace Clipper2Lib {
 			return succeeded_;
 		}
 
+		bool ExecuteReuse(ClipType clip_type, FillRule fill_rule, Paths64& closed_paths)
+		{
+			closed_paths.clear();
+			if (ExecuteInternal(clip_type, fill_rule, false))
+				BuildPaths64(closed_paths, nullptr);
+			CleanUpReuse();
+			return succeeded_;
+		}
+
+		bool ExecuteDirectReuse(ClipType clip_type, FillRule fill_rule,
+			void* ctx, AllocPath64Fn alloc_fn, FinishPath64Fn finish_fn, bool include_open)
+		{
+			if (ExecuteInternal(clip_type, fill_rule, false))
+				BuildPaths64Direct(ctx, alloc_fn, finish_fn, include_open);
+			CleanUpReuse();
+			return succeeded_;
+		}
+
 		bool Execute(ClipType clip_type, FillRule fill_rule, PolyTree64& polytree)
 		{
 			Paths64 dummy;
 			return Execute(clip_type, fill_rule, polytree, dummy);
+		}
+
+		bool ExecuteReuse(ClipType clip_type, FillRule fill_rule, PolyTree64& polytree)
+		{
+			Paths64 dummy;
+			if (ExecuteInternal(clip_type, fill_rule, true))
+			{
+				polytree.Clear();
+				BuildTree64(polytree, dummy);
+			}
+			CleanUpReuse();
+			return succeeded_;
 		}
 
 		bool Execute(ClipType clip_type,
@@ -593,6 +707,38 @@ namespace Clipper2Lib {
 			}
 			CleanUp();
 			return succeeded_;
+		}
+
+		bool ExecuteNear(ClipType clip_type, FillRule fill_rule,
+			PathIndex64& subject, PathIndex64& clip, Paths64& closed_paths, Paths64& open_paths)
+		{
+			closed_paths.clear();
+			open_paths.clear();
+			const bool certain = ExecuteNearInternal(clip_type, fill_rule, false, subject, clip);
+			if (certain) BuildPaths64(closed_paths, &open_paths);
+			ClearReuse();
+			return certain;
+		}
+
+		bool ExecuteNear(ClipType clip_type, FillRule fill_rule,
+			PathIndex64& subject, PathIndex64& clip, Paths64& closed_paths)
+		{
+			Paths64 dummy;
+			return ExecuteNear(clip_type, fill_rule, subject, clip, closed_paths, dummy);
+		}
+
+		bool ExecuteNear(ClipType clip_type, FillRule fill_rule,
+			PathIndex64& subject, PathIndex64& clip, PolyTree64& polytree)
+		{
+			polytree.Clear();
+			const bool certain = ExecuteNearInternal(clip_type, fill_rule, true, subject, clip);
+			if (certain)
+			{
+				Paths64 dummy;
+				BuildTree64(polytree, dummy);
+			}
+			ClearReuse();
+			return certain;
 		}
 	};
 

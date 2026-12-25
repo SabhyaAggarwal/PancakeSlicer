@@ -623,41 +623,38 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             bool is_cruise_only(float distance) const { return std::abs(cruise_distance() - distance) < EPSILON; }
         };
 
-        struct TimeBlock
+        struct PlannedBlock
         {
-            struct Flags
-            {
-                bool recalculate{ false };
-                bool nominal_length{ false };
-                bool prepare_stage{ false };
-                bool nonplanar{ false };
-                bool arc_continuation{ false };
-            };
+            float distance{ 0.0f };
+            float acceleration{ 0.0f };
+            float max_entry_speed{ 0.0f };
+            float safe_feedrate{ 0.0f };
+            float smooth_acceleration{ 0.0f };
+            float smooth_cruise{ 0.0f };
+            FeedrateProfile feedrate_profile;
+            bool recalculate{ false };
+            bool nominal_length{ false };
 
+            Trapezoid trapezoid() const;
+            float final_speed(const Trapezoid& trapezoid) const;
+            float time(const Trapezoid& trapezoid) const {
+                return trapezoid.acceleration_time(feedrate_profile.entry, acceleration) +
+                       trapezoid.cruise_time() + trapezoid.deceleration_time(distance, acceleration);
+            }
+        };
+
+        struct TimeBlock : PlannedBlock
+        {
             EMoveType move_type{ EMoveType::Noop };
-            ExtrusionRole role{ erNone };
             SkipType skippable_type{ SkipType::stNone };
             unsigned int move_id{ 0 };
             unsigned int g1_line_id{ 0 };
             unsigned int remaining_internal_g1_lines{ 0 };
             unsigned int layer_id{ 0 };
-            float distance{ 0.0f };
-            float acceleration{ 0.0f };
-            float max_entry_speed{ 0.0f };
-            float safe_feedrate{ 0.0f };
             float feed_interval{ 0.0f };
-            float smooth_acceleration{ 0.0f };
-            float smooth_cruise{ 0.0f };
-            Flags flags;
-            FeedrateProfile feedrate_profile;
-            Trapezoid trapezoid;
-
-            void calculate_trapezoid();
-
-            float time() const {
-                return trapezoid.acceleration_time(feedrate_profile.entry, acceleration) +
-                       trapezoid.cruise_time() + trapezoid.deceleration_time(distance, acceleration);
-            }
+            bool prepare_stage{ false };
+            bool nonplanar{ false };
+            bool arc_continuation{ false };
         };
 
 
@@ -775,20 +772,28 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 }
             };
 
+            struct SpeedChange
+            {
+                Vec3f position{ Vec3f::Zero() };
+                float delta_extruder{ 0.0f };
+                float width{ 0.0f };
+                float height{ 0.0f };
+                float temperature{ 0.0f };
+                float fraction{ 0.0f };
+
+                void place(GCodeProcessorResult::MoveVertex& move, float actual_feedrate, bool compact) const;
+            };
+
+            static std::array<float, 2> speed_change_fractions(const PlannedBlock& block, const Trapezoid& trapezoid, const Vec3f& from, const Vec3f& to);
+            static SpeedChange speed_change(const GCodeProcessorResult::MoveVertex& from, const GCodeProcessorResult::MoveVertex& to,
+                                            float from_temperature, float to_temperature, float t);
+
             struct ActualSpeedMove
             {
                 unsigned int move_id{ 0 };
                 bool inserted{ false };
                 float actual_feedrate{ 0.0f };
-                Vec3f position{ Vec3f::Zero() };
-                float delta_extruder{ 0.0f };
-                float feedrate{ 0.0f };
-                float width{ 0.0f };
-                float height{ 0.0f };
-                float mm3_per_mm{ 0.0f };
-                float fan_speed{ 0.0f };
-                float temperature{ 0.0f };
-                float fraction{ 0.0f };
+                SpeedChange change;
             };
 
             bool enabled;
@@ -826,13 +831,24 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 static constexpr size_t PlannerBlocks = 32;
                 double             last_arrival{ 0. };
                 std::deque<double> starts;
-                float stall(const TimeBlock& block, double now);
+                float stall(float feed_interval, bool nonplanar, bool arc_continuation, double now);
             };
             HostFeed host_feed;
 
             void reset();
 
             static AdditionalBuffer merge_adjacent_additional_time_blocks(const AdditionalBuffer& buffer);
+
+            struct AdditionalTimes
+            {
+                AdditionalBuffer buffer;
+                size_t next{ 0 };
+
+                float add_to(float block_time, EMoveType move_type);
+            };
+            AdditionalTimes take_additional_times(float additional_time, EMoveType target_move_type) const;
+            void add_block_time(float block_time, bool prepare_stage, unsigned int layer_id);
+            void cache_line_time(unsigned int g1_line_id, unsigned int remaining_internal_g1_lines);
 
             void calculate_time(GCodeProcessorResult& result, PrintEstimatedStatistics::ETimeMode mode, size_t keep_last_n_blocks = 0, float additional_time = 0.0f, EMoveType target_move_type = EMoveType::Noop, bool is_final = false);
         };
@@ -923,6 +939,54 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             void cache_limits();
             void reset();
         };
+
+        struct MotionSettings
+        {
+            struct Limits
+            {
+                float max_speed[4];
+                float max_acceleration[4];
+                float base_acceleration[4];
+                float max_jerk[4];
+                float junction_deviation;
+                float min_extruding_rate;
+                float min_travel_rate;
+                float acceleration;
+                float retract_acceleration;
+                float travel_acceleration;
+                float extrude_factor;
+            };
+            struct Rotary
+            {
+                const ToolKinematics* kinematics;
+                const JointPose* delta;
+                double feed;
+                bool inverse_time;
+                std::array<float, 2> acceleration;
+                std::array<float, 2> jerk;
+            };
+
+            Limits limits[2];
+            float klipper_min_cruise_ratio;
+            GCodeFlavor flavor;
+            bool has_min_extruding_rate;
+            bool has_min_travel_rate;
+            bool marlin_junctions;
+            bool bambu;
+
+            float axis_jerk_with_jd(size_t mode, Axis axis, float acceleration) const;
+            float axis_jerk(size_t mode, Axis axis) const;
+            Vec3f xyz_jerk(size_t mode) const;
+            float junction_deviation(size_t mode, float acceleration) const;
+            float junction_acceleration(size_t mode, float acceleration, const Vec4f& junction_unit_vec) const;
+            float junction_speed(size_t mode, const PlannedBlock& block, const TimeMachine::State& prev, const TimeMachine::State& curr,
+                                 bool has_prev_move, const PlannedBlock* prev_block) const;
+            PlannedBlock plan(size_t mode, const AxisCoords& time_delta, float feedrate, EMoveType type, const TimeMachine::State& prev,
+                              TimeMachine::State& curr, const PlannedBlock* prev_block, const Rotary* rotary = nullptr) const;
+        };
+
+        struct Estimate;
+        struct Estimator;
 
         class PreCoolingInjector {
         public:
@@ -1164,33 +1228,13 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             int body{ -1 };
         };
         using MassLocator = std::function<MassLocation(const Vec3d &point, bool support)>;
-        struct ExtrudedMasses
+        struct MassStyle
         {
-            struct Style
-            {
-                Vec3d         offset;
-                Vec3d         half_height;
-                double        density;
-                float         height;
-                int           filament_id;
-                ExtrusionRole role;
-                size_t        layer;
-            };
-            struct Run
-            {
-                double start_x, start_y, start_z;
-                double end_z;
-                size_t style;
-                size_t count;
-            };
-            struct Move
-            {
-                double x, y;
-                float  volume;
-            };
-            std::vector<Style> styles;
-            std::vector<Run>   runs;
-            std::vector<Move>  moves;
+            Vec3d         offset;
+            Vec3d         half_height;
+            double        density;
+            ExtrusionRole role;
+            size_t        layer;
         };
 
     private:
@@ -1248,7 +1292,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         SkipType m_skippable_type{SkipType::stNone};
         int m_object_label_id{-1};
         MassLocator m_mass_locator;
-        ExtrudedMasses *m_deferred_masses{ nullptr };
         float m_print_z{0.0f};
         std::vector<float> m_remaining_volume;
         ExtruderTemps m_filament_nozzle_temp;
@@ -1346,12 +1389,28 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         Print* m_print{ nullptr };
         bool   m_marlin_junctions{ false };
+        MotionSettings m_motion;
+        bool   m_motion_stale{ true };
+        struct FilamentSection
+        {
+            int   id;
+            float diameter;
+            float radius;
+            float area;
+        };
+        FilamentSection m_filament_section;
+        bool            m_filament_stale{ true };
+        std::unique_ptr<Estimator> m_estimator;
+        Estimate* m_scan{ nullptr };
 
         GCodeProcessorResult m_result;
         static std::atomic<unsigned int> s_result_id;
 
     public:
+        using EstimatePtr = std::shared_ptr<Estimate>;
+
         GCodeProcessor();
+        ~GCodeProcessor();
         void init_filament_maps_and_nozzle_type_when_import_only_gcode();
         void ensure_nozzle_group_result(int min_filament_count);
         bool check_multi_extruder_gcode_valid(const int                         extruder_size,
@@ -1397,14 +1456,24 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer);
-        ExtrudedMasses process_parsed(const GCodeReader::ParsedBuffer& buffer);
+        EstimatePtr scan_layer(GCodeReader::ParsedBuffer& buffer);
+        void estimate_motion(Estimate& estimate) const;
+        void plan_speeds(Estimate& estimate);
+        void finish_moves(Estimate& estimate) const;
+        void commit(Estimate& estimate);
+        void place_moves(Estimate& estimate) const;
+        void settle(Estimate& estimate);
+        void add_object_masses(const Estimate& estimate);
+        static bool is_scanned(const Estimate& estimate);
+        bool is_compact() const { return m_compact; }
         template<typename TakeChunk> void take_spare_move_chunks(size_t count, TakeChunk take_chunk)
         {
+            if (m_compact)
+                return;
             GCodeProcessorResult::Moves::Chunk chunk;
             while (m_result.moves.spare_chunks() < count && take_chunk(chunk))
                 m_result.moves.add_spare_chunk(std::move(chunk));
         }
-        void add_object_masses(const ExtrudedMasses &extruded);
         void finalize(bool post_process);
 
         float get_time(PrintEstimatedStatistics::ETimeMode mode) const;
@@ -1437,7 +1506,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool detect_producer(const std::string_view comment);
 
         void process_G0(const GCodeReader::GCodeLine& line);
-        void process_G1(const GCodeReader::GCodeLine& line, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt);
+        void process_G1(const GCodeReader::GCodeLine& line);
         void process_rotary_G1(const GCodeReader::GCodeLine& line);
         void process_G93(const GCodeReader::GCodeLine&) { m_inverse_time = true; }
         void process_G94(const GCodeReader::GCodeLine&) { m_inverse_time = false; }
@@ -1445,9 +1514,44 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             G1,
             G2G3,
         };
-        void process_G1(const std::array<std::optional<double>, 4>& axes = { std::nullopt, std::nullopt, std::nullopt, std::nullopt },
-            const std::optional<double>& feedrate = std::nullopt, G1DiscretizationOrigin origin = G1DiscretizationOrigin::G1,
-            const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt);
+        struct MoveTarget
+        {
+            std::array<double, 5> values{ 0., 0., 0., 0., 0. };
+            uint32_t              mask{ 0 };
+
+            MoveTarget() = default;
+            template<typename Line> explicit MoveTarget(const Line& line)
+            {
+                for (size_t axis = X; axis <= F; ++axis)
+                    if (line.has(static_cast<Axis>(axis)))
+                        set(static_cast<Axis>(axis), double(line.value(static_cast<Axis>(axis))));
+            }
+            explicit MoveTarget(const GCodeReader::ParsedBuffer::Line& line) : mask(line.mask)
+            {
+                for (size_t axis = X; axis <= F; ++axis)
+                    values[axis] = double(line.axis[axis]);
+            }
+            bool has(Axis axis) const { return (mask >> int(axis) & 1) != 0; }
+            void set(Axis axis, double value)
+            {
+                values[axis] = value;
+                mask |= 1u << int(axis);
+            }
+        };
+        struct StepFlags
+        {
+            enum : unsigned char { Step = 1, OnPrevious = 2, FollowsBlock = 4, ArcContinuation = 8, StealthArcContinuation = 16, OwnVertex = 32, Timed = 64 };
+        };
+        struct ScannedStep
+        {
+            AxisCoords    delta;
+            unsigned int  remaining_internal_g1_lines;
+            unsigned char flags;
+        };
+        void process_G1(const MoveTarget& target, G1DiscretizationOrigin origin = G1DiscretizationOrigin::G1, unsigned int remaining_internal_g1_lines = 0);
+        template<bool Scanned> void move_to(const MoveTarget& target, G1DiscretizationOrigin origin, unsigned int remaining_internal_g1_lines);
+        size_t scan_lines(const GCodeReader::ParsedBuffer& buffer);
+        void process_command(const std::string_view cmd, const GCodeReader::GCodeLine& line, bool producers_enabled);
 
         void process_G2_G3(const GCodeReader::GCodeLine& line, bool clockwise);
 
@@ -1553,43 +1657,45 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             const MultiNozzleUtils::NozzleGroupResultBase &group, int id, int nozzle_id) const;
         int  get_machine_config_idx() const;
         bool use_multi_nozzle_change_time_model() const;
+        void add_tool_change_time(float extra_time);
 
         void run_post_process();
 
         void run_second_pass_injection();
         void handle_offsets_of_second_process(const TimeProcessor::InsertedLinesMap& inserted_operation_lines);
 
-        void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
-        unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state);
+        const MotionSettings& motion_settings();
+        bool estimates(size_t mode) const { return m_time_processor.machines[mode].enabled; }
+        void settings_changed();
+        void add_record(EMoveType type, const AxisCoords& delta, const ScannedStep* step);
+        unsigned int add_style(EMoveType type, size_t axes);
+        GCodeProcessorResult::MoveState move_state(EMoveType type, size_t axes);
+        FilamentSection filament_section(int filament_id) const;
+        Vec3f vertex_position(const AxisCoords& end, bool fixed_z, unsigned char filament_id) const;
+        void add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type);
+        void start_estimator();
+        void stop_estimator();
+        void add_parts(Estimate& estimate);
+        void process_serially(Estimate& estimate);
+        Vec3f last_move_position() const;
+
+        void store_move_vertex(EMoveType type);
+        template<bool Scanned> void store_vertex(EMoveType type, const AxisCoords& delta, const ScannedStep* step = nullptr);
+        unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state, bool scanned);
         void archive_finished_moves(bool is_final);
+        MoveArchive& move_archive();
         bool keep_joints() const { return m_tool_kinematics != nullptr || m_keep_tips; }
-        void add_object_mass(int filament_id, float volume);
-        void add_object_mass(const ExtrudedMasses::Style &style, const Vec3d &start, const Vec3d &end, float volume);
+        static bool has_object_mass(ExtrusionRole role, float volume);
+        MassStyle mass_style(int filament_id, ExtrusionRole role, float height, size_t layer) const;
+        void add_object_mass(const MassStyle &style, const Vec3d &start, const Vec3d &end, float volume);
         void finalize_object_masses();
 
         void set_extrusion_role(ExtrusionRole role);
         void set_skippable_type(const std::string_view type);
 
-        float minimum_feedrate(PrintEstimatedStatistics::ETimeMode mode, float feedrate) const;
-        float minimum_travel_feedrate(PrintEstimatedStatistics::ETimeMode mode, float feedrate) const;
-        float get_axis_max_feedrate(PrintEstimatedStatistics::ETimeMode mode, Axis axis) const;
-        float get_axis_max_feedrate(PrintEstimatedStatistics::ETimeMode mode, Axis axis, int machine_idx) const;
-        float get_axis_max_acceleration(PrintEstimatedStatistics::ETimeMode mode, Axis axis) const;
-        float get_axis_max_acceleration(PrintEstimatedStatistics::ETimeMode mode, Axis axis, int machine_idx) const;
-        float get_axis_max_jerk_with_jd(PrintEstimatedStatistics::ETimeMode mode, Axis axis, float acceleration) const;
-        float get_axis_max_jerk_with_jd(PrintEstimatedStatistics::ETimeMode mode, Axis axis) const;
-        float get_junction_deviation(PrintEstimatedStatistics::ETimeMode mode, float acceleration) const;
-        float calc_junction_acceleration(const TimeBlock& block, const Vec4f& junction_unit_vec,
-                                         PrintEstimatedStatistics::ETimeMode mode) const;
-        float calc_vmax_junction_deviation(const TimeBlock& block, const TimeMachine::State& prev,
-                                           const TimeMachine::State& curr, bool has_prev_move,
-                                           PrintEstimatedStatistics::ETimeMode mode,
-                                           const TimeBlock* prev_block = nullptr) const;
-        float get_axis_max_jerk(PrintEstimatedStatistics::ETimeMode mode, Axis axis) const;
-        Vec3f get_xyz_max_jerk(PrintEstimatedStatistics::ETimeMode mode) const;
         float get_retract_acceleration(PrintEstimatedStatistics::ETimeMode mode) const;
         void  set_retract_acceleration(PrintEstimatedStatistics::ETimeMode mode, float value);
-    float get_acceleration(PrintEstimatedStatistics::ETimeMode mode) const;
+        float get_acceleration(PrintEstimatedStatistics::ETimeMode mode) const;
         void  set_acceleration(PrintEstimatedStatistics::ETimeMode mode, float value);
         float get_travel_acceleration(PrintEstimatedStatistics::ETimeMode mode) const;
         void  set_travel_acceleration(PrintEstimatedStatistics::ETimeMode mode, float value);

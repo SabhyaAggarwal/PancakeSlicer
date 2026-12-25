@@ -163,6 +163,7 @@ set(lisbslic3r_sources
     Circle.cpp
     Circle.hpp
     ChunkedVector.hpp
+    ClipperPrepared.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
     ClipperZUtils.cpp
@@ -347,6 +348,7 @@ set(lisbslic3r_sources
     GCode/TimelapsePosPicker.hpp
     GCode.cpp
     GCode/ExtrusionProcessor.hpp
+    GCode/OverhangFade.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
     GCode/GCodeProcessor.cpp
@@ -355,6 +357,7 @@ set(lisbslic3r_sources
     GCode.hpp
     GCode/PchipInterpolatorHelper.cpp
     GCode/PchipInterpolatorHelper.hpp
+    GCode/PlainDecimal.hpp
     GCode/PressureEqualizer.cpp
     GCode/PressureEqualizer.hpp
     GCode/PrintExtents.cpp
@@ -385,8 +388,11 @@ set(lisbslic3r_sources
     GCode/ToolOrdering.hpp
     GCode/MoveArchive.cpp
     GCode/MoveArchive.hpp
+    GCode/TimeEstimate.cpp
+    GCode/TimeEstimate.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
+    GCode/WallContinuity.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
     GCode/WipeTower.cpp
@@ -411,6 +417,8 @@ set(lisbslic3r_sources
     Geometry/Voronoi.hpp
     Geometry/VoronoiOffset.cpp
     Geometry/VoronoiOffset.hpp
+    Geometry/VoronoiCircles.hpp
+    Geometry/VoronoiSweep.hpp
     Geometry/VoronoiTraits.hpp
     Geometry/VoronoiUtilsCgal.cpp
     Geometry/VoronoiUtilsCgal.hpp
@@ -658,6 +666,7 @@ set(lisbslic3r_sources
     TriangulateWall.hpp
     utils.cpp
     Utils.hpp
+    VerticalScan.hpp
     VariableWidth.cpp
     VariableWidth.hpp
     Zipper.cpp

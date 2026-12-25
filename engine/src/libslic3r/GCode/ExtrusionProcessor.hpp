@@ -441,13 +441,15 @@ private:
     mutable size_t                  m_next_line{0};
 };
 
-inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true)
+inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true, bool distances = true)
 {
     PrecomputedOverhangLayer out{object, &layer,
                                  std::make_shared<const OutlineDistancer<Linef3>>(to_unscaled_linesf3(layer.lower_layer->lslices)),
                                  curled_lines ? std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
                                                 nullptr,
                                  {}, {}, {}};
+    if (!distances)
+        return out;
     const OutlineDistancer<Linef3> &lower = *out.lower_boundaries;
     size_t                          nearest_line = size_t(-1);
     LineProbes                      line_probes;
@@ -559,14 +561,16 @@ class ExtrusionQualityEstimator
     std::unordered_map<const PrintObject*, std::shared_ptr<const CurledLines>> prev_curled_extrusions;
     std::unordered_map<const PrintObject*, const Layer*>                      prev_layer_sources;
     std::unordered_map<const PrintObject*, const Layer*>                      last_prepared_layers;
-    std::vector<PrecomputedOverhangLayer>                                     precomputed_layers;
-    const PrintObject                                                        *current_object;
+    std::shared_ptr<const std::vector<PrecomputedOverhangLayer>>              precomputed_layers;
+    const PrintObject                                                        *current_object{ nullptr };
 
     const PrecomputedOverhangLayer *precomputed_for(const PrintObject *object) const
     {
-        auto it = std::find_if(precomputed_layers.begin(), precomputed_layers.end(),
+        if (!precomputed_layers)
+            return nullptr;
+        auto it = std::find_if(precomputed_layers->begin(), precomputed_layers->end(),
                                [object](const PrecomputedOverhangLayer &layer) { return layer.object == object; });
-        return it == precomputed_layers.end() ? nullptr : &*it;
+        return it == precomputed_layers->end() ? nullptr : &*it;
     }
 
     template<typename T> static const T &or_empty(const std::shared_ptr<const T> &tree)
@@ -575,15 +579,52 @@ class ExtrusionQualityEstimator
         return tree ? *tree : empty;
     }
 
+    static bool lies_covered(const Boundaries &below, const Points3 &points, float width, float covered)
+    {
+        constexpr double margin = 0.001;
+        const double     radius = 0.5 * double(width) - double(covered) + margin;
+        if (radius <= margin || std::any_of(points.begin(), points.end(), [](const Point3 &point) { return point.z() != 0; }))
+            return false;
+        const auto at = [](const Point3 &point) { return Vec2d(unscaled(point.to_point())); };
+        size_t     nearest_line = size_t(-1);
+        if (!(below.distance<true>(Vec3d(unscaled(points.front())), nearest_line) < -radius))
+            return false;
+        Vec2d from = at(points.front());
+        for (size_t i = 1; i < points.size(); ++i) {
+            const Vec2d to = at(points[i]);
+            if (!below.clear_along(from, to, radius))
+                return false;
+            from = to;
+        }
+        return true;
+    }
+
 public:
     void set_current_object(const PrintObject *object) { current_object = object; }
+    const PrintObject *get_current_object() const { return current_object; }
+
+    void assume_prepared(const PrintObject *object, const Layer *layer) { last_prepared_layers[object] = layer; }
+    const Layer *previous_layer(const PrintObject *object) const
+    {
+        const auto it = prev_layer_sources.find(object);
+        return it == prev_layer_sources.end() ? nullptr : it->second;
+    }
+    void forget_layers()
+    {
+        prev_layer_boundaries.clear();
+        prev_curled_extrusions.clear();
+        prev_layer_sources.clear();
+        last_prepared_layers.clear();
+        precomputed_layers.reset();
+    }
 
     bool holds(const Layer *layer) const
     {
         return std::any_of(last_prepared_layers.begin(), last_prepared_layers.end(), [layer](const auto &last) { return last.second == layer; });
     }
 
-    void set_precomputed_layers(std::vector<PrecomputedOverhangLayer> &&layers) { precomputed_layers = std::move(layers); }
+    void set_precomputed_layers(std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> layers) { precomputed_layers = std::move(layers); }
+    void set_precomputed_layers(std::vector<PrecomputedOverhangLayer> &&layers) { precomputed_layers = std::make_shared<const std::vector<PrecomputedOverhangLayer>>(std::move(layers)); }
 
     void prepare_for_new_layer(const PrintObject * obj, const Layer *layer)
     {
@@ -623,10 +664,22 @@ public:
 
         const PrecomputedOverhangLayer *known = nullptr;
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
-            precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
+            precomputed != nullptr && !precomputed->distances.empty() && precomputed->layer->lower_layer == prev_layer_sources[current_object])
             known = precomputed;
         const Boundaries  &prev_boundaries = or_empty(prev_layer_boundaries[current_object]);
         const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
+        if (!slowdown_for_curled_edges || prev_curled.get_lines().empty()) {
+            const float covered = std::min({ speed_sections.sections.front().first, 0.5f * path.width,
+                                             fan_overlap_threshold >= 0.f ? (1.f - fan_overlap_threshold) * path.width : 0.5f * path.width });
+            if (lies_covered(prev_boundaries, path.polyline.points, path.width, covered)) {
+                const float                 speed = std::min(calculate_speed(-path.width), original_speed);
+                std::vector<ProcessedPoint> covered_points;
+                covered_points.reserve(path.polyline.points.size());
+                for (const Point3 &point : path.polyline.points)
+                    covered_points.push_back({ Point3(scaled(Eigen::Matrix<double, 3, 1, Eigen::DontAlign>(unscaled(point)))), speed, 2.f });
+                return covered_points;
+            }
+        }
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                smallest_distance_with_lower_speed, effective_speed, fan_overlap_threshold,

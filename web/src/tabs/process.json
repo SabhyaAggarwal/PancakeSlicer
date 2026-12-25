@@ -2889,6 +2889,7 @@
             "overhang_2_4_speed",
             "overhang_3_4_speed",
             "overhang_4_4_speed",
+            "max_overhang_speed_recovery",
             "bridge_speed",
             "internal_bridge_speed"
           ],
@@ -2926,6 +2927,15 @@
                 "overhang_2_4_speed": "Advanced",
                 "overhang_3_4_speed": "Advanced",
                 "overhang_4_4_speed": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "max_overhang_speed_recovery"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp:3106",
+              "modes": {
+                "max_overhang_speed_recovery": "Advanced"
               }
             },
             {
@@ -3236,7 +3246,9 @@
           "options": [
             "max_volumetric_extrusion_rate_slope",
             "max_volumetric_extrusion_rate_slope_segment_length",
-            "extrusion_rate_smoothing_external_perimeter_only"
+            "extrusion_rate_smoothing_external_perimeter_only",
+            "max_outer_wall_speed_change",
+            "max_layer_time_change"
           ],
           "lines": [
             {
@@ -3264,6 +3276,24 @@
               "source": "src/slic3r/GUI/Tab.cpp:3147",
               "modes": {
                 "extrusion_rate_smoothing_external_perimeter_only": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "max_outer_wall_speed_change"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp:3147",
+              "modes": {
+                "max_outer_wall_speed_change": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "max_layer_time_change"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp:3147",
+              "modes": {
+                "max_layer_time_change": "Advanced"
               }
             }
           ],
@@ -5562,6 +5592,7 @@
     "overhang_2_4_speed": "Advanced",
     "overhang_3_4_speed": "Advanced",
     "overhang_4_4_speed": "Advanced",
+    "max_overhang_speed_recovery": "Advanced",
     "bridge_speed": "Advanced",
     "internal_bridge_speed": "Advanced",
     "travel_speed": "Advanced",
@@ -5592,6 +5623,8 @@
     "max_volumetric_extrusion_rate_slope": "Advanced",
     "max_volumetric_extrusion_rate_slope_segment_length": "Advanced",
     "extrusion_rate_smoothing_external_perimeter_only": "Advanced",
+    "max_outer_wall_speed_change": "Advanced",
+    "max_layer_time_change": "Advanced",
     "enable_support": "Simple",
     "support_type": "Simple",
     "nonplanar_auto_support": "Advanced",
@@ -8635,7 +8668,8 @@
     },
     {
       "options": [
-        "overhang_4_4_speed"
+        "overhang_4_4_speed",
+        "max_overhang_speed_recovery"
       ],
       "condition": "(enable_overhang_speed)",
       "effect": "visible",

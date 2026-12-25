@@ -56,6 +56,7 @@
 
 #include <boost/log/trivial.hpp>
 
+#include <tbb/concurrent_unordered_map.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_for_each.h>
 #include <tbb/spin_mutex.h>
@@ -664,14 +665,59 @@ static std::optional<std::pair<Point, size_t>> polyline_sample_next_point_at_dis
     return result;
 }
 
-[[nodiscard]] static Polygons safe_offset_inc(const Polygons& me, coord_t distance, const Polygons& collision, coord_t safe_step_size, coord_t last_step_offset_without_check, size_t min_amount_offset)
+class BoxedPolygons
+{
+public:
+    explicit BoxedPolygons(const Polygons &polygons) : m_polygons(&polygons)
+    {
+        m_boxes.reserve(polygons.size());
+        for (const Polygon &polygon : polygons)
+            m_boxes.emplace_back(get_extents(polygon));
+    }
+
+    Polygons clipped(const BoundingBox &bbox) const
+    {
+        Polygons out;
+        for (size_t i = 0; i < m_boxes.size(); ++ i)
+            if (m_boxes[i].overlap(bbox))
+                if (Polygon polygon = ClipperUtils::clip_clipper_polygon_with_subject_bbox((*m_polygons)[i], bbox); ! polygon.empty())
+                    out.emplace_back(std::move(polygon));
+        return out;
+    }
+
+private:
+    const Polygons          *m_polygons;
+    std::vector<BoundingBox> m_boxes;
+};
+
+class BoxedPolygonsCache
+{
+public:
+    const BoxedPolygons& get(const Polygons &polygons)
+    {
+        auto it = m_items.find(&polygons);
+        return it != m_items.end() ? it->second : m_items.emplace(&polygons, BoxedPolygons(polygons)).first->second;
+    }
+
+    Polygons diff_clipped(const Polygons &subject, const Polygons &clip, ApplySafetyOffset do_safety_offset = ApplySafetyOffset::No)
+    {
+        return diff(subject, this->get(clip).clipped(get_extents(subject).inflated(SCALED_EPSILON)), do_safety_offset);
+    }
+
+private:
+    tbb::concurrent_unordered_map<const Polygons*, BoxedPolygons> m_items;
+};
+
+[[nodiscard]] static Polygons safe_offset_inc(const Polygons& me, coord_t distance, const Polygons& collision, coord_t safe_step_size, coord_t last_step_offset_without_check, size_t min_amount_offset, BoxedPolygonsCache *boxed = nullptr)
 {
     bool do_final_difference = last_step_offset_without_check == 0;
     Polygons ret = safe_union(me);
     Polygons collision_trimmed_buffer;
-    auto collision_trimmed = [&collision_trimmed_buffer, &collision, &ret, distance]() -> const Polygons& {
-        if (collision_trimmed_buffer.empty() && ! collision.empty())
-            collision_trimmed_buffer = ClipperUtils::clip_clipper_polygons_with_subject_bbox(collision, get_extents(ret).inflated(std::max((coord_t)0, distance) + SCALED_EPSILON));
+    auto collision_trimmed = [&collision_trimmed_buffer, &collision, boxed, &ret, distance]() -> const Polygons& {
+        if (collision_trimmed_buffer.empty() && ! collision.empty()) {
+            const BoundingBox reach = get_extents(ret).inflated(std::max((coord_t)0, distance) + SCALED_EPSILON);
+            collision_trimmed_buffer = boxed ? boxed->get(collision).clipped(reach) : ClipperUtils::clip_clipper_polygons_with_subject_bbox(collision, reach);
+        }
         return collision_trimmed_buffer;
     };
 
@@ -1313,7 +1359,8 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
     Polygons                    &to_model_data,
     Polygons                    &increased,
     const coord_t                overspeed,
-    const bool                   mergelayer)
+    const bool                   mergelayer,
+    BoxedPolygonsCache          &boxed)
 {
     SupportElementState current_elem{ SupportElementState::propagate_down(parent.state) };
     Polygons check_layer_data;
@@ -1331,7 +1378,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
             if (safe_movement_distance == 0)
                 safe_movement_distance = scaled<coord_t>(0.1);
             increased = safe_offset_inc(increased, overspeed, volumes.getWallRestriction(support_element_collision_radius(config, parent.state), layer_idx, parent.state.use_min_xy_dist),
-                safe_movement_distance, safe_movement_distance + radius, 1);
+                safe_movement_distance, safe_movement_distance + radius, 1, &boxed);
         }
         if (settings.no_error && settings.move)
             polygons_simplify(increased, scaled<float>(0.025));
@@ -1339,7 +1386,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
         increased = parent.influence_area;
 
     if (mergelayer || current_elem.to_buildplate) {
-        to_bp_data = safe_union(diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, false, settings.use_min_distance)));
+        to_bp_data = safe_union(boxed.diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, false, settings.use_min_distance)));
         if (! current_elem.to_buildplate && area(to_bp_data) > _tiny_area_threshold) {
             current_elem.to_buildplate = true;
             BOOST_LOG_TRIVIAL(debug) << "Corrected taint leading to a wrong to model value on layer " << layer_idx - 1 << " targeting " <<
@@ -1348,7 +1395,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
     }
     if (config.support_rests_on_model) {
         if (mergelayer || current_elem.to_model_gracious)
-            to_model_data = safe_union(diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, true, settings.use_min_distance)));
+            to_model_data = safe_union(boxed.diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, true, settings.use_min_distance)));
 
         if (!current_elem.to_model_gracious) {
             if (mergelayer && area(to_model_data) >= _tiny_area_threshold) {
@@ -1356,7 +1403,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
                 BOOST_LOG_TRIVIAL(debug) << "Corrected taint leading to a wrong non gracious value on layer " << layer_idx - 1 << " targeting " <<
                     current_elem.target_height << " with radius " << radius;
             } else
-                to_model_data = safe_union(diff_clipped(increased, volumes.getCollision(radius, layer_idx - 1, settings.use_min_distance)));
+                to_model_data = safe_union(boxed.diff_clipped(increased, volumes.getCollision(radius, layer_idx - 1, settings.use_min_distance)));
         }
     }
 
@@ -1369,10 +1416,10 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
 
             Polygons to_bp_data_2;
             if (current_elem.to_buildplate)
-                to_bp_data_2 = diff_clipped(increased, volumes.getAvoidance(next_radius, layer_idx - 1, settings.type, false, settings.use_min_distance));
+                to_bp_data_2 = boxed.diff_clipped(increased, volumes.getAvoidance(next_radius, layer_idx - 1, settings.type, false, settings.use_min_distance));
             Polygons to_model_data_2;
             if (config.support_rests_on_model && !current_elem.to_buildplate)
-                to_model_data_2 = diff_clipped(increased,
+                to_model_data_2 = boxed.diff_clipped(increased,
                     current_elem.to_model_gracious ?
                         volumes.getAvoidance(next_radius, layer_idx - 1, settings.type, true, settings.use_min_distance) :
                         volumes.getCollision(next_radius, layer_idx - 1, settings.use_min_distance));
@@ -1408,9 +1455,9 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
 
         if (ceil_radius_before != volumes.ceilRadius(radius, settings.use_min_distance)) {
             if (current_elem.to_buildplate)
-                to_bp_data = safe_union(diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, false, settings.use_min_distance)));
+                to_bp_data = safe_union(boxed.diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, false, settings.use_min_distance)));
             if (config.support_rests_on_model && (!current_elem.to_buildplate || mergelayer))
-                to_model_data = safe_union(diff_clipped(increased,
+                to_model_data = safe_union(boxed.diff_clipped(increased,
                     current_elem.to_model_gracious ?
                         volumes.getAvoidance(radius, layer_idx - 1, settings.type, true, settings.use_min_distance) :
                         volumes.getCollision(radius, layer_idx - 1, settings.use_min_distance)
@@ -1464,6 +1511,7 @@ static void increase_areas_one_layer(
     std::function<void()>                throw_on_cancel)
 {
     using AvoidanceType = TreeModelVolumes::AvoidanceType;
+    BoxedPolygonsCache boxed;
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, merging_areas.size(), 1),
         [&](const tbb::blocked_range<size_t> &range) {
@@ -1571,15 +1619,15 @@ static void increase_areas_one_layer(
                 if (settings.move) {
                     if (offset_slow.empty() && (settings.increase_speed == slow_speed || ! offset_independant_faster)) {
                         offset_slow = safe_offset_inc(parent.influence_area, extra_speed + extra_slow_speed + config.maximum_move_distance_slow,
-                            wall_restriction, safe_movement_distance, offset_independant_faster ? safe_movement_distance + radius : 0, 2);
+                            wall_restriction, safe_movement_distance, offset_independant_faster ? safe_movement_distance + radius : 0, 2, &boxed);
                     }
                     if (offset_fast.empty() && settings.increase_speed != slow_speed) {
                         if (offset_independant_faster)
                             offset_fast = safe_offset_inc(parent.influence_area, extra_speed + config.maximum_move_distance,
-                                wall_restriction, safe_movement_distance, offset_independant_faster ? safe_movement_distance + radius : 0, 1);
+                                wall_restriction, safe_movement_distance, offset_independant_faster ? safe_movement_distance + radius : 0, 1, &boxed);
                         else {
                             const coord_t delta_slow_fast = config.maximum_move_distance - (config.maximum_move_distance_slow + extra_slow_speed);
-                            offset_fast = safe_offset_inc(offset_slow, delta_slow_fast, wall_restriction, safe_movement_distance, safe_movement_distance + radius, offset_independant_faster ? 2 : 1);
+                            offset_fast = safe_offset_inc(offset_slow, delta_slow_fast, wall_restriction, safe_movement_distance, safe_movement_distance + radius, offset_independant_faster ? 2 : 1, &boxed);
                         }
                     }
                 }
@@ -1589,7 +1637,7 @@ static void increase_areas_one_layer(
                     Polygons lines_offset = offset(to_polylines(parent.influence_area), scaled<float>(0.005), jtMiter, 1.2);
                     Polygons base_error_area = union_(parent.influence_area, lines_offset);
                     result = increase_single_area(volumes, config, settings, layer_idx, parent,
-                        base_error_area, to_bp_data, to_model_data, inc_wo_collision, (config.maximum_move_distance + extra_speed) * 1.5, mergelayer);
+                        base_error_area, to_bp_data, to_model_data, inc_wo_collision, (config.maximum_move_distance + extra_speed) * 1.5, mergelayer, boxed);
 #ifdef TREE_SUPPORT_SHOW_ERRORS
                     BOOST_LOG_TRIVIAL(error)
 #else
@@ -1609,7 +1657,7 @@ static void increase_areas_one_layer(
 #endif
                 } else
                     result = increase_single_area(volumes, config, settings, layer_idx, parent,
-                        settings.increase_speed == slow_speed ? offset_slow : offset_fast, to_bp_data, to_model_data, inc_wo_collision, 0, mergelayer);
+                        settings.increase_speed == slow_speed ? offset_slow : offset_fast, to_bp_data, to_model_data, inc_wo_collision, 0, mergelayer, boxed);
 
                 if (result) {
                     elem = *result;
@@ -2506,6 +2554,8 @@ static void organic_smooth_branches_avoid_collisions(
         float                 max_z{ std::numeric_limits<float>::max() };
         uint32_t              layer_begin;
         uint32_t              layer_end;
+        Vec2d                 clear_position{ Vec2d::Zero() };
+        double                clear_distance{ -1. };
     };
 
     std::vector<CollisionSphere> collision_spheres;
@@ -2552,6 +2602,8 @@ static void organic_smooth_branches_avoid_collisions(
     static constexpr const double collision_extra_gap = 0.1;
     static constexpr const double max_nudge_collision_avoidance = 0.5;
     static constexpr const double max_nudge_smoothing = 0.2;
+    static constexpr const double clearance_reach = 2.;
+    static constexpr const double clearance_tolerance = 1e-6;
     static constexpr const size_t num_iter = 100;
     auto limit_candidate_to_linked_layers = [&collision_spheres, &linear_data_layers, &config](const size_t collision_sphere_id, Vec2d candidate) {
         auto constrain_to_anchor = [](Vec2d candidate, const Vec2d &current_pos, const Vec2d &anchor, double allowed_shift) {
@@ -2606,14 +2658,16 @@ static void organic_smooth_branches_avoid_collisions(
             for (size_t collision_sphere_id = range.begin(); collision_sphere_id < range.end(); ++ collision_sphere_id)
                 if (CollisionSphere &collision_sphere = collision_spheres[collision_sphere_id]; ! collision_sphere.locked) {
                     collision_sphere.last_collision_depth = - std::numeric_limits<double>::max();
-                    for (uint32_t layer_id = collision_sphere.layer_begin; layer_id != collision_sphere.layer_end; ++ layer_id) {
+                    const Vec2d center = to_2d(collision_sphere.position).cast<double>();
+                    const bool  clear  = (center - collision_sphere.clear_position).norm() < collision_sphere.clear_distance;
+                    for (uint32_t layer_id = clear ? collision_sphere.layer_end : collision_sphere.layer_begin; layer_id != collision_sphere.layer_end; ++ layer_id) {
                         double dz = (layer_id - collision_sphere.element.state.layer_idx) * slicing_params.layer_height;
-                        if (double r2 = sqr(collision_sphere.radius) - sqr(dz); r2 > 0) {
+                        if (double r2 = sqr(collision_sphere.radius) - sqr(dz); r2 > 0 && sqrt(r2) > collision_sphere.last_collision_depth) {
                             if (const LayerCollisionCache &layer_collision_cache_item = layer_collision_cache[layer_id]; ! layer_collision_cache_item.empty()) {
                                 size_t hit_idx_out;
                                 Vec2d  hit_point_out;
                                 if (double dist = sqrt(AABBTreeLines::squared_distance_to_indexed_lines(
-                                    layer_collision_cache_item.lines, layer_collision_cache_item.aabbtree_lines, Vec2d(to_2d(collision_sphere.position).cast<double>()),
+                                    layer_collision_cache_item.lines, layer_collision_cache_item.aabbtree_lines, center,
                                     hit_idx_out, hit_point_out, r2)); dist >= 0.) {
                                     double collision_depth = sqrt(r2) - dist;
                                     if (collision_depth > collision_sphere.last_collision_depth) {
@@ -2623,6 +2677,23 @@ static void organic_smooth_branches_avoid_collisions(
                                 }
                             }
                         }
+                    }
+                    if (! clear && collision_sphere.last_collision_depth <= 0.) {
+                        double clear_distance = clearance_reach;
+                        for (uint32_t layer_id = collision_sphere.layer_begin; layer_id != collision_sphere.layer_end; ++ layer_id) {
+                            const LayerCollisionCache &layer_collision_cache_item = layer_collision_cache[layer_id];
+                            const double dz = (layer_id - collision_sphere.element.state.layer_idx) * slicing_params.layer_height;
+                            const double r2 = sqr(collision_sphere.radius) - sqr(dz);
+                            if (r2 <= 0 || layer_collision_cache_item.empty())
+                                continue;
+                            size_t hit_idx_out;
+                            Vec2d  hit_point_out;
+                            clear_distance = std::min(clear_distance, sqrt(AABBTreeLines::squared_distance_to_indexed_lines(
+                                layer_collision_cache_item.lines, layer_collision_cache_item.aabbtree_lines, center,
+                                hit_idx_out, hit_point_out, sqr(sqrt(r2) + clear_distance))) - sqrt(r2));
+                        }
+                        collision_sphere.clear_position = center;
+                        collision_sphere.clear_distance = clear_distance - clearance_tolerance;
                     }
                     if (collision_sphere.last_collision_depth > 0) {
                         if (collision_sphere.last_collision_depth > EPSILON)
@@ -3201,8 +3272,9 @@ void organic_draw_branches(
         tree_first_branch.emplace_back(drawn_branches.size());
     }
 
+    BoxedPolygonsCache boxed;
     tbb::parallel_for(tbb::blocked_range<size_t>(0, drawn_branches.size(), 1),
-        [&drawn_branches, &volumes, &config, &slicing_params, &move_bounds, &mesh_slicing_params, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
+        [&drawn_branches, &volumes, &config, &slicing_params, &move_bounds, &mesh_slicing_params, &boxed, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
             indexed_triangle_set    partial_mesh;
             std::vector<float>      slice_z;
             for (size_t branch_id = range.begin(); branch_id < range.end(); ++ branch_id) {
@@ -3231,7 +3303,9 @@ void organic_draw_branches(
 
                     const double tiny_area = tiny_area_threshold();
                     for (LayerIndex i = 0; i < LayerIndex(slices.size()); ++i) {
-                        slices[i] = diff_clipped(slices[i], volumes.getCollision(0, layer_begin + i, true), ApplySafetyOffset::Yes);
+                        if (slices[i].empty())
+                            continue;
+                        slices[i] = boxed.diff_clipped(slices[i], volumes.getCollision(0, layer_begin + i, true), ApplySafetyOffset::Yes);
                         slices[i] = intersection(slices[i], volumes.m_bed_area, ApplySafetyOffset::Yes);
                         LayerIndex belt_idx = layer_begin + i;
                         if (belt_idx < LayerIndex(volumes.m_belt_floor.size()) && !volumes.m_belt_floor[belt_idx].empty())

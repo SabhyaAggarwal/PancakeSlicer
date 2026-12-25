@@ -892,12 +892,14 @@ std::set<size_t> morph_refused;
 std::map<size_t, size_t> morph_struck;
 }
 
-size_t morph_struck_hits(const PrintObject &object)
+size_t morph_struck_hits(const PrintObject &object, NonplanarMode *requested)
 {
     const auto *set = object.model_object()->config.get().option<ConfigOptionEnum<NonplanarMode>>("nonplanar_mode");
-    const NonplanarMode requested = set ? set->value : object.print()->default_object_config().nonplanar_mode.value;
-    if (requested != NonplanarMode::SmoothMorph || object.config().nonplanar_mode.value != NonplanarMode::Off)
+    const NonplanarMode mode = set ? set->value : object.print()->default_object_config().nonplanar_mode.value;
+    if (!morph_mode(mode) || object.config().nonplanar_mode.value != NonplanarMode::Off)
         return 0;
+    if (requested != nullptr)
+        *requested = mode;
     const std::lock_guard<std::mutex> lock(morph_refused_mutex);
     const auto it = morph_struck.find(object.model_object()->id().id);
     return it == morph_struck.end() ? 0 : it->second;
@@ -1167,6 +1169,8 @@ bool ClearanceRepair::steps_down(GCodeProcessorResult &result) const
         case NonplanarMode::SmoothMorph:
             return requested == NonplanarMode::SmoothMorph || requested == NonplanarMode::Auto ||
                    (requested == NonplanarMode::NonplanarTop && top_picks_morph());
+        case NonplanarMode::Stress:
+            return true;
         case NonplanarMode::ConformalLayers:
             return conformal_cap_step(*object->model_object()) < ConformalSteps;
         case NonplanarMode::Slant:
@@ -1192,11 +1196,11 @@ bool ClearanceRepair::refuse_struck_morph(const GCodeProcessorResult &result)
     for (PrintObject *object : m_print.m_objects) {
         const auto *set = object->model_object()->config.get().option<ConfigOptionEnum<NonplanarMode>>("nonplanar_mode");
         const NonplanarMode requested = set ? set->value : m_print.default_object_config().nonplanar_mode.value;
-        if (object->config().nonplanar_mode.value != NonplanarMode::SmoothMorph)
+        if (!morph_mode(object->config().nonplanar_mode.value))
             continue;
         if (requested == NonplanarMode::Auto || (requested == NonplanarMode::NonplanarTop && top_picks_morph()))
             picked.push_back(object);
-        else if (requested == NonplanarMode::SmoothMorph)
+        else if (morph_mode(requested))
             chosen.push_back(object);
     }
     if ((picked.empty() && chosen.empty()) || !result.nonplanar)
@@ -1227,12 +1231,14 @@ bool ClearanceRepair::refuse_struck_morph(const GCodeProcessorResult &result)
             const std::lock_guard<std::mutex> lock(morph_refused_mutex);
             morph_struck[object->model_object()->id().id] = hits;
         }
+        const bool stress = object->m_config.nonplanar_mode.value == NonplanarMode::Stress;
         object->m_config.nonplanar_mode.value = NonplanarMode::Off;
         object->invalidate_step(posSlice);
-        m_guard_warnings.push_back({ { "smooth_morph_flat", warning_object(object->model_object()->name), nlohmann::json{ { "moves", hits } }.dump() },
-                                     Slic3r::format(_u8L("%1%: Smooth morph would hit the part in %2% moves; printed flat."),
+        m_guard_warnings.push_back({ { stress ? "stress_flat" : "smooth_morph_flat", warning_object(object->model_object()->name), nlohmann::json{ { "moves", hits } }.dump() },
+                                     Slic3r::format(stress ? _u8L("%1%: Stress-aligned layers would hit the part in %2% moves; printed flat.") :
+                                                             _u8L("%1%: Smooth morph would hit the part in %2% moves; printed flat."),
                                                     object->model_object()->name, hits) });
-        BOOST_LOG_TRIVIAL(warning) << "Smooth morph struck: " << object->model_object()->name << ", " << hits << " contact-bar hits; printed flat";
+        BOOST_LOG_TRIVIAL(warning) << (stress ? "Stress layers" : "Smooth morph") << " struck: " << object->model_object()->name << ", " << hits << " contact-bar hits; printed flat";
     }
     return true;
 }

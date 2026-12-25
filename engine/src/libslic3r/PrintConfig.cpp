@@ -829,7 +829,8 @@ static const t_config_enum_values s_keys_map_NonplanarMode = {
     { "smooth_morph", int(NonplanarMode::SmoothMorph) },
     { "nonplanar_top", int(NonplanarMode::NonplanarTop) },
     { "slant", int(NonplanarMode::Slant) },
-    { "conformal_layers", int(NonplanarMode::ConformalLayers) }
+    { "conformal_layers", int(NonplanarMode::ConformalLayers) },
+    { "stress", int(NonplanarMode::Stress) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(NonplanarMode)
 
@@ -2047,6 +2048,17 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
+    def = this->add("max_overhang_speed_recovery", coPercent);
+    def->label = L("Speed recovery above overhangs");
+    def->category = L("Speed");
+    def->tooltip = L("How much faster the outer wall may get on each layer above an overhang until it is back at full speed. "
+                     "Smaller values make the change softer but slow down more of the wall. Set to 0 to go straight back to full speed.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
     def->category = L("Speed");
@@ -3023,6 +3035,28 @@ void PrintConfigDef::init_fff_params()
                      "2. To avoid changes in external wall speed which may create slight wall artifacts that appear like Z banding\n"
                      "3. To avoid printing at speeds which cause VFAs (fine artifacts) on the external walls");
     def->set_default_value(new ConfigOptionBools { false });
+
+    def = this->add("max_outer_wall_speed_change", coPercent);
+    def->label = L("Outer wall speed change per layer");
+    def->category = L("Speed");
+    def->tooltip = L("Limits how much the outer wall speed and the fan speed may change from one layer to the next when layers are slowed down for cooling. "
+                     "This avoids shiny and matte bands where a solid floor sits between sparse layers. Set to 0 to disable.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(10));
+
+    def = this->add("max_layer_time_change", coPercent);
+    def->label = L("Layer time change per layer");
+    def->category = L("Speed");
+    def->tooltip = L("Limits how much shorter a layer may be than its neighbors by slowing down infill and inner walls. "
+                     "This evens out shrinkage around solid floors and increases print time. Set to 0 to disable.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
 
     def = this->add("fan_cooling_layer_time", coFloats);
     def->label = L("Layer time");
@@ -5758,6 +5792,8 @@ void PrintConfigDef::init_fff_params()
                       "Conformal layers (experimental): top shells follow every top up to 20° at a steady thickness, "
                       "each top one whole layer sliced right on the model; flat layers elsewhere, printed in bands "
                       "the head clears.\n"
+                      "Stress-aligned: bends every layer to run along the main stress of an FEA result, so loads pull "
+                      "along the lines instead of peeling layers apart (needs a CalculiX .frd file).\n"
                       "Default: Flat layers. Unit: unitless choice. Auto is picked explicitly by a process or object "
                       "and won't overwrite your stored mode.");
     def->enum_keys_map = &ConfigOptionEnum<NonplanarMode>::get_enum_values();
@@ -5771,6 +5807,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("nonplanar_top");
     def->enum_values.push_back("slant");
     def->enum_values.push_back("conformal_layers");
+    def->enum_values.push_back("stress");
     def->enum_labels.push_back(L("Flat layers"));
     def->enum_labels.push_back(L("Auto"));
     def->enum_labels.push_back(L("Manual"));
@@ -5781,6 +5818,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Curved tops"));
     def->enum_labels.push_back(L("Slant"));
     def->enum_labels.push_back(L("Conformal layers"));
+    def->enum_labels.push_back(L("Stress-aligned"));
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionEnum<NonplanarMode>(NonplanarMode::Off));
 
@@ -5887,6 +5925,40 @@ void PrintConfigDef::init_fff_params()
     def->max = 9999;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(1));
+
+    def = this->add("nonplanar_stress_file", coString);
+    def->label = L("Stress result file");
+    def->category = L("Quality");
+    def->tooltip = L("ASCII CalculiX result (.frd) with stress output for this part, meshed with tetrahedra in millimetres.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("nonplanar_stress_threshold", coFloat);
+    def->label = L("Loaded zone threshold");
+    def->category = L("Quality");
+    def->tooltip = L("Share of the part's reference stress (95th percentile) from which layers follow the load.");
+    def->min = 0.05;
+    def->max = 0.95;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.30));
+
+    def = this->add("nonplanar_stress_tension_ratio", coFloat);
+    def->label = L("Tension preference");
+    def->category = L("Quality");
+    def->tooltip = L("Layers follow tension where it reaches this share of the compression at the same spot, and compression elsewhere. "
+                     "0 always follows tension where there is any.");
+    def->min = 0;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.5));
+
+    def = this->add("nonplanar_stress_align_infill", coBool);
+    def->label = L("Align infill to stress");
+    def->category = L("Quality");
+    def->tooltip = L("Runs solid and sparse infill along the main stress on every layer instead of alternating ±45°. "
+                     "Sparse infill prints as Aligned Rectilinear.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("nonplanar_conformal_rounding", coFloat);
     def->label = L("Shell rounding");
@@ -6923,7 +6995,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("reduce_infill_retraction", coBool);
     def->label = L("Reduce infill retraction");
-    def->tooltip = L("Don\'t retract when the travel is entirely within an infill area. That means the oozing can\'t been seen. This can reduce times of retraction for complex model and save printing time, but make slicing and G-code generating slower. Note that Z-hop is also not performed in areas where retraction is skipped.");
+    def->tooltip = L("Don\'t retract when the travel is entirely within an infill area. Hops shorter than 5 mm between inner walls inside the part, or between supports, are not retracted either. That means the oozing can\'t been seen. This can reduce times of retraction for complex model and save printing time, but make slicing and G-code generating slower. Note that Z-hop is also not performed in areas where retraction is skipped.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -14029,7 +14101,11 @@ const CLIActionsConfigDef    cli_actions_config_def;
 const CLITransformConfigDef  cli_transform_config_def;
 const CLIMiscConfigDef       cli_misc_config_def;
 
-DynamicPrintAndCLIConfig::PrintAndCLIConfigDef DynamicPrintAndCLIConfig::s_def;
+const ConfigDef* DynamicPrintAndCLIConfig::def() const
+{
+    static const PrintAndCLIConfigDef config_def;
+    return &config_def;
+}
 
 void DynamicPrintAndCLIConfig::handle_legacy(t_config_option_key &opt_key, std::string &value) const
 {

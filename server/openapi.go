@@ -83,6 +83,11 @@ func apiOperations() []apiOperation {
 		{"post", "/patch-preview", "patchPreview", SliceSpec{}, SliceView{}, ""},
 		{"post", "/top-surfaces", "topSurfaces", surfaceCheck{}, surfaceReport{}, ""},
 		{"post", "/top-surfaces/plan", "planTopSurfaces", SliceSpec{}, SliceView{}, ""},
+		{"post", "/stress/inspect", "inspectStress", struct {
+			SHA256       string  `json:"sha256"`
+			Threshold    float64 `json:"threshold,omitempty"`
+			TensionRatio float64 `json:"tension_ratio,omitempty"`
+		}{}, object{}, ""},
 		{"post", "/resolve", "resolveProfiles", resolve.Query{}, resolve.Answer{}, ""},
 		{"get", "/emboss-fonts", "listFonts", nil, fontList{}, ""},
 		{"get", "/handy-models/{name}", "downloadSampleModel", nil, nil, "application/octet-stream"},

@@ -48,6 +48,7 @@ var apiGroups = []apiGroup{
 		{"patchPreview", "Preview curved-top patches without slicing"},
 		{"topSurfaces", "Find the top surfaces a print head can reach"},
 		{"planTopSurfaces", "Plan curved tops for a plate"},
+		{"inspectStress", "Read an FEA stress result file and summarize it before slicing"},
 	}},
 	{"Reading a slice", [][2]string{
 		{"inspectSlice", "Bounding box, layers, filament, cost, time, speeds, temperatures, feature breakdown, printability checks and G-code search"},

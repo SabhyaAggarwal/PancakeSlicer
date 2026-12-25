@@ -14,9 +14,13 @@ export function layerOfMove(data: StreamLayers, move: number): number | null {
   return k >= 0 && move < data.layerEnd[k] ? k : null;
 }
 
-
 let pending: number | null = null;
 let onJump: (() => void) | null = null;
+export function jumpToMove(move: number) {
+  pending = move;
+  setState({ tab: 'preview' });
+  onJump?.();
+}
 export const takeJump = () => { const m = pending; pending = null; return m; };
 export const peekJump = () => pending;
 export const setJumpListener = (l: typeof onJump) => { onJump = l; };

@@ -40,6 +40,7 @@ import { measureState, setMeasure, subscribeMeasure } from './measureState';
 import { layerCursor, layerParams, layerProfileOf, subscribeLayerCursor } from '../components/LayerHeight';
 import { layerMaterial } from './layerTexture';
 import { getPatchPreview, inFootprint, nonplanarViewShown, overlayFits, planarReason, subscribePatchPreview, type InstanceOverlay } from '../patch-preview';
+import { stressTarget, stressLines, subscribeStress } from './stressOverlay';
 import { hoverSurface, selectSurface, subscribeTopSurfaces, surfaceAt, surfaceText, topSurfaces, topSurfacesShown } from '../top-surfaces';
 import { slotFilaments } from '../profiles/slots';
 
@@ -300,6 +301,11 @@ export default function Plater3D() {
           mesh.matrix.copy(instanceMatrix(o, inst));
           viewExtras.add(mesh);
         }
+      const stress = stressTarget();
+      if (stress && s.objects.some((o) => o.id === stress.id)) {
+        const o = s.objects.find((ob) => ob.id === stress.id)!;
+        for (const inst of o.instances) for (const line of stressLines(o, instanceMatrix(o, inst))) viewExtras.add(line);
+      }
       labelLayer.replaceChildren(...(opt.labels ? s.objects.flatMap((o) => o.instances.map((inst, i) => {
         const d = document.createElement('div');
         d.className = 'canvas-label';
@@ -377,6 +383,7 @@ export default function Plater3D() {
     };
     selectionColours();
     const tint = (s: State) => {
+      const stressed = stressTarget()?.id;
       const xray = viewOptions().xray && !isPaint(s.gizmo) && s.gizmo !== 'layers';
       const linked = hoverLink(), link = s.objects.some((o) => o.id === linked?.object) ? linked : null;
       const over = (object: number, instance: number, volume?: number) => link?.source === 'list'
@@ -385,7 +392,7 @@ export default function Plater3D() {
       selectionBounds.begin();
       const dimmed = (o: number, i: number) => link?.source === 'list' && (o !== link.object || (link.instance !== undefined && i !== link.instance));
       for (const o of s.objects) {
-        const color = topSurfacesShown() ? '#A8A8A8' : filamentColor(s, o.extruder);
+        const color = topSurfacesShown() || o.id === stressed ? '#A8A8A8' : filamentColor(s, o.extruder);
         for (const inst of o.instances) {
           const mesh = meshes.get(inst.id);
           if (!mesh) continue;
@@ -394,7 +401,7 @@ export default function Plater3D() {
           const ghost = isSelected(s.selected, o.id, inst.id) && s.selected?.volume !== undefined;
           mesh.material = s.gizmo === 'layers' && s.selected?.object === o.id
             ? layerMaterial(layerParams(s, o), layerProfileOf(s, o), layerCursor())
-            : material(inst.printable === false ? '#999999' : color, inst.printable === false ? 'normal' : state, !!o.project?.placeholder, ghost || dimmed(o.id, inst.id), xray, selected, hovered, inst.printable === false);
+            : material(inst.printable === false ? '#999999' : color, inst.printable === false ? 'normal' : state, !!o.project?.placeholder, ghost || o.id === stressed || dimmed(o.id, inst.id), xray, selected, hovered, inst.printable === false);
           selectionBounds.put(mesh, selected, hovered);
           for (const v of o.volumes ?? []) {
             const vm = volumeMeshes.get(`${inst.id}:${v.id}`);
@@ -1683,6 +1690,11 @@ void main() {
       syncOverlay(getState());
       render();
     });
+    const unsubStress = subscribeStress(() => {
+      tint(getState());
+      syncView(getState());
+      render();
+    });
     const tip = document.createElement('div');
     tip.className = 'canvas-tip';
     tip.hidden = true;
@@ -1816,6 +1828,7 @@ void main() {
       unsubTheme();
       unsubPreview();
       unsubSurfaces();
+      unsubStress();
       unwatchRatio();
       window.removeEventListener('pointerup', onTouchUp);
       window.removeEventListener('pointermove', onRightMove);

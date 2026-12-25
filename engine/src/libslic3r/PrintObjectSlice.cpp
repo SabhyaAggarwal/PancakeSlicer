@@ -1175,16 +1175,24 @@ PrintObject::find_nonplanar_surfaces()
                 }
             }
 
-            for (NonplanarSurfaces::iterator it = volume_surfaces.begin(); it!=volume_surfaces.end();) {
-                if(check_nonplanar_collisions((*it))) {
+            std::vector<char> collides(volume_surfaces.size(), 0);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, volume_surfaces.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
+                for (size_t i = range.begin(); i < range.end(); ++i)
+                    collides[i] = check_nonplanar_collisions(volume_surfaces[i]);
+            });
+            size_t kept = 0;
+            for (size_t i = 0; i < volume_surfaces.size(); ++i) {
+                if (collides[i]) {
                     BOOST_LOG_TRIVIAL(trace) << "Find nonplanar surfaces - deleted one surface due to collision";
                     ++rejections.collision;
-                    note_curved_drop(m_curved_dropped, *it, "access");
-                    it = volume_surfaces.erase(it);
+                    note_curved_drop(m_curved_dropped, volume_surfaces[i], "access");
                 } else {
-                    it++;
+                    if (kept != i)
+                        volume_surfaces[kept] = std::move(volume_surfaces[i]);
+                    ++kept;
                 }
             }
+            volume_surfaces.erase(volume_surfaces.begin() + kept, volume_surfaces.end());
 
             BOOST_LOG_TRIVIAL(info) << "Find nonplanar surfaces - found " << volume_surfaces.size() << " in " << (*it)->name;
             note_curved_surface_rejections(*this, rejections);

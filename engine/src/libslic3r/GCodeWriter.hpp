@@ -46,6 +46,36 @@ public:
         m_last_jerk(0), m_max_jerk_x(0), m_max_jerk_y(0),
         m_last_bed_temperature(0), m_last_bed_temperature_reached(true)
         {}
+    GCodeWriter(const GCodeWriter &) = delete;
+    struct Motion
+    {
+        Vec3d            pos;
+        double           lifted;
+        double           to_lift;
+        LiftType         to_lift_type;
+        bool             position_clear;
+        bool             limit_next_travel_z;
+        double           speed;
+        double           jerk;
+        unsigned int     acceleration;
+        unsigned int     travel_acceleration;
+        int              extruder;
+        unsigned int     filament;
+        Extruder::Motion extrusion;
+        std::string      object_start;
+        std::string      object_end;
+        bool             operator==(const Motion &rhs) const
+        {
+            return pos == rhs.pos && lifted == rhs.lifted && to_lift == rhs.to_lift && (to_lift == 0. || to_lift_type == rhs.to_lift_type) &&
+                   position_clear == rhs.position_clear && limit_next_travel_z == rhs.limit_next_travel_z && speed == rhs.speed && jerk == rhs.jerk &&
+                   acceleration == rhs.acceleration && travel_acceleration == rhs.travel_acceleration && extruder == rhs.extruder &&
+                   filament == rhs.filament && extrusion == rhs.extrusion && object_start == rhs.object_start && object_end == rhs.object_end;
+        }
+    };
+    Motion motion() const;
+    void   set_motion(const Motion &motion);
+    void   copy_from(const GCodeWriter &other);
+
     Extruder* filament(size_t extruder_id) { assert(extruder_id < m_curr_filament_extruder.size()); return m_curr_filament_extruder[extruder_id]; }
     const Extruder* filament(size_t extruder_id) const { assert(extruder_id < m_curr_filament_extruder.size()); return m_curr_filament_extruder[extruder_id]; }
     Extruder* filament() { if (m_curr_extruder_id == -1) return nullptr; return m_curr_filament_extruder[m_curr_extruder_id]; }
@@ -81,6 +111,7 @@ public:
     std::string enable_power_loss_recovery(PowerLossRecoveryMode mode);
     bool        need_toolchange(unsigned int filament_id) const;
     std::string set_extruder(unsigned int filament_id);
+    bool        select_filament(unsigned int filament_id);
     void init_extruder(unsigned int filament_id);
     double get_extruder_retracted_length(const int filament_id);
     std::string toolchange_prefix() const;
@@ -200,9 +231,9 @@ protected:
     bool                   m_force_normal_lift = false;
     bool                   m_prime_on_landing = false;
 
-    std::unique_ptr<MachineKinematics> m_kinematics;
+    std::shared_ptr<MachineKinematics> m_kinematics;
 
-    std::unique_ptr<ToolKinematics> m_tool_kinematics;
+    std::shared_ptr<ToolKinematics> m_tool_kinematics;
     Vec3d                           m_tool_axis { Vec3d::UnitZ() };
     JointPose                       m_joints;
     bool                            m_joints_valid = false;
@@ -229,6 +260,9 @@ protected:
     size_t     m_cached_extruder_idx;
 
 private:
+    GCodeWriter &operator=(const GCodeWriter &) = default;
+
+    std::shared_ptr<Extruder::SharedMotion> m_own_shared;
     std::vector<Extruder> m_filament_extruders;
     bool            m_single_extruder_multi_material;
     std::vector<Extruder*> m_curr_filament_extruder;

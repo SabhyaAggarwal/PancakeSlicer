@@ -146,6 +146,8 @@ bool TriangleMesh::from_stl(stl_file& stl, bool repair)
                 this->its.vertices.emplace_back(v);
             this->its.indices.emplace_back(first, first + 1, first + 2);
         }
+        std::vector<stl_facet>().swap(stl.facet_start);
+        std::vector<stl_neighbors>().swap(stl.neighbors_start);
         its_merge_vertices(this->its, false);
         RepairedMeshErrors errors = its_repair_on_load(this->its);
         errors.degenerate_facets += stl.stats.degenerate_facets;
@@ -158,6 +160,8 @@ bool TriangleMesh::from_stl(stl_file& stl, bool repair)
     }
 
     stl_generate_shared_vertices(&stl, this->its);
+    std::vector<stl_facet>().swap(stl.facet_start);
+    std::vector<stl_neighbors>().swap(stl.neighbors_start);
     fill_initial_stats(this->its, this->m_stats);
     if (repair) {
         m_stats.repaired_errors.edges_fixed       = stl.stats.edges_fixed;

@@ -3,6 +3,7 @@ import { CUM_TIME_STRIDE, MoveType, ROLE_COUNT, allocStateArray, putStates, read
 import { emptyRangeBuckets, mergeRangeBuckets } from './lod';
 import type { WorkerIn, WorkerOut } from './loader.worker';
 import type { SegWorkerIn, SegWorkerOut } from './segment.worker';
+import { findVisibleLines, type VisibleLines } from './visible-lines';
 
 export const TEX_WIDTH = 4096;
 
@@ -53,6 +54,7 @@ export class PreviewData {
   gcode = new Uint32Array(0);
   slope: Float32Array | null = null;
   private slopeLoaded = 0;
+  visibleLines: VisibleLines | null = null;
 
   lodCount = 0;
   lod2Count = 0;
@@ -309,6 +311,11 @@ export class PreviewData {
     let sum = 0;
     for (const v of this.layerTimes) sum += v ?? 0;
     return sum;
+  }
+
+  computeVisibleLines() {
+    if (this.done) this.visibleLines ??= findVisibleLines(this);
+    return this.visibleLines;
   }
 
   computeSlope() {

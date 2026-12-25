@@ -34,6 +34,7 @@
 #include "GCode/ThumbnailData.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
+#include "GCode/OverhangFade.hpp"
 
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
@@ -214,6 +215,7 @@ struct LayerResult {
     bool        spiral_vase_enable { false };
     bool        cooling_buffer_flush { false };
     bool        nop_layer_result { false };
+    bool        last_layer { false };
     std::shared_ptr<const Nonplanar::WaveVase> wave_vase {};
     SpiralVase::WaveLimits wave_limits {};
     bool        spiral_vase_ends { false };
@@ -390,9 +392,7 @@ protected:
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
         void write_file(const std::string& gcode) { fwrite(gcode.data(), 1, gcode.size(), this->f); }
-        template<typename TakeChunk> void take_spare_move_chunks(size_t count, TakeChunk take_chunk) { m_processor.take_spare_move_chunks(count, take_chunk); }
-        GCodeProcessor::ExtrudedMasses process(const GCodeReader::ParsedBuffer& gcode) { return m_processor.process_parsed(gcode); }
-        void add_object_masses(const GCodeProcessor::ExtrudedMasses& extruded) { m_processor.add_object_masses(extruded); }
+        GCodeProcessor &processor() { return m_processor; }
 
         void writeln(const std::string& what);
 
@@ -447,6 +447,7 @@ protected:
         const size_t                     single_object_instance_idx,
         const unsigned int               extruder_id);
 
+    struct LayerAhead;
     LayerResult process_layer(
         const Print                     &print,
         const std::vector<LayerToPrint> &layers,
@@ -455,7 +456,8 @@ protected:
 		const std::vector<const PrintInstance*> *ordering,
         const int                        most_used_extruder,
         const size_t                     single_object_idx = size_t(-1),
-        const bool                       prime_extruder = false);
+        const bool                       prime_extruder = false,
+        LayerAhead                      *ahead = nullptr);
     void process_layers(
         const Print                                                         &print,
         const ToolOrdering                                                  &tool_ordering,
@@ -555,6 +557,147 @@ protected:
 		const std::vector<const PrintInstance*>     	*ordering,
 		const size_t                     				 single_object_instance_idx);
 
+    struct InstanceVisit
+    {
+        size_t              instance_idx;
+        std::vector<size_t> islands;
+        bool                first_visit;
+    };
+
+    struct LayerPlan
+    {
+        std::map<unsigned int, std::vector<ObjectByExtruder>>                                       by_extruder;
+        std::map<std::pair<const SupportLayer *, ExtrusionRole>, unsigned int>                      support_filaments;
+        std::vector<std::unique_ptr<ExtrusionEntityCollection>>                                     split_perimeters;
+        std::map<unsigned int, std::pair<std::vector<InstanceToPrint>, std::vector<InstanceVisit>>> visits;
+    };
+
+    struct PathPlace
+    {
+        size_t              visit{ 0 };
+        size_t              island{ 0 };
+        size_t              phase{ 0 };
+        size_t              region{ 0 };
+        size_t              entity{ 0 };
+        Point               order_from{ 0, 0 };
+        std::vector<size_t> island_order;
+        std::shared_ptr<const std::vector<const ExtrusionEntity *>> wall_order;
+        bool                operator==(const PathPlace &rhs) const
+        {
+            return visit == rhs.visit && island == rhs.island && phase == rhs.phase && region == rhs.region && entity == rhs.entity &&
+                   order_from == rhs.order_from && island_order == rhs.island_order &&
+                   (wall_order == rhs.wall_order || (wall_order && rhs.wall_order && *wall_order == *rhs.wall_order));
+        }
+    };
+
+    struct PathState
+    {
+        GCodeWriter::Motion                          writer;
+        AvoidCrossingPerimeters::Modifiers           crossing;
+        Polyline                                     wipe_path;
+        Point3                                       last_pos;
+        bool                                         last_pos_defined;
+        bool                                         need_change_layer_lift_z;
+        bool                                         resonance_avoidance;
+        bool                                         object_layer_over_raft;
+        bool                                         multi_flow_pa_set;
+        double                                       multi_flow_average;
+        double                                       last_mm3_mm;
+        float                                        last_width;
+        float                                        last_height;
+        ExtrusionRole                                last_extrusion_role;
+        ExtrusionRole                                last_processor_extrusion_role;
+        ExtrusionRole                                last_notgapfill_extrusion_role;
+        std::array<bool, ExtrusionRole::erCount>     role_fan_on;
+        std::array<int, ExtrusionRole::erCount>      role_fan_layer;
+        Vec2d                                        origin;
+        std::pair<const PrintObject *, Point>        object_copy;
+        const Layer                                 *layer;
+        const PrintRegion                           *region;
+        const PrintObject                           *estimated_object;
+        const PrintObjectConfig                     *object_config;
+        const PrintRegionConfig                     *region_config;
+        int                                          layer_index;
+        size_t                                       config_layer;
+        coordf_t                                     nominal_z;
+        bool                                         operator==(const PathState &rhs) const;
+    };
+
+    struct LayerAhead
+    {
+        static constexpr size_t EveryCheckpoint = 32;
+        static constexpr size_t LaterCheckpoint = 16;
+        struct Checkpoint
+        {
+            PathPlace place;
+            PathState state;
+            size_t    gcode;
+            size_t    extruded;
+            size_t    seams;
+        };
+        struct Segment
+        {
+            unsigned int                         filament_id;
+            std::string                          gcode;
+            std::vector<double>                  extruded;
+            std::vector<std::pair<float, float>> seams;
+            std::vector<Checkpoint>              checkpoints;
+            PathState                            end;
+        };
+        LayerPlan                                                  plan;
+        std::vector<std::pair<const PrintObject *, const Layer *>> below;
+        std::vector<Segment>                                       segments;
+    };
+
+    struct PrecomputedLayer
+    {
+        size_t                                                       index{ size_t(-1) };
+        std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers;
+        std::shared_ptr<LayerAhead>                                  ahead;
+    };
+
+    struct VisitContext
+    {
+        const Print                     &print;
+        const std::vector<LayerToPrint> &layers;
+        const LayerTools                &layer_tools;
+        const Layer                     &layer;
+        bool                             first_layer;
+        bool                             has_wipe_tower;
+        bool                             needs_timelapse;
+        bool                             has_timelapse;
+        LiftType                         auto_lift_type;
+        std::function<std::string()>     timelapse_gcode;
+        const LayerAhead::Segment       *ahead;
+        std::set<std::pair<size_t, size_t>> belt_brim_emitted;
+    };
+
+    LayerPlan                   plan_layer(const Print &print, const std::vector<LayerToPrint> &layers, const LayerTools &layer_tools,
+                                           const std::vector<const PrintInstance *> *ordering, size_t single_object_instance_idx);
+    void                        extrude_visits(std::string &gcode, VisitContext &context, LayerPlan &plan, unsigned int extruder_id);
+    bool                        can_write_ahead(const Print &print) const;
+    std::unique_ptr<GCode>      make_ahead_writer() const;
+    static bool                 can_write_layer_ahead(const Print &print, const Layer *layer, int layer_index, const LayerTools &layer_tools);
+    class AheadWriters;
+    struct LayerStart
+    {
+        const LayerTools                                          *tools;
+        int                                                        index;
+        float                                                      height;
+        std::vector<std::pair<const PrintObject *, const Layer *>> below;
+    };
+    std::unique_ptr<LayerAhead> write_layer_ahead(const Print &print, const std::vector<LayerToPrint> &layers, const LayerStart &start,
+                                                  const std::vector<const PrintInstance *> *ordering, size_t single_object_instance_idx,
+                                                  std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> overhang_layers,
+                                                  const std::function<std::string()> &buffer);
+    PathState                   path_state() const;
+    void                        set_path_state(const PathState &state);
+    bool                        joins_ahead(std::string &gcode, size_t region, size_t entity);
+    void                        apply_object_config(const Print &print, const PrintObject &object);
+    void                        apply_region_config(const PrintRegion &region);
+    bool                        prepares_overhang_estimator(const Layer &layer, unsigned int filament_id) const;
+    void                        prepare_overhang_estimator(const std::vector<LayerToPrint> &layers);
+
     std::string     extrude_curved_tops(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
     enum class StaggeredPass { Sunk, UnderBricks, Raised };
     std::string     extrude_staggered_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, StaggeredPass pass);
@@ -617,15 +760,15 @@ protected:
 
     std::set<ObjectInstanceID>      m_objsWithBrim;
     SeamPlacer                          m_seam_placer;
+    const SeamPlacer                   *m_seams{ &m_seam_placer };
+    std::vector<std::pair<float, float>> *m_seam_log{ nullptr };
+    size_t                              m_checkpoints{ 0 };
+    bool                                m_joined{ false };
+    PathPlace                           m_place;
+    const PrintObjectConfig            *m_applied_object{ nullptr };
+    const PrintRegionConfig            *m_applied_region{ nullptr };
     bool                                m_release_printed{ false };
     std::string                         m_gcode_buffer;
-
-    struct InstanceVisit
-    {
-        size_t              instance_idx;
-        std::vector<size_t> islands;
-        bool                first_visit;
-    };
 
     struct IslandOrderNode
     {
@@ -648,6 +791,7 @@ protected:
     std::map<unsigned int, IslandOrderCacheEntry> m_ordering_cache;
 
     ExtrusionQualityEstimator m_extrusion_quality_estimator;
+    OverhangFade              m_overhang_fade;
 
 
     Vec2d                               m_origin;
@@ -704,6 +848,7 @@ protected:
     bool                                m_resonance_avoidance; 
     std::map<const PrintObject*, std::vector<float>> m_bed_sway;
     bool                                m_enable_cooling_markers;
+    bool                                m_short_speed_lines{ false };
     
     bool m_enable_exclude_object;
     std::vector<size_t> m_label_objects_ids;
@@ -829,6 +974,8 @@ protected:
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     
     std::unique_ptr<AdaptivePAProcessor>      m_pa_processor;
+    LayerAhead::Segment                      *m_recording{ nullptr };
+    const LayerAhead::Segment                *m_joining{ nullptr };
 
     std::string m_imex_parallel_mode;
     std::map<int,int> m_imex_head_filament_map;
@@ -958,7 +1105,7 @@ protected:
 
 std::vector<const PrintInstance*> sort_object_instances_by_model_order(const Print& print, bool init_order = false);
 
-std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan);
+std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan, bool distances = true);
 
 }
 

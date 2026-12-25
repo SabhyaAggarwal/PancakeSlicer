@@ -741,13 +741,21 @@ std::string GCodeWriter::toolchange_prefix() const
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
 
-std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
+bool GCodeWriter::select_filament(unsigned int filament_id)
 {
     auto filament_extruder_iter = Slic3r::lower_bound_by_predicate(m_filament_extruders.begin(), m_filament_extruders.end(), [filament_id](const Extruder &e) { return e.id() < filament_id; });
-    assert(filament_extruder_iter != m_filament_extruders.end() && filament_extruder_iter->id() == filament_id);
+    if (filament_extruder_iter == m_filament_extruders.end() || filament_extruder_iter->id() != filament_id)
+        return false;
     m_curr_extruder_id = filament_extruder_iter->extruder_id();
     m_curr_filament_extruder[m_curr_extruder_id] = &*filament_extruder_iter;
     m_cached_extruder_idx = get_extruder_index(this->config, filament_id);
+    return true;
+}
+
+std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
+{
+    [[maybe_unused]] const bool known = this->select_filament(filament_id);
+    assert(known);
 
     std::ostringstream gcode;
     if (this->multiple_extruders || (this->config.filament_diameter.values.size() > 1 && !is_bbl_printers())) {
@@ -1740,6 +1748,45 @@ std::string GCodeWriter::set_extruder(unsigned int filament_id)
     unsigned int extruder_id = filament_ext_it->extruder_id();
     assert(filament_ext_it != m_filament_extruders.end() && filament_ext_it->id() == filament_id);
     return this->need_toolchange(filament_id) ? this->toolchange(filament_id, (int) extruder_id) : "";
+}
+
+GCodeWriter::Motion GCodeWriter::motion() const
+{
+    const Extruder *extruder = this->filament();
+    return { m_pos, m_lifted, m_to_lift, m_to_lift_type, m_is_current_pos_clear, m_limit_next_travel_z, m_current_speed, m_last_jerk,
+             m_last_acceleration, m_last_travel_acceleration, m_curr_extruder_id, extruder != nullptr ? extruder->id() : (unsigned int)(-1),
+             extruder != nullptr ? extruder->motion() : Extruder::Motion{ 0., 0., 0. }, m_gcode_label_objects_start, m_gcode_label_objects_end };
+}
+
+void GCodeWriter::set_motion(const Motion &motion)
+{
+    assert(motion.extruder == m_curr_extruder_id && this->filament() != nullptr && this->filament()->id() == motion.filament);
+    m_pos                       = motion.pos;
+    m_lifted                    = motion.lifted;
+    m_to_lift                   = motion.to_lift;
+    m_to_lift_type              = motion.to_lift_type;
+    m_is_current_pos_clear      = motion.position_clear;
+    m_limit_next_travel_z       = motion.limit_next_travel_z;
+    m_current_speed             = motion.speed;
+    m_last_jerk                 = motion.jerk;
+    m_last_acceleration         = motion.acceleration;
+    m_last_travel_acceleration  = motion.travel_acceleration;
+    m_gcode_label_objects_start = motion.object_start;
+    m_gcode_label_objects_end   = motion.object_end;
+    this->filament()->set_motion(motion.extrusion);
+}
+
+void GCodeWriter::copy_from(const GCodeWriter &other)
+{
+    *this        = other;
+    m_own_shared = std::make_shared<Extruder::SharedMotion>();
+    for (Extruder &extruder : m_filament_extruders) {
+        extruder.move_to(&this->config, m_own_shared.get());
+        extruder.log_extrusion(nullptr);
+    }
+    for (Extruder *&extruder : m_curr_filament_extruder)
+        if (extruder != nullptr)
+            extruder = m_filament_extruders.data() + (extruder - other.m_filament_extruders.data());
 }
 
 void GCodeWriter::init_extruder(unsigned int filament_id)

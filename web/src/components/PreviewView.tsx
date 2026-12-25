@@ -103,6 +103,7 @@ const layerShare = (d: PreviewData, k: number) => {
 export function sharedRanges(d: PreviewData, other: PreviewData | null, ui: Pick<PreviewUi, 'view' | 'nonplanar' | 'vis'>): Ranges {
   const slope = ui.view === 'nonplanar' && ui.nonplanar === 'slope';
   if (slope) d.computeSlope();
+  if (ui.view === 'visible_lines') { d.computeVisibleLines(); other?.computeVisibleLines(); }
   if (!other?.header) return computeRanges(d, ui.vis);
   if (slope) other.computeSlope();
   return mergeRanges(computeRanges(d, ui.vis), computeRanges(other, ui.vis));

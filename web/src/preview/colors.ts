@@ -176,7 +176,7 @@ export function roundToBin(value: number): number {
 export type ViewType =
   | 'feature' | 'filament' | 'speed' | 'height' | 'width' | 'flow' | 'layer_time' | 'layer_time_log'
   | 'fan' | 'temperature' | 'acceleration' | 'jerk' | 'pressure_advance' | 'nonplanar'
-  | 'actual_speed' | 'actual_flow' | 'clearance' | 'physics';
+  | 'actual_speed' | 'actual_flow' | 'clearance' | 'visible_lines' | 'physics';
 
 export const EXTENDED_VIEWS = new Set<ViewType>(['actual_speed', 'actual_flow', 'clearance']);
 
@@ -198,7 +198,16 @@ export const VIEW_TYPES: { key: ViewType; label: string }[] = [
   { key: 'fan', label: 'Fan speed' },
   { key: 'temperature', label: 'Temperature' },
   { key: 'pressure_advance', label: 'Pressure advance' },
+  { key: 'visible_lines', label: 'Visible lines' },
   { key: 'physics', label: 'Physics sim' },
+];
+
+export const LINE_CHANGES: { label: string; upTo: number; color: RGB }[] = [
+  { label: '0–10', upTo: 0.1, color: RANGE_PALETTE[0] },
+  { label: '10–30', upTo: 0.3, color: RANGE_PALETTE[2] },
+  { label: '30–60', upTo: 0.6, color: RANGE_PALETTE[5] },
+  { label: '60–100', upTo: 1, color: RANGE_PALETTE[7] },
+  { label: '100+', upTo: Infinity, color: RANGE_PALETTE[10] },
 ];
 
 export type NonplanarColor = 'shell' | 'band' | 'patch' | 'bead_height' | 'slope' | 'curved';
@@ -349,7 +358,7 @@ export interface ColorContext {
 
 export function colorKey(c: ColorContext): string | null {
   const r = c.ranges;
-  if (c.view === 'layer_time' || c.view === 'layer_time_log' || c.view === 'filament' || (c.view === 'nonplanar' && c.nonplanar === 'slope')) return null;
+  if (c.view === 'layer_time' || c.view === 'layer_time_log' || c.view === 'filament' || c.view === 'visible_lines' || (c.view === 'nonplanar' && c.nonplanar === 'slope')) return null;
   if (c.view === 'feature') return 'feature';
   const range: ColorRange | undefined = c.view === 'nonplanar'
     ? (c.nonplanar === 'bead_height' ? r.beadHeight : r.shell)
@@ -575,6 +584,19 @@ export function colorVertices(d: PreviewData, c: ColorContext, out: Uint8Array, 
           words[base + i] = (Math.trunc(245 - u * 210) | (Math.trunc(180 - u * 5) << 8) | (Math.trunc(45 + u * 55) << 16) | 0xff000000) >>> 0;
         }
       } else words[base + i] = OPTION_PACKED[t];
+    }
+    return;
+  }
+
+  if (view === 'visible_lines') {
+    const change = d.visibleLines?.change;
+    const lineColors = LINE_CHANGES.map((b) => packRGB(b.color));
+    for (let i = from; i < to; ++i) {
+      const t = ty[i] & 0x7f;
+      if (t !== MoveType.Extrude) { words[base + i] = OPTION_PACKED[t]; continue; }
+      const v = change ? change[i] : NaN;
+      const k = Number.isNaN(v) ? -1 : LINE_CHANGES.findIndex((b) => v < b.upTo);
+      words[base + i] = k < 0 ? NONPLANAR_PLANAR_PACKED : lineColors[k];
     }
     return;
   }

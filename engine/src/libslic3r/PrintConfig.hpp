@@ -272,8 +272,9 @@ enum class NonplanarCollisionCheck : unsigned char { Off, Warn, Block };
 enum class NonplanarWave : unsigned char { Off, Top, Whole, Infill };
 enum class NonplanarWavePattern : unsigned char { Waves, Ripple, Crosshatch };
 enum class NonplanarGrain : unsigned char { Off, Wood, Strata };
-enum class NonplanarMode : unsigned char { Off, Auto, Manual, Multiplanar, Field, OneShot, CurvedTops, SmoothMorph, NonplanarTop, Slant, ConformalLayers };
+enum class NonplanarMode : unsigned char { Off, Auto, Manual, Multiplanar, Field, OneShot, CurvedTops, SmoothMorph, NonplanarTop, Slant, ConformalLayers, Stress };
 inline bool curved_tops_mode(NonplanarMode mode) { return mode == NonplanarMode::NonplanarTop; }
+inline bool morph_mode(NonplanarMode mode) { return mode == NonplanarMode::SmoothMorph || mode == NonplanarMode::Stress; }
 enum class NonplanarRegionSource : unsigned char { Auto, PaintOnly };
 enum class NonplanarDeform : unsigned char { Off, Auto, On, QuickCurve, Conical, Optimized };
 
@@ -1321,6 +1322,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, nonplanar_grain_scale))
     ((ConfigOptionPercent, nonplanar_grain_strength))
     ((ConfigOptionInt, nonplanar_grain_seed))
+    ((ConfigOptionString, nonplanar_stress_file))
+    ((ConfigOptionFloat, nonplanar_stress_threshold))
+    ((ConfigOptionFloat, nonplanar_stress_tension_ratio))
+    ((ConfigOptionBool, nonplanar_stress_align_infill))
     ((ConfigOptionFloat, nonplanar_conformal_rounding))
     ((ConfigOptionFloat, nonplanar_conformal_fallback_angle))
     ((ConfigOptionInt, nonplanar_conformal_ramp_layers))
@@ -1540,6 +1545,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 make_overhang_printable))
     ((ConfigOptionBool,                 extra_perimeters_on_overhangs))
     ((ConfigOptionBoolsNullable,        slowdown_for_curled_perimeters))
+    ((ConfigOptionPercent,              max_overhang_speed_recovery))
     ((ConfigOptionBool,                 hole_to_polyhole))
     ((ConfigOptionFloatOrPercent,       hole_to_polyhole_threshold))
     ((ConfigOptionBool,                 hole_to_polyhole_twisted))
@@ -1974,6 +1980,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionPoints,             extruder_offset))
     ((ConfigOptionBools,              reduce_fan_stop_start_freq))
     ((ConfigOptionBools,              dont_slow_down_outer_wall))
+    ((ConfigOptionPercent,            max_outer_wall_speed_change))
+    ((ConfigOptionPercent,            max_layer_time_change))
     ((ConfigOptionFloats,             fan_cooling_layer_time))
     ((ConfigOptionBools,              activate_air_filtration))
     ((ConfigOptionBools,              activate_air_filtration_during_print))
@@ -2353,7 +2361,7 @@ public:
     DynamicPrintAndCLIConfig() {}
     DynamicPrintAndCLIConfig(const DynamicPrintAndCLIConfig &other) : DynamicPrintConfig(other) {}
 
-    const ConfigDef*        def() const override { return &s_def; }
+    const ConfigDef*        def() const override;
 
     void                    handle_legacy(t_config_option_key &opt_key, std::string &value) const override;
 
@@ -2371,7 +2379,6 @@ private:
         }
         ~PrintAndCLIConfigDef() { this->options.clear(); }
     };
-    static PrintAndCLIConfigDef s_def;
 };
 
 bool is_XL_printer(const DynamicPrintConfig &cfg);

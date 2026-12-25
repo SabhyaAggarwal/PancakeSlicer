@@ -11,6 +11,7 @@
 #include "libslic3r/Nonplanar/Report.hpp"
 #include "libslic3r/Nonplanar/Rests.hpp"
 #include "libslic3r/Nonplanar/StageCache.hpp"
+#include "libslic3r/Nonplanar/StressField.hpp"
 #include "libslic3r/Nonplanar/ShellBase.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintBase.hpp"
@@ -85,6 +86,7 @@
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
+#include <boost/iostreams/device/mapped_file.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/args.hpp>
 #include <boost/nowide/filesystem.hpp>
@@ -122,6 +124,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -138,7 +141,15 @@
 #else
 #include <unistd.h>
 #endif
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+#ifdef _WIN32
+extern "C" void __TBB_malloc_safer_free(void *block, void (*foreign_free)(void *));
+static void scalable_delete(void *block) noexcept { __TBB_malloc_safer_free(block, std::free); }
+static void scalable_aligned_delete(void *block) noexcept { __TBB_malloc_safer_free(block, _aligned_free); }
+#else
+static void scalable_delete(void *block) noexcept { scalable_free(block); }
+static void scalable_aligned_delete(void *block) noexcept { scalable_aligned_free(block); }
+#endif
 static void *scalable_new(std::size_t size, std::size_t alignment = 0) noexcept
 {
     const std::size_t bytes = std::max<std::size_t>(size, 1);
@@ -158,18 +169,18 @@ void *operator new(std::size_t size, std::align_val_t align) { return checked_ne
 void *operator new[](std::size_t size, std::align_val_t align) { return checked_new(scalable_new(size, std::size_t(align))); }
 void *operator new(std::size_t size, std::align_val_t align, const std::nothrow_t &) noexcept { return scalable_new(size, std::size_t(align)); }
 void *operator new[](std::size_t size, std::align_val_t align, const std::nothrow_t &) noexcept { return scalable_new(size, std::size_t(align)); }
-void operator delete(void *block) noexcept { scalable_free(block); }
-void operator delete[](void *block) noexcept { scalable_free(block); }
-void operator delete(void *block, std::size_t) noexcept { scalable_free(block); }
-void operator delete[](void *block, std::size_t) noexcept { scalable_free(block); }
-void operator delete(void *block, const std::nothrow_t &) noexcept { scalable_free(block); }
-void operator delete[](void *block, const std::nothrow_t &) noexcept { scalable_free(block); }
-void operator delete(void *block, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete[](void *block, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete(void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete[](void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_free(block); }
-void operator delete(void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_free(block); }
-void operator delete[](void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_free(block); }
+void operator delete(void *block) noexcept { scalable_delete(block); }
+void operator delete[](void *block) noexcept { scalable_delete(block); }
+void operator delete(void *block, std::size_t) noexcept { scalable_delete(block); }
+void operator delete[](void *block, std::size_t) noexcept { scalable_delete(block); }
+void operator delete(void *block, const std::nothrow_t &) noexcept { scalable_delete(block); }
+void operator delete[](void *block, const std::nothrow_t &) noexcept { scalable_delete(block); }
+void operator delete(void *block, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete[](void *block, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete(void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete[](void *block, std::size_t, std::align_val_t) noexcept { scalable_aligned_delete(block); }
+void operator delete(void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_delete(block); }
+void operator delete[](void *block, std::align_val_t, const std::nothrow_t &) noexcept { scalable_aligned_delete(block); }
 #endif
 
 using namespace Slic3r;
@@ -196,6 +207,8 @@ struct Args
     std::string fold_candidates;
     bool        verbose_flatten = false;
     std::string detect_regions;
+    std::string inspect_frd;
+    double      stress_threshold = 0.3, stress_tension_ratio = 0.5;
     std::string plan_tops;
     std::string printer, process, datadir, output, model, config_out, paint, gcode_3mf, json, plate, project_out, head_out, layer_profile, project, save_3mf,
                 tip_out, planned_out, verify_gcode, field_file, dump_field, move_times, calib, calib_head, calib_picks, calib_params, moves_out, dump_options,
@@ -297,6 +310,7 @@ Model read_input(const std::string &file)
     std::cerr << "error: " << error << "\n"
               << "usage: nonplanar_slice_tool --printer VARIANT --process PRINT --filament FILAMENT [--catalog DIR]\n"
                  "       --detect-regions OUT.json MODEL [--printer VARIANT] (no slicing)\n"
+                 "       nonplanar_slice_tool --inspect-frd FILE.frd [--stress-threshold F] [--stress-tension-ratio R]   (stress vectors as JSON, no slice)\n"
                  "       --plan-tops OUT.json: with the print arguments and no -o, the curved tops plan per detected region\n"
                  "       [--profiles DIR] [--datadir DIR] [--bed-type NAME] [--set key=value]... [--set-file PAIRS.json] [--center X,Y]\n"
                  "       [--config-out FILE] [--project-out FILE] [--head-out FILE] [--gcode-3mf FILE] [--json FILE]\n"
@@ -575,6 +589,16 @@ Args parse_args(int argc, char **argv)
         else if (arg == "--plate") a.plate = next();
         else if (arg == "--project") a.project = next();
         else if (arg == "--detect-regions") a.detect_regions = next();
+        else if (arg == "--inspect-frd") a.inspect_frd = next();
+        else if (arg == "--stress-threshold" || arg == "--stress-tension-ratio") {
+            const std::string value = next();
+            char             *end   = nullptr;
+            const double      v     = std::strtod(value.c_str(), &end);
+            const bool        share = arg == "--stress-threshold";
+            if (value.empty() || *end != '\0' || !(v >= (share ? 0.05 : 0.)) || !(v <= (share ? 0.95 : 5.)))
+                usage(arg + (share ? " expects a number from 0.05 to 0.95" : " expects a number from 0 to 5"));
+            (share ? a.stress_threshold : a.stress_tension_ratio) = v;
+        }
         else if (arg == "--plan-tops") a.plan_tops = next();
         else if (arg == "--save-3mf") a.save_3mf = next();
         else if (arg == "--tip-out") a.tip_out = next();
@@ -761,6 +785,7 @@ Args parse_args(int argc, char **argv)
         if (a.model.empty()) usage("--orient-scores needs a model");
         return a;
     }
+    if (!a.inspect_frd.empty()) return a;
     if (!a.detect_regions.empty()) {
         if (a.model.empty()) usage("--detect-regions OUT.json needs a model");
         return a;
@@ -858,6 +883,7 @@ struct ScannedMove
     const GCodeProcessorResult::MoveVertex &move;
     bool                                    curved;
     Vec3d                                   tip;
+    double                                  step;
 };
 
 struct WallFragmentation
@@ -874,12 +900,12 @@ struct WallFragmentation
         if (std::exchange(m_first, false))
             return;
         const bool  wall = m.type == EMoveType::Extrude && m.delta_extruder > 0.f && is_perimeter(m.extrusion_role);
-        if (!wall || (m_in_run && (from - m_last).norm() > 1e-3)) {
+        if (!wall || (m_in_run && from != m_last && (from - m_last).norm() > 1e-3)) {
             this->finish();
             if (!wall)
                 return;
         }
-        const double l = (m_tip - from).norm();
+        const double l = scanned.step >= 0. ? scanned.step : (m_tip - from).norm();
         wall_mm += l, m_run_mm += l, m_in_run = true, m_last = m_tip;
     }
     void finish()
@@ -911,8 +937,8 @@ struct VerticalSpeed
         if (m.internal_only)
             return;
         const Vec3d  d = scanned.tip - std::exchange(m_tip, scanned.tip);
-        const double l = d.norm();
-        if (l >= 1e-6 && d.z() != 0. && (m.type == EMoveType::Extrude || m.type == EMoveType::Travel)) {
+        const double l = d.z() != 0. && (m.type == EMoveType::Extrude || m.type == EMoveType::Travel) ? d.norm() : 0.;
+        if (l >= 1e-6) {
             const double z_fraction = std::abs(d.z()) / l;
             commanded = std::max(commanded, z_fraction * m.feedrate);
             for (const auto &[line, speed] : m_samples)
@@ -1014,9 +1040,15 @@ struct MoveStats
                 Scan &scan = scans[block % blocks_at_once];
                 scan.block.clear();
                 scan.block.reserve(block_size);
+                const ScannedMove *before = nullptr;
                 for (size_t i = block * block_size; i < std::min((block + 1) * block_size, total); ++i) {
-                    const auto &m = scan.moves[i];
-                    scan.block.push_back({ m, result.state(m).nonplanar_patch_shell != 0xFF, emitted_tip(scan.moves, i, rotary) });
+                    const auto  &m    = scan.moves[i];
+                    ScannedMove &move = scan.block.emplace_back(ScannedMove{ m, result.state(m).nonplanar_patch_shell != 0xFF, emitted_tip(scan.moves, i, rotary), -1. });
+                    if (m.internal_only && i != 0)
+                        continue;
+                    if (before != nullptr && m.type == EMoveType::Extrude)
+                        move.step = (move.tip - before->tip).norm();
+                    before = &move;
                 }
                 return &scan;
             }) &
@@ -3706,6 +3738,7 @@ int main(int argc, char **argv)
             set_logging_level(unsigned(std::atoi(level)));
         if (!args.dump_options.empty()) dump_options(args.dump_options);
         if (!args.dump_options.empty()) return 0;
+        if (!args.inspect_frd.empty()) { std::cout << Nonplanar::inspect_frd_json(args.inspect_frd, args.stress_threshold, args.stress_tension_ratio) << "\n"; return 0; }
         if (args.orient_scores) { print_stock_orient_scores(args); return 0; }
         if (! args.json.empty()) slice_json_record(record, args);
         auto progress = [&args](const char *stage, int percent) {

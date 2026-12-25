@@ -59,7 +59,12 @@ public:
 
     size_t blocks() const { return m_blocks.size(); }
     bool   has_joints() const { return m_joints; }
+    struct Block;
     void   append(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints, bool finished);
+    Block &open(std::unique_ptr<Move[]> moves, std::unique_ptr<JointPose[]> joints);
+    void   close(Block &block, bool finished);
+    std::unique_ptr<Move[]>      take_moves() { return this->take_free(m_free_moves); }
+    std::unique_ptr<JointPose[]> take_joints() { return m_joints ? this->take_free(m_free_joints) : nullptr; }
     void   finish() { m_tasks.wait(); }
     template<class Moves, class Joints> void reclaim(Moves &moves, Joints &joints)
     {
@@ -72,7 +77,6 @@ public:
     void   renumber(LineMap lines) { m_lines = std::move(lines); }
     void   read(size_t block, Move *moves, JointPose *joints) const;
 
-private:
     struct Block
     {
         std::unique_ptr<Move[]>                     open_moves;
@@ -83,6 +87,20 @@ private:
         std::vector<uint16_t>                       single_precision;
         std::vector<std::pair<uint32_t, JointPose>> joints;
     };
+
+private:
+    template<class Item> std::unique_ptr<Item[]> take_free(std::vector<std::unique_ptr<Item[]>> &chunks)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!chunks.empty()) {
+                std::unique_ptr<Item[]> chunk = std::move(chunks.back());
+                chunks.pop_back();
+                return chunk;
+            }
+        }
+        return std::unique_ptr<Item[]>(new Item[block_size]());
+    }
     void      pack(Block &block);
     void      seek(size_t offset) const;
     JointPose expected_joint(const Move &move, int single_precision_axes = 0) const;

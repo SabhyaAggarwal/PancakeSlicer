@@ -27,6 +27,34 @@ public:
     bool        disabled_once() const   { return m_disabled_once; }
     void        reset_once_modifiers()  { m_use_external_mp_once = false; m_disabled_once = false; }
 
+    struct Extent
+    {
+        const Layer *layer{ nullptr };
+        Vec2d        min{ Vec2d::Zero() };
+        Vec2d        max{ Vec2d::Zero() };
+        bool         operator==(const Extent &rhs) const { return layer == rhs.layer && min == rhs.min && max == rhs.max; }
+    };
+    struct Modifiers
+    {
+        bool   external;
+        bool   external_once;
+        bool   disabled_once;
+        Extent internal_extent;
+        Extent external_extent;
+        bool operator==(const Modifiers &rhs) const
+        {
+            return external == rhs.external && external_once == rhs.external_once && disabled_once == rhs.disabled_once &&
+                   internal_extent == rhs.internal_extent && external_extent == rhs.external_extent;
+        }
+    };
+    Modifiers   modifiers() const { return { m_use_external_mp, m_use_external_mp_once, m_disabled_once, m_internal.extent(), m_external.extent() }; }
+    void        set_modifiers(const Modifiers &modifiers)
+    {
+        m_use_external_mp      = modifiers.external;
+        m_use_external_mp_once = modifiers.external_once;
+        m_disabled_once        = modifiers.disabled_once;
+    }
+
     void        init_layer(const Layer &layer);
     void        keep_strings_short(bool keep) { m_short_strings = keep; }
 
@@ -43,7 +71,9 @@ public:
         BoundingBoxf                    bbox;
         std::vector<std::vector<float>> boundaries_params;
         EdgeGrid::Grid                  grid;
+        const Layer                    *layer{ nullptr };
 
+        Extent extent() const { return boundaries.empty() ? Extent() : Extent{ layer, bbox.min, bbox.max }; }
         void clear()
         {
             boundaries.clear();

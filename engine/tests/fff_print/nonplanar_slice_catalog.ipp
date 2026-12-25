@@ -146,15 +146,38 @@ std::vector<std::string> tuning_variants(const DynamicPrintConfig &base, const D
 
 fs::path catalog_file(const std::string &catalog, const std::string &kind) { return fs::path(catalog) / (kind + ".jsonl"); }
 
+class CatalogLines
+{
+public:
+    explicit CatalogLines(const fs::path &file)
+    {
+        if (fs::exists(file) && fs::file_size(file) > 0)
+            m_file.open(file);
+    }
+    bool next(std::string_view &line)
+    {
+        const std::string_view rest = m_file.is_open() ? std::string_view(m_file.data(), m_file.size()).substr(m_at) : std::string_view();
+        if (rest.empty())
+            return false;
+        line = rest.substr(0, rest.find('\n'));
+        m_at += std::min(line.size() + 1, rest.size());
+        return true;
+    }
+
+private:
+    boost::iostreams::mapped_file_source m_file;
+    size_t                               m_at{ 0 };
+};
+
 nlohmann::json read_catalog_product(const std::string &catalog, const std::string &kind, const std::string &id)
 {
-    const fs::path          file = catalog_file(catalog, kind);
-    boost::nowide::ifstream in(file.string(), std::ios::binary);
-    std::string             line;
-    if (!in || !std::getline(in, line) || nlohmann::json::parse(line).value("schema", "") != CATALOG_SCHEMA)
+    const fs::path   file = catalog_file(catalog, kind);
+    CatalogLines     lines(file);
+    std::string_view line;
+    if (!lines.next(line) || nlohmann::json::parse(line).value("schema", "") != CATALOG_SCHEMA)
         throw std::runtime_error("no " + std::string(CATALOG_SCHEMA) + " catalog at " + file.string());
     const std::string prefix = "{\"id\":" + nlohmann::json(id).dump() + ",";
-    while (std::getline(in, line))
+    while (lines.next(line))
         if (line.compare(0, prefix.size(), prefix) == 0)
             return nlohmann::json::parse(line);
     throw std::runtime_error(kind + " \"" + id + "\" is not in the catalog");
@@ -164,13 +187,12 @@ using CatalogVariant = std::pair<nlohmann::json, nlohmann::json>;
 
 CatalogVariant read_catalog_variant(const std::string &catalog, const std::string &variant)
 {
-    const fs::path          file = catalog_file(catalog, "printers");
-    boost::nowide::ifstream in(file.string(), std::ios::binary);
-    const std::string       needle = "{\"id\":" + nlohmann::json(variant).dump() + ",";
-    std::string             line;
-    std::getline(in, line);
-    while (std::getline(in, line))
-        if (line.find(needle) != std::string::npos) {
+    CatalogLines      lines(catalog_file(catalog, "printers"));
+    const std::string needle = "{\"id\":" + nlohmann::json(variant).dump() + ",";
+    std::string_view  line;
+    lines.next(line);
+    while (lines.next(line))
+        if (line.find(needle) != std::string_view::npos) {
             nlohmann::json printer = nlohmann::json::parse(line);
             for (const nlohmann::json &v : printer.at("variants"))
                 if (v.at("id") == variant)
@@ -478,8 +500,15 @@ struct Catalog
         std::vector<nlohmann::ordered_json> out;
         for (auto &[id, sources] : groups) {
             nlohmann::ordered_json from;
-            const nlohmann::ordered_json base = base_of(id, type, sources, from);
+            nlohmann::ordered_json base = base_of(id, type, sources, from);
             const auto owner = owners(sources);
+            if (type == Preset::TYPE_FILAMENT && from.value("rule", "") == "ancestor" && base.contains("filament_type")) {
+                std::set<std::string> materials;
+                for (const auto &entry : owner)
+                    materials.insert(entry.second->values.value("filament_type", std::string{}));
+                if (materials.size() == 1 && !materials.begin()->empty())
+                    base["filament_type"] = *materials.begin();
+            }
             for (const Source *s : sources) product_of[{type, s->name}] = id;
             nlohmann::ordered_json product = {{"id", id}};
             if (type == Preset::TYPE_FILAMENT) {

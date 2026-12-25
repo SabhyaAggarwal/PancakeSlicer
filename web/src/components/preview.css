@@ -44,6 +44,7 @@
 :where(.orca-parity) .lg-toggle { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 3px; background: var(--c); box-shadow: inset 0 0 0 1px var(--swatch-ring); color: #fff; }
 :where(.orca-parity) .lg-toggle[data-ink=dark] { color: #1a1a1a; }
 :where(.orca-parity) .lg-role-row[aria-pressed='false'] > .lg-toggle { background: color-mix(in srgb, var(--c) 45%, transparent); box-shadow: inset 0 0 0 1px var(--check-line); color: transparent; }
+:where(.orca-parity) .lg-lines .lg-role-row { grid-template-columns: 14px minmax(0, 1fr) auto; }
 :where(.orca-parity) .lg-role-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.orca-parity) .lg-role-time { color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 :where(.orca-parity) .lg-role-weight { color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }

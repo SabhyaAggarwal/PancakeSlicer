@@ -229,6 +229,20 @@ export function slantFact(s: NonNullable<ObjectResult['slant']>): string {
 
 
 
+export interface StressResult { name: string; score: number | null; flatScore: number | null; bead: number | null; flatBead: number | null;
+  layer: number | null; flatLayer: number | null; loaded: number | null; peak: number | null }
+
+export function stressResults(record: Rec | undefined): StressResult[] {
+  if (!record || record.status === 'error') return [];
+  return (reportedObjects(record) as (ReportTop & { name?: string; stress?: Rec })[]).flatMap(({ name, stress: s }) => s && typeof s === 'object' ? [{
+    name: String(name ?? '').replace(/\.[^.]+$/, ''),
+    score: num(s.bead_alignment_score), flatScore: num(s.flat_bead_alignment_score),
+    bead: num(s.bead_angle_median_deg), flatBead: num(s.flat_bead_angle_median_deg),
+    layer: num(s.layer_angle_median_deg), flatLayer: num(s.flat_layer_angle_median_deg),
+    loaded: num(s.loaded_pct), peak: num(s.peak_mpa),
+  }] : []);
+}
+
 export function curvedTopPercent(record: Rec | undefined): number | null {
   const tops = objectResults(record).filter((r) => r.pct != null && r.topMm2 >= 1);
   const total = tops.reduce((a, r) => a + r.topMm2, 0);

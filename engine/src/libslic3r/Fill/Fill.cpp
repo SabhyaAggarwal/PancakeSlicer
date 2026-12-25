@@ -26,6 +26,7 @@
 #include "../Surface.hpp"
 
 #include "AABBTreeLines.hpp"
+#include "VerticalScan.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -694,11 +695,14 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         polygons_rotate(filled_area, aligning_angle);
         BoundingBox bb = get_extents(filled_area);
 
+        if (std::min(bb.size().x(), bb.size().y()) < 4 * scaled_spacing - SCALED_EPSILON)
+            continue;
+
         Polygons inner_area = intersection(filled_area, opening(filled_area, 2 * scaled_spacing, 3 * scaled_spacing));
 
         inner_area = shrink(inner_area, scaled_spacing * 0.5 - scaled<double>(fill.params.overlap));
-
-        AABBTreeLines::LinesDistancer<Line> area_walls{to_lines(inner_area)};
+        if (inner_area.empty())
+            continue;
 
         const size_t  n_vlines = (bb.max.x() - bb.min.x() + scaled_spacing - 1) / scaled_spacing;
         const coord_t y_min    = bb.min.y();
@@ -717,19 +721,13 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         }
 
         std::vector<Lines> polygon_sections(n_vlines);
+        VerticalScan       area_walls(to_lines(inner_area), vertical_lines);
 
         for (size_t i = 0; i < n_vlines; i++) {
-            const auto intersections = area_walls.intersections_with_line<true>(vertical_lines[i]);
-
-            for (int intersection_idx = 0; intersection_idx < int(intersections.size()) - 1; intersection_idx++) {
-                const auto &a = intersections[intersection_idx];
-                const auto &b = intersections[intersection_idx + 1];
-                if (area_walls.outside((a.first + b.first) / 2) < 0) {
-                    if (std::abs(a.first.y() - b.first.y()) > scaled_spacing) {
-                        polygon_sections[i].emplace_back(a.first, b.first);
-                    }
-                }
-            }
+            const std::vector<char> inside = area_walls.inside_after(i, scaled_spacing);
+            for (size_t hit = 0; hit < inside.size(); ++hit)
+                if (inside[hit])
+                    polygon_sections[i].emplace_back(area_walls.point(i, hit), area_walls.point(i, hit + 1));
         }
 
         polygon_sections = filter_vibrating_extrusions(polygon_sections);
@@ -835,6 +833,11 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         normal_fill_bboxes.emplace_back(outline_bbox(expolygon));
 
     for (auto iter = narrow_fill_areas.begin(); iter != narrow_fill_areas.end();) {
+        const BoundingBox reach = get_extents(iter->contour).inflated(scaled_spacing);
+        if (std::none_of(normal_fill_bboxes.begin(), normal_fill_bboxes.end(), [&reach](const BoundingBox &bbox) { return bbox.overlap(reach); })) {
+            iter++;
+            continue;
+        }
         auto shrinked_expoly = offset_ex(*iter, -scaled_spacing * 0.5);
         if (shrinked_expoly.empty()) {
             auto     expanede_exploy          = offset_ex(*iter, scaled_spacing * 0.3);
@@ -1501,7 +1504,7 @@ static int infill_body(const Layer &layer, const SurfaceFill &fill, const ExPoly
         for (size_t i = 0; i < layer.lslices.size() && i < layer.lslices_separated_component_ids.size(); ++i) {
             if (! layer.lslices_bboxes[i].overlap(box))
                 continue;
-            const double overlap = area(intersection_ex(layer.lslices[i], expoly));
+            const double overlap = area(intersection(layer.lslices[i], expoly));
             if (overlap > best_overlap) {
                 best_overlap = overlap;
                 body         = int(layer.lslices_separated_component_ids[i]);
@@ -1752,20 +1755,16 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 			params.can_reverse = false;
 		auto &dst_entities = m_regions[surface_fill.region_id]->fills.entities;
 		const size_t wo_floor_dst_size_before = dst_entities.size();
+		const GapFillTarget gap_fill_target = f->print_object_config->gap_fill_target.value;
+		const bool may_gap_fill =
+			gap_fill_target != gftNowhere &&
+			!(surface_fill.surface.surface_type == stInternalSolid && gap_fill_target != gftEverywhere) &&
+			!is_bridge(params.extrusion_role);
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
             const int body = infill_body(*this, surface_fill, expoly);
             f->set_bounding_box(body >= 0 ? this->object()->separated_body_bboxes()[body] : bbox);
             f->adapt_fill_octree = octrees ? octrees->get(body) : nullptr;
-
-            f->no_overlap_expolygons = intersection_ex(surface_fill.no_overlap_expolygons, ExPolygons() = {expoly}, ApplySafetyOffset::Yes);
-            if (params.symmetric_infill_y_axis) {
-                params.symmetric_y_axis = f->extended_object_bounding_box().center().x();
-                expoly.symmetric_y(params.symmetric_y_axis);
-            }
-
-			f->spacing = surface_fill.params.spacing;
-			surface_fill.surface.expolygon = std::move(expoly);
 
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
@@ -1781,6 +1780,21 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
                 if (f->layer_id > 0 && f->layer_id <= elefant_layers)
                     params.density = 1.0f - (1.0f - elefant_density) * (elefant_layers - (f->layer_id - 1)) / elefant_layers;
             }
+
+            if (!surface_fill.no_overlap_expolygons.empty() &&
+                (surface_fill.params.pattern == ipConcentricInternal || (may_gap_fill && params.density >= 1.f)))
+                f->no_overlap_expolygons = intersection_ex(surface_fill.no_overlap_expolygons, expoly, ApplySafetyOffset::Yes);
+            else
+                f->no_overlap_expolygons.clear();
+
+            if (params.symmetric_infill_y_axis) {
+                params.symmetric_y_axis = f->extended_object_bounding_box().center().x();
+                expoly.symmetric_y(params.symmetric_y_axis);
+            }
+
+			f->spacing = surface_fill.params.spacing;
+			surface_fill.surface.expolygon = std::move(expoly);
+
             ExtrusionEntitiesPtr &region_fills = m_regions[surface_fill.region_id]->fills.entities;
             const size_t fills_begin = region_fills.size();
 			f->fill_surface_extrusion(&surface_fill.surface,
@@ -2110,6 +2124,7 @@ void Layer::make_ironing()
 			}
             double ironing_areas_offset = ironing_params.inset == 0 ? float(scale_(0.5 * nozzle_dmr)) : scale_(ironing_params.inset);
 			ironing_areas = intersection_ex(polys, offset(this->lslices, - ironing_areas_offset));
+			ironing_areas = opening_ex(ironing_areas, float(scale_(0.5 * nozzle_dmr)));
 		}
 
         f->spacing = ironing_params.line_spacing;

@@ -1,4 +1,5 @@
 #include "GCodeReader.hpp"
+#include "GCode/PlainDecimal.hpp"
 #include <Shiny/ShinyMacros.h>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
@@ -105,6 +106,32 @@ const char* GCodeReader::parse_words(const char *ptr, const char *end, float *ax
     return c;
 }
 
+const char *GCodeReader::parse_plain_move(const char *ptr, ParsedBuffer::Line &line)
+{
+    if (ptr[0] != 'G' || (ptr[1] != '1' && ptr[1] != '0') || ptr[2] != ' ')
+        return nullptr;
+    for (const char *c = ptr + 3;;) {
+        int axis;
+        switch (*c) {
+        case 'X': axis = X; break;
+        case 'Y': axis = Y; break;
+        case 'Z': axis = Z; break;
+        case 'E': axis = E; break;
+        case 'F': axis = F; break;
+        default: return nullptr;
+        }
+        double value;
+        c = read_plain_decimal(c + 1, value);
+        if (c == nullptr || (*c != ' ' && *c != '\n'))
+            return nullptr;
+        line.axis[axis] = float(value);
+        line.mask |= 1u << axis;
+        if (*c == '\n')
+            return c;
+        ++c;
+    }
+}
+
 GCodeReader::ParsedBuffer GCodeReader::parse(std::string text, std::vector<ParsedBuffer::Line> lines)
 {
     ParsedBuffer out;
@@ -117,6 +144,15 @@ GCodeReader::ParsedBuffer GCodeReader::parse(std::string text, std::vector<Parse
     std::pair<const char*, const char*> command;
     for (const char *ptr = begin; *ptr != 0;) {
         ParsedBuffer::Line &line = out.lines.emplace_back();
+        line.mask = 0;
+        memset(line.axis, 0, sizeof(line.axis));
+        if (const char *line_end = parse_plain_move(ptr, line); line_end != nullptr) {
+            line.move  = true;
+            line.begin = ptr - begin;
+            line.size  = line_end - ptr;
+            ptr        = line_end + 1;
+            continue;
+        }
         line.mask = 0;
         memset(line.axis, 0, sizeof(line.axis));
         const char *c = parse_words(ptr, end, line.axis, line.mask, command);

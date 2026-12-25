@@ -5,6 +5,7 @@
 #include "FloatLanes.hpp"
 #include "Line.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -75,6 +76,42 @@ public:
         return SIGNED_DISTANCE ? distance * outside(point) : distance;
     }
 
+    bool clear_along(const Vec2d &from, const Vec2d &to, double radius) const
+    {
+        if (m_nodes.empty())
+            return true;
+        constexpr double padding = 0.002;
+        const double     reach   = radius + padding;
+        const Vec2d      step    = to - from;
+        const double     length  = step.norm();
+        const Vec2d      normal  = length > 0. ? Vec2d(-step.y() / length, step.x() / length) : Vec2d(1., 0.);
+        const FloatLanes low_x   = FloatLanes::Constant(float_below(std::min(from.x(), to.x()) - reach));
+        const FloatLanes high_x  = FloatLanes::Constant(float_above(std::max(from.x(), to.x()) + reach));
+        const FloatLanes low_y   = FloatLanes::Constant(float_below(std::min(from.y(), to.y()) - reach));
+        const FloatLanes high_y  = FloatLanes::Constant(float_above(std::max(from.y(), to.y()) + reach));
+        const FloatLanes from_x  = FloatLanes::Constant(float(from.x())), from_y = FloatLanes::Constant(float(from.y()));
+        const FloatLanes twice_reach = FloatLanes::Constant(float(2. * reach));
+        const float      nx = float(normal.x()), ny = float(normal.y());
+        int              stack[max_stack];
+        int              top = 0;
+        stack[top++] = 0;
+        while (top > 0) {
+            const Node      &node  = m_nodes[stack[--top]];
+            const FloatLanes ax    = node.min[0] - from_x, bx = node.max[0] - from_x, ay = node.min[1] - from_y, by = node.max[1] - from_y;
+            const FloatLanes side  = ((ax + bx) * nx + (ay + by) * ny).abs() - ((bx - ax) * std::abs(nx) + (by - ay) * std::abs(ny));
+            const LaneMask   near_ = lanes_at_most(node.min[0], high_x) & lanes_at_most(low_x, node.max[0]) & lanes_at_most(node.min[1], high_y) &
+                                   lanes_at_most(low_y, node.max[1]) & lanes_at_most(side, twice_reach);
+            for (unsigned open = near_.bits() & ((1u << node.count) - 1u); open != 0; open &= open - 1) {
+                const int child = node.child[lowest_lane(open)];
+                if (child >= 0)
+                    stack[top++] = child;
+                else if (!clear_of(m_segments[~child], from, to, radius))
+                    return false;
+            }
+        }
+        return true;
+    }
+
     template<bool sorted> auto intersections_with_line(const LineType &line) const { return m_lines.template intersections_with_line<sorted>(line); }
 
 private:
@@ -84,6 +121,23 @@ private:
         int  child[4];
         int  count{0};
     };
+
+    static bool clear_of(const LineType &line, const Vec2d &from, const Vec2d &to, double radius)
+    {
+        const Vec2d a = line.a.template head<2>().template cast<double>(), b = line.b.template head<2>().template cast<double>();
+        const auto  turn = [](const Vec2d &o, const Vec2d &p, const Vec2d &q) { return (p.x() - o.x()) * (q.y() - o.y()) - (p.y() - o.y()) * (q.x() - o.x()); };
+        const auto  gap  = [](const Vec2d &p, const Vec2d &q, const Vec2d &point) {
+            const Vec2d  v  = q - p, w = point - p;
+            const double l2 = v.squaredNorm();
+            const double t  = l2 > 0. ? std::clamp(w.dot(v) / l2, 0., 1.) : 0.;
+            return (t * v - w).squaredNorm();
+        };
+        const double limit = radius * radius;
+        if (gap(from, to, a) <= limit || gap(from, to, b) <= limit || gap(a, b, from) <= limit || gap(a, b, to) <= limit)
+            return false;
+        const double a_side = turn(from, to, a), b_side = turn(from, to, b), from_side = turn(a, b, from), to_side = turn(a, b, to);
+        return (a_side > 0. && b_side > 0.) || (a_side < 0. && b_side < 0.) || (from_side > 0. && to_side > 0.) || (from_side < 0. && to_side < 0.);
+    }
 
     static constexpr float slack     = 1.000001f;
     static constexpr int   max_stack = 128;

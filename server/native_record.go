@@ -188,7 +188,7 @@ func bindNativeRecord(raw []byte, c Config, j *Job) []byte {
 	return encoded
 }
 
-var methodLabels = map[string]string{"nonplanar_top": "Curved tops", "smooth_morph": "Smooth morph",
+var methodLabels = map[string]string{"nonplanar_top": "Curved tops", "smooth_morph": "Smooth morph", "stress": "Stress-aligned layers",
 	"slant": "Slant", "conformal_layers": "Conformal layers", "multiplanar": "Multiplanar", "field": "Rotary curved layers"}
 
 func uncurvedObjects(raw, rawInputs json.RawMessage) []map[string]any {
@@ -254,7 +254,7 @@ func uncurvedObjects(raw, rawInputs json.RawMessage) []map[string]any {
 	return out
 }
 
-var verifiedModes = map[string]bool{"smooth_morph": true, "slant": true}
+var verifiedModes = map[string]bool{"smooth_morph": true, "slant": true, "stress": true}
 
 const verifierTimeout = 5 * time.Minute
 

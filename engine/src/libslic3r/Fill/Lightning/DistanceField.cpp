@@ -138,11 +138,23 @@ double OutlineBlocks::nearest(const Point &point, Point &nearest_point, std::vec
     auto   scan  = [this, &point, &nearest_point, &d2, &limit](const size_t block) {
         bool closer = false;
         for (size_t i = block * block_size; i < std::min((block + 1) * block_size, m_lines.size()); ++i) {
-            Point closest_point;
-            if (const double d = line_alg::distance_to_squared(m_lines[i], point, &closest_point); d < d2) {
-                d2            = d;
-                nearest_point = closest_point;
-                closer        = true;
+            const Point  &a     = m_lines[i].a;
+            const Point  &b     = m_lines[i].b;
+            const coord_t min_x = std::min(a.x(), b.x());
+            const coord_t max_x = std::max(a.x(), b.x());
+            const coord_t min_y = std::min(a.y(), b.y());
+            const coord_t max_y = std::max(a.y(), b.y());
+            const double  dx    = point.x() < min_x ? double(min_x - point.x()) :
+                                  (point.x() > max_x ? double(point.x() - max_x) : 0.);
+            const double  dy    = point.y() < min_y ? double(min_y - point.y()) :
+                                  (point.y() > max_y ? double(point.y() - max_y) : 0.);
+            if (dx * dx + dy * dy < d2) {
+                Point closest_point;
+                if (const double d = line_alg::distance_to_squared(m_lines[i], point, &closest_point); d < d2) {
+                    d2            = d;
+                    nearest_point = closest_point;
+                    closer        = true;
+                }
             }
         }
         if (closer)
@@ -219,12 +231,7 @@ void DistanceField::update(const Point& to_node, const Point& added_leaf)
     BoundingBox grid;
     {
         Point diagonal(m_supporting_radius, m_supporting_radius);
-        Point iextent(extent.cast<coord_t>());
         grid = BoundingBox(added_leaf - diagonal, added_leaf + diagonal);
-        grid.merge(to_node - iextent);
-        grid.merge(to_node + iextent);
-        grid.merge(added_leaf - iextent);
-        grid.merge(added_leaf + iextent);
 
         grid.min.x() = std::max(grid.min.x(), m_unsupported_points_bbox.min.x());
         grid.min.y() = std::max(grid.min.y(), m_unsupported_points_bbox.min.y());

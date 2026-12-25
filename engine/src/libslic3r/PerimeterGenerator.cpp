@@ -3,6 +3,7 @@
 #include "Arachne/utils/ExtrusionJunction.hpp"
 #include "BridgeDetector.hpp"
 #include "ClipperUtils.hpp"
+#include "ClipperPrepared.hpp"
 #include "ClipperZUtils.hpp"
 #include "ExPolygon.hpp"
 #include "ExtrusionEntity.hpp"
@@ -40,6 +41,7 @@
 #include "BoundingBox.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "SurfaceCollection.hpp"
+#include <oneapi/tbb/parallel_invoke.h>
 static const int overhang_sampling_number = 6;
 static const double narrow_loop_length_threshold = 10;
 static constexpr double SMALLER_EXT_INSET_OVERLAP_TOLERANCE = 0.22;
@@ -266,6 +268,14 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
     return out;
 }
 
+static bool is_whole_path(const ClipperZUtils::ZPaths &pieces, const ClipperZUtils::ZPath &path)
+{
+    if (pieces.size() != 1 || pieces.front().size() != path.size())
+        return false;
+    const auto same_place = [](const ClipperZUtils::ZPoint &a, const ClipperZUtils::ZPoint &b) { return a.x() == b.x() && a.y() == b.y(); };
+    return std::equal(path.begin(), path.end(), pieces.front().begin(), same_place) || std::equal(path.begin(), path.end(), pieces.front().rbegin(), same_place);
+}
+
 static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject, const ClipperZUtils::ZPaths& clip, ClipType clipType)
 {
     auto zfill = [](const ClipperZUtils::ZPoint& e1bot, const ClipperZUtils::ZPoint& e1top, const ClipperZUtils::ZPoint& e2bot,
@@ -392,7 +402,9 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection), role,
+            const ClipperZUtils::ZPaths supported = clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection);
+            const bool fully_supported = is_whole_path(supported, extrusion_path);
+            extrusion_paths_append(paths, supported, role,
                                    is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
 
             if (overhangs_reverse && perimeter_generator.has_fuzzy_skin) {
@@ -427,8 +439,9 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
-                perimeter_generator.overhang_flow);
+            if (!fully_supported)
+                extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
+                    perimeter_generator.overhang_flow);
 
             if (!paths.empty()) {
                 Point start_point = paths.front().first_point();
@@ -1216,7 +1229,8 @@ static std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_wave_overhang_
 }
 
 static ExtrusionEntityCollection clip_inner_perimeters_in_zone(const ExtrusionEntityCollection &src,
-                                                               const Polygons                  &clip_region,
+                                                               const PreparedClip              &clip_region,
+                                                               const BoundingBox               &clip_region_bbox,
                                                                int                              preserve_outer_count)
 {
     ExtrusionEntityCollection out;
@@ -1225,7 +1239,7 @@ static ExtrusionEntityCollection clip_inner_perimeters_in_zone(const ExtrusionEn
         out.append(src.entities);
         return out;
     }
-    BoundingBox clip_bbox = get_extents(clip_region);
+    BoundingBox clip_bbox = clip_region_bbox;
     clip_bbox.offset(SCALED_EPSILON);
 
     auto disjoint = [&](const ExtrusionEntity *e) {
@@ -1329,7 +1343,7 @@ static ExtrusionEntityCollection clip_inner_perimeters_in_zone(const ExtrusionEn
                 out.append(std::move(np));
             }
         } else if (const ExtrusionEntityCollection *coll = dynamic_cast<const ExtrusionEntityCollection*>(ent)) {
-            ExtrusionEntityCollection clipped = clip_inner_perimeters_in_zone(*coll, clip_region, preserve_outer_count);
+            ExtrusionEntityCollection clipped = clip_inner_perimeters_in_zone(*coll, clip_region, clip_region_bbox, preserve_outer_count);
             if (!clipped.empty())
                 out.append(std::move(clipped));
         } else {
@@ -1416,7 +1430,7 @@ ExPolygons PerimeterGenerator::open_walls_for_bridges(const ExPolygon &island)
     walls.swap(kept);
     if (this->gap_fill != nullptr && !this->gap_fill->entities.empty()) {
         append(opened, intersection(this->gap_fill->polygons_covered_by_width(10.f), m_bridged_gaps));
-        ExtrusionEntityCollection kept_gap_fill = clip_inner_perimeters_in_zone(*this->gap_fill, m_bridged_gaps, 0);
+        ExtrusionEntityCollection kept_gap_fill = clip_inner_perimeters_in_zone(*this->gap_fill, PreparedClip(m_bridged_gaps), get_extents(m_bridged_gaps), 0);
         this->gap_fill->swap(kept_gap_fill);
     }
     return closing_ex(opened, float(scale_(0.1)));
@@ -1472,37 +1486,45 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
             for (const ExtrusionPaths &paths : extra_perimeters) {
                 new_perimeters.append(paths);
             }
+            Polygons fill_carve = filled_area;
             if (use_wave_overhangs && !filled_area.empty()) {
                 const Polygons island_polys = to_polygons(ExPolygons{island_region});
                 const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                const Polygons overhang_zone = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, coord_t(this->overhang_flow.scaled_width() / 2));
-                const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
-                Polygons clip_region = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), filled_area);
+                const coord_t  half_width   = coord_t(this->overhang_flow.scaled_width() / 2);
+                const Polygons overhang_zone = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, half_width);
+                const Polygons &painted = filled_area;
+                Polygons       clip_polygons, carved_overhang, carved_fill;
+                tbb::parallel_invoke(
+                    [&]() {
+                        const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
+                        clip_polygons = union_(expand(overhang_zone, anchor_margin, jtRound, 0.), painted);
+                    },
+                    [&]() {
+                        const coord_t fill_overshoot_compensation = coord_t(this->overhang_flow.scaled_width() * 1.25);
+                        if (! overhang_zone.empty())
+                            carved_overhang = expand(overhang_zone, fill_overshoot_compensation, jtRound, 0.);
+                    },
+                    [&]() {
+                        if (! overhang_zone.empty())
+                            carved_fill = expand(painted, half_width, jtRound, 0.);
+                    });
+                if (! overhang_zone.empty())
+                    fill_carve = union_(carved_overhang, carved_fill);
                 if (!m_bridged_gaps.empty())
-                    clip_region = diff(clip_region, m_bridged_gaps);
+                    clip_polygons = diff(clip_polygons, m_bridged_gaps);
+                const BoundingBox  clip_bbox = get_extents(clip_polygons);
+                const PreparedClip clip_region(clip_polygons);
                 ExtrusionEntityCollection clipped =
-                    clip_inner_perimeters_in_zone(*this_islands_perimeters, clip_region, wave_outer);
+                    clip_inner_perimeters_in_zone(*this_islands_perimeters, clip_region, clip_bbox, wave_outer);
                 new_perimeters.append(std::move(clipped.entities));
                 if (this->gap_fill != nullptr && !this->gap_fill->entities.empty()) {
-                    ExtrusionEntityCollection clipped_gaps = clip_inner_perimeters_in_zone(*this->gap_fill, clip_region, 0);
+                    ExtrusionEntityCollection clipped_gaps = clip_inner_perimeters_in_zone(*this->gap_fill, clip_region, clip_bbox, 0);
                     this->gap_fill->swap(clipped_gaps);
                 }
             } else {
                 new_perimeters.append(this_islands_perimeters->entities);
             }
             this_islands_perimeters->swap(new_perimeters);
-
-            Polygons fill_carve = filled_area;
-            if (use_wave_overhangs && this->lower_slices != nullptr) {
-                const Polygons island_polys = to_polygons(ExPolygons{island_region});
-                const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                Polygons raw_overhang       = WaveOverhangs::detail::painted_overhang_zone(island_polys, lower_raw, filled_area, coord_t(this->overhang_flow.scaled_width() / 2));
-                if (! raw_overhang.empty()) {
-                    const coord_t fill_overshoot_compensation = coord_t(this->overhang_flow.scaled_width() * 1.25);
-                    fill_carve = expand(raw_overhang, fill_overshoot_compensation, jtRound, 0.);
-                    fill_carve = union_(fill_carve, expand(filled_area, coord_t(this->overhang_flow.scaled_width() / 2), jtRound, 0.));
-                }
-            }
 
             if (!m_bridged_gaps.empty())
                 fill_carve = diff(fill_carve, m_bridged_gaps);
@@ -2606,6 +2628,8 @@ void PerimeterGenerator::process_arachne()
         Polygons   last_p = to_polygons(last);
         Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                wall_0_inset, layer_height, input_params_tmp);
+        if (inner_loop_number >= 0)
+            wallToolPaths.share_diagram();
         std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
         ExPolygons  infill_contour = union_ex(wallToolPaths.getInnerContour());
 
@@ -2651,7 +2675,7 @@ void PerimeterGenerator::process_arachne()
             auto generate_full_perimeters = [&]() {
                 if (full_perimeters_generated)
                     return;
-                Arachne::WallToolPaths full_tool_paths(last_p, bead_width_0, perimeter_spacing, coord_t(inner_loop_number + 2), wall_0_inset, layer_height, input_params_tmp);
+                Arachne::WallToolPaths full_tool_paths(wallToolPaths, inner_loop_number + 2);
                 full_perimeters           = full_tool_paths.getToolPaths();
                 full_inner_contour        = full_tool_paths.getInnerContour();
                 full_perimeters_generated = true;

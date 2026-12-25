@@ -7,7 +7,6 @@
 #include <cassert>
 #include <cstddef>
 #include <limits>
-#include <memory>
 #include <list>
 #include <vector>
 
@@ -71,28 +70,28 @@ public:
 
     bool hasTransitions(bool ignore_empty = false) const
     {
-        return transitions.use_count() > 0 && (ignore_empty || ! transitions.lock()->empty());
+        return transitions != nullptr && (ignore_empty || ! transitions->empty());
     }
-    void setTransitions(std::shared_ptr<std::list<TransitionMiddle>> storage)
+    void setTransitions(std::list<TransitionMiddle> &storage)
     {
-        transitions = storage;
+        transitions = &storage;
     }
-    std::shared_ptr<std::list<TransitionMiddle>> getTransitions()
+    std::list<TransitionMiddle> *getTransitions()
     {
-        return transitions.lock();
+        return transitions;
     }
 
     bool hasTransitionEnds(bool ignore_empty = false) const
     {
-        return transition_ends.use_count() > 0 && (ignore_empty || ! transition_ends.lock()->empty());
+        return transition_ends != nullptr && (ignore_empty || ! transition_ends->empty());
     }
-    void setTransitionEnds(std::shared_ptr<std::list<TransitionEnd>> storage)
+    void setTransitionEnds(std::list<TransitionEnd> &storage)
     {
-        transition_ends = storage;
+        transition_ends = &storage;
     }
-    std::shared_ptr<std::list<TransitionEnd>> getTransitionEnds()
+    std::list<TransitionEnd> *getTransitionEnds()
     {
-        return transition_ends.lock();
+        return transition_ends;
     }
 
     bool hasExtrusionJunctions(bool ignore_empty = false) const
@@ -115,8 +114,8 @@ public:
 private:
     Central is_central;
 
-    std::weak_ptr<std::list<TransitionMiddle>> transitions;
-    std::weak_ptr<std::list<TransitionEnd>> transition_ends;
+    std::list<TransitionMiddle> *transitions = nullptr;
+    std::list<TransitionEnd> *transition_ends = nullptr;
     LineJunctions *extrusion_junctions = nullptr;
 };
 

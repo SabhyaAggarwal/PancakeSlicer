@@ -1,2 +1,5 @@
 :where(.orca-parity) .process-preset-picker { flex: 1; min-width: 0; }
 :where(.orca-parity) .surface-why { margin: 4px 8px; color: var(--ink-2); font: var(--t-small); }
+:where(.orca-parity) .stress-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-body); }
+:where(.orca-parity) .stress-summary { font: var(--t-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.orca-parity) .stress-problem { margin: 0; padding: var(--s-2) var(--space-section, var(--s-5)) var(--s-2) var(--row-inset, var(--space-section, var(--s-5))); color: var(--danger); }

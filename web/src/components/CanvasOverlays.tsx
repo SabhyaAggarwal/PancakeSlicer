@@ -370,7 +370,7 @@ export function SliceNotification() {
         <div key={`cnc${key}`} className="notification curve-failed" role="alert">
           <div className="notif-title notif-sentence">Oops! Couldn't slice {f.label} with {f.method}</div>
           <div className="notif-body">{f.why[0].toUpperCase() + f.why.slice(1)}</div>
-          <WarningLines warnings={ws.filter((w) => w.code !== 'conformal_flat_fallback')} open={details.has(key)} onToggle={() => toggleDetails(key)} />
+          <WarningLines warnings={ws.filter((w) => w.code !== 'conformal_flat_fallback' && w.code !== 'stress_flat')} open={details.has(key)} onToggle={() => toggleDetails(key)} />
           <div className="notif-body notif-actions">
             <button type="button" className="notif-link" onClick={() => sliceFlatInstead([f])}>Slice flat instead</button>
             {f.tryDuct && <button type="button" className="notif-link" onClick={() => tryIgnoreDuct()}>Try Ignore cooling duct</button>}
