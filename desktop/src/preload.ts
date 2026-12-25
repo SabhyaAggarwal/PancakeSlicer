@@ -20,6 +20,9 @@ ipcRenderer.on('orca-desktop:menu', (_e, command: string) => {
   for (const cb of listeners) cb(command);
 });
 
+const layout = process.argv.find((arg) => arg.startsWith('--orca-rail-layout='));
+if (layout && location.protocol === 'http:') try { localStorage.getItem('pancake.rail-layout.v2') ?? localStorage.setItem('pancake.rail-layout.v2', decodeURIComponent(layout.slice(layout.indexOf('=') + 1))); } catch {}
+
 contextBridge.exposeInMainWorld('orcaDesktop', {
   version: 1,
   platform: process.platform,

@@ -32,16 +32,16 @@ let ownsLocalConnection = false;
 let localSyncChain: Promise<void> = Promise.resolve();
 let localAccessPrefs: { enabled: boolean; printerControl: boolean } = { enabled: true, printerControl: false };
 let win: BrowserWindow | null = null;
+let serving: Promise<{ origin: string; session: string }>;
 let quitting = false;
 let quitReady = false;
 let closing = false;
 let deviceUi: { origin: string; apiOrigin: string; sockets: string[] } | null = null;
 
-const STARTING_PAGE = '<!doctype html><title>PancakeSlicer</title><body style="margin:0;height:100vh;display:flex;'
-  + 'align-items:center;justify-content:center;background:#363636;color:#d0d0d0;font:15px system-ui,sans-serif;'
-  + 'user-select:none;cursor:default">PancakeSlicer is starting…</body>';
-
-
+interface ShellState { theme: 'dark' | 'light'; width?: string; railHidden?: boolean; layout?: unknown }
+const FILL_SHELL = `const add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;document.head.append(el)};
+requestAnimationFrame(()=>setTimeout(()=>{add('style',shell.style);document.body.innerHTML=shell.body;for(const script of shell.scripts)add('script',script);
+setTimeout(()=>document.createElement('canvas').getContext('webgl2',{antialias:true})?.getExtension('EXT_color_buffer_float'),150)}))`;
 
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 for (const name of [
@@ -114,6 +114,8 @@ if (!app.requestSingleInstanceLock()) {
     e.preventDefault();
     queueLaunchArguments([file], process.cwd());
   });
+  serving = startServer();
+  void serving.catch(() => {});
   app.whenReady().then(start).catch((e) => fail(String(e?.stack ?? e)));
 }
 
@@ -186,9 +188,7 @@ interface BundleIdentity {
 }
 
 async function fileHash(file: string) {
-  const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
+  return createHash('sha256').update(await fs.promises.readFile(file)).digest('hex');
 }
 
 async function bundleIdentity(web: string, engine: string): Promise<BundleIdentity> {
@@ -199,7 +199,7 @@ async function bundleIdentity(web: string, engine: string): Promise<BundleIdenti
   }
   if (fs.readFileSync(path.join(web, 'REVISION.txt'), 'utf8').trim() !== expected.client_source) throw new Error('Oops! The bundled web interface doesn\'t match this app version. Try reinstalling PancakeSlicer.');
   const hashes = await Promise.all(([
-    [`orca-webapp-server${EXE}`, 'server_binary_sha256'], [`nonplanar_slice_tool${EXE}`, 'native_binary_sha256'],
+    [`orca-webapp-server${EXE}`, 'server_binary_sha256'],
     ['surface-manifest.json', 'native_manifest_sha256'], ['artifact-qualification.ready', 'native_qualification_sha256'],
     ['support-fins/support-fins.mjs', 'support_fins_sha256'],
   ] as const).map(async ([name, key]) => /^[a-f0-9]{64}$/.test(expected[key]) && await fileHash(path.join(engine, name)) === expected[key]));
@@ -283,11 +283,10 @@ function probePort(port: number): Promise<number> {
 
 async function startServer(): Promise<{ origin: string; session: string }> {
   const { web, engine } = payload();
-  const expected = await bundleIdentity(web, engine);
-  const port = await probePort(PREFERRED_PORT).catch((error: NodeJS.ErrnoException) => {
+  const [expected, port] = await Promise.all([bundleIdentity(web, engine), probePort(PREFERRED_PORT).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
     return probePort(0);
-  });
+  })]);
   if (quitting) throw new Error('The app is closing.');
   const listen = `127.0.0.1:${port}`;
   const serverOrigin = `http://${listen}`;
@@ -366,9 +365,11 @@ async function startServer(): Promise<{ origin: string; session: string }> {
       ready = true;
       return { origin: serverOrigin, session: cookie[1] };
     }
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 10));
   }
   await stopServer();
+  if (!quitting && await fileHash(path.join(engine, `nonplanar_slice_tool${EXE}`)).catch(() => '') !== expected.native_binary_sha256)
+    throw new Error('Oops! One of the app\'s bundled files looks modified or corrupted. Try reinstalling PancakeSlicer.');
   throw new Error(lastError);
 }
 
@@ -685,16 +686,44 @@ function restrictNetwork(target: Electron.Session, appContents?: Electron.WebCon
     callback(details.isMainFrame && URL.parse(details.requestingUrl)?.origin === origin));
 }
 
+const shellStatePath = () => path.join(app.getPath('userData'), 'window-shell.json');
+
+function loadShellState(): ShellState {
+  try {
+    const saved = JSON.parse(fs.readFileSync(shellStatePath(), 'utf8')) as Partial<Record<keyof ShellState, unknown>>;
+    return { theme: saved.theme === 'light' ? 'light' : 'dark', railHidden: saved.railHidden === true, layout: saved.layout,
+      width: typeof saved.width === 'string' && /^\d+(\.\d+)?px$/.test(saved.width) ? saved.width : undefined };
+  } catch { return { theme: 'dark' }; }
+}
+
+async function saveShellState(contents: Electron.WebContents) {
+  const state = await contents.executeJavaScript(`({ theme: document.documentElement.dataset.theme, width: document.querySelector('.app')?.style.getPropertyValue('--user-rail-width') || undefined,
+    railHidden: !!document.querySelector('.main.sidebar-hidden'), layout: JSON.parse(localStorage.getItem('pancake.rail-layout.v2') ?? 'null') ?? undefined })`);
+  await fs.promises.writeFile(shellStatePath(), JSON.stringify(state), { mode: 0o600 });
+}
+
+function shellPage(state: ShellState): string {
+  const { web } = payload();
+  const page = fs.readFileSync(path.join(web, 'index.html'), 'utf8').replaceAll('./logo.svg', `data:image/svg+xml;base64,${fs.readFileSync(path.join(web, 'logo.svg')).toString('base64')}`);
+  const all = (pattern: RegExp) => [...page.matchAll(pattern)].map(([, found]) => found);
+  const shell = { style: [...all(/<style>([\s\S]*?)<\/style>/g), ...all(/<link rel="stylesheet"[^>]*href="\.\/([^"]+)"/g).map((file) => fs.readFileSync(path.join(web, file), 'utf8'))].join('\n'),
+    body: page.slice(page.indexOf('<div id="root">'), page.indexOf('<script>', page.indexOf('<div id="root">'))), scripts: all(/<script>([\s\S]*?)<\/script>/g) };
+  const script = (value: unknown) => JSON.stringify(value ?? null).replace(/</g, '\\u003c');
+  const [chrome, panel, canvas, line] = state.theme === 'light' ? ['#ebebeb', '#fff', '#e0e0e0', '#c8c8c8'] : ['#1e1e1e', '#363636', '#2a2a2a', '#545454'];
+  return `<!doctype html><html lang="en" class="orca-parity" data-theme="${state.theme}"${state.railHidden ? ' data-rail="hidden"' : ''}${state.width ? ` style="--user-rail-width:${state.width}"` : ''}><title>PancakeSlicer</title>
+<style>body{margin:0;background:${canvas}}i{position:fixed;box-sizing:border-box}@media(max-width:899px){.rail{display:none}}</style><body><i style="inset:0 0 auto;height:40px;background:${chrome};border-bottom:1px solid ${line}"></i>
+${state.railHidden ? '' : `<i class="rail" style="inset:40px auto 0 0;width:var(--user-rail-width,clamp(340px,28vw,440px));background:${panel};border-right:1px solid ${line}"></i>`}
+<script>const shell=${script(shell)};window.railLayout=${script(state.layout)};${FILL_SHELL}</script></body></html>`;
+}
+
 async function start() {
   localAccessPrefs = loadLocalAccessPrefs();
   restrictNetwork(session.defaultSession);
-  menu();
   ipc();
-  const serving = startServer();
-  void serving.catch(() => {});
   if (app.commandLine.hasSwitch('service-only')) { origin = (await serving).origin; await syncLocalAccess(); return; }
   const rendererSession = session.fromPartition('orca-service-renderer', { cache: false });
   if (rendererSession.isPersistent() || rendererSession.getStoragePath() !== null) throw new Error('Oops! The app window needs an isolated in-memory session to run safely.');
+  const look = loadShellState();
   win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -703,9 +732,9 @@ async function start() {
     show: false,
     title: 'PancakeSlicer',
     autoHideMenuBar: true,
-    backgroundColor: '#363636',
+    backgroundColor: look.theme === 'light' ? '#e0e0e0' : '#2a2a2a',
     webPreferences: { session: rendererSession, preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
-      additionalArguments: MAC && app.runningUnderARM64Translation ? ['--orca-arm64-translated'] : [] },
+      additionalArguments: [...(MAC && app.runningUnderARM64Translation ? ['--orca-arm64-translated'] : []), ...(look.layout ? [`--orca-rail-layout=${encodeURIComponent(JSON.stringify(look.layout))}`] : [])] },
   });
   win.once('ready-to-show', () => {
     win?.show();
@@ -770,10 +799,13 @@ async function start() {
     } else if ((url.protocol === 'https:' || url.protocol === 'http:') && url.origin !== origin) void shell.openExternal(target).catch(console.error);
     return { action: 'deny' };
   });
-  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTING_PAGE)}`);
+  let page = '<title>PancakeSlicer</title>';
+  try { page = shellPage(look); } catch (error) { console.error(error); }
+  void win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(page).toString('base64')}`).catch(() => {});
+  menu();
   const service = await serving;
   origin = service.origin;
-  await syncLocalAccess().catch(console.error);
+  void syncLocalAccess().catch(console.error);
   await rendererSession.cookies.set({ url: origin, name: 'pancake_session', value: service.session,
     path: '/', httpOnly: true, sameSite: 'strict' });
   if (win && !closing) await win.loadURL(origin);
@@ -807,7 +839,7 @@ async function prepareQuit() {
     const flush = async () => {
       const contents = win?.webContents;
       if (origin && contents && !contents.isDestroyed() && !contents.isCrashed() && new URL(contents.getURL() || 'about:blank').origin === origin)
-        await contents.executeJavaScript('window.orcaDesktop?.flushBeforeClose?.()');
+        await Promise.all([contents.executeJavaScript('window.orcaDesktop?.flushBeforeClose?.()'), saveShellState(contents).catch(console.error)]);
     };
     const finished = await Promise.race([
       flush().then(() => true),
