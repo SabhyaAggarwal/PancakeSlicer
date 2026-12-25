@@ -1154,7 +1154,11 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
     if ((type[i] & 0x7f) !== 10) continue;
     const ix = Math.floor(((pos[i * 3] + pos[i * 3 - 3]) / 2 - x0) / dx), iy = Math.floor(((pos[i * 3 + 1] + pos[i * 3 - 2]) / 2 - y0) / dx);
     if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) continue;
-    const o = plateMap[iy * nx + ix];
+    let o = plateMap[iy * nx + ix];
+    for (let r = 1; o < 0 && r <= 2; ++r) for (let dy = -r; dy <= r && o < 0; ++dy) for (let dxx = -r; dxx <= r && o < 0; ++dxx) {
+      const jx = ix + dxx, jy = iy + dy;
+      if (jx >= 0 && jy >= 0 && jx < nx && jy < ny) o = plateMap[jy * nx + jx];
+    }
     if (o < 0) continue;
     const wv = Math.max(0, wPlate[o] * 1000);
     if (plateContact[o]) warp[i] = wv; else curl[i] += wv;
