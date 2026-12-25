@@ -94,6 +94,8 @@ set(lisbslic3r_sources
     ColourBands.hpp
     HangingHoles.cpp
     HangingHoles.hpp
+    GripRibs.cpp
+    GripRibs.hpp
     HoleWashers.cpp
     HoleWashers.hpp
     SidewaysHoles.cpp

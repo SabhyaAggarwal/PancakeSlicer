@@ -2176,6 +2176,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "round_coarse_curves"
             || opt_key == "hole_to_polyhole"
             || opt_key == "fit_sideways_holes"
+            || opt_key == "grip_ribs"
             || opt_key == "hole_to_polyhole_threshold"
             || opt_key == "hole_to_polyhole_twisted"
             || opt_key == "hole_to_polyhole_max_edges"

@@ -26,6 +26,7 @@
 #include "RoundCurves.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
+#include "GripRibs.hpp"
 #include "ElephantFootCompensation.hpp"
 #include "ExPolygon.hpp"
 #include "Exception.hpp"
@@ -948,6 +949,7 @@ void PrintObject::slice()
 
     this->_transform_hole_to_polyholes();
     step_hanging_holes(*this);
+    add_grip_ribs(*this);
 
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
 

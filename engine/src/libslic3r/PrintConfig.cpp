@@ -7430,6 +7430,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                       "This prints the infill solid inside anything that sticks out and is up to 8 mm wide, and a little way into the part behind it.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("grip_ribs", coBool);
+    def->label    = L("Grip ribs in pockets");
+    def->category = L("Strength");
+    def->tooltip  = L("Print pockets for magnets, bearings and nuts a little wider and with small ribs, so the part presses in and "
+                      "stays put even if the hole comes out slightly tight or loose. Draw round pockets the size of the part or up "
+                      "to half a millimeter wider. Works up to 36 mm across, through holes are left alone.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");
