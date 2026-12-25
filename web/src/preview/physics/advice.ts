@@ -9,7 +9,7 @@ export interface Finding { id: string; channel: Channel; title: string; where: s
 export function metric(channel: Channel, r: SimResult): number {
   const s = r.stats;
   switch (channel) {
-    case 'warp': return s.maxWarp > 0.02 || s.holdRatio > 1 ? s.maxWarp + 0.01 * Math.min(2, s.holdRatio) : Math.min(0.02, s.holdRatio * 0.01);
+    case 'warp': return s.maxWarp > 0.02 ? s.maxWarp + 0.02 : Math.min(0.02, s.holdRatio * 0.01);
     case 'thermal': return s.hotShare;
     case 'sag': return s.maxSag;
     case 'sheen': return s.glossJump;
@@ -24,7 +24,7 @@ export function metric(channel: Channel, r: SimResult): number {
 export function metricText(channel: Channel, r: SimResult): string {
   const s = r.stats;
   switch (channel) {
-    case 'warp': return s.maxWarp > 0.02 || s.holdRatio > 1 ? `${s.maxWarp.toFixed(2)} mm` : `${Math.round(s.holdRatio * 100)}% of bed hold`;
+    case 'warp': return s.maxWarp > 0.02 ? `${s.maxWarp.toFixed(2)} mm` : `${Math.round(s.holdRatio * 100)}% of bed hold`;
     case 'thermal': return `${Math.round(s.hotShare * 100)}% too hot`;
     case 'sag': return `${s.maxSag.toFixed(2)} mm`;
     case 'sheen': return `${Math.round(s.glossJump * 100)}% step`;

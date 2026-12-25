@@ -1146,22 +1146,33 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
   }
 
   let maxWarp = 0, warpX = 0, warpY = 0, collMoves = 0;
+  const liftMean = new Float32Array(n), curlMean = new Float32Array(n);
   for (let j = 0; j < plateCells.length; ++j) {
     const c = plateCells[j], wv = wPlate[j] * 1000;
     if (plateContact[j] && wv > maxWarp) { maxWarp = wv; warpX = x0 + ((c % nx) + 0.5) * dx; warpY = y0 + (Math.floor(c / nx) + 0.5) * dx; }
   }
   for (let i = 1; i < n; ++i) {
     if ((type[i] & 0x7f) !== 10) continue;
-    const ix = Math.floor(((pos[i * 3] + pos[i * 3 - 3]) / 2 - x0) / dx), iy = Math.floor(((pos[i * 3 + 1] + pos[i * 3 - 2]) / 2 - y0) / dx);
-    if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) continue;
-    let o = plateMap[iy * nx + ix];
-    for (let r = 1; o < 0 && r <= 2; ++r) for (let dy = -r; dy <= r && o < 0; ++dy) for (let dxx = -r; dxx <= r && o < 0; ++dxx) {
-      const jx = ix + dxx, jy = iy + dy;
-      if (jx >= 0 && jy >= 0 && jx < nx && jy < ny) o = plateMap[jy * nx + jx];
+    const ax = pos[i * 3 - 3], ay = pos[i * 3 - 2], bx = pos[i * 3], by = pos[i * 3 + 1];
+    const segs = Math.max(1, Math.min(64, Math.ceil(Math.hypot(bx - ax, by - ay) / dx)));
+    let wMax = 0, wSum = 0, cMax = 0, cSum = 0, hit = 0;
+    for (let q = 0; q < segs; ++q) {
+      const u = (q + 0.5) / segs;
+      const ix = Math.floor((ax + (bx - ax) * u - x0) / dx), iy = Math.floor((ay + (by - ay) * u - y0) / dx);
+      if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) continue;
+      let o = plateMap[iy * nx + ix];
+      for (let r = 1; o < 0 && r <= 2; ++r) for (let dy = -r; dy <= r && o < 0; ++dy) for (let dxx = -r; dxx <= r && o < 0; ++dxx) {
+        const jx = ix + dxx, jy = iy + dy;
+        if (jx >= 0 && jy >= 0 && jx < nx && jy < ny) o = plateMap[jy * nx + jx];
+      }
+      if (o < 0) continue;
+      const wv = Math.max(0, wPlate[o] * 1000);
+      hit++;
+      if (plateContact[o]) { wSum += wv; if (wv > wMax) wMax = wv; } else { cSum += wv; if (wv > cMax) cMax = wv; }
     }
-    if (o < 0) continue;
-    const wv = Math.max(0, wPlate[o] * 1000);
-    if (plateContact[o]) warp[i] = wv; else curl[i] += wv;
+    if (!hit) continue;
+    warp[i] = wMax; liftMean[i] = wSum / hit;
+    curl[i] += cMax; curlMean[i] = curl[i] - cMax + cSum / hit;
     const hz = inp.height[i] > 0 ? inp.height[i] : hL;
     if (curl[i] > 0.5 * hz) {
       collMoves++;
@@ -1319,7 +1330,7 @@ export function simulate(inp: SimInput, env: SimEnv, mods: SimMods = {}): SimRes
       lx = leanLev[o] * dirX[o]; ly = leanLev[o] * dirY[o];
     }
     disp[i * 3] = lx; disp[i * 3 + 1] = ly;
-    disp[i * 3 + 2] = warp[i] + curl[i] - sag[i] - foot * 0.3;
+    disp[i * 3 + 2] = liftMean[i] + curlMean[i] - sag[i] - foot * 0.3;
   }
 
   for (let i = n - 1, cx = 0, cy = 0, cz = 0; i >= 1; --i) {
