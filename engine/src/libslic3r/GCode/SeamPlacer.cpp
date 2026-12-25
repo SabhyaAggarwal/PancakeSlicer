@@ -1610,12 +1610,12 @@ static bool faces_wall_across_gap(const AABBTreeLines::LinesDistancer<Linef> &ou
     const Vec2d along = (line.b - line.a).normalized();
     return std::pair<Vec2d, double>(Vec2d(along.y(), -along.x()), cross2(p - line.a, along));
   };
-  const std::vector<size_t> near = outline.all_lines_in_radius(point, 0.7 + half_width + inset);
-  for (size_t own : near) {
+  const std::vector<size_t> nearby = outline.all_lines_in_radius(point, 0.7 + half_width + inset);
+  for (size_t own : nearby) {
     const auto [own_normal, own_front] = front(outline.get_line(own), point);
     if (own_front > 0. || line_alg::distance_to(outline.get_line(own), point) > 1.5 * half_width + inset)
       continue;
-    for (size_t other : near) {
+    for (size_t other : nearby) {
       const auto [other_normal, other_front] = front(outline.get_line(other), point);
       if (other_front > half_width + inset + 0.05 && own_normal.dot(other_normal) < -0.85)
         return true;

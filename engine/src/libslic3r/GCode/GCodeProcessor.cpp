@@ -1724,7 +1724,6 @@ void GCodeProcessor::run_second_pass_injection()
             constexpr float inject_time_threshold = 0.f;
             std::vector<int> filament_nozzle_temps(m_filament_nozzle_temp.begin(), m_filament_nozzle_temp.end());
             std::vector<int> filament_nozzle_temps_initial(m_filament_nozzle_temp_first_layer.begin(), m_filament_nozzle_temp_first_layer.end());
-            const std::vector<double> filament_max_temperature_drop_when_ec{ 0.f };
 
             std::vector<float> saved_time;
             saved_time.reserve(m_result.moves.size());
@@ -1739,7 +1738,6 @@ void GCodeProcessor::run_second_pass_injection()
 
             PreCoolingInjector injector(
                 m_result.moves,
-                m_filament_types,
                 *layered_ngr,
                 filament_nozzle_temps,
                 filament_nozzle_temps_initial,
@@ -1754,7 +1752,6 @@ void GCodeProcessor::run_second_pass_injection()
                 m_skippable_blocks,
                 m_extruder_max_nozzle_count,
                 m_filament_preheat_temperature_delta,
-                filament_max_temperature_drop_when_ec,
                 m_machine_start_gcode_end_line_id,
                 m_machine_end_gcode_start_line_id,
                 m_result.extruder_types,

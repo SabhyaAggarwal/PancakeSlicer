@@ -90,18 +90,19 @@ void FillOpenFlow::_fill_surface_single(
         const int    skip   = ((r + turn / 3) % crossings + crossings) % crossings;
         const Spans  clear  = common_spans(lines);
         for (size_t i = 0; i < clear.size(); ++i) {
-            const auto [from, to] = clear[i];
+            const double from   = clear[i].first;
+            const double to     = clear[i].second;
             const double before = i == 0 ? std::numeric_limits<double>::lowest() : 0.5 * (clear[i - 1].second + from) + width;
             const double after  = i + 1 == clear.size() ? std::numeric_limits<double>::max() : 0.5 * (to + clear[i + 1].first) - width;
-            auto [near, far] = span_at(lines[0], from, to);
-            near = std::max(near, before);
-            far  = std::min(far, after);
-            for (int k = crossings * int(std::floor((near - offset) / (crossings * step))) - crossings + skip; k * step + offset < far; k += crossings) {
+            auto [near_x, far_x] = span_at(lines[0], from, to);
+            near_x = std::max(near_x, before);
+            far_x  = std::min(far_x, after);
+            for (int k = crossings * int(std::floor((near_x - offset) / (crossings * step))) - crossings + skip; k * step + offset < far_x; k += crossings) {
                 double first = k * step + offset, last = first + (crossings - 1) * step;
-                while (first < near && first < last) first += step;
-                while (last > far && last > first) last -= step;
-                if (last < near || last > far) continue;
-                bool wall_a = first - step < near, wall_b = last + step > far;
+                while (first < near_x && first < last) first += step;
+                while (last > far_x && last > first) last -= step;
+                if (last < near_x || last > far_x) continue;
+                bool wall_a = first - step < near_x, wall_b = last + step > far_x;
                 if (wall_a && wall_b) {
                     const auto opening = [&] { return std::max(first - from, to - last) - 0.5 * thick; };
                     if (opening() < min_space) std::swap(first, last);

@@ -993,7 +993,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
             PreCoolingInjector(
                 const GCodeProcessorResult::Moves& moves_,
-                const std::vector<std::string>& filament_types_,
                 const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result_,
                 const std::vector<int>& filament_nozzle_temps_,
                 const std::vector<int>& filament_nozzle_temps_initial_layer_,
@@ -1008,14 +1007,12 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 const std::vector<std::pair<unsigned int, unsigned int>>& skippable_blocks_,
                 const std::vector<int>& extruder_max_nozzle_count_,
                 const std::vector<double>& filament_preheat_temperature_delta_,
-                const std::vector<double>& filament_max_temperature_drop_when_ec_,
                 unsigned int machine_start_gcode_end_id_,
                 unsigned int machine_end_gcode_start_id_,
                 const std::vector<ExtruderType>& extruder_types_,
                 const std::vector<double>& nozzle_diameter_
             ) :
                 moves(moves_),
-                filament_types(filament_types_),
                 nozzle_group_result(nozzle_group_result_),
                 filament_nozzle_temps(filament_nozzle_temps_),
                 filament_nozzle_temps_initial_layer(filament_nozzle_temps_initial_layer_),
@@ -1030,7 +1027,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 skippable_blocks(skippable_blocks_),
                 extruder_max_nozzle_count(extruder_max_nozzle_count_),
                 filament_preheat_temperature_delta(filament_preheat_temperature_delta_),
-                filament_max_temperature_drop_when_ec(filament_max_temperature_drop_when_ec_),
                 machine_start_gcode_end_id(machine_start_gcode_end_id_),
                 machine_end_gcode_start_id(machine_end_gcode_start_id_),
                 extruder_types(extruder_types_),
@@ -1041,7 +1037,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         private:
             std::vector<ExtruderFreeBlock> m_extruder_free_blocks;
             const GCodeProcessorResult::Moves& moves;
-            const std::vector<std::string>& filament_types;
             const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result;
             const std::vector<int>& filament_nozzle_temps;
             const std::vector<int>& filament_nozzle_temps_initial_layer;
@@ -1056,7 +1051,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             const std::vector<std::pair<unsigned int, unsigned int>>& skippable_blocks;
             const std::vector<int>& extruder_max_nozzle_count;
             const std::vector<double>& filament_preheat_temperature_delta;
-            const std::vector<double>& filament_max_temperature_drop_when_ec;
             const unsigned int machine_start_gcode_end_id;
             const unsigned int machine_end_gcode_start_id;
             const std::vector<ExtruderType>& extruder_types;
