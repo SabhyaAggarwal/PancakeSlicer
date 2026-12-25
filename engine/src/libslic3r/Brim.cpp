@@ -560,6 +560,10 @@ static ExPolygons outer_inner_brim_area(Print& print,
                             lifting_width = std::max(5., brimWidthRaw);
                             brimWidthRaw = configBrimWidthByVolumeGroups(adhesion, maxSpeed, groupVolumePtrs, volumeGroup.slices, groupHeight, false);
                         }
+                        if (print.config().print_sequence.value == PrintSequence::ByObject && print.num_object_instances() > 1) {
+                            brimWidthRaw  = std::min(brimWidthRaw, object->config().brim_width.value);
+                            lifting_width = std::min(lifting_width, object->config().brim_width.value);
+                        }
                         brim_width = scale_(floor(brimWidthRaw / flowWidth / 2) * flowWidth * 2);
                     }
                     ExPolygons volume_group_slices_efc;

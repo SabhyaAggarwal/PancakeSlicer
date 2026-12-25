@@ -205,7 +205,7 @@ Points lifting_edges(const PrintObject &object, double shrink_stress, double gri
             add_area((*layer)->lslices, origin, cell, grid.nx, grid.ny, 0.5f, into);
             for (const LayerRegion *region : (*layer)->regions()) {
                 const double density = std::clamp(region->region().config().sparse_infill_density.value / 100., 0., 1.);
-                add_area(to_expolygons(region->fill_surfaces.filter_by_type(stInternal)), origin, cell, grid.nx, grid.ny,
+                add_area(to_expolygons(region->fill_surfaces.filter_by_types({ stInternal, stInternalVoid })), origin, cell, grid.nx, grid.ny,
                          float(-0.5 * (1. - std::pow(density, 1.3))), into);
             }
         }

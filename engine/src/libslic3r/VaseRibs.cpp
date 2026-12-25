@@ -144,7 +144,13 @@ static ExtrusionLoop *single_wall(Layer &layer)
 bool vase_ribs_enabled(const PrintObject &object)
 {
     const PrintConfig &config = object.print()->config();
-    return config.spiral_mode.value && config.spiral_ribs.value && !Nonplanar::WaveVase::requested(object);
+    if (!config.spiral_mode.value || !config.spiral_ribs.value || Nonplanar::WaveVase::requested(object))
+        return false;
+    for (size_t i = 0; i < object.num_printing_regions(); ++i)
+        if (const FuzzySkinType fuzzy = object.printing_region(i).config().fuzzy_skin.value; fuzzy != FuzzySkinType::None && fuzzy != FuzzySkinType::Disabled_fuzzy)
+            return false;
+    const ModelVolumePtrs &volumes = object.model_object()->volumes;
+    return std::none_of(volumes.begin(), volumes.end(), [](const ModelVolume *volume) { return volume->is_fuzzy_skin_painted(); });
 }
 
 void add_vase_ribs(PrintObject &object)
@@ -207,11 +213,13 @@ void add_vase_ribs(PrintObject &object)
             rib.root  = wall.point(along);
             rib.tip   = rib.root + depth * inward(along);
         };
-        auto fits = [&](const VaseRib &rib, const VaseRib *below, double span) {
+        auto fits = [&](const VaseRib &rib, const VaseRib *below, double span, const ExPolygons *floor) {
             const Vec2d way = (rib.tip - rib.root) / rib.depth;
             for (double t = std::min(rib.depth, leg); ; t = std::min(rib.depth, t + leg)) {
                 const Vec2d p = rib.root + t * way;
                 if (wall.distance(p) < std::min({ 0.9 * t, 0.9 * (span - t), 1.5 * leg - 0.01 }))
+                    return false;
+                if (floor != nullptr && std::none_of(floor->begin(), floor->end(), [at = Point(scaled<coord_t>(p.x()), scaled<coord_t>(p.y()))](const ExPolygon &solid) { return solid.contains(at); }))
                     return false;
                 if (below != nullptr && t > width) {
                     const Vec2d under = below->depth > 0. ? Vec2d((below->tip - below->root) / below->depth) : way;
@@ -222,7 +230,7 @@ void add_vase_ribs(PrintObject &object)
                     return true;
             }
         };
-        auto deepest = [&](double along, double wanted, const VaseRib *below) {
+        auto deepest = [&](double along, double wanted, const VaseRib *below, const ExPolygons *floor = nullptr) {
             VaseRib rib;
             place(rib, along, wanted);
             if (wanted < leg)
@@ -231,7 +239,7 @@ void add_vase_ribs(PrintObject &object)
             const double span   = wall.across(rib.root, (rib.tip - rib.root).normalized(), facing);
             for (double depth = std::min(wanted, longest(span, facing)); depth >= leg; depth -= 0.2) {
                 place(rib, along, depth);
-                if (fits(rib, below, span))
+                if (fits(rib, below, span, floor))
                     return rib;
             }
             place(rib, along, 0.);
@@ -239,13 +247,15 @@ void add_vase_ribs(PrintObject &object)
         };
 
         if (!connected) {
-            const int count = 2 * std::max(1, int(std::lround(0.5 * share.back())));
+            Layer     *low      = layer->lower_layer;
+            const bool on_solid = !started && (low == nullptr || single_wall(*low) == nullptr);
+            const int  count = 2 * std::max(1, int(std::lround(0.5 * share.back())));
             ribs.assign(count, VaseRib());
             for (int i = 0; i < count; ++i) {
                 const double along = at_share((i + 0.5) * share.back() / count);
                 place(ribs[i], along, 0.);
-                if (!started)
-                    ribs[i] = deepest(along, widest_span, nullptr);
+                if (on_solid)
+                    ribs[i] = deepest(along, widest_span, nullptr, low != nullptr ? &low->lslices : nullptr);
                 for (int j = 0; j < i; ++j)
                     if (ribs[i].depth >= leg && ribs[j].depth >= leg && rib_gap(ribs[i], ribs[j]) < 2. * leg - 0.01)
                         place(ribs[i], along, 0.);

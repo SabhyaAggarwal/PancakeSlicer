@@ -8344,8 +8344,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->label = L("Ribs inside the wall");
     def->tooltip = L("Adds thin slanted ribs inside the wall, drawn by the same single line, so there is still no seam. The wall "
                      "gets several times stiffer for about a third more plastic. Where opposite walls are close together the ribs "
-                     "join them. Faint slanted lines can show on the outside. Turns off half-height outer walls; not used with rim "
-                     "waves.");
+                     "join them. Faint slanted lines can show on the outside. Turns off half-height outer walls. Does nothing with rim "
+                     "waves, with fuzzy skin, or on round vases narrower than about 24 mm.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
