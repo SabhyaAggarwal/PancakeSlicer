@@ -54,7 +54,7 @@
 :where(.orca-parity) .pk-empty { color: var(--text-dim); padding: 12px 8px; }
 :where(.orca-parity) .pk-body[data-few] { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); }
 :where(.orca-parity) .pk-body[data-few] > .pk-rail { display: none; }
-:where(.orca-parity) .orca-menu.pk-pop:has(> .pk-body[data-few]) { width: max(280px, var(--radix-popover-trigger-width)); max-width: calc(100vw - 16px); height: auto; }
+:where(.orca-parity) .orca-menu.pk-pop:has(> .pk-body[data-few]) { width: var(--pk-rail, max(280px, var(--radix-popover-trigger-width))); max-width: calc(100vw - 16px); height: auto; }
 :where(.orca-parity) .pk-body[data-few] > .pk-list { padding: var(--s-2); }
 :where(.orca-parity) .pk-body[data-few] + .pk-foot { justify-content: flex-start; background: none; }
 @media (max-width: 600px) {

@@ -1,13 +1,13 @@
 import { preferenceJson, savePreferences, usePreference } from '../../saved-preferences';
 import { countRender } from '../../interaction-metrics';
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode, type RefObject } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Popover } from 'radix-ui';
 import { useRowFill } from '../tab-rows';
 import '../menu.css';
 import './picker.css';
 import { Caret } from '../Caret';
-import { edgeOf, type Edge } from '../anchor';
+import { pickerEdgeOf, type Edge } from '../anchor';
 import { SlotChip } from '../SlotChip';
 import { joinParts } from '../../separator';
 import { InLayer } from '../PageLayer';
@@ -141,12 +141,12 @@ export function Picker({ label, value, groups, sections = false, onPick, facetHe
     setOpen(false); resetType();
   }, [onPick]);
   const pin = useCallback((row: PickerItem) => { const next = pins.includes(row.id) ? pins.filter((id) => id !== row.id) : [...pins, row.id]; write(`${memory}.pins`, next); }, [pins, memory]);
-  return <Popover.Root open={open} onOpenChange={next => { setOpen(next); resetType(); if (!next) setPrimed(false); if (next) { setEdge(edgeOf(triggerEl.current)); setRail(''); setActive(0); } }}>
+  return <Popover.Root open={open} onOpenChange={next => { setOpen(next); resetType(); if (!next) setPrimed(false); if (next) { setEdge(pickerEdgeOf(triggerEl.current)); setRail(''); setActive(0); } }}>
     <Popover.Trigger asChild><button {...triggerProps} ref={(el) => { triggerEl.current = el; const r = triggerProps?.ref; if (typeof r === 'function') r(el); else if (r) r.current = el; }} type="button" className={`pk-trigger dropdown ${className}`} data-menu-trigger="orca" aria-label={label} onPointerEnter={prime} onFocus={warm} onPointerLeave={unprime} onKeyDown={e => {
       triggerProps?.onKeyDown?.(e);
       if (!e.defaultPrevented && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); e.stopPropagation(); resetType(); setRail(''); setOpen(true); }
     }}>{children}<Caret className="pk-caret"/></button></Popover.Trigger>
-    <InLayer portal={Popover.Portal} forceMount={primed || undefined}><Popover.Content forceMount={primed || undefined} className={`orca-menu pk-pop ${rows.some(r => r.image !== undefined) ? 'pk-media' : ''}`} data-menu-family="orca" aria-label={label} side="bottom" align={edge.align} sideOffset={4} collisionPadding={8} onOpenAutoFocus={e => { e.preventDefault(); if (open) focusChoice(); }} onKeyDown={e => {
+    <InLayer portal={Popover.Portal} forceMount={primed || undefined}><Popover.Content forceMount={primed || undefined} className={`orca-menu pk-pop ${rows.some(r => r.image !== undefined) ? 'pk-media' : ''}`} data-menu-family="orca" aria-label={label} side="bottom" align={edge.align} alignOffset={edge.offset} style={edge.width ? { '--pk-rail': `${edge.width}px` } as CSSProperties : undefined} sideOffset={4} collisionPadding={8} onOpenAutoFocus={e => { e.preventDefault(); if (open) focusChoice(); }} onKeyDown={e => {
       if (e.key === 'Escape' || e.key === 'Tab') return;
       e.stopPropagation();
       const at = enabled.indexOf(active), inRail = e.target instanceof Element && !!e.target.closest('.pk-rail');

@@ -11,6 +11,7 @@ import { SidebarSkeleton } from './SidebarSkeleton';
 import { toggleSidebar } from '../sidebar';
 import { useOverlayRail } from '../workspace-sheet';
 import { RailSwitch } from './RailSwitch';
+import { useDetailItems } from './VisibilityControl';
 import { SettingsSkeleton } from './SettingsSkeleton';
 import { feedOf, nozzleFor, unitsOf } from '../printers/feeds';
 import { slotName, tileGroups } from './slot-tiles';
@@ -18,7 +19,7 @@ import { inkOn } from './SlotChip';
 import { EMPTY_SLOT_COLOUR, slotColour } from '../profiles/filament-colour';
 import { materialNote, mismatch, reportText, trayLibraryFilament, usePrinterSlots } from '../printers/slots';
 import type { PresetType } from '../api/types';
-import { effectiveMode, getState, printerPreset, setState, toast, useStore, type State } from '../state/store';
+import { getState, printerPreset, setState, toast, useStore, type State } from '../state/store';
 import { profileInfo, recordOf, selectionValues } from '../profiles/view';
 import type { PrinterRecord } from '../profiles/records';
 import { valueAt } from '../multinozzle/config';
@@ -27,7 +28,7 @@ import { filamentSlots as capacity } from '../profiles/machines';
 import { addFilament, FilamentMenu, PlateTypeField, removeSlot } from '../profiles/SetupRows';
 import { PresetCombo, requestPreset } from './PresetCombo';
 import { ChangesMark, PresetActions, PrinterChangesMark } from '../profiles/PresetBar';
-import { MenuButton, type MenuEntry } from './Menu';
+import { type MenuEntry } from './Menu';
 import { Caret } from './Caret';
 import { flushSavedPreferences, preferenceText, savePreferences, usePreference } from '../saved-preferences';
 import { printerCover } from '../profiles/metadata';
@@ -75,8 +76,8 @@ function PrinterSummary() {
 function RailAction({glyph, label, disabled, onClick}: {glyph: GlyphName; label: string; disabled?: boolean; onClick(): void}) {
   return <button type="button" className="icon-btn rail-act" aria-label={label} disabled={disabled} onClick={onClick}><Glyph name={glyph}/></button>;
 }
-function RailEdit({label, text = label, disabled, onClick}: {label: string; text?: string; disabled?: boolean; onClick(): void}) {
-  return <button type="button" className="btn rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>{text}</button>;
+function RailEdit({label, disabled, onClick}: {label: string; disabled?: boolean; onClick(): void}) {
+  return <button type="button" className="btn rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>Edit</button>;
 }
 const edit = (type: PresetType, name?: string) => name && openSlideOutEditor(type, name);
 
@@ -84,13 +85,10 @@ function PrinterSection() {
   const machine = useStore(printerPreset), name = useStore(s => s.printer), ready = useStore(hasPrinter);
   const [failedCover, setFailedCover] = useState<string>();
   const cover = ready && machine ? printerCover(machine.vendor, machine.config, machine.model) : undefined;
-  return <RailSection title="Printer" summary={<PrinterSummary/>} meta={ready && <><PrinterLive/><PrinterChangesMark/></>} actions={<>
-    <RailEdit label="Edit printer" disabled={!ready} onClick={() => edit('machine', name)}/>
-    {ready && <SlotMenu/>}
-  </>}>
+  return <RailSection title="Printer" summary={<PrinterSummary/>} meta={ready && <><PrinterLive/><PrinterChangesMark/></>} actions={ready && <SlotMenu/>}>
     <div className="rail-row rail-printer">
       <div className="rail-lead">{cover && failedCover !== cover ? <img className="rail-cover" src={cover} alt="" loading="lazy" width={40} height={40} onError={() => setFailedCover(cover)}/> : <span className="rail-cover" aria-hidden="true"/>}</div>
-      <div className="rail-printer-controls"><PresetCombo type="machine"/>{ready && <PlateTypeField bare/>}<RecordProblem kind="machine" id={name}/></div>
+      <div className="rail-printer-controls"><div className="rail-printer-pick"><PresetCombo type="machine"/><RailEdit label="Edit printer" disabled={!ready} onClick={() => edit('machine', name)}/></div>{ready && <PlateTypeField bare/>}<RecordProblem kind="machine" id={name}/></div>
     </div>
     {ready && <SlotRows/>}
   </RailSection>;
@@ -190,7 +188,7 @@ function SlotRows() {
         </> : <PresetCombo type="filament" slot={at} bare/>}
         <span className="rail-tail">
           {mix ? <RailAction glyph="edit" label="Edit mixed filaments" onClick={() => setState({ appDialog: 'mixed' })}/>
-            : <><ChangesMark type="filament" slot={at} compact/><RailEdit label={`Edit ${name} filament`} text="Edit filament" disabled={!slots[at]} onClick={() => edit('filament', slots[at])}/></>}
+            : <><ChangesMark type="filament" slot={at} compact/><RailEdit label={`Edit ${name} filament`} disabled={!slots[at]} onClick={() => edit('filament', slots[at])}/></>}
           {removable && <RailAction glyph="trash" label={`Remove ${name}`} onClick={() => removeSlot(at)}/>}
         </span>
       </div>
@@ -222,18 +220,6 @@ function SlotMenu() {
   const items: MenuEntry[] = overlay ? [] : ['sep', {label: 'Hide sidebar', shortcut: 'Ctrl+\\', action: () => toggleSidebar(true)}];
   return <FilamentMenu extra={setup} after={items}/>;
 }
-const DETAIL = [['simple', 'Simple'], ['advanced', 'Advanced'], ['develop', 'Expert']] as const;
-type Detail = (typeof DETAIL)[number][0];
-function ViewChoices() {
-  const mode = useStore(effectiveMode), detail: Detail = mode === 'developer' ? 'develop' : mode;
-  const setDetail = (id: Detail) => { savePreferences({'orca.settings_detail': id, 'orca.developer_mode': '0'}); setState({uiMode: id, developerMode: false}); };
-  const items: MenuEntry[] = DETAIL.map(([id, text]) => ({label: text, role: 'menuitemradio', checked: id === detail, action: () => setDetail(id)}));
-  const label = DETAIL.find(([id]) => id === detail)?.[1] ?? 'Simple';
-  return <>
-    <span className="rail-menus"><MenuButton className="rail-menu" label={`Settings detail: ${label}`} items={items}>{label}<Caret/></MenuButton></span>
-    <MenuButton className="icon-btn rail-act rail-menus-folded" label="View options" items={[{label: 'Detail', header: true}, ...items]}><Glyph name="view"/></MenuButton>
-  </>;
-}
 function SliceSummary() {
   const summary = useStore(s => s.tab !== 'preview' && s.job.state === 'done' && !s.job.stale && s.job.status?.record ? nativeSurfaceSummary(s.job.status.record) : null);
   return summary ? <div className="engine-line" role="status">{summary}</div> : null;
@@ -241,7 +227,7 @@ function SliceSummary() {
 export function Sidebar() {
   const ready = useStore(hasPrinter), process = useStore(s => s.process), processName = useStore(s => presetName('process', s.process));
   const loading = useStore(s => !s.api || s.profileLibraryLoad.state === 'loading');
-  const cached = useStore(libraryCached), preview = useStore(s => s.tab === 'preview'), overlay = useOverlayRail();
+  const detail = useDetailItems(), cached = useStore(libraryCached), preview = useStore(s => s.tab === 'preview'), overlay = useOverlayRail();
   const opening = useMachine(project, (p) => p.value === 'blank' || p.value === 'opening') && !!urlProject();
   const aside = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -261,8 +247,8 @@ export function Sidebar() {
     <ProfileLibraryNotice/>
     <PrinterSection/>
     {ready && <>
-      <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailEdit label="Edit print settings" text="All settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
-        <div className="rail-row rail-row-wide"><PresetCombo type="process"/></div>
+      <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<PresetActions type="process" before={[{label: 'Settings shown', header: true}, ...detail]}/>}>
+        <div className="rail-edit-row"><PresetCombo type="process"/><span className="rail-tail"><RailEdit label="Edit print settings" disabled={!process} onClick={() => edit('process', process)}/></span></div>
         <AutoInputs/>
         <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>
       </RailSection>
