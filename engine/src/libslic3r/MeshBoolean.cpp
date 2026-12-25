@@ -709,40 +709,64 @@ void triangle_mesh_to_mcut(const TriangleMesh &src_mesh, McutMesh &srcMesh, cons
     }
 }
 
+static void its_to_mcut(const indexed_triangle_set &its, McutMesh &out)
+{
+    out.vertexCoordsArray.resize(its.vertices.size() * 3);
+    for (size_t i = 0; i < its.vertices.size(); ++i) {
+        const Vec3f &v = its.vertices[i];
+        out.vertexCoordsArray[i * 3 + 0] = double(v[0]);
+        out.vertexCoordsArray[i * 3 + 1] = double(v[1]);
+        out.vertexCoordsArray[i * 3 + 2] = double(v[2]);
+    }
+    out.faceIndicesArray.resize(its.indices.size() * 3);
+    out.faceSizesArray.assign(its.indices.size(), 3u);
+    for (size_t i = 0; i < its.indices.size(); ++i) {
+        const Vec3i32 &f = its.indices[i];
+        out.faceIndicesArray[i * 3 + 0] = uint32_t(f[0]);
+        out.faceIndicesArray[i * 3 + 1] = uint32_t(f[1]);
+        out.faceIndicesArray[i * 3 + 2] = uint32_t(f[2]);
+    }
+}
+
+static indexed_triangle_set mcut_to_its(const McutMesh &mcutmesh)
+{
+    const size_t ccVertexCount = mcutmesh.vertexCoordsArray.size() / 3;
+    const auto  &ccVertices    = mcutmesh.vertexCoordsArray;
+    const auto  &ccFaceIndices = mcutmesh.faceIndicesArray;
+    const auto  &faceSizes     = mcutmesh.faceSizesArray;
+    const size_t ccFaceCount   = faceSizes.size();
+    indexed_triangle_set its;
+    its.vertices.resize(ccVertexCount);
+    for (size_t i = 0; i < ccVertexCount; ++i)
+        its.vertices[i] = Vec3f(float(ccVertices[i * 3 + 0]), float(ccVertices[i * 3 + 1]), float(ccVertices[i * 3 + 2]));
+    its.indices.resize(ccFaceCount);
+    size_t offset = 0;
+    for (size_t f = 0; f < ccFaceCount; ++f) {
+        const uint32_t fs = faceSizes[f];
+        its.indices[f] = Vec3i32(int(ccFaceIndices[offset]), int(ccFaceIndices[offset + 1]), int(ccFaceIndices[offset + 2]));
+        offset += fs;
+    }
+    return its;
+}
+
+static BoundingBoxf3 its_bbox(const indexed_triangle_set &its)
+{
+    BoundingBoxf3 bb;
+    for (const Vec3f &v : its.vertices)
+        bb.merge(v.cast<double>());
+    return bb;
+}
+
 McutMeshPtr triangle_mesh_to_mcut(const indexed_triangle_set &M)
 {
     std::unique_ptr<McutMesh, McutMeshDeleter> out(new McutMesh{});
-    TriangleMesh                               trimesh(M);
-    triangle_mesh_to_mcut(trimesh, *out.get());
+    its_to_mcut(M, *out);
     return out;
 }
 
 TriangleMesh mcut_to_triangle_mesh(const McutMesh &mcutmesh)
 {
-    uint32_t ccVertexCount = mcutmesh.vertexCoordsArray.size() / 3;
-    auto    &ccVertices    = mcutmesh.vertexCoordsArray;
-    auto    &ccFaceIndices = mcutmesh.faceIndicesArray;
-    auto    &faceSizes     = mcutmesh.faceSizesArray;
-    uint32_t ccFaceCount   = faceSizes.size();
-    std::vector<Vec3f> vertices(ccVertexCount);
-    for (uint32_t i = 0; i < ccVertexCount; i++) {
-        vertices[i][0] = (float) ccVertices[(uint64_t) i * 3 + 0];
-        vertices[i][1] = (float) ccVertices[(uint64_t) i * 3 + 1];
-        vertices[i][2] = (float) ccVertices[(uint64_t) i * 3 + 2];
-    }
-
-    int faceVertexOffsetBase = 0;
-
-    std::vector<Vec3i32> faces(ccFaceCount);
-    for (uint32_t f = 0; f < ccFaceCount; ++f) {
-        int faceSize = faceSizes.at(f);
-
-        for (int v = 0; v < faceSize; v++) { faces[f][v] = ccFaceIndices[(uint64_t) faceVertexOffsetBase + v]; }
-        faceVertexOffsetBase += faceSize;
-    }
-
-    TriangleMesh out(vertices, faces);
-    return out;
+    return TriangleMesh(mcut_to_its(mcutmesh));
 }
 
 void merge_mcut_meshes(McutMesh& src, const McutMesh& cut) {
@@ -893,18 +917,14 @@ bool do_boolean_single(McutMesh &srcMesh, const McutMesh &cutMesh, const std::st
             ccFaceIndices[i] += N_vertices;
         }
 
-        int faceVertexOffsetBase = 0;
-
-        std::vector<Vec3i32> faces(ccFaceCount);
-        for (uint32_t f = 0; f < ccFaceCount; ++f) {
-            bool reverseWindingOrder = (fragmentLocation == MC_FRAGMENT_LOCATION_BELOW) && (patchLocation == MC_PATCH_LOCATION_OUTSIDE);
-            int  faceSize            = faceSizes.at(f);
-            if (reverseWindingOrder) {
-                std::vector<uint32_t> faceIndex(faceSize);
-                for (int v = faceSize - 1; v >= 0; v--) { faceIndex[v] = ccFaceIndices[(uint64_t) faceVertexOffsetBase + v]; }
-                std::copy(faceIndex.begin(), faceIndex.end(), ccFaceIndices.begin() + faceVertexOffsetBase);
+        const bool reverseWindingOrder = (fragmentLocation == MC_FRAGMENT_LOCATION_BELOW) && (patchLocation == MC_PATCH_LOCATION_OUTSIDE);
+        if (reverseWindingOrder) {
+            size_t faceVertexOffsetBase = 0;
+            for (uint32_t f = 0; f < ccFaceCount; ++f) {
+                uint32_t faceSize = faceSizes[f];
+                std::reverse(ccFaceIndices.begin() + faceVertexOffsetBase, ccFaceIndices.begin() + faceVertexOffsetBase + faceSize);
+                faceVertexOffsetBase += faceSize;
             }
-            faceVertexOffsetBase += faceSize;
         }
 
         outMesh.faceIndicesArray.insert(outMesh.faceIndicesArray.end(), ccFaceIndices.begin(), ccFaceIndices.end());
@@ -916,81 +936,103 @@ bool do_boolean_single(McutMesh &srcMesh, const McutMesh &cutMesh, const std::st
     err = mcReleaseConnectedComponents(context, 0, NULL);
     err = mcReleaseContext(context);
 
-    srcMesh = outMesh;
+    srcMesh = std::move(outMesh);
 
     return true;
 }
 
-void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts)
+static indexed_triangle_set do_boolean_its(const indexed_triangle_set &src_its, const indexed_triangle_set &cut_its, const std::string &boolean_opts)
 {
-    TriangleMesh tri_src = mcut_to_triangle_mesh(srcMesh);
-    std::vector<indexed_triangle_set> src_parts = its_split(tri_src.its);
+    std::vector<indexed_triangle_set> src_parts = its_split(src_its);
+    std::vector<indexed_triangle_set> cut_parts = its_split(cut_its);
 
-    TriangleMesh tri_cut = mcut_to_triangle_mesh(cutMesh);
-    std::vector<indexed_triangle_set> cut_parts = its_split(tri_cut.its);
-
-    if (src_parts.empty() && boolean_opts == "UNION") {
-        srcMesh = cutMesh;
-        return;
-    }
-    if(cut_parts.empty()) return;
+    if (src_parts.empty() && boolean_opts == "UNION")
+        return cut_its;
+    if (cut_parts.empty())
+        return src_its;
 
     indexed_triangle_set all_its;
     if (boolean_opts == "A_NOT_B") {
         std::vector<indexed_triangle_set> parts = std::move(src_parts);
-        for (size_t j = 0; j < cut_parts.size(); j++) {
-            auto cut_part = triangle_mesh_to_mcut(cut_parts[j]);
+        for (size_t j = 0; j < cut_parts.size(); ++j) {
+            const BoundingBoxf3 cut_bb = its_bbox(cut_parts[j]);
+            McutMesh cut_mcut;
+            its_to_mcut(cut_parts[j], cut_mcut);
             std::vector<indexed_triangle_set> next_parts;
             for (indexed_triangle_set &part : parts) {
-                auto src_part = triangle_mesh_to_mcut(part);
-                if (do_boolean_single(*src_part, *cut_part, boolean_opts)) {
-                    TriangleMesh tri_part = mcut_to_triangle_mesh(*src_part);
-                    std::vector<indexed_triangle_set> pieces = its_split(tri_part.its);
-                    std::move(pieces.begin(), pieces.end(), std::back_inserter(next_parts));
-                } else
+                if (!its_bbox(part).intersects(cut_bb)) {
                     next_parts.emplace_back(std::move(part));
+                    continue;
+                }
+                McutMesh src_mcut;
+                its_to_mcut(part, src_mcut);
+                if (do_boolean_single(src_mcut, cut_mcut, boolean_opts)) {
+                    indexed_triangle_set res_its = mcut_to_its(src_mcut);
+                    if (j + 1 < cut_parts.size()) {
+                        std::vector<indexed_triangle_set> pieces = its_split(res_its);
+                        std::move(pieces.begin(), pieces.end(), std::back_inserter(next_parts));
+                    } else {
+                        next_parts.emplace_back(std::move(res_its));
+                    }
+                } else {
+                    next_parts.emplace_back(std::move(part));
+                }
             }
             parts = std::move(next_parts);
         }
+        if (parts.size() == 1)
+            return std::move(parts.front());
         for (const indexed_triangle_set &part : parts)
             its_merge(all_its, part);
     }
     else if (boolean_opts == "UNION") {
-        for (size_t i = 0; i < src_parts.size(); i++) {
-            auto src_part = triangle_mesh_to_mcut(src_parts[i]);
-            for (size_t j = 0; j < cut_parts.size(); j++) {
-                auto cut_part = triangle_mesh_to_mcut(cut_parts[j]);
-                do_boolean_single(*src_part, *cut_part, boolean_opts);
-            }
-            TriangleMesh tri_part = mcut_to_triangle_mesh(*src_part);
-            its_merge(all_its, tri_part.its);
+        std::vector<McutMesh> cut_mcuts(cut_parts.size());
+        for (size_t j = 0; j < cut_parts.size(); ++j)
+            its_to_mcut(cut_parts[j], cut_mcuts[j]);
+        for (size_t i = 0; i < src_parts.size(); ++i) {
+            McutMesh src_mcut;
+            its_to_mcut(src_parts[i], src_mcut);
+            for (size_t j = 0; j < cut_mcuts.size(); ++j)
+                do_boolean_single(src_mcut, cut_mcuts[j], boolean_opts);
+            indexed_triangle_set res_its = mcut_to_its(src_mcut);
+            if (src_parts.size() == 1)
+                return res_its;
+            its_merge(all_its, res_its);
         }
     }
     else if (boolean_opts == "INTERSECTION") {
-        for (size_t i = 0; i < src_parts.size(); i++) {
-            for (size_t j = 0; j < cut_parts.size(); j++) {
-                auto src_part = triangle_mesh_to_mcut(src_parts[i]);
-                auto cut_part = triangle_mesh_to_mcut(cut_parts[j]);
-                bool success = do_boolean_single(*src_part, *cut_part, boolean_opts);
-                if (success) {
-                    TriangleMesh tri_part = mcut_to_triangle_mesh(*src_part);
-                    its_merge(all_its, tri_part.its);
-                }
+        std::vector<McutMesh> cut_mcuts(cut_parts.size());
+        std::vector<BoundingBoxf3> cut_bbs(cut_parts.size());
+        for (size_t j = 0; j < cut_parts.size(); ++j) {
+            its_to_mcut(cut_parts[j], cut_mcuts[j]);
+            cut_bbs[j] = its_bbox(cut_parts[j]);
+        }
+        for (size_t i = 0; i < src_parts.size(); ++i) {
+            const BoundingBoxf3 src_bb = its_bbox(src_parts[i]);
+            for (size_t j = 0; j < cut_mcuts.size(); ++j) {
+                if (!src_bb.intersects(cut_bbs[j]))
+                    continue;
+                McutMesh src_mcut;
+                its_to_mcut(src_parts[i], src_mcut);
+                if (do_boolean_single(src_mcut, cut_mcuts[j], boolean_opts))
+                    its_merge(all_its, mcut_to_its(src_mcut));
             }
         }
     }
-    srcMesh = *triangle_mesh_to_mcut(all_its);
+    return all_its;
+}
+
+void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts)
+{
+    indexed_triangle_set res = do_boolean_its(mcut_to_its(srcMesh), mcut_to_its(cutMesh), boolean_opts);
+    its_to_mcut(res, srcMesh);
 }
 
 void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, std::vector<TriangleMesh> &dst_mesh, const std::string &boolean_opts)
 {
-    McutMesh srcMesh, cutMesh;
-    triangle_mesh_to_mcut(src_mesh, srcMesh);
-    triangle_mesh_to_mcut(cut_mesh, cutMesh);
-    do_boolean(srcMesh, cutMesh, boolean_opts);
-    TriangleMesh tri_src = mcut_to_triangle_mesh(srcMesh);
-    if (!tri_src.empty())
-        dst_mesh.push_back(std::move(tri_src));
+    indexed_triangle_set res = do_boolean_its(src_mesh.its, cut_mesh.its, boolean_opts);
+    if (!res.indices.empty())
+        dst_mesh.emplace_back(std::move(res));
 }
 
 }
