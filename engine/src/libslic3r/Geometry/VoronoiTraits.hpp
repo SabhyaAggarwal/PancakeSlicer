@@ -13,79 +13,7 @@
 #include <type_traits>
 #include <utility>
 
-#if defined(__SIZEOF_INT128__)
-#define SLIC3R_VORONOI_LIMBS
-#elif defined(_MSC_VER) && defined(_M_X64)
-#include <intrin.h>
-#define SLIC3R_VORONOI_LIMBS
-#endif
-
 namespace Slic3r::Geometry {
-
-#ifdef SLIC3R_VORONOI_LIMBS
-
-#ifdef __SIZEOF_INT128__
-inline uint64_t add_limbs(uint64_t a, uint64_t b, uint64_t &carry)
-{
-    const unsigned __int128 total = (unsigned __int128) a + b + carry;
-    carry                         = uint64_t(total >> 64);
-    return uint64_t(total);
-}
-
-inline uint64_t subtract_limbs(uint64_t a, uint64_t b, uint64_t &borrow)
-{
-    const unsigned __int128 total = (unsigned __int128) a - b - borrow;
-    borrow                        = uint64_t(total >> 64) & 1;
-    return uint64_t(total);
-}
-
-inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t &carry)
-{
-    const unsigned __int128 total = (unsigned __int128) a * b + carry;
-    carry                         = uint64_t(total >> 64);
-    return uint64_t(total);
-}
-
-inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t add, uint64_t &carry)
-{
-    const unsigned __int128 total = (unsigned __int128) a * b + add + carry;
-    carry                         = uint64_t(total >> 64);
-    return uint64_t(total);
-}
-#else
-inline uint64_t add_limbs(uint64_t a, uint64_t b, uint64_t &carry)
-{
-    unsigned long long total;
-    carry = _addcarry_u64((unsigned char) carry, a, b, &total);
-    return total;
-}
-
-inline uint64_t subtract_limbs(uint64_t a, uint64_t b, uint64_t &borrow)
-{
-    unsigned long long total;
-    borrow = _subborrow_u64((unsigned char) borrow, a, b, &total);
-    return total;
-}
-
-inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t &carry)
-{
-    unsigned long long low, high;
-    low = _umul128(a, b, &high);
-    _addcarry_u64(_addcarry_u64(0, low, carry, &low), high, 0, &high);
-    carry = high;
-    return low;
-}
-
-inline uint64_t multiply_limbs(uint64_t a, uint64_t b, uint64_t add, uint64_t &carry)
-{
-    unsigned long long low, high;
-    low = _umul128(a, b, &high);
-    _addcarry_u64(_addcarry_u64(0, low, add, &low), high, 0, &high);
-    _addcarry_u64(_addcarry_u64(0, low, carry, &low), high, 0, &high);
-    carry = high;
-    return low;
-}
-#endif
 
 class VoronoiInt
 {
@@ -140,9 +68,7 @@ public:
         VoronoiInt out;
         if (single() && other.single()) {
             const int size = this->size() + other.size();
-            uint64_t  high = 0;
-            out.m_limbs[0] = multiply_limbs(m_limbs[0], other.m_limbs[0], high);
-            out.m_limbs[1] = high;
+            out.m_limbs[0] = Circles::multiply_limbs(m_limbs[0], other.m_limbs[0], out.m_limbs[1]);
             out.set_count(size, (m_count ^ other.m_count) < 0);
         } else
             out.multiply(*this, other);
@@ -253,14 +179,12 @@ private:
         const bool        swap = l.size() < r.size();
         const VoronoiInt &a = swap ? r : l, &b = swap ? l : r;
         const int         size = a.size(), a_limbs = a.limbs(), b_limbs = b.limbs();
-        uint64_t          carry = 0;
+        unsigned char     carry = 0;
         int               i     = 0;
         for (; i < b_limbs; ++i)
-            m_limbs[i] = add_limbs(a.m_limbs[i], b.m_limbs[i], carry);
-        for (; i < a_limbs; ++i) {
-            m_limbs[i] = a.m_limbs[i] + carry;
-            carry      = m_limbs[i] < carry;
-        }
+            carry = Circles::add_limbs(carry, a.m_limbs[i], b.m_limbs[i], m_limbs[i]);
+        for (; i < a_limbs; ++i)
+            carry = Circles::add_limbs(carry, a.m_limbs[i], 0, m_limbs[i]);
         m_count = size;
         if (size == max_chunks)
             return;
@@ -293,15 +217,12 @@ private:
         }
         const uint64_t *a = swap ? r.m_limbs : l.m_limbs, *b = swap ? l.m_limbs : r.m_limbs;
         const int       a_limbs = (size + 1) >> 1, b_limbs = (smaller + 1) >> 1;
-        uint64_t        borrow = 0;
+        unsigned char   borrow = 0;
         int             i      = 0;
         for (; i < b_limbs; ++i)
-            m_limbs[i] = subtract_limbs(a[i], b[i], borrow);
-        for (; i < a_limbs; ++i) {
-            const uint64_t limb = a[i];
-            m_limbs[i]          = limb - borrow;
-            borrow              = limb < borrow;
-        }
+            borrow = Circles::subtract_limbs(borrow, a[i], b[i], m_limbs[i]);
+        for (; i < a_limbs; ++i)
+            borrow = Circles::subtract_limbs(borrow, a[i], 0, m_limbs[i]);
         if (size & 1)
             m_limbs[a_limbs - 1] &= 0xffffffffull;
         set_count(size, swap);
@@ -335,13 +256,13 @@ private:
         const int r_limbs = Fixed == 0 ? r_count : Fixed;
         uint64_t  carry   = 0;
         for (int j = 0; j < r_limbs; ++j)
-            m_limbs[j] = multiply_limbs(l.m_limbs[0], r.m_limbs[j], carry);
+            m_limbs[j] = Circles::multiply_add_limbs(l.m_limbs[0], r.m_limbs[j], carry, 0, carry);
         if (r_limbs < out_limbs)
             m_limbs[r_limbs] = carry;
         for (int i = 1; i < l_limbs; ++i) {
             carry = 0;
             for (int j = 0; j < r_limbs; ++j)
-                m_limbs[i + j] = multiply_limbs(l.m_limbs[i], r.m_limbs[j], m_limbs[i + j], carry);
+                m_limbs[i + j] = Circles::multiply_add_limbs(l.m_limbs[i], r.m_limbs[j], m_limbs[i + j], carry, carry);
             if (i + r_limbs < out_limbs)
                 m_limbs[i + r_limbs] = carry;
         }
@@ -354,7 +275,7 @@ private:
         for (int i = 0; i < l_limbs; ++i) {
             uint64_t carry = 0;
             for (int j = 0; j < r_limbs && i + j < out_limbs; ++j)
-                m_limbs[i + j] = multiply_limbs(l.m_limbs[i], r.m_limbs[j], m_limbs[i + j], carry);
+                m_limbs[i + j] = Circles::multiply_add_limbs(l.m_limbs[i], r.m_limbs[j], m_limbs[i + j], carry, carry);
             if (i + r_limbs < out_limbs)
                 m_limbs[i + r_limbs] = carry;
         }
@@ -470,12 +391,6 @@ struct VoronoiNumbers
     using to_fpt_converter_type  = ToFloat;
     using to_efpt_converter_type = ToExtendedFloat;
 };
-
-#else
-
-using VoronoiNumbers = boost::polygon::detail::voronoi_ctype_traits<boost::int32_t>;
-
-#endif
 
 struct VoronoiTraits : VoronoiNumbers {};
 
