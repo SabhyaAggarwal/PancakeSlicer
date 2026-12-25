@@ -7422,6 +7422,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("steady_tall_parts", coBool);
+    def->label    = L("Steady tall parts");
+    def->category = L("Speed");
+    def->tooltip  = L("For printers that move the bed. Works out from the shape and the filament how far a tall thin part sways when "
+                      "the bed changes direction, and accelerates more gently from the height where it would leave waves in the walls. "
+                      "Parts that stand firm print as before.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("reinforce_holes", coBool);
     def->label    = L("Reinforce screw holes");
     def->category = L("Strength");

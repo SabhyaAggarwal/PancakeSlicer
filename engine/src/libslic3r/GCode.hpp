@@ -284,6 +284,8 @@ public:
     void            set_layer_count(unsigned int value) { m_layer_count = value; }
     void            apply_print_config(const PrintConfig &print_config);
 
+    template <class Points_> unsigned int gentle_bed_acceleration(unsigned int acceleration, const Points_ &points) const;
+    void            find_bed_sway(Print &print);
     std::string     travel_to(const Point& point, ExtrusionRole role, std::string comment, double z = DBL_MAX, const ExtrusionPath *native_target = nullptr);
     bool            needs_zmove(const Polyline &travel, double target_z);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
@@ -691,6 +693,7 @@ protected:
 
     bool                                m_enable_loop_clipping;
     bool                                m_resonance_avoidance; 
+    std::map<const PrintObject*, std::vector<float>> m_bed_sway;
     bool                                m_enable_cooling_markers;
     
     bool m_enable_exclude_object;

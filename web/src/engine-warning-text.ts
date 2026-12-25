@@ -31,6 +31,8 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   brick_walls_skipped: () => 'Brick walls were skipped',
   brick_walls_limited: () => 'Brick walls stop below the curved tops',
   base_too_small: () => 'This part will fall over even with a weighed down base',
+  part_sways: (p) => p.slowed ? `Slowed above ${n(p.height)} mm because it sways on the moving bed—turned ${n(p.turn)}° it would not`
+    : `Sways on the moving bed above ${n(p.height)} mm—${p.turn ? `turn it ${n(p.turn)}° or ` : ''}turn on Steady tall parts`,
   vase_waves_skipped: () => 'Rim waves skipped',
   vase_waves_limited: (p) => `Rim height lowered to ${p.height} mm`,
   atom_toolpath_note: () => 'Note from the imported toolpath',
@@ -82,12 +84,13 @@ export interface PlainWarning {
   code: string;
   text: string | null;
   detail?: string;
+  setting?: string;
 }
 
 export function plainWarnings(warnings: EngineWarning[], objectNames: string[]): PlainWarning[] {
   const names = new Set(objectNames.map(bareName).filter(Boolean));
   return warnings.map((w) => {
     const object = w.object && names.has(bareName(w.object)) ? bareName(w.object) : w.object;
-    return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
+    return { ...(object ? { object } : {}), code: w.code, text: warningText(w), ...(w.code === 'part_sways' && !w.params?.slowed ? { setting: 'steady_tall_parts' } : {}), ...(keepsDetail(w) && w.detail ? { detail: w.params?.option ? `${optionName(w.params.option)}: ${w.detail}` : w.detail } : {}) };
   });
 }

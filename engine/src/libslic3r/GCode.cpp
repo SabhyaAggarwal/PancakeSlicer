@@ -2,6 +2,7 @@
 #include "libslic3r/Nonplanar/Research.hpp"
 #include <filesystem>
 #include "ArcFitter.hpp"
+#include "BedSway.hpp"
 #include "BoundingBox.hpp"
 #include "Circle.hpp"
 #include "Config.hpp"
@@ -431,6 +432,8 @@ static std::vector<std::tuple<int, double, double>> plan_pieces(const NonplanarD
 #define L(s) (s)
 #define _(s) Slic3r::I18N::translate(s)
 
+static constexpr double felt_sway = 0.036;
+static constexpr double most_sway = 0.025;
 static const float g_min_purge_volume = 100.f;
 static const float g_purge_volume_one_time = 135.f;
 static const int g_max_flush_count = 4;
@@ -3399,6 +3402,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_deferred_extrusions.clear();
     m_nonplanar_deferral.clear();
     m_nonplanar_heights.clear();
+    this->find_bed_sway(print);
     for (const PrintObject *object : print.objects())
         if (curved_tops_mode(object->config().nonplanar_mode.value)) {
             m_nonplanar_clearance = NonplanarClearanceModel::for_object(*object, object->config().layer_height.value);
@@ -7766,7 +7770,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls" ||
             key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness" || key == "one_piece_colors" ||
             key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers" ||
-            key == "layer_time_by_height")
+            key == "layer_time_by_height" || key == "steady_tall_parts")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -11597,6 +11601,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         }
         acceleration_i = (unsigned int)floor(acceleration + 0.5);
     }
+    acceleration_i = this->gentle_bed_acceleration(acceleration_i, path.polyline.points);
 
     if (NOZZLE_CONFIG(default_jerk) > 0) {
         if (path_on_first_layer && NOZZLE_CONFIG(initial_layer_jerk) > 0) {
@@ -12519,6 +12524,56 @@ std::string GCode::_encode_label_ids_to_base64(std::vector<size_t> ids)
     return encodeBase64(bitset);
 }
 
+void GCode::find_bed_sway(Print &print)
+{
+    m_bed_sway.clear();
+    const PrinterStructure structure = print.config().printer_structure.value;
+    if (structure == PrinterStructure::psCoreXY || structure == PrinterStructure::psHbot || structure == PrinterStructure::psDelta || print.config().belt_printer.value)
+        return;
+    for (const PrintObject *object : print.objects()) {
+        const bool steady = object->config().steady_tall_parts.value;
+        if (object->num_printing_regions() == 0 || object->layers().empty() || !(steady || structure == PrinterStructure::psI3))
+            continue;
+        print.throw_if_canceled();
+        const int     filament = std::max(0, object->printing_region(0).config().outer_wall_filament_id.value - 1);
+        BedSway       sway     = bed_sway(*object, stiffness_of_filament(print.config().filament_type.get_at(filament)), 1e-9 * print.config().filament_density.get_at(filament));
+        const double  outer    = object->config().outer_wall_acceleration.get_at(0);
+        const double  walls    = outer > 0. ? outer : object->config().default_acceleration.get_at(0);
+        for (float &lean : sway.lean)
+            if (lean * walls < felt_sway)
+                lean = 0.f;
+        const auto felt = std::find_if(sway.lean.begin(), sway.lean.end(), [](float lean) { return lean > 0.f; });
+        if (felt != sway.lean.end() && (!steady || sway.turn != 0)) {
+            const int         from = int(object->layers()[felt - sway.lean.begin()]->print_z);
+            const std::string name = object->model_object()->name;
+            print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                WarningCode{ "part_sways", warning_object(name), nlohmann::json{ { "height", from }, { "turn", sway.turn }, { "slowed", steady } }.dump() },
+                Slic3r::format(_u8L("%1%: sways on the moving bed above %2% mm."), name, from));
+        }
+        if (steady)
+            m_bed_sway.emplace(object, sway.lean);
+    }
+}
+
+template <class Points_> unsigned int GCode::gentle_bed_acceleration(unsigned int acceleration, const Points_ &points) const
+{
+    if (m_bed_sway.empty() || acceleration == 0 || m_layer == nullptr)
+        return acceleration;
+    const auto found = m_bed_sway.find(m_layer->object());
+    if (found == m_bed_sway.end() || found->second.empty())
+        return acceleration;
+    const auto  &layers = m_layer->object()->layers();
+    const size_t k      = std::lower_bound(layers.begin(), layers.end(), m_layer->print_z - EPSILON, [](const Layer *l, double z) { return l->print_z < z; }) - layers.begin();
+    double       steep  = 0.;
+    for (size_t i = 1; i < points.size(); ++i) {
+        const Vec2d step = (points[i] - points[i - 1]).template head<2>().template cast<double>();
+        if (step.norm() > scale_(0.05))
+            steep = std::max(steep, std::abs(step.y()) / step.norm());
+    }
+    const double most = most_sway / std::max(1e-12, steep * found->second[std::min(k, found->second.size() - 1)]);
+    return most >= acceleration ? acceleration : std::min(acceleration, (unsigned int)(std::max(most, 200.)));
+}
+
 std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string comment, double z , const ExtrusionPath *native_target )
 {
     const bool native_curved = curved_tops_mode(m_config.nonplanar_mode.value) && this->layer() != nullptr;
@@ -12596,6 +12651,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         }
     }
     
+    acceleration_to_set = this->gentle_bed_acceleration(acceleration_to_set, travel.points);
+
     if (m_writer.get_gcode_flavor() == gcfKlipper) {
         gcode += m_writer.set_accel_and_jerk(acceleration_to_set, jerk_to_set);
     } else {

@@ -2949,6 +2949,7 @@
             "nonplanar_fallback_top_acceleration",
             "travel_acceleration",
             "gentle_slow_layers",
+            "steady_tall_parts",
             "accel_to_decel_enable",
             "accel_to_decel_factor"
           ],
@@ -3059,6 +3060,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "gentle_slow_layers": "Simple"
+              }
+            },
+            {
+              "options": [
+                "steady_tall_parts"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "steady_tall_parts": "Simple"
               }
             },
             {
@@ -5504,6 +5514,7 @@
     "nonplanar_fallback_top_acceleration": "Advanced",
     "travel_acceleration": "Advanced",
     "gentle_slow_layers": "Simple",
+    "steady_tall_parts": "Simple",
     "accel_to_decel_enable": "Advanced",
     "accel_to_decel_factor": "Advanced",
     "default_junction_deviation": "Advanced",

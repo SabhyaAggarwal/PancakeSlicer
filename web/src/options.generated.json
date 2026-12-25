@@ -12338,6 +12338,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "steady_tall_parts": {
+    "key": "steady_tall_parts",
+    "type": "Bool",
+    "label": "Steady tall parts",
+    "full_label": "",
+    "tooltip": "For printers that move the bed. Works out from the shape and the filament how far a tall thin part sways when the bed changes direction, and accelerates more gently from the height where it would leave waves in the walls. Parts that stand firm print as before.",
+    "category": "Speed",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "reinforce_holes": {
     "key": "reinforce_holes",
     "type": "Bool",
