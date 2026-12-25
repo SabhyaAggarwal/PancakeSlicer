@@ -29,6 +29,7 @@ const REACH_MM = 6, REGION_MM2 = 10, POINT_CONTACT_MM2 = 5, SMALL_FOOT_MM2 = 50,
 const on = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true';
 const num = (v: unknown, d: number) => { const n = parseFloat(String(Array.isArray(v) ? v[0] : v)); return Number.isFinite(n) ? n : d; };
 
+const sequence = (n: number) => { const out = new Uint32Array(n); for (let i = 0; i < n; i++) out[i] = i; return out; };
 let worker: Worker | null = null;
 let seq = 0;
 const waiting = new Map<number, { resolve(o: PreflightOut): void; reject(e: Error): void; key: string }>();
@@ -49,9 +50,9 @@ function analysis(o: PlateObject, firstLayer: number, threshold: number, nozzle:
     onerror: fail, onmessageerror: fail,
   });
   const pos = o.geometry.attributes.position.array as Float32Array;
-  const index = o.geometry.index ? Uint32Array.from(o.geometry.index.array) : Uint32Array.from({ length: pos.length / 3 }, (_, i) => i);
+  const index = o.geometry.index ? new Uint32Array(o.geometry.index.array) : sequence(pos.length / 3);
   const id = ++seq;
-  const msg: PreflightIn = { id, positions: Float32Array.from(pos), index, matrix: [...m], firstLayer, threshold, nozzle };
+  const msg: PreflightIn = { id, positions: new Float32Array(pos), index, matrix: [...m], firstLayer, threshold, nozzle };
   p = new Promise<PreflightOut>((resolve, reject) => waiting.set(id, { resolve, reject, key }));
   worker.postMessage(msg, [msg.positions.buffer, msg.index.buffer]);
   if (cache.size > 64) cache.delete(cache.keys().next().value!);

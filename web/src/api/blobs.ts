@@ -1,7 +1,7 @@
 import { appUrl } from '../app-url';
 import type { JobLibrary, ProjectValues } from './types';
 import { mutation, type ApiError, type NoticeOwner } from './access';
-import { sha256 } from '../sha256';
+import { hashBlob } from '../hash';
 
 export interface JobFile { name: string; blob: Blob }
 
@@ -17,7 +17,7 @@ const inputFiles = new WeakMap<SliceInput, Map<string, Blob>>();
 export function blobDigest(blob: Blob): Promise<string> {
   let digest = digests.get(blob);
   if (!digest) {
-    digest = sha256(blob);
+    digest = hashBlob(blob);
     digests.set(blob, digest);
     digest.catch(() => digests.delete(blob));
   }
