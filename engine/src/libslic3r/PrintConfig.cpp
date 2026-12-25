@@ -8369,6 +8369,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("hot_layer_after_pause", coBool);
+    def->label = L("Hotter layer after a pause");
+    def->category = L("Others");
+    def->tooltip = L("Print the first layer after a pause or a manual color change up to 20 degrees hotter, within the range of the filament, so it melts into the "
+                     "layer that went cold while the printer was waiting. "
+                     "The nozzle heats up after you resume, and goes back to its normal temperature on the next layer.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("brace_tall_parts", coBool);
     def->label = L("Brace tall thin parts");
     def->category = L("Support");

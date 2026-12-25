@@ -4605,6 +4605,7 @@
             "print_sequence",
             "print_order",
             "pause_for_inserts",
+            "hot_layer_after_pause",
             "spiral_mode",
             "spiral_mode_smooth",
             "spiral_mode_max_xy_smoothing",
@@ -4651,6 +4652,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "pause_for_inserts": "Simple"
+              }
+            },
+            {
+              "options": [
+                "hot_layer_after_pause"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "hot_layer_after_pause": "Simple"
               }
             },
             {
@@ -5555,6 +5565,7 @@
     "print_sequence": "Simple",
     "print_order": "Advanced",
     "pause_for_inserts": "Simple",
+    "hot_layer_after_pause": "Simple",
     "spiral_mode": "Simple",
     "spiral_mode_smooth": "Simple",
     "spiral_mode_max_xy_smoothing": "Advanced",

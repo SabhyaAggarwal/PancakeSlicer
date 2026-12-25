@@ -2436,6 +2436,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "hot_layer_after_pause": {
+    "key": "hot_layer_after_pause",
+    "type": "Bool",
+    "label": "Hotter layer after a pause",
+    "full_label": "",
+    "tooltip": "Print the first layer after a pause or a manual color change up to 20 degrees hotter, within the range of the filament, so it melts into the layer that went cold while the printer was waiting. The nozzle heats up after you resume, and goes back to its normal temperature on the next layer.",
+    "category": "Others",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "brace_tall_parts": {
     "key": "brace_tall_parts",
     "type": "Bool",

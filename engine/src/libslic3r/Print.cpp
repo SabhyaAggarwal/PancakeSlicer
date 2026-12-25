@@ -299,6 +299,7 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "wipe_inward",
         "wipe_inward_distance",
         "gcode_comments",
+        "hot_layer_after_pause",
         "gcode_label_objects", 
         "exclude_object",
         "support_material_interface_fan_speed",
