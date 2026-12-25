@@ -384,7 +384,7 @@ func (s *Server) listSlices(w http.ResponseWriter, r *http.Request) {
 	s.jobs.mu.Lock()
 	jobs := make([]*Job, 0, len(s.jobs.jobs))
 	for _, j := range s.jobs.jobs {
-		if owner == "" || j.Owner == owner {
+		if (owner == "" || j.Owner == owner) && !j.speculative() {
 			jobs = append(jobs, j)
 		}
 	}

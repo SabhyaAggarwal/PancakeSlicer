@@ -224,7 +224,7 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 	}
 	var accepted *Job
 	defer func() { finish(accepted) }()
-	j, err := s.jobs.NewJob(s.clientIP(r))
+	j, err := s.jobs.NewJob(s.clientIP(r), spec.Priority == "speculative")
 	if err != nil {
 		admissionFailure(w, err)
 		return nil
@@ -453,7 +453,7 @@ func (s *Server) submitSpec(w http.ResponseWriter, r *http.Request, spec *SliceS
 	}
 	switch p := spec.Priority; p {
 	case "", "normal", "interactive":
-	case "low", "batch":
+	case "low", "batch", "speculative":
 		req.Priority = p
 	default:
 		fail(w, 400, "priority_must_interactive_normal")
@@ -775,6 +775,10 @@ var calibHead = regexp.MustCompile(`^[a-z0-9_-]{0,64}$`)
 var calibParams = regexp.MustCompile(`^([a-z_]+=[A-Za-z0-9_.;-]*(,[a-z_]+=[A-Za-z0-9_.;-]*)*)?$`)
 
 func (s *Server) startJob(w http.ResponseWriter, r *http.Request, j *Job, req JobRequest, presets *jobPresets) bool {
+	if j.background && (!previewableRequest(req) || req.SupportFins || req.Calib != "" || req.Priority != "speculative") {
+		fail(w, 400, "speculative_needs_plain_slice")
+		return false
+	}
 	if problem := s.validateJobMethods(r.Context(), j, req, presets); problem != nil {
 		writeJSON(w, 409, problem)
 		return false

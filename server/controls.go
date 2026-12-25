@@ -49,7 +49,11 @@ type tokenBucket struct {
 	at     time.Time
 }
 
-func (m *JobManager) admitLocked(client string) error {
+func (m *JobManager) admitLocked(client string, background bool) error {
+	reserve := 0
+	if background {
+		reserve = 1
+	}
 	if m.closing {
 		return &admissionError{503, "service is shutting down", 1}
 	}
@@ -61,9 +65,9 @@ func (m *JobManager) admitLocked(client string) error {
 		}
 		b.tokens = math.Min(float64(m.cfg.SubmitBurst), b.tokens+now.Sub(b.at).Seconds()*m.cfg.SubmitRate)
 		b.at = now
-		if b.tokens < 1 {
+		if b.tokens < float64(1+reserve) {
 			m.buckets[client] = b
-			return &admissionError{429, "submission rate exceeded", int(math.Min(86400, math.Max(1, math.Ceil((1-b.tokens)/m.cfg.SubmitRate))))}
+			return &admissionError{429, "submission rate exceeded", int(math.Min(86400, math.Max(1, math.Ceil((float64(1+reserve)-b.tokens)/m.cfg.SubmitRate))))}
 		}
 		b.tokens--
 		m.buckets[client] = b
@@ -76,17 +80,17 @@ func (m *JobManager) admitLocked(client string) error {
 			}
 		}
 		for _, j := range m.jobs {
-			if !j.State().Finished() {
+			if !j.State().Finished() && (background || !j.speculative()) {
 				active++
 				if j.Client == client {
 					own++
 				}
 			}
 		}
-		if m.cfg.MaxClientJobs > 0 && own >= m.cfg.MaxClientJobs {
+		if m.cfg.MaxClientJobs > 0 && own+reserve >= m.cfg.MaxClientJobs {
 			return &admissionError{429, "client active-job limit reached", 1}
 		}
-		if m.cfg.MaxQueue >= 0 && active >= m.cfg.MaxJobs && active-m.cfg.MaxJobs >= m.cfg.MaxQueue {
+		if m.cfg.MaxQueue >= 0 && active >= m.cfg.MaxJobs && active-m.cfg.MaxJobs+reserve >= m.cfg.MaxQueue {
 			return &admissionError{503, "job queue is full", 1}
 		}
 	}
@@ -197,6 +201,11 @@ func (m *JobManager) completed(j *Job) {
 			}
 		}
 		j.mu.Unlock()
+	}
+	if j.State() == StateCancelled && j.speculative() && m.jobs[j.ID] == j {
+		if err := m.removeLocked(j); err != nil {
+			log.Printf("remove speculative job %s: %v", j.ID, err)
+		}
 	}
 	if err := m.quotaLocked(); err != nil {
 		log.Printf("job quota: %v", err)

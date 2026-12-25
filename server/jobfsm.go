@@ -191,6 +191,7 @@ type jobRecord struct {
 	Progress       *float64           `json:"progress,omitempty"`
 	QueuePosition  int                `json:"queue_position"`
 	StageDurations map[string]float64 `json:"stage_durations,omitempty"`
+	Claimed        bool               `json:"claimed,omitempty"`
 }
 
 func atomicJobFile(name string, data []byte) error {
@@ -216,7 +217,7 @@ func (j *Job) persistLocked() {
 	r := jobRecord{ID: j.ID, Client: j.Client, Owner: j.Owner, Request: j.Request, Created: j.Created, State: j.state,
 		Started: j.started, Finished: j.finished, Error: j.errMsg, ErrorCode: j.errCode, ExitCode: j.exitCode, Slice: j.slice,
 		IdempotencyKey: j.IdempotencyKey, RetryOf: j.RetryOf, NextEvent: j.nextEvent, TransitionSeq: j.transitionSeq,
-		Stage: j.stage, Progress: j.progress, QueuePosition: j.queuePosition, StageDurations: j.stageDurations}
+		Stage: j.stage, Progress: j.progress, QueuePosition: j.queuePosition, StageDurations: j.stageDurations, Claimed: j.claimed}
 	b, err := json.Marshal(r)
 	if err == nil {
 		err = atomicJobFile(filepath.Join(j.Dir, "job.json"), b)
@@ -277,6 +278,12 @@ func (m *JobManager) restoreJobs() error {
 			log.Printf("retaining unreadable job directory %s", entry.Name())
 			continue
 		}
+		if r.Request.Priority == "speculative" && !r.Claimed {
+			if err := os.RemoveAll(dir); err != nil {
+				log.Printf("remove speculative job %s: %v", r.ID, err)
+			}
+			continue
+		}
 		for _, journal := range []string{"transitions.jsonl", "events.jsonl"} {
 			if err := repairJobJournal(filepath.Join(dir, journal)); err != nil {
 				return fmt.Errorf("repair job %s journal: %w", r.ID, err)
@@ -312,6 +319,7 @@ func (m *JobManager) restoreJobs() error {
 			state: r.State, started: r.Started, finished: r.Finished, errMsg: r.Error, errCode: r.ErrorCode, exitCode: r.ExitCode, slice: r.Slice,
 			IdempotencyKey: r.IdempotencyKey, RetryOf: r.RetryOf, nextEvent: r.NextEvent, transitionSeq: r.TransitionSeq,
 			stage: r.Stage, progress: r.Progress, queuePosition: 0, stageHistory: m.stages,
+			background: r.Request.Priority == "speculative", claimed: r.Claimed,
 			stageDurations: r.StageDurations, changed: make(chan struct{}), transitions: transitions}
 		if j.stageDurations == nil {
 			j.stageDurations = map[string]float64{}
