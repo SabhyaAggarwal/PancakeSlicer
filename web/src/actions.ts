@@ -19,7 +19,7 @@ import { connect, surfaceConfigBlocker, type Api } from './api/client';
 import { validateProfileSubmission } from './profiles/submission';
 import { shortTime } from './preview/format';
 import { calibProject, firstLayer, hasPrintableObjects, jobFields, outputKind, plateSignature } from './slice-input';
-import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
+import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, nearestFreeSpot, nextFreeSpot, parsePoints, partMatrix, plateJson, outsideBed } from './plater/geometry';
 import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
@@ -205,7 +205,16 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
     const objects = project ? added.reduce((list, o) => {
       const spot = nextFreeSpot(list, o, area) ?? bedBounds(area).center;
       return [...list, { ...o, instances: [{ ...o.instances[0], x: spot.x, y: spot.y }] }];
-    }, s.objects) : arrange([...s.objects, ...added], area);
+    }, s.objects) : s.objects.length ? added.reduce((list, o) => {
+      const [at] = o.instances, box = instanceBox(o, at), size = box.getSize(new T3.Vector3()).addScalar(10), c = box.getCenter(new T3.Vector3());
+      const near = nearestFreeSpot(list, new T3.Vector2(size.x, size.y), bedBounds(area).center, area);
+      const spot = near ? { x: near.x + at.x - c.x, y: near.y + at.y - c.y } : nextFreeSpot(list, o, area);
+      if (spot) return [...list, { ...o, instances: [{ ...at, ...spot }] }];
+      const packed = arrange([...list, o], area), bed = bedBounds(area);
+      if (!outsideBed(packed, area, Infinity).size) return packed;
+      const right = Math.max(bed.max.x, ...list.flatMap((x) => x.instances.map((i) => instanceBox(x, i).max.x)));
+      return [...list, { ...o, instances: [{ ...at, x: right + size.x / 2 + at.x - c.x, y: bed.center.y + at.y - c.y }] }];
+    }, s.objects) : arrange(added, area);
     const last = added[added.length - 1];
     return { objects, selected: { object: last.id, instance: last.instances[0].id, allInstances: true } };
   }));
