@@ -212,10 +212,11 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
     const reveal = () => {
       const line = body.current?.querySelector<HTMLElement>(`[data-opt="${CSS.escape(focus.key)}"]`);
       if (!line) { if (++tries < 30) timer = setTimeout(reveal, 33); return; }
-      line.scrollIntoView({ block: 'center' });
-      line.classList.remove('search-flash');
-      void line.offsetWidth;
-      line.classList.add('search-flash');
+      const row = line.closest<HTMLElement>('.option-row') ?? line;
+      row.scrollIntoView({ block: 'center' });
+      row.classList.remove('search-flash');
+      void row.offsetWidth;
+      row.classList.add('search-flash');
       const control = 'input:not([type=checkbox].nullable-toggle),select,textarea,button';
       (line.querySelector<HTMLElement>(`.opt-field :is(${control})`) ?? line.querySelector<HTMLElement>(control))?.focus({ preventScroll: true });
     };

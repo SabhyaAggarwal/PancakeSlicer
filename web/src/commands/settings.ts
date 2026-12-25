@@ -6,6 +6,7 @@ import { effectiveConfig, getState, setState } from '../state/store';
 import { condition, optionState, settingVisible } from '../visibility';
 import { commonMode, hiddenReason } from '../settings/common';
 import { isRetiredSetting } from '../profiles/capabilities';
+import { focusSetting } from '../profiles/settings-focus';
 import { display } from '../components/PresetDialogs';
 import type { Command } from './registry';
 import { SEP, joinParts } from '../separator';
@@ -146,7 +147,8 @@ function reveal(entry: Entry) {
   const patch: Parameters<typeof setState>[0] = { presetUx: null };
   if (entry.type === 'process') Object.assign(patch, { dialog: null, tab: 'prepare' });
   else if (s.dialog?.type !== entry.type) patch.dialog = { type: entry.type, slot: 0 };
-  setState({ ...patch, settingsFocus: { type: entry.type, page: entry.page, key: entry.key, nonce: Date.now() } });
+  setState(patch);
+  focusSetting(entry.type, entry.key, entry.title, entry.mode);
 }
 
 function valueOf(e: Entry): string {
@@ -154,7 +156,7 @@ function valueOf(e: Entry): string {
   if (selectionValues(s, e.type, slot).state !== 'ready') return '';
   const v = effectiveConfig(s, e.type, slot)[e.key];
   if (v === undefined || OPTIONS[e.key]?.multiline || /gcode|filament(_id)?$/.test(e.key)) return '';
-  const text = OPTIONS[e.key]?.type.startsWith('bool') ? (display(e.key, v as never) === 'true' ? 'On' : 'Off') : display(e.key, v as never);
+  const text = display(e.key, v as never);
   const unit = OPTIONS[e.key]?.sidetext;
   return text.length > 24 ? '' : unit && !/^[a-z]/i.test(text) && !/%$/.test(text) && !text.endsWith(unit) && !/ or /.test(unit) ? `${text} ${unit}` : text;
 }

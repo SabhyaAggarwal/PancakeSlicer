@@ -380,7 +380,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .search-meta { flex: none; font: var(--t-small); font-size: 12px; color: var(--ink-3); max-width: 45%; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
 
 @keyframes search-flash { 0%, 60% { background: var(--selection-fill); } 100% { background: transparent; } }
-:where(.orca-parity) .opt-line.search-flash { animation: search-flash 2s ease-out; border-radius: 3px; }
+:where(.orca-parity) :is(.opt-line, .option-row).search-flash { animation: search-flash 2s ease-out; border-radius: 3px; }
 :where(.orca-parity) .canvas-tip { position: absolute; z-index: 5; padding: 3px 6px; background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-2); font-size: 12px; pointer-events: none; white-space: normal; }
 :where(.orca-parity) .object-info { position: absolute; z-index: 4; left: 110px; bottom: 12px; max-width: 320px; padding: 6px 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-3); font-size: 12px; line-height: 1.5; pointer-events: auto; }
 :where(.orca-parity) .canvas-area canvas:focus { outline: none; }
