@@ -7,7 +7,7 @@ import { subscribeTheme } from '../theme';
 import { pixelRatio, watchPixelRatio } from '../plater/pixelRatio';
 import { instanceBox, instanceMatrix, parsePoints } from '../plater/geometry';
 import type { PlateObject } from '../state/store';
-import { colorKey, colorVertices, type ColorContext } from './colors';
+import { colorKey, EXTENDED_VIEWS, type ColorContext } from './colors';
 import type { PreviewData } from './data';
 import { SegmentRenderer, type DrawState, type FrameStats } from './renderer';
 import { binOf, type SurfaceGrid } from './surface-grid';
@@ -17,8 +17,8 @@ import { VOXEL_MM, voxelCentre } from './results';
 const SURFACE_LIFT_MM = 0.15;
 
 const FRAME_BUDGET_MS = 14;
-const RECOLOR_SLICE_MS = 12;
-const RECOLOR_STEP = 32768;
+const RECOLOR_SLICE_MS = 14;
+const RECOLOR_STEP = 524288;
 const STILL_MS = 250;
 
 export class PreviewScene {
@@ -176,10 +176,7 @@ export class PreviewScene {
     if (!b || b.data.loaded <= b.uploaded) return;
     const start = b.uploaded, end = b.data.loaded;
     b.segments.addChunk(start, end - start);
-    if (ctx) {
-      colorVertices(b.data, ctx, b.segments.colors, start, end);
-      b.segments.uploadColors(start, end);
-    }
+    if (ctx) b.segments.recolorRange(ctx, start, end);
     b.colorCtx = ctx;
     b.uploaded = end;
   }
@@ -187,8 +184,7 @@ export class PreviewScene {
   recolorBack(ctx: ColorContext, from: number, to: number) {
     const b = this.back;
     if (!b) return;
-    colorVertices(b.data, ctx, b.segments.colors, from, to);
-    b.segments.uploadColors(from, to);
+    b.segments.recolorRange(ctx, from, to);
     b.colorCtx = ctx;
   }
 
@@ -293,10 +289,7 @@ export class PreviewScene {
     if (!d || d.loaded <= this.uploaded) return;
     const start = this.uploaded;
     this.segments.addChunk(start, d.loaded - start);
-    if (this.colorCtx) {
-      colorVertices(d, this.colorCtx, this.segments.colors, start, d.loaded);
-      this.segments.uploadColors(start, d.loaded);
-    }
+    if (this.colorCtx) this.segments.recolorRange(this.colorCtx, start, d.loaded);
     this.uploaded = d.loaded;
     this.request();
   }
@@ -306,20 +299,23 @@ export class PreviewScene {
     const same = key !== null && key === this.colorKeyed;
     this.colorCtx = ctx;
     this.colorKeyed = key;
+    this.draw = { ...this.draw, needsActual: EXTENDED_VIEWS.has(ctx.view) };
     const d = this.data;
-    if (!d || same) return;
+    if (!d || same) {
+      this.request();
+      return;
+    }
     if (this.recoloring) cancelAnimationFrame(this.recoloring.frame);
     const segments = this.segments, job = (this.recoloring = { next: 0, frame: 0 });
     const slice = () => {
       if (this.recoloring !== job || this.data !== d || this.segments !== segments) return;
-      const t0 = performance.now(), from = job.next, end = d.loaded;
-      let i = from;
+      const t0 = performance.now(), end = d.loaded;
+      let i = job.next;
       while (i < end && performance.now() - t0 < RECOLOR_SLICE_MS) {
         const to = Math.min(end, i + RECOLOR_STEP);
-        colorVertices(d, ctx, segments.colors, i, to);
+        segments.recolorRange(ctx, i, to);
         i = to;
       }
-      segments.uploadColors(from, i);
       job.next = i;
       this.request();
       if (i < end) job.frame = requestAnimationFrame(slice);
@@ -329,7 +325,7 @@ export class PreviewScene {
   }
 
   setDrawState(s: DrawState, toolAt: number | null) {
-    this.draw = { ...s, focusMask: this.draw.focusMask, diffColor: this.draw.diffColor };
+    this.draw = { ...s, focusMask: this.draw.focusMask, diffColor: this.draw.diffColor, needsActual: this.draw.needsActual };
     const d = this.data;
     if (d && toolAt != null && toolAt < d.loaded) {
       this.setToolPose(toolAt);
@@ -340,7 +336,7 @@ export class PreviewScene {
   setToolPose(i: number, dir?: [number, number, number]) {
     const d = this.data;
     if (!d || i < 0 || i >= d.loaded) { this.tool.visible = false; return; }
-    this.tool.position.fromArray(d.pos, i * 4);
+    this.tool.position.fromArray(d.pos, i * 3);
     const axis = new THREE.Vector3(...(dir ?? toolAxis(d, i)));
     if (axis.lengthSq() < 1e-12) axis.set(0, 0, 1);
     this.tool.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize());
@@ -461,7 +457,7 @@ export class PreviewScene {
       tq.query = null;
     }
     const cost = Number.isFinite(tq.gpuMs) ? tq.gpuMs : this.lastFrame.frameMs;
-    const scale = (this.scale = !this.moving ? 1 : cost > FRAME_BUDGET_MS * 1.5 ? 0.5 : this.scale);
+    const scale = (this.scale = !this.moving ? 1 : cost > FRAME_BUDGET_MS * 1.5 ? 0.5 : cost < FRAME_BUDGET_MS ? 1 : this.scale);
     const w = this.hostW, h = this.hostH;
     if (scale < 1) this.renderer.setViewport(0, 0, w * scale, h * scale);
     const timing = tq.ext && !tq.query ? gl.createQuery() : null;
