@@ -76,3 +76,4 @@
 @media (min-width: 600px) { :where(.orca-parity) .printer-live-narrow { display: none; } }
 :where(.orca-parity) .tray-filament { color: var(--ink-2); }
 :where(.orca-parity) .tray-dot { margin-right: var(--s-2); vertical-align: -2px; }
+:where(.orca-parity) .send-body > .device-camera-off { display: none; }

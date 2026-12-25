@@ -22,10 +22,12 @@ import { lineRead, loadedLine, tuningFor } from '../catalog/read';
 import { ConnectionEditor } from '../printers/ConnectionEditor';
 import { materialNote, slotOf } from '../printers/slots';
 import { setupOf } from '../printers/device-slots';
-import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readSendPlan, readTrays, type SendPlanSlot, type Tray } from '../printers/connections';
+import { DeviceCamera } from '../printers/DeviceCamera';
+import { connectionOf, connectionOutput, controlDevice, KIND_LABEL, presenceStatus, readSendPlan, readTrays, type SendPlanSlot, type Tray } from '../printers/connections';
 import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
 import '../printers/printers.css';
+import '../printers/device.css';
 import { slotFilaments } from '../profiles/slots';
 import { readStatistics } from '../preview/format';
 
@@ -235,6 +237,11 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     <ModalBody className="send-body">
       {head}
       {file}
+      {(status?.state === 'finished' || status?.state === 'failed') && <>
+        <p className="send-note">The last print may still be on the plate.</p>
+        <DeviceCamera printer={printer} light={status.light} lightLabel="Light" cameraLabel={capabilities.cameraLabel} busy={!status.online}
+          onLight={() => void controlDevice(printer, { control: 'light', value: status.light ? 0 : 1 }).catch((e) => toast('senddialog_failed', { detail: errorText(e) }))} />
+      </>}
       {nozzleNote && <div className={nozzleNote.error ? 'warning-text' : 'send-meta'} role={nozzleNote.error ? 'alert' : 'status'}>{nozzleNote.text}</div>}
       {blocked && <div className="warning-text">{blocked}</div>}
       {bambu && fits && <div className="send-options" role="group" aria-label="Print options">
