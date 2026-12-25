@@ -1,3 +1,4 @@
+#include "Arachne/WallToolPaths.hpp"
 #include "Nonplanar/ClipMemo.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "libslic3r/Nonplanar/Research.hpp"
@@ -577,6 +578,7 @@ void PrintObject::make_perimeters()
             }
         }
     );
+    Arachne::WallToolPaths::forget_repeated();
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
 
@@ -775,6 +777,7 @@ void PrintObject::infill()
                 }
             }
         );
+        Arachne::WallToolPaths::forget_repeated();
         m_print->throw_if_canceled();
         plan_z_rivets(*this);
         m_print->throw_if_canceled();

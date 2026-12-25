@@ -11,6 +11,9 @@
 #include <math.h>
 #include <limits>
 #include <unordered_set>
+#include <boost/container_hash/hash.hpp>
+#include <mutex>
+#include <list>
 
 #include "WallToolPaths.hpp"
 
@@ -403,16 +406,120 @@ void removeColinearEdges(Polygons &thiss, const double max_deviation_angle = 0.0
     }
 }
 
+WallToolPaths::WallToolPaths(WallToolPaths &same_outline, const size_t inset_count)
+    : WallToolPaths(same_outline.outline, same_outline.bead_width_0, same_outline.bead_width_x, inset_count, same_outline.wall_0_inset, same_outline.layer_height, same_outline.m_params)
+{
+    if (!same_outline.m_diagram)
+        same_outline.m_diagram = same_outline.make_diagram();
+    m_diagram = same_outline.m_diagram;
+}
+
+struct WallToolPaths::Repeated
+{
+    static constexpr size_t max_points = 8192;
+    static constexpr size_t entry_points = 32;
+
+    struct Entry
+    {
+        size_t              hash;
+        Polygons            outline;
+        coord_t             bead_width_0, bead_width_x, wall_0_inset;
+        size_t              inset_count;
+        coordf_t            layer_height;
+        WallToolPathsParams params;
+        size_t              points;
+
+        std::vector<VariableWidthLines> toolpaths;
+        Polygons                        inner_contour;
+
+        bool answers(const WallToolPaths &walls) const
+        {
+            return bead_width_0 == walls.bead_width_0 && bead_width_x == walls.bead_width_x && wall_0_inset == walls.wall_0_inset &&
+                   inset_count == walls.inset_count && layer_height == walls.layer_height && params == walls.m_params && outline == walls.outline;
+        }
+    };
+
+    static size_t hash_of(const Polygons &outline)
+    {
+        size_t hash = outline.size();
+        for (const Polygon &polygon : outline) {
+            boost::hash_combine(hash, polygon.size());
+            for (const Point &point : polygon.points) {
+                boost::hash_combine(hash, point.x());
+                boost::hash_combine(hash, point.y());
+            }
+        }
+        return hash;
+    }
+
+    std::shared_ptr<const Entry> find(size_t hash, const WallToolPaths &walls)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+            if ((*it)->hash == hash && (*it)->answers(walls)) {
+                entries.splice(entries.begin(), entries, it);
+                return entries.front();
+            }
+        return nullptr;
+    }
+
+    void keep(size_t hash, const WallToolPaths &walls)
+    {
+        const size_t count = count_points(walls.outline) + entry_points;
+        if (count > max_points)
+            return;
+        auto entry = std::make_shared<const Entry>(Entry{ hash, walls.outline, walls.bead_width_0, walls.bead_width_x, walls.wall_0_inset, walls.inset_count,
+                                                          walls.layer_height, walls.m_params, count, walls.toolpaths, walls.inner_contour });
+        std::list<std::shared_ptr<const Entry>> dropped;
+        std::lock_guard<std::mutex>             lock(mutex);
+        entries.push_front(std::move(entry));
+        for (points += count; points > max_points; dropped.splice(dropped.begin(), entries, std::prev(entries.end())))
+            points -= entries.back()->points;
+    }
+
+    void forget()
+    {
+        std::list<std::shared_ptr<const Entry>> dropped;
+        std::lock_guard<std::mutex>             lock(mutex);
+        dropped.swap(entries);
+        points = 0;
+    }
+
+    std::mutex                              mutex;
+    std::list<std::shared_ptr<const Entry>> entries;
+    size_t                                  points = 0;
+
+    static Repeated& instance()
+    {
+        static Repeated repeated;
+        return repeated;
+    }
+};
+
+void WallToolPaths::forget_repeated() { Repeated::instance().forget(); }
+
 const std::vector<VariableWidthLines> &WallToolPaths::generate()
 {
     if (this->inset_count < 1)
         return toolpaths;
 
+    const size_t hash = Repeated::hash_of(outline);
+    if (const auto known = Repeated::instance().find(hash, *this)) {
+        toolpaths     = known->toolpaths;
+        inner_contour = known->inner_contour;
+    } else {
+        this->trace_walls();
+        Repeated::instance().keep(hash, *this);
+    }
+    toolpaths_generated = true;
+    return toolpaths;
+}
+
+std::shared_ptr<const OutlineDiagram> WallToolPaths::make_diagram() const
+{
     const coord_t smallest_segment = m_params.wall_maximum_resolution;
     const coord_t allowed_distance = m_params.wall_maximum_deviation;
     const coord_t epsilon_offset = (allowed_distance / 2) - 1;
-    const double  transitioning_angle = Geometry::deg2rad(m_params.wall_transition_angle);
-    const coord_t discretization_step_size = scaled<coord_t>(0.8);
 
     Polygons prepared_outline = offset(offset(offset(outline, -epsilon_offset), epsilon_offset * 2), -epsilon_offset);
     simplify(prepared_outline, smallest_segment, allowed_distance);
@@ -424,11 +531,21 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
     removeSmallAreas(prepared_outline, small_area_length * small_area_length, false);
 
     prepared_outline = union_(prepared_outline);
+    if (area(prepared_outline) <= 0)
+        prepared_outline.clear();
+    return std::make_shared<const OutlineDiagram>(std::move(prepared_outline));
+}
 
-    if (area(prepared_outline) <= 0) {
-        assert(toolpaths.empty());
-        return toolpaths;
-    }
+void WallToolPaths::trace_walls()
+{
+    const double  transitioning_angle = Geometry::deg2rad(m_params.wall_transition_angle);
+    const coord_t discretization_step_size = scaled<coord_t>(0.8);
+
+    std::shared_ptr<const OutlineDiagram> diagram = m_diagram ? m_diagram : this->make_diagram();
+    if (m_shares_diagram)
+        m_diagram = diagram;
+    if (diagram->outline.empty())
+        return;
 
     const float external_perimeter_extrusion_width = Flow::rounded_rectangle_extrusion_width_from_spacing(unscale<float>(bead_width_0), float(this->layer_height));
     const float perimeter_extrusion_width          = Flow::rounded_rectangle_extrusion_width_from_spacing(unscale<float>(bead_width_x), float(this->layer_height));
@@ -459,7 +576,7 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
     const coord_t allowed_filter_deviation = wall_transition_filter_deviation;
     SkeletalTrapezoidation wall_maker
     (
-        prepared_outline,
+        *diagram,
         *beading_strat,
         beading_strat->getTransitioningAngle(),
         discretization_step_size,
@@ -467,6 +584,7 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
         allowed_filter_deviation,
         wall_transition_length
     );
+    diagram.reset();
     wall_maker.generateToolpaths(toolpaths);
 
     stitchToolPaths(toolpaths, this->bead_width_x);
@@ -483,8 +601,6 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
                           {
                               return l.front().inset_idx < r.front().inset_idx;
                           }) && "WallToolPaths should be sorted from the outer 0th to inner_walls");
-    toolpaths_generated = true;
-    return toolpaths;
 }
 
 void WallToolPaths::stitchToolPaths(std::vector<VariableWidthLines> &toolpaths, const coord_t bead_width_x)
@@ -552,7 +668,7 @@ void WallToolPaths::stitchToolPaths(std::vector<VariableWidthLines> &toolpaths, 
             }
         }
 #endif
-        wall_lines = stitched_polylines;
+        wall_lines = std::move(stitched_polylines);
 
         for (ExtrusionLine& wall_polygon : closed_polygons)
         {
@@ -640,7 +756,7 @@ void WallToolPaths::separateOutInnerContour()
     std::vector<VariableWidthLines> contour_paths;
     contour_paths.reserve(toolpaths.size() / inset_count);
     inner_contour.clear();
-    for (const VariableWidthLines &inset : toolpaths) {
+    for (VariableWidthLines &inset : toolpaths) {
         if (inset.empty())
             continue;
         bool is_contour = false;
@@ -667,7 +783,7 @@ void WallToolPaths::separateOutInnerContour()
                     inner_contour.emplace_back(line.toPolygon());
             }
         } else {
-            actual_toolpaths.emplace_back(inset);
+            actual_toolpaths.emplace_back(std::move(inset));
         }
     }
     if (!actual_toolpaths.empty())

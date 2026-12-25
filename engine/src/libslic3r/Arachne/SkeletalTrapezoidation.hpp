@@ -29,6 +29,17 @@ namespace Slic3r::Arachne {
 
 using VD = Slic3r::Geometry::VoronoiDiagram;
 
+struct OutlineDiagram
+{
+    explicit OutlineDiagram(Polygons outline);
+    OutlineDiagram(const OutlineDiagram&) = delete;
+    OutlineDiagram& operator=(const OutlineDiagram&) = delete;
+
+    const Polygons                   outline;
+    std::vector<PolygonsSegmentIndex> segments;
+    VD                               voronoi;
+};
+
 class SkeletalTrapezoidation
 {
     using graph_t = SkeletalTrapezoidationGraph;
@@ -39,8 +50,8 @@ class SkeletalTrapezoidation
     using TransitionMiddle = SkeletalTrapezoidationEdge::TransitionMiddle;
     using TransitionEnd = SkeletalTrapezoidationEdge::TransitionEnd;
 
-    template<typename T>
-    using ptr_vector_t = std::vector<std::shared_ptr<T>>;
+    using NodeBeadings = std::deque<BeadingPropagation, GraphAllocator<BeadingPropagation>>;
+    using EdgeJunctions = std::deque<LineJunctions, GraphAllocator<LineJunctions>>;
 
     double  transitioning_angle;
     coord_t discretization_step_size;
@@ -56,7 +67,7 @@ public:
     using Segment  = PolygonsSegmentIndex;
     using NodeSet  = ankerl::unordered_dense::set<node_t*>;
 
-    SkeletalTrapezoidation(const Polygons& polys,
+    SkeletalTrapezoidation(const OutlineDiagram& diagram,
                            const BeadingStrategy& beading_strategy,
                            double transitioning_angle
     , coord_t discretization_step_size
@@ -83,7 +94,7 @@ protected:
         {}
     };
 
-    void constructFromPolygons(const Polygons& polys);
+    void constructFromDiagram(const OutlineDiagram& diagram);
 
     const VD::edge_type   *first_vd_edge = nullptr;
     const VD::vertex_type *first_vd_node = nullptr;
@@ -91,6 +102,8 @@ protected:
     std::vector<node_t *>  vd_node_to_he_node;
     node_t &makeNode(const VD::vertex_type &vd_node, Point p);
     std::vector<VariableWidthLines> *p_generated_toolpaths;
+    std::deque<std::list<TransitionMiddle>> edge_transitions;
+    std::deque<std::list<TransitionEnd>> edge_transition_ends;
 
     void transferEdge(const Point &from, const Point &to, const VD::edge_type &vd_edge, edge_t *&prev_edge, const Point &start_source_point, const Point &end_source_point, const std::vector<Segment> &segments);
 
@@ -100,10 +113,6 @@ protected:
 
 
     void updateIsCentral();
-    void filterCentral(coord_t max_length);
-
-    bool filterCentral(edge_t* starting_edge, coord_t traveled_dist, coord_t max_length);
-
     void filterOuterCentral();
 
     void updateBeadCount();
@@ -112,7 +121,7 @@ protected:
 
     bool filterNoncentralRegions(edge_t* to_edge, coord_t bead_count, coord_t traveled_dist, coord_t max_dist);
 
-    void generateTransitionMids(ptr_vector_t<std::list<TransitionMiddle>>& edge_transitions);
+    void generateTransitionMids();
 
     void filterTransitionMids();
 
@@ -122,15 +131,15 @@ protected:
 
     bool filterEndOfCentralTransition(edge_t* edge_to_start, coord_t traveled_dist, coord_t max_dist, coord_t replacing_bead_count);
 
-    void generateAllTransitionEnds(ptr_vector_t<std::list<TransitionEnd>>& edge_transition_ends);
+    void generateAllTransitionEnds();
 
-    void applyTransitions(ptr_vector_t<std::list<TransitionEnd>>& edge_transition_ends);
+    void applyTransitions();
 
     void generateTransitioningRibs();
 
-    void generateTransitionEnds(edge_t& edge, coord_t mid_R, coord_t transition_lower_bead_count, ptr_vector_t<std::list<TransitionEnd>>& edge_transition_ends);
+    void generateTransitionEnds(edge_t& edge, coord_t mid_R, coord_t transition_lower_bead_count);
 
-    bool generateTransitionEnd(edge_t& edge, coord_t start_pos, coord_t end_pos, coord_t transition_half_length, double start_rest, double end_rest, coord_t transition_lower_bead_count, ptr_vector_t<std::list<TransitionEnd>>& edge_transition_ends);
+    bool generateTransitionEnd(edge_t& edge, coord_t start_pos, coord_t end_pos, coord_t transition_half_length, double start_rest, double end_rest, coord_t transition_lower_bead_count);
 
     bool isGoingDown(edge_t* outgoing, coord_t traveled_dist, coord_t transition_half_length, coord_t lower_bead_count) const;
 
@@ -142,25 +151,25 @@ protected:
 
     edge_t* getQuadMaxRedgeTo(edge_t* quad_start_edge);
 
-    void propagateBeadingsUpward(std::vector<edge_t*>& upward_quad_mids, std::deque<BeadingPropagation>& node_beadings);
+    void propagateBeadingsUpward(std::vector<edge_t*>& upward_quad_mids, NodeBeadings& node_beadings);
 
-    void propagateBeadingsDownward(std::vector<edge_t*>& upward_quad_mids, std::deque<BeadingPropagation>& node_beadings);
+    void propagateBeadingsDownward(std::vector<edge_t*>& upward_quad_mids, NodeBeadings& node_beadings);
 
-    void propagateBeadingsDownward(edge_t* edge_to_peak, std::deque<BeadingPropagation>& node_beadings);
+    void propagateBeadingsDownward(edge_t* edge_to_peak, NodeBeadings& node_beadings);
 
     static Beading interpolate(const Beading& left, double ratio_left_to_whole, const Beading& right, coord_t switching_radius);
 
     static Beading interpolate(const Beading& left, double ratio_left_to_whole, const Beading& right);
 
-    BeadingPropagation *getOrCreateBeading(node_t* node, std::deque<BeadingPropagation>& node_beadings);
+    BeadingPropagation *getOrCreateBeading(node_t* node, NodeBeadings& node_beadings);
 
     BeadingPropagation *getNearestBeading(node_t* node, coord_t max_dist);
 
-    void generateJunctions(std::deque<BeadingPropagation>& node_beadings, std::deque<LineJunctions>& edge_junctions);
+    void generateJunctions(NodeBeadings& node_beadings, EdgeJunctions& edge_junctions);
 
     void addToolpathSegment(const ExtrusionJunction& from, const ExtrusionJunction& to, bool is_odd, bool force_new_path, bool from_is_3way, bool to_is_3way);
 
-    void connectJunctions(std::deque<LineJunctions>& edge_junctions);
+    void connectJunctions(EdgeJunctions& edge_junctions);
 
     void generateLocalMaximaSingleBeads();
 };

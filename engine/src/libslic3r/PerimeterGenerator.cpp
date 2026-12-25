@@ -2498,6 +2498,8 @@ void PerimeterGenerator::process_arachne()
         Polygons   last_p = to_polygons(last);
         Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                wall_0_inset, layer_height, input_params_tmp);
+        if (inner_loop_number >= 0)
+            wallToolPaths.share_diagram();
         std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
         ExPolygons  infill_contour = union_ex(wallToolPaths.getInnerContour());
 
@@ -2543,7 +2545,7 @@ void PerimeterGenerator::process_arachne()
             auto generate_full_perimeters = [&]() {
                 if (full_perimeters_generated)
                     return;
-                Arachne::WallToolPaths full_tool_paths(last_p, bead_width_0, perimeter_spacing, coord_t(inner_loop_number + 2), wall_0_inset, layer_height, input_params_tmp);
+                Arachne::WallToolPaths full_tool_paths(wallToolPaths, inner_loop_number + 2);
                 full_perimeters           = full_tool_paths.getToolPaths();
                 full_inner_contour        = full_tool_paths.getInnerContour();
                 full_perimeters_generated = true;
