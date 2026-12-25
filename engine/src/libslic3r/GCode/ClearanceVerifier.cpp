@@ -819,7 +819,7 @@ private:
     {
         const double height = bh.z() - ab_lo.z() - lift + best + 1e-9 - head.lowest;
         if (!(height > 0.)) return true;
-        const double step  = height / ReachStep;
+        const double step  = (height + 1e-12) * (1. / ReachStep);
         const Reach &reach = step < double(head.reach.size()) ? head.reach[size_t(step)] : head.reach.back();
         const double gap = std::max({ ab_lo.x() + reach.min.x() - bh.x(), bl.x() - (ab_hi.x() + reach.max.x()),
                                       ab_lo.y() + reach.min.y() - bh.y(), bl.y() - (ab_hi.y() + reach.max.y()) });
@@ -938,6 +938,7 @@ private:
                     const LeafBead &bead = m_leaf_beads[i];
                     const uint32_t  id   = bead.id;
                     if (id >= limit || beyond(head, ab_lo, ab_hi, bead.min, bead.max, best, found)) continue;
+                    if (const double root_gap = gap_to(all_lo, all_hi, bead); root_gap == Inf || worse(root_gap, head_nodes[0].lowest)) continue;
                     if (single_leaf_head) {
                         const FloorNode &part = head_nodes[0];
                         for (uint32_t n = part.first; n < part.last; ++n) {
@@ -949,7 +950,8 @@ private:
                         continue;
                     }
                     size_t open = 0;
-                    parts[open++] = 0;
+                    parts[open++] = head_nodes[0].right;
+                    parts[open++] = 1;
                     while (open > 0) {
                         const uint32_t   index = parts[--open];
                         const FloorNode &part  = head_nodes[index];
@@ -1004,22 +1006,31 @@ private:
             for (bool moved = true; moved;) {
                 moved = false;
                 for (uint32_t i : head.loose) moved |= pass(head.boxes[i]);
+                const FloorNode *hnodes = head.nodes.data();
+                const FloorBox  *fboxes = head.flat_boxes.data();
                 std::array<uint32_t, 64> stack;
                 size_t depth = 0;
                 if (!head.nodes.empty()) stack[depth++] = 0;
                 while (depth > 0) {
                     const uint32_t   index = stack[--depth];
-                    const FloorNode &node  = head.nodes[index];
-                    const Vec3d lo = ab_lo + node.min, hi = ab_hi + node.max;
-                    if (lo.x() >= bh.x() || lo.y() >= bh.y() || bl.x() >= hi.x() || bl.y() >= hi.y() || lo.z() + lift >= bh.z() ||
-                        bl.z() >= hi.z() + lift) continue;
+                    const FloorNode &node  = hnodes[index];
+                    if (ab_lo.x() + node.min.x() >= bh.x() || ab_lo.y() + node.min.y() >= bh.y() ||
+                        bl.x() >= ab_hi.x() + node.max.x() || bl.y() >= ab_hi.y() + node.max.y() ||
+                        ab_lo.z() + node.min.z() + lift >= bh.z() || bl.z() >= ab_hi.z() + node.max.z() + lift) continue;
                     if (node.last - node.first > 4) {
-                        const bool low_first = head.nodes[index + 1].min.z() <= head.nodes[node.right].min.z();
+                        const bool low_first = hnodes[index + 1].min.z() <= hnodes[node.right].min.z();
                         stack[depth++] = low_first ? node.right : index + 1;
                         stack[depth++] = low_first ? index + 1 : node.right;
                         continue;
                     }
-                    for (uint32_t n = node.first; n < node.last; ++n) moved |= pass(head.boxes[head.order[n]]);
+                    for (uint32_t n = node.first; n < node.last; ++n) {
+                        const FloorBox &fb = fboxes[n];
+                        if (ab_lo.x() + fb.min.x() - bh.x() >= -ContactTolerance || bl.x() - (ab_hi.x() + fb.max.x()) >= -ContactTolerance ||
+                            ab_lo.y() + fb.min.y() - bh.y() >= -ContactTolerance || bl.y() - (ab_hi.y() + fb.max.y()) >= -ContactTolerance ||
+                            ab_lo.z() + fb.min.z() + lift - bh.z() >= -ContactTolerance || bl.z() - (ab_hi.z() + fb.max.z() + lift) >= -ContactTolerance)
+                            continue;
+                        moved |= pass(head.boxes[fb.box_index]);
+                    }
                 }
             }
         };
@@ -1062,6 +1073,8 @@ private:
                 std::array<uint32_t, 64> stack;
                 size_t depth = 0;
                 if (!head.nodes.empty()) stack[depth++] = 0;
+                const bool skip_own_nozzle = own_run && head.all_nozzle;
+                if (skip_own_nozzle) return;
                 while (depth > 0) {
                     const uint32_t   index = stack[--depth];
                     const FloorNode &node  = hnodes[index];
@@ -1074,8 +1087,14 @@ private:
                         continue;
                     }
                     for (uint32_t n = node.first; n < node.last; ++n) {
-                        check_box(head.boxes[fboxes[n].box_index]);
-                        if (now) return;
+                        const FloorBox &fb = fboxes[n];
+                        if (ab_lo.x() + fb.min.x() - bh.x() >= -ContactTolerance || bl.x() - (ab_hi.x() + fb.max.x()) >= -ContactTolerance ||
+                            ab_lo.y() + fb.min.y() - bh.y() >= -ContactTolerance || bl.y() - (ab_hi.y() + fb.max.y()) >= -ContactTolerance ||
+                            ab_lo.z() + fb.min.z() + lift - bh.z() >= -ContactTolerance)
+                            continue;
+                        if (own_run && head.boxes[fb.box_index].box.nozzle) continue;
+                        ever = true;
+                        if (bl.z() - (ab_hi.z() + fb.max.z() + lift) < -ContactTolerance) { now = true; return; }
                     }
                 }
             };
@@ -1821,6 +1840,30 @@ double MaterialColumns::top_above_raw(double rx0, double ry0, double rx1, double
     const int tx0 = m_tile_shift >= 0 ? (x0 >> m_tile_shift) : (x0 / tile);
     const int tx1 = m_tile_shift >= 0 ? ((x1 - 1) >> m_tile_shift) : ((x1 - 1) / tile);
     const size_t row_top_off = size_t(tile) * size_t(tile);
+    if (tx0 == tx1 && ty0 == ty1) {
+        const size_t t = size_t(ty0) * m_tx + size_t(tx0);
+        const double tval = m_tiles[t];
+        if (tval <= best) return best;
+        const int y_base = ty0 * tile, x_base = tx0 * tile;
+        const int ay0 = y0 - y_base, by0 = y1 - y_base;
+        const int ax0 = x0 - x_base, bx0 = x1 - x_base;
+        const bool full_x = ax0 == 0 && x1 == std::min(m_nx, x_base + tile);
+        if (full_x && ay0 == 0 && y1 == std::min(m_ny, y_base + tile)) return tval;
+        const double *block = m_ptrs[t];
+        const double *row_top = block + row_top_off;
+        if (full_x) {
+            for (int ry = ay0; ry < by0; ++ry)
+                if (row_top[ry] > best) best = row_top[ry];
+            return best;
+        }
+        for (int ry = ay0; ry < by0; ++ry) {
+            if (row_top[ry] <= best) continue;
+            const double *row = block + size_t(ry) * size_t(tile);
+            for (int rx = ax0; rx < bx0; ++rx)
+                if (row[rx] > best) best = row[rx];
+        }
+        return best;
+    }
     if (tx1 - tx0 <= 1 && ty1 - ty0 <= 1) {
         for (int ty = ty0; ty <= ty1; ++ty) {
             const int y_base = ty * tile;
@@ -1982,9 +2025,9 @@ double MaterialColumns::swept_clearance(const Vec3d &a, const Vec3d &b, const Pr
         const double rx1 = ab_hix + head.finite_max.x(), ry1 = ab_hiy + head.finite_max.y();
         local = tile_bound_raw(rx0, ry0, rx1, ry1);
         if (head.all_finite && z + boxes.front().min.z() - local >= bound && bound < Inf) return bound;
-        if (z + boxes.front().min.z() - local <= bound && (rx1 - rx0 < Compact && ry1 - ry0 < Compact)) {
+        if (bound < Inf && z + boxes.front().min.z() - local <= bound && (rx1 - rx0 < Compact && ry1 - ry0 < Compact)) {
             local = top_above_raw(rx0, ry0, rx1, ry1, -Inf);
-            if (head.all_finite && z + boxes.front().min.z() - local >= bound && bound < Inf) return bound;
+            if (head.all_finite && z + boxes.front().min.z() - local >= bound) return bound;
         }
     }
     auto gap = [&](size_t i, double limit, double &g) {

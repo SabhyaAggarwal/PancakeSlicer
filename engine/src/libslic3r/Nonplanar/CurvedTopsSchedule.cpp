@@ -546,13 +546,18 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
         const double dz = m.z - t.z - (tolerant ? m_model.safety_mm + 0.001 : 0.);
         const double grow = m.half_width + m_model.bead_margin + (tolerant ? 0. : m_model.safety_mm + m_model.sample_step);
         const double rx = m.x - t.x, ry = m.y - t.y;
-        const NonplanarClearanceModel::Ring *widest = nullptr;
-        for (const NonplanarClearanceModel::Ring &r : m_model.active) {
-            if (!(dz > r.bottom)) break;
-            widest = &r;
+        if (!m_model.active.empty() && dz > m_model.active.front().bottom) {
+            const double lim_max = m_model.active.back().radius + grow;
+            if (rx * rx + ry * ry <= lim_max * lim_max * (1. + 1e-11)) {
+                const NonplanarClearanceModel::Ring *widest = &m_model.active.front();
+                for (size_t i = 1; i < m_model.active.size(); ++i) {
+                    if (!(dz > m_model.active[i].bottom)) break;
+                    widest = &m_model.active[i];
+                }
+                if (closer(rx, ry, widest->radius + grow))
+                    return true;
+            }
         }
-        if (widest != nullptr && closer(rx, ry, widest->radius + grow))
-            return true;
         for (size_t i = 0; i < m_model.by_bottom.size() && dz > m_model.box_floors[i]; ++ i) {
             const NonplanarClearanceModel::Box &b = m_model.by_bottom[i];
             if (rx > b.x_min - grow && rx < b.x_max + grow && ry > b.y_min - grow && ry < b.y_max + grow)
@@ -1258,32 +1263,55 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
                         const size_t cell = size_t(touched[i]);
                         std::vector<CellGroup> &groups = cells[cell];
                         const int begin = at.begin[cell], end = at.begin[cell + 1];
-                        keys.clear();
+                        const size_t n = size_t(end - begin);
+                        keys.resize(n);
+                        uint64_t *kp = keys.data();
                         bool sorted = true;
                         uint64_t prev_key = 0;
-                        for (int k = begin; k < end; ++ k) {
-                            const size_t sidx = size_t(samples[size_t(k)]);
+                        for (size_t idx = 0; idx < n; ++idx) {
+                            const size_t sidx = size_t(samples[size_t(begin) + idx]);
                             const uint64_t key = uint64_t(uint32_t(unit_of[sidx])) << 32 | height_rank[sidx];
-                            if (k > begin && key < prev_key) sorted = false;
+                            if (idx > 0 && key < prev_key) sorted = false;
                             prev_key = key;
-                            keys.push_back(key);
+                            kp[idx] = key;
                         }
-                        if (!sorted) std::sort(keys.begin(), keys.end());
+                        if (!sorted) {
+                            if (n <= 24) {
+                                for (size_t a = 1; a < n; ++a) {
+                                    const uint64_t v = kp[a];
+                                    size_t b = a;
+                                    while (b > 0 && kp[b - 1] > v) {
+                                        kp[b] = kp[b - 1];
+                                        --b;
+                                    }
+                                    kp[b] = v;
+                                }
+                            } else {
+                                std::sort(kp, kp + n);
+                            }
+                        }
                         groups.clear();
-                        for (int k = begin, unit = -1; k < end; ++ k) {
-                            const uint64_t key = keys[size_t(k - begin)];
+                        int prev_m = -1;
+                        for (size_t idx = 0, unit = size_t(-1); idx < n; ++idx) {
+                            const uint64_t key = kp[idx];
                             const int m = by_height[size_t(uint32_t(key))];
+                            const int k = begin + int(idx);
                             samples[size_t(k)] = m;
-                            const int ku = int(key >> 32);
+                            const size_t ku = size_t(key >> 32);
                             if (ku == unit) {
                                 groups.back().end = k + 1;
-                                groups.back().zmin = pos[size_t(m)].z;
+                                prev_m = m;
                                 continue;
                             }
+                            if (!groups.empty())
+                                groups.back().zmin = pos[size_t(prev_m)].z;
                             unit = ku;
+                            prev_m = m;
                             const double mz = pos[size_t(m)].z;
-                            groups.push_back({members[size_t(unit)].front(), mz, mz, k, k + 1});
+                            groups.push_back({members[unit].front(), mz, mz, k, k + 1});
                         }
+                        if (!groups.empty())
+                            groups.back().zmin = pos[size_t(prev_m)].z;
                     }
                 });
             };

@@ -726,25 +726,47 @@ std::shared_ptr<const ConformalLayerField> build_conformal_layer_field(const ind
                     const bool   own = core[k] && top_of[k] == t;
                     sum[k] = own ? F->m_cols[k].*field : 0., wsum[k] = own ? 1. : 0.;
                 }
-            for (int axis = 0; axis < 2; ++axis) {
+            {
+                const double *wptr = w.data();
+                const double *sptr = sum.data();
+                const double *wsptr = wsum.data();
+                double *tptr = tmp.data();
+                double *wtptr = wtmp.data();
                 tbb::parallel_for(tbb::blocked_range<long>(i0, i1 + 1, 8), [&](const tbb::blocked_range<long> &range) {
-                    for (long i = range.begin(); i < range.end(); ++i)
+                    for (long i = range.begin(); i < range.end(); ++i) {
+                        const long from = std::max(-r, i0 - i), to = std::min(r, i1 - i);
+                        const size_t row_k = size_t(i) * ny;
+                        double *tr = tptr + row_k, *wtr = wtptr + row_k;
+                        for (long j = j0; j <= j1; ++j) tr[j] = 0., wtr[j] = 0.;
+                        for (long d = from; d <= to; ++d) {
+                            const double wd = wptr[size_t(d + r)];
+                            const size_t qrow = size_t(i + d) * ny;
+                            const double *sr = sptr + qrow, *wsr = wsptr + qrow;
+                            for (long j = j0; j <= j1; ++j) {
+                                tr[j] += wd * sr[j];
+                                wtr[j] += wd * wsr[j];
+                            }
+                        }
+                    }
+                });
+                tbb::parallel_for(tbb::blocked_range<long>(i0, i1 + 1, 8), [&](const tbb::blocked_range<long> &range) {
+                    for (long i = range.begin(); i < range.end(); ++i) {
+                        const size_t row_k = size_t(i) * ny;
+                        const double *tr = tptr + row_k, *wtr = wtptr + row_k;
+                        double *sr = sum.data() + row_k, *wsr = wsum.data() + row_k;
                         for (long j = j0; j <= j1; ++j) {
-                            const long at = axis == 0 ? i : j, from = std::max(-r, (axis == 0 ? i0 : j0) - at), to = std::min(r, (axis == 0 ? i1 : j1) - at);
-                            const size_t k = size_t(i) * ny + size_t(j), stride = axis == 0 ? ny : 1;
+                            const long from = std::max(-r, j0 - j), to = std::min(r, j1 - j);
                             double a = 0., b = 0.;
                             for (long d = from; d <= to; ++d) {
-                                const size_t q = k + size_t(d * long(stride));
-                                a += w[size_t(d + r)] * sum[q], b += w[size_t(d + r)] * wsum[q];
+                                const double wd = wptr[size_t(d + r)];
+                                a += wd * tr[j + d];
+                                b += wd * wtr[j + d];
                             }
-                            tmp[k] = a, wtmp[k] = b;
+                            sr[j] = a;
+                            wsr[j] = b;
                         }
-                });
-                for (long i = i0; i <= i1; ++i)
-                    for (long j = j0; j <= j1; ++j) {
-                        const size_t k = size_t(i) * ny + size_t(j);
-                        sum[k] = tmp[k], wsum[k] = wtmp[k];
                     }
+                });
             }
             for (long i = i0; i <= i1; ++i)
                 for (long j = j0; j <= j1; ++j)
