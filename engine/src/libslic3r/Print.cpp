@@ -58,6 +58,7 @@
 #include "Print.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
+#include "ColourBands.hpp"
 #include "ClipperUtils.hpp"
 #include "Extruder.hpp"
 #include "FilamentMixer.hpp"
@@ -420,6 +421,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & , co
             || opt_key == "hot_plate_temp"
             || opt_key == "textured_plate_temp"
             || opt_key == "enable_prime_tower"
+            || opt_key == "fewer_filament_changes"
             || opt_key == "enable_belt_purge_tower"
             || opt_key == "enable_wrapping_detection"
             || opt_key == "prime_tower_enable_framework"
@@ -3245,6 +3247,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         else if (this->config().print_sequence != PrintSequence::ByObject) {
             m_tool_ordering = ToolOrdering(*this, -1, false);
+            gather_colour_bands(*this, m_tool_ordering, {});
             m_tool_ordering.sort_and_build_data(*this, -1, false);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
@@ -4687,6 +4690,8 @@ bool Print::enable_timelapse_print() const
 
 void Print::_make_wipe_tower()
 {
+    Polygon tower_to_clear;
+plan_again:
     m_wipe_tower_data.clear();
 
     const unsigned int number_of_extruders = (unsigned int)(m_config.filament_colour.values.size());
@@ -4700,6 +4705,7 @@ void Print::_make_wipe_tower()
     }
     const bool is_wipe_tower_type2 = this->wipe_tower_type() == WipeTowerType::Type2;
     m_wipe_tower_data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, is_wipe_tower_type2);
+    const bool colour_bands = gather_colour_bands(*this, m_wipe_tower_data.tool_ordering, tower_to_clear);
     m_wipe_tower_data.tool_ordering.sort_and_build_data(*this, (unsigned int)-1, is_wipe_tower_type2);
 
     if (sequential_shells)
@@ -5029,6 +5035,12 @@ void Print::_make_wipe_tower()
         }
         if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())
             throw Slic3r::SlicingError(L("Prime Tower") + L(" is too close to an exclusion area, and collisions will be caused.\n"));
+        footprint.translate(Point(scale_(m_origin.x()), scale_(m_origin.y())));
+        if (colour_bands && !diff(Polygons{footprint}, offset(tower_to_clear, float(scale_(0.2)))).empty()) {
+            append(footprint.points, tower_to_clear.points);
+            tower_to_clear = Geometry::convex_hull(std::move(footprint.points));
+            goto plan_again;
+        }
     }
 }
 

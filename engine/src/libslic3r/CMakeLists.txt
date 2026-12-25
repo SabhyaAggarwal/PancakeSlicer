@@ -84,6 +84,8 @@ set(lisbslic3r_sources
     BoundingBox.hpp
     BrickWalls.cpp
     BrickWalls.hpp
+    ColourBands.cpp
+    ColourBands.hpp
     HoleWashers.cpp
     HoleWashers.hpp
     SidewaysHoles.cpp

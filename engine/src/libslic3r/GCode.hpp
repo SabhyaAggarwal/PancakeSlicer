@@ -361,7 +361,18 @@ public:
         }
     };
 
+    struct BandStep
+    {
+        LayerTools tools;
+        bool       next_tower_layer;
+        double     below;
+        double     ceiling;
+    };
+
 protected:
+    static std::vector<BandStep> split_colour_bands(const Print &print, const ToolOrdering &ordering,
+                                                    std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> &layers);
+
     class GCodeOutputStream {
     public:
         GCodeOutputStream(FILE *f, GCodeProcessor &processor) : f(f), m_processor(processor) {}
@@ -443,6 +454,7 @@ protected:
         const ToolOrdering                                                  &tool_ordering,
         const std::vector<const PrintInstance*>                             &print_object_instances_ordering,
         const std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>>   &layers_to_print,
+        const std::vector<BandStep>                                         &band_steps,
         GCodeOutputStream                                                   &output_stream);
     void process_layers(
         const Print                             &print,
@@ -699,6 +711,7 @@ protected:
     float                               m_last_height{ 0.0f };
     float                               m_last_layer_z{ 0.0f };
     float                               m_max_layer_z{ 0.0f };
+    double                              m_band_ceiling{ 0. };
     double                              m_nonplanar_ceiling{ 0. };
     std::unique_ptr<MaterialColumns>      m_material_columns;
     std::unique_ptr<TableGuard>           m_table_guard;

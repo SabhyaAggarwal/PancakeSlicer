@@ -4160,7 +4160,8 @@
           "options": [
             "flush_into_infill",
             "flush_into_objects",
-            "flush_into_support"
+            "flush_into_support",
+            "fewer_filament_changes"
           ],
           "lines": [
             {
@@ -4188,6 +4189,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:3264",
               "modes": {
                 "flush_into_support": "Simple"
+              }
+            },
+            {
+              "options": [
+                "fewer_filament_changes"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "fewer_filament_changes": "Simple"
               }
             }
           ],
@@ -5474,6 +5484,7 @@
     "flush_into_infill": "Simple",
     "flush_into_objects": "Simple",
     "flush_into_support": "Simple",
+    "fewer_filament_changes": "Simple",
     "interlocking_beam": "Advanced",
     "toolchange_ordering": "Advanced",
     "toolchange_cyclic_order": "Expert",
@@ -8275,6 +8286,15 @@
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:1233",
       "condition_source": "have_prime_tower && (!purge_in_primetower || !bSEMM)"
+    },
+    {
+      "options": [
+        "fewer_filament_changes"
+      ],
+      "condition": "!((print_sequence == \"by object\"))",
+      "effect": "enabled",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "print_sequence != by object"
     },
     {
       "options": [

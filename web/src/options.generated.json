@@ -17612,6 +17612,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:9772",
     "type_id": 8
   },
+  "fewer_filament_changes": {
+    "key": "fewer_filament_changes",
+    "type": "Bool",
+    "label": "Fewer filament changes",
+    "full_label": "",
+    "tooltip": "When the parts on a plate use different filaments, print several layers with one filament before changing to the next, as high as the nozzle can safely go beside its neighbours. Saves most of the filament changes, purged plastic and time. The parts need a gap of about 3 to 6 mm. Layers where one part uses several filaments are printed as usual.",
+    "category": "Flush options",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "belt_purge_tower_object": {
     "key": "belt_purge_tower_object",
     "type": "Bool",

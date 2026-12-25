@@ -9861,6 +9861,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
         "It will not take effect unless the prime tower is enabled.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("fewer_filament_changes", coBool);
+    def->category = L("Flush options");
+    def->label = L("Fewer filament changes");
+    def->tooltip = L("When the parts on a plate use different filaments, print several layers with one filament before changing to the next, "
+                     "as high as the nozzle can safely go beside its neighbours. Saves most of the filament changes, purged plastic and "
+                     "time. The parts need a gap of about 3 to 6 mm. Layers where one part uses several filaments are printed as usual.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("belt_purge_tower_object", coBool);
     def->category = L("Flush options");
     def->label = L("Belt purge tower object");

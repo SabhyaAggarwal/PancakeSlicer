@@ -60,6 +60,7 @@
 #include "IMEXHelpers.hpp"
 #include "GCode.hpp"
 #include "InsertPauses.hpp"
+#include "ColourBands.hpp"
 #include "Feature/FuzzySkin/FuzzySkin.hpp"
 #include "Nonplanar/OneShotState.hpp"
 #include <cstdio>
@@ -2451,6 +2452,70 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
     return layers_to_print;
 }
 
+std::vector<GCode::BandStep> GCode::split_colour_bands(const Print &print, const ToolOrdering &ordering,
+                                                       std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> &layers)
+{
+    std::vector<BandStep> steps;
+    auto own = [](const LayerToPrint &layer) {
+        const unsigned int filament = layer.layer() == nullptr ? 0 : own_filament(*layer.original_object, layer.object_layer, layer.support_layer);
+        return filament == (unsigned int)(-1) ? 0 : filament;
+    };
+    std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> ordered;
+    for (size_t first = 0; first < layers.size();) {
+        std::set<unsigned int> needed;
+        size_t                 last = first;
+        for (; last < layers.size(); ++last) {
+            for (const LayerToPrint &layer : layers[last].second)
+                if (const unsigned int filament = own(layer); filament > 0)
+                    needed.insert(filament - 1);
+            const LayerTools &tools = ordering.tools_for_layer(layers[last].first);
+            if (std::all_of(needed.begin(), needed.end(), [&tools](unsigned int filament) { return tools.has_extruder(filament); }))
+                break;
+        }
+        if (last == layers.size())
+            throw Slic3r::SlicingError("Objects of different colours could not be put in order.");
+        if (last == first) {
+            steps.push_back({ ordering.tools_for_layer(layers[first].first), true, -1., 0. });
+            ordered.emplace_back(std::move(layers[first++]));
+            continue;
+        }
+        std::vector<unsigned int> filaments(print.objects().size(), 0);
+        for (size_t i = 0; i < filaments.size(); ++i) {
+            for (size_t k = first; k <= last && filaments[i] == 0; ++k)
+                filaments[i] = own(layers[k].second[i]);
+            if (filaments[i] == 0)
+                filaments[i] = (unsigned int)(print.objects()[i]->printing_region(0).config().outer_wall_filament_id.value);
+        }
+        const std::vector<unsigned int> colours = ordering.tools_for_layer(layers[last].first).extruders;
+        for (size_t c = 0; c < colours.size(); ++c) {
+            double below = first == 0 ? 0. : layers[first - 1].first;
+            for (size_t k = first; k <= last; ++k) {
+                std::pair<coordf_t, std::vector<LayerToPrint>> part(layers[k].first, layers[k].second);
+                bool prints = false;
+                for (size_t i = 0; i < filaments.size(); ++i)
+                    if (filaments[i] != colours[c] + 1)
+                        part.second[i] = LayerToPrint();
+                    else
+                        prints |= part.second[i].layer() != nullptr;
+                if (!prints)
+                    continue;
+                LayerTools tools = ordering.tools_for_layer(layers[k].first);
+                tools.extruders  = { colours[c] };
+                if (k == last && c + 1 < colours.size())
+                    tools.extruders.emplace_back(colours[c + 1]);
+                else if (c > 0)
+                    tools.has_wipe_tower = false;
+                steps.push_back({ std::move(tools), c == 0, below, c == 0 ? 0. : layers[last].first });
+                ordered.emplace_back(std::move(part));
+                below = layers[k].first;
+            }
+        }
+        first = last + 1;
+    }
+    layers = std::move(ordered);
+    return steps;
+}
+
 static bool pressure_advance_pattern_supported(const CustomGCode::Item &item, const GCodeWriter &writer, const PrintConfig &config)
 {
     return !config.belt_printer.value && !writer.has_axis_remap() &&
@@ -3515,6 +3580,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     first_non_support_filaments.resize(print.config().nozzle_diameter.size(), -1);
     first_filaments.resize(print.config().nozzle_diameter.size(), -1);
     float max_additional_fan = 0.f;
+    std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> band_layers;
+    std::vector<BandStep>                                       band_steps;
     const auto &seq_dynamic_orderings   = print.sequential_dynamic_orderings();
     const bool  use_seq_dynamic_cache   = print.is_dynamic_group_reorder() && !seq_dynamic_orderings.empty();
     if (print.config().print_sequence == PrintSequence::ByObject) {
@@ -3561,6 +3628,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                         max_additional_fan = temp_max_additional_fan;
         if (tool_ordering.all_extruders().empty())
             throw Slic3r::SlicingError(_(L("The slice is empty. The model may be thinner than one nozzle line.")));
+        if (colour_bands_enabled(print)) {
+            band_layers = collect_layers_to_print(print);
+            const size_t plain_layers = band_layers.size();
+            band_steps                = split_colour_bands(print, tool_ordering, band_layers);
+            m_layer_count += (unsigned int)(band_layers.size() - plain_layers);
+        }
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
         initial_extruder_id = (wipe_tower_type == WipeTowerType::Type2 && has_wipe_tower && !print.config().single_extruder_multi_material_priming) ?
             tool_ordering.all_extruders().back() :
@@ -4539,7 +4612,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 prev_object = &object;
             }
         } else {
-            std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print);
+            std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = band_steps.empty() ? collect_layers_to_print(print) : std::move(band_layers);
             if (has_wipe_tower && ! layers_to_print.empty()) {
                 initialize_wipe_tower();
                 file.write(m_writer.travel_to_z(initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
@@ -4578,7 +4651,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
             tool_ordering.cal_most_used_extruder(print.config());
 
-            this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, file);
+            this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, band_steps, file);
             {
                 print.m_statistics_by_extruder_count.stats_by_single_extruder = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
                 print.m_statistics_by_extruder_count.stats_by_multi_extruder_best = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtBest);
@@ -4898,6 +4971,7 @@ void GCode::process_layers(
     const ToolOrdering                                                  &tool_ordering,
     const std::vector<const PrintInstance*>                             &print_object_instances_ordering,
     const std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>>   &layers_to_print,
+    const std::vector<BandStep>                                         &band_steps,
     GCodeOutputStream                                                   &output_stream)
 {
     size_t layer_to_print_idx = 0;
@@ -4905,13 +4979,19 @@ void GCode::process_layers(
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &band_steps](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             const std::pair<coordf_t, std::vector<LayerToPrint>>& layer = layers_to_print[precomputed.index];
-            const LayerTools& layer_tools = tool_ordering.tools_for_layer(layer.first);
+            const BandStep *step = band_steps.empty() ? nullptr : &band_steps[precomputed.index];
+            const LayerTools& layer_tools = step ? step->tools : tool_ordering.tools_for_layer(layer.first);
+            if (step) {
+                m_band_ceiling = step->ceiling;
+                if (step->below >= 0.)
+                    m_last_layer_z = float(step->below);
+            }
             print.set_status(80, Slic3r::format(_(L("Generating G-code: layer %1%")), std::to_string(precomputed.index + 1)));
-            if (m_wipe_tower && layer_tools.has_wipe_tower)
+            if (m_wipe_tower && layer_tools.has_wipe_tower && (!step || step->next_tower_layer))
                 m_wipe_tower->next_layer();
             check_placeholder_parser_failed();
             print.throw_if_canceled();
@@ -7620,7 +7700,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom" ||
             key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "seam_avoid_gaps" || key == "support_interface_cross" ||
             key == "support_skip_small_gaps" || key == "grid_infill_turns" || key == "fine_detail_walls" || key == "seam_in_threads" ||
-            key == "strong_seams" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" || key == "brace_tall_parts")
+            key == "strong_seams" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" ||
+            key == "brace_tall_parts" || key == "fewer_filament_changes")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -12513,6 +12594,18 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             this->set_last_pos(travel.points.back());
             return gcode;
         }
+    }
+
+    if (m_band_ceiling > 0. && used_external_mp_once && travel.size() >= 2) {
+        if (!needs_retraction && !nonplanar_travel)
+            gcode += this->retract(false, false, LiftType::NormalLift, false, role);
+        m_writer.cancel_lazy_lift();
+        gcode += m_writer.travel_to_z(std::max(m_band_ceiling + m_config.z_offset.value + 0.4, m_writer.get_position().z()), "lift over the other colours", true);
+        gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points.back()), comment);
+        gcode += m_writer.travel_to_z(z == DBL_MAX ? m_nominal_z : z, comment, true);
+        m_need_change_layer_lift_z = false;
+        this->set_last_pos(travel.points.back());
+        return gcode;
     }
 
     if (travel.size() >= 2) {

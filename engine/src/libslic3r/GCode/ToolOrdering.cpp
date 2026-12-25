@@ -17,6 +17,7 @@
 #include "FilamentGroupUtils.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "FilamentMixer.hpp"
+#include "ColourBands.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "Utils.hpp"
@@ -2844,6 +2845,8 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
 
     for (size_t i = 0; i < filament_sequences.size(); ++i)
         m_layer_tools[i].extruders = std::move(filament_sequences[i]);
+    if (colour_bands_enabled(*m_print))
+        keep_loaded_filament_first(m_layer_tools);
 }
 void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height)
 {
