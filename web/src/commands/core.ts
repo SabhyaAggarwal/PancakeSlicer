@@ -4,7 +4,7 @@ import { latestCalibration } from '../calibration-result';
 import { addInstance, arrangeAll, canBoolean, canExport, cancelSlice, download, fillBed, openFileDialog, outputKind,
   removeInstance, setInstanceCount, slice, STALE_RESULT_TIP, toggleBoolean, toggleSvg, toggleText, toolbarOperation, outsideVolumeWarning } from '../actions';
 import { canDrop, canPaste, centreSelection, copySelection, cutSelection, dropSelection, mirrorSelection, pasteClipboard, selectAll, startRename } from '../edit';
-import { canScaleTogether, deleteAll, getState, removeSelected, setState, togglePrintable, type Gizmo, type State } from '../state/store';
+import { canScaleTogether, deleteAll, getState, removeSelected, selectedObjectIds, setState, togglePrintable, type Gizmo, type State } from '../state/store';
 import { redo, redoName, undo, undoName } from '../state/history';
 import { CAMERA_VIEWS, VIEW_DIRECTIONS, cameraCommand } from '../camera';
 import { toggleViewOption, viewOptions, type ViewOptions } from '../plater/viewOptions';
@@ -77,6 +77,7 @@ export const CORE: Command[] = [
   { id: 'edit.deleteall', title: 'Delete all', group: 'Edit', keys: 'Mod+Del', keywords: 'clear remove', enabled: objects, run: deleteAll },
   { id: 'edit.clone', title: 'Clone selected…', group: 'Edit', keys: 'Mod+D', keywords: 'duplicate copies', enabled: noProject(selection), run: app('clone') },
   { id: 'edit.rename', title: 'Rename', group: 'Edit', keys: 'F2', enabled: selection, run: () => startRename() },
+  { id: 'edit.namebelow', title: 'Write name underneath', group: 'Edit', keywords: 'label text bottom engrave mark identify part number', enabled: selection, run: () => void import('../plater/nameBelow').then((m) => m.writeNames(selectedObjectIds(s()))) },
   { id: 'edit.prefs', title: 'Preferences', group: 'Edit', keys: 'Mod+P', keywords: 'settings options', run: app('preferences') },
 
   { id: 'obj.arrange', title: 'Arrange all', group: 'Object', keys: 'A', keywords: 'layout pack', enabled: objects, run: () => arrangeAll(true), boost: 30 },

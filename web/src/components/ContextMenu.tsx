@@ -106,6 +106,8 @@ export default function ContextMenu() {
     { label: 'Mirror', disabled: !editable, tip: 'Mirror object', sub: ([0, 1, 2] as const).map((a) => (
       { label: `Along ${'XYZ'[a]} Axis`, action: () => void mirrorSelection(a), tip: `Mirror along the ${'XYZ'[a]} Axis` })) },
     ...(all ? [] : [{ label: 'Rename', action: () => startRename(o.id), disabled: !!o.project }]),
+    { label: all ? 'Write names underneath' : 'Write name underneath', disabled: !editable || !s.api || !!s.api.mock, tip: 'Cut the name into the first layer so you can tell printed parts apart',
+      action: () => void import('../plater/nameBelow').then((m) => m.writeNames(all ? ids : [o.id])) },
     { label: 'Delete', shortcut: 'Del', action: removeSelected, tip: 'Delete the selected object' },
     'sep',
     ...addVolumes,

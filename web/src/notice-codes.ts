@@ -93,6 +93,7 @@ export const NOTICES = {
   svg_failed: { kind: 'info', text: (p: { name: Param; value: Param }) => `${p.name}: ${p.value}` },
   svg: { kind: 'error', text: (p: { detail: Param }) => `SVG: ${p.detail}` },
   text: { kind: 'error', text: (p: { detail: Param }) => `Text: ${p.detail}` },
+  no_room_for_name: { kind: 'warning', text: (p: { names: Param }) => `No flat spot underneath big enough for the name: ${p.names}` },
   volumes_failed: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
   added_pop_into_connection: { kind: 'success', text: (p: { label: Param }) => `Added ${p.label}! Pop into its Connection settings to enter the access code.` },
   added_connected: { kind: 'success', text: (p: { label: Param }) => `Added ${p.label} and connected it` },
