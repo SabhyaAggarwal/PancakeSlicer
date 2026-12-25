@@ -5936,10 +5936,10 @@
       "options": [
         "grid_infill_turns"
       ],
-      "condition": "(sparse_infill_density > 0) && (sparse_infill_pattern) == \"grid\" && !(infill_combination) && !(fill_multiline > 1)",
+      "condition": "(sparse_infill_density > 0) && (sparse_infill_pattern) == \"grid\" && !(infill_combination) && !(z_rivets) && !(fill_multiline > 1)",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp",
-      "condition_source": "have_infill && pattern == ipGrid && !infill_combination && fill_multiline == 1"
+      "condition_source": "have_infill && pattern == ipGrid && !infill_combination && !z_rivets && fill_multiline == 1"
     },
     {
       "options": [

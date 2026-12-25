@@ -272,6 +272,7 @@ struct SurfaceFillParams
 
     float       	density = 0.f;
     int   multiline = 1;
+    bool  grid_turns = false;
     int   grid_sweep = -1;
     float 			anchor_length     = 1000.f;
     float 			anchor_length_max = 1000.f;
@@ -326,6 +327,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(fixed_angle);
 		RETURN_COMPARE_NON_EQUAL(density);
 		RETURN_COMPARE_NON_EQUAL(multiline);
+		RETURN_COMPARE_NON_EQUAL(grid_turns);
 		RETURN_COMPARE_NON_EQUAL(anchor_length);
 		RETURN_COMPARE_NON_EQUAL(anchor_length_max);
 		RETURN_COMPARE_NON_EQUAL(flow.width());
@@ -368,6 +370,7 @@ struct SurfaceFillParams
 				this->bridge_angle            == rhs.bridge_angle            &&
 				this->density                 == rhs.density                 &&
 				this->multiline               == rhs.multiline               &&
+				this->grid_turns              == rhs.grid_turns              &&
 				this->anchor_length           == rhs.anchor_length           &&
 				this->anchor_length_max       == rhs.anchor_length_max       &&
 				this->flow                    == rhs.flow                    &&
@@ -891,15 +894,18 @@ static bool runs_along_top_above(const Layer &layer, const Surface &surface, con
     if (surface.surface_type != stInternalSolid || layer.upper_layer == nullptr || config.top_layer_direction.value < 0. ||
         !config.solid_infill_rotate_template.value.empty())
         return false;
-    const bool   alternate = !((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction);
+    const bool   alternate = config.internal_solid_infill_pattern.value != ipAlignedRectilinear &&
+                             !((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction);
     const double turn      = config.top_layer_direction.value - config.solid_infill_direction.value - (alternate && layer.id() % 2 ? 90. : 0.);
     if (std::abs(std::cos(Geometry::deg2rad(turn))) < 0.72)
         return false;
-    ExPolygons tops;
+    const BoundingBox box = get_extents(surface.expolygon);
+    ExPolygons        tops;
     for (const LayerRegion *above : layer.upper_layer->regions())
-        append(tops, to_expolygons(above->fill_surfaces.filter_by_type(stTop)));
-    tops = intersection_ex(ExPolygons{ surface.expolygon }, tops);
-    return area(tops) > 0.5 * surface.expolygon.area() || !offset_ex(tops, -float(scale_(2.5))).empty();
+        for (const Surface &top : above->fill_surfaces.surfaces)
+            if (top.surface_type == stTop && box.overlap(get_extents(top.expolygon)))
+                tops.emplace_back(top.expolygon);
+    return !tops.empty() && area(intersection_ex(ExPolygons{ surface.expolygon }, tops)) > 0.5 * surface.expolygon.area();
 }
 
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
@@ -1046,6 +1052,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.fill_order = region_config.bottom_surface_fill_order.value;
                 }
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
+                params.grid_turns = params.extrusion_role == erInternalInfill && region_config.grid_infill_turns.value;
 
                 params.separated_infills = region_config.separated_infills && is_separable_infill_pattern(params.pattern) &&
                                            params.extrusion_role != erTopSolidInfill && params.extrusion_role != erBottomSurface;
@@ -1379,12 +1386,12 @@ static void take_turns_on_grid(const Layer &layer, std::vector<SurfaceFill> &fil
             continue;
         const LayerRegion       &layerm = *layer.regions()[fills[i].region_id];
         const PrintRegionConfig &config = layerm.region().config();
-        if (! config.grid_infill_turns.value || config.infill_combination.value)
+        if (! params.grid_turns || config.infill_combination.value || config.z_rivets.value)
             continue;
         const double     nozzle  = params.flow.nozzle_diameter();
         const double     limit   = config.infill_combination_max_layer_height.get_abs_value(nozzle);
         const double     tallest = (limit > 0. ? std::min(limit, nozzle) : nozzle) + EPSILON;
-        auto pairs_with = [&layer, tallest](const Layer *other) { return other != nullptr && other->height + layer.height < tallest; };
+        auto pairs_with = [&layer, tallest](const Layer *other) { return other != nullptr && layer.lower_layer != nullptr && other->lower_layer != nullptr && other->height + layer.height < tallest; };
         if (! pairs_with(layer.lower_layer) && ! pairs_with(layer.upper_layer))
             continue;
         const float      sliver  = float(layerm.flow(frInfill).scaled_width());

@@ -49,7 +49,7 @@ void reinforce_feet(PrintObject &object)
         ExPolygons       foot;
         const ExPolygons step = opening_ex(diff_ex(layers[slim - away]->lslices, layers[slim]->lslices), float(scale_(1.)));
         if (!step.empty())
-            for (const double thickness : { 4., 8., 12., 16. })
+            for (const double thickness : { 4., 6., 8., 10., 12., 14., 16. })
                 if (const int top = walk(slim, away, thickness); top >= 0 && top < count) {
                     const ExPolygons rising = intersection_ex(intersection_ex(layers[slim]->lslices, layers[top]->lslices),
                                                               offset_ex(step, float(scale_(thickness))));
@@ -93,7 +93,7 @@ void reinforce_feet(PrintObject &object)
                 for (ExPolygon &rest : diff_ex(sparse, solid))
                     if (rest.area() < too_small)
                         solid.emplace_back(std::move(rest));
-                print_solid(*layerm, union_safety_offset_ex(solid));
+                print_solid(*layerm, union_safety_offset_ex(solid), true);
             }
         }
     });

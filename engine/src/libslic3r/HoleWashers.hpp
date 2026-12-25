@@ -9,7 +9,7 @@ class LayerRegion;
 class PrintObject;
 
 Polygons washers_around_holes(const Layer &layer);
-void     print_solid(LayerRegion &layerm, const ExPolygons &solid);
+void     print_solid(LayerRegion &layerm, const ExPolygons &solid, bool join = false);
 void     reinforce_holes(PrintObject &object);
 
 } // namespace Slic3r

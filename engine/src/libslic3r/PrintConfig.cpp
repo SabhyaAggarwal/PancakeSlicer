@@ -4785,8 +4785,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Grid lines take turns");
     def->category = L("Strength");
     def->tooltip = L("Print one direction of the grid per layer, with each line two layers tall, so the nozzle hardly ever drives through "
-                     "lines it has just printed. Same grid, far less scraping at the crossings, and a little faster. Does nothing when two "
-                     "layers together are taller than the nozzle is wide.");
+                     "lines it has just printed. Far less scraping at the crossings, a little faster, and about a tenth less plastic in the infill. "
+                     "Does nothing together with Z rivets, or when two layers together are taller than the nozzle is wide.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -7389,7 +7389,7 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->label    = L("Reinforce the base of pins and ribs");
     def->category = L("Strength");
     def->tooltip  = L("Pins, bosses, ribs and uprights snap off where they meet the rest of the part, because the infill inside them is mostly "
-                      "air there. This prints the infill solid for 2 mm at that spot. For anything up to 16 mm thick that is taller than it is thick.");
+                      "air there. This prints the infill solid there, from 1 mm below the step to 2 mm above it. For anything up to 16 mm thick that is taller than it is thick.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
     

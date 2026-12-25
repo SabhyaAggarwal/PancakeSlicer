@@ -9,6 +9,7 @@
 #include "Surface.hpp"
 #include "libslic3r.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -30,9 +31,10 @@ Polygons washers_around_holes(const Layer &layer)
     return washers;
 }
 
-void print_solid(LayerRegion &layerm, const ExPolygons &solid)
+void print_solid(LayerRegion &layerm, const ExPolygons &solid, bool join)
 {
-    Surfaces surfaces;
+    Surfaces  surfaces, added;
+    Surfaces &into = join ? added : surfaces;
     for (Surface &surface : layerm.fill_surfaces.surfaces) {
         if (surface.surface_type != stInternal) {
             surfaces.emplace_back(std::move(surface));
@@ -41,10 +43,26 @@ void print_solid(LayerRegion &layerm, const ExPolygons &solid)
         for (ExPolygon &rest : diff_ex(ExPolygons{ surface.expolygon }, solid))
             surfaces.emplace_back(surface, std::move(rest));
         for (ExPolygon &ring : intersection_ex(ExPolygons{ surface.expolygon }, solid)) {
-            surfaces.emplace_back(surface, std::move(ring));
-            surfaces.back().surface_type = stInternalSolid;
+            into.emplace_back(surface, std::move(ring));
+            into.back().surface_type = stInternalSolid;
         }
     }
+    if (join && !added.empty()) {
+        const Surface    like = added.front();
+        ExPolygons       joined = to_expolygons(added);
+        const ExPolygons around = offset_ex(joined, float(scale_(0.05)));
+        surfaces.erase(std::remove_if(surfaces.begin(), surfaces.end(), [&](const Surface &surface) {
+            if (surface.surface_type != stInternalSolid || surface.bridge_angle >= 0. || surface.thickness_layers != like.thickness_layers ||
+                intersection_ex(ExPolygons{ surface.expolygon }, around).empty())
+                return false;
+            joined.emplace_back(surface.expolygon);
+            return true;
+        }), surfaces.end());
+        added.clear();
+        for (ExPolygon &part : union_safety_offset_ex(joined))
+            added.emplace_back(like, std::move(part));
+    }
+    append(surfaces, std::move(added));
     layerm.fill_surfaces.surfaces = std::move(surfaces);
 }
 
