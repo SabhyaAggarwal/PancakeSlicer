@@ -885,6 +885,22 @@ static std::optional<double> level_shell_angle(const LayerRegion &layerm, int su
     return std::nullopt;
 }
 
+static bool runs_along_top_above(const Layer &layer, const Surface &surface, const PrintRegionConfig &config)
+{
+    if (surface.surface_type != stInternalSolid || layer.upper_layer == nullptr || config.top_layer_direction.value < 0. ||
+        !config.solid_infill_rotate_template.value.empty())
+        return false;
+    const bool   alternate = !((config.zaa_enabled || layer.object()->curved_fallback_zaa()) && config.zaa_dont_alternate_fill_direction);
+    const double turn      = config.top_layer_direction.value - config.solid_infill_direction.value - (alternate && layer.id() % 2 ? 90. : 0.);
+    if (std::abs(std::cos(Geometry::deg2rad(turn))) < 0.72)
+        return false;
+    ExPolygons tops;
+    for (const LayerRegion *above : layer.upper_layer->regions())
+        append(tops, to_expolygons(above->fill_surfaces.filter_by_type(stTop)));
+    tops = intersection_ex(ExPolygons{ surface.expolygon }, tops);
+    return area(tops) > 0.5 * surface.expolygon.area() || !offset_ex(tops, -float(scale_(2.5))).empty();
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1058,6 +1074,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
                                                                        region_config.solid_infill_rotate_template.value);
                         params.fixed_angle = !region_config.solid_infill_rotate_template.value.empty();
+                        if (runs_along_top_above(layer, surface, region_config))
+                            params.angle += float(M_PI / 2.);
                     }
                 }
                 params.bridge_angle = float(surface.bridge_angle);
