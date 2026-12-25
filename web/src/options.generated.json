@@ -2043,7 +2043,7 @@
     "type": "Enum",
     "label": "Brim type",
     "full_label": "",
-    "tooltip": "This controls the generation of the brim at outer and/or inner side of models. Auto means the brim width is analyzed and calculated automatically.",
+    "tooltip": "This controls the generation of the brim at outer and/or inner side of models. Auto means the brim width is analyzed and calculated automatically. Lifting edges works out where the part pulls up off the bed as it cools and adds brim only there, or none if it stays down.",
     "category": "Support",
     "sidetext": "",
     "enum_values": [
@@ -2054,7 +2054,8 @@
       "inner_only",
       "outer_and_inner",
       "no_brim",
-      "leading_edge_only"
+      "leading_edge_only",
+      "lifting_edges"
     ],
     "enum_labels": [
       "Auto",
@@ -2064,7 +2065,8 @@
       "Inner brim only",
       "Outer and inner brim",
       "No-brim",
-      "Leading edge only"
+      "Leading edge only",
+      "Lifting edges"
     ],
     "min": -3.4028234663852886e+38,
     "max": 3.4028234663852886e+38,

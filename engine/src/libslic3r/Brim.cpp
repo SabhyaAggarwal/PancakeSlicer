@@ -8,6 +8,7 @@
 #include "Geometry.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Layer.hpp"
+#include "LiftingEdges.hpp"
 #include "Point.hpp"
 #include "ObjectID.hpp"
 #include "Polygon.hpp"
@@ -250,7 +251,7 @@ bool compSecondMoment(const ExPolygons& expolys, double& smExpolysX, double& smE
 
     return true;
 }
-double configBrimWidthByVolumeGroups(double adhesion, double maxSpeed, const std::vector<ModelVolume*> modelVolumePtrs, const ExPolygons& expolys, double &groupHeight)
+double configBrimWidthByVolumeGroups(double adhesion, double maxSpeed, const std::vector<ModelVolume*> modelVolumePtrs, const ExPolygons& expolys, double &groupHeight, bool shrinking = true)
 {
     double height = 0;
     BoundingBoxf3 mergedBbx;
@@ -285,7 +286,7 @@ double configBrimWidthByVolumeGroups(double adhesion, double maxSpeed, const std
     double thermalLengthRef = Model::getThermalLength(modelVolumePtrs);
 
     double height_to_area = std::max(height / Ixx * (bbox2.size()(1) * SCALING_FACTOR), height / Iyy * (bbox2.size()(0) * SCALING_FACTOR)) * height / 1920;
-    double brim_width = adhesion * std::min(std::min(std::max(height_to_area * maxSpeed, thermalLength * 8. / thermalLengthRef * std::min(height, 30.) / 30.), 18.), 1.5 * thermalLength);
+    double brim_width = adhesion * std::min(std::min(std::max(height_to_area * maxSpeed, shrinking ? thermalLength * 8. / thermalLengthRef * std::min(height, 30.) / 30. : 0.), 18.), 1.5 * thermalLength);
     if (brim_width < 5 && brim_width < 1.5 * thermalLength)
         brim_width = 0;
     if (brim_width > 18) brim_width = 18.;
@@ -330,6 +331,21 @@ static ExPolygons make_brim_ears_auto(const ExPolygons& obj_expoly, coord_t size
     }
 
     return mouse_ears_ex;
+}
+
+static ExPolygons brim_along(const Points &points, const Polygon &contour, double width)
+{
+    const Polygons near_contour = offset(contour, float(scale_(1.)));
+    Polygon        disc;
+    for (int i = 0; i < 48; ++i)
+        disc.points.emplace_back(width * std::cos(i * PI / 24.), width * std::sin(i * PI / 24.));
+    Polygons discs;
+    for (const Point &point : points)
+        if (contains(near_contour, point)) {
+            discs.emplace_back(disc);
+            discs.back().translate(point);
+        }
+    return union_ex(discs);
 }
 
 static ExPolygons make_brim_ears(const PrintObject* object)
@@ -477,12 +493,13 @@ static ExPolygons outer_inner_brim_area(Print& print,
             const float        scaled_flow_width = print.brim_flow().scaled_spacing();
             const float        scaled_additional_brim_width = scale_(floor(5 / flowWidth / 2) * flowWidth * 2);
             const float        scaled_half_min_adh_length = scale_(1.1);
-            bool               has_brim_auto = object->config().brim_type == btAutoBrim;
+            const bool         lifting_only = brim_type == btLiftingEdges;
+            bool               has_brim_auto = brim_type == btAutoBrim || lifting_only;
             const bool         use_auto_brim_ears = object->config().brim_type == btEar;
             const bool         use_brim_ears = object->config().brim_type == btPainted;
             const bool         use_inner_brim_ears = (use_auto_brim_ears || use_brim_ears) && !object->config().brim_ears_outer_only.value;
             const bool         has_inner_brim = brim_type == btInnerOnly || brim_type == btOuterAndInner || use_inner_brim_ears;
-            const bool         has_outer_brim = brim_type == btOuterOnly || brim_type == btOuterAndInner || brim_type == btAutoBrim || brim_type == btLeadingEdgeOnly || use_auto_brim_ears || use_brim_ears;
+            const bool         has_outer_brim = brim_type == btOuterOnly || brim_type == btOuterAndInner || has_brim_auto || brim_type == btLeadingEdgeOnly || use_auto_brim_ears || use_brim_ears;
             coord_t            ear_detection_length = scale_(object->config().brim_ears_detection_length.value);
             coordf_t           brim_ears_max_angle = object->config().brim_ears_max_angle.value;
             const bool         use_efc_outline = use_brim_efc_outline(*object);
@@ -512,6 +529,13 @@ static ExPolygons outer_inner_brim_area(Print& print,
             if (objectWithExtruder.second == extruderNo && brimToWrite.at(object->id()).obj) {
                 double             adhesion = getadhesionCoeff(object);
                 double             maxSpeed = Model::findMaxSpeed(object->model_object());
+                Points             lifting;
+                if (lifting_only) {
+                    const ModelVolumePtrs &volumes = object->model_object()->volumes;
+                    double                 height  = 0.;
+                    const bool             shrinks = configBrimWidthByVolumeGroups(adhesion, maxSpeed, volumes, object->layers().front()->lslices, height) > 0.;
+                    lifting = lifting_edges(*object, 800. / Model::getThermalLength(volumes), 3. / adhesion, shrinks);
+                }
                 for (const auto& volumeGroup : object->firstLayerObjGroups()) {
                     std::vector<ModelVolume*> groupVolumePtrs;
                     for (auto& volumeID : volumeGroup.volume_ids) {
@@ -529,8 +553,13 @@ static ExPolygons outer_inner_brim_area(Print& print,
                     }
                     if (groupVolumePtrs.empty()) continue;
                     double groupHeight = 0.;
+                    double lifting_width = 0.;
                     if (has_brim_auto) {
                         double brimWidthRaw = configBrimWidthByVolumeGroups(adhesion, maxSpeed, groupVolumePtrs, volumeGroup.slices, groupHeight);
+                        if (lifting_only) {
+                            lifting_width = std::max(5., brimWidthRaw);
+                            brimWidthRaw = configBrimWidthByVolumeGroups(adhesion, maxSpeed, groupVolumePtrs, volumeGroup.slices, groupHeight, false);
+                        }
                         brim_width = scale_(floor(brimWidthRaw / flowWidth / 2) * flowWidth * 2);
                     }
                     ExPolygons volume_group_slices_efc;
@@ -565,6 +594,8 @@ static ExPolygons outer_inner_brim_area(Print& print,
                                 } else if (use_auto_brim_ears) {
                                     coord_t size_ear = (brim_width_mod - brim_offset - flow.scaled_spacing());
                                     outerExpoly = make_brim_ears_auto(innerExpoly, size_ear, ear_detection_length, brim_ears_max_angle, true);
+                                } else if (lifting_only && brim_width_mod <= 0.f) {
+                                    outerExpoly = brim_along(lifting, ex_poly.contour, brim_offset + scale_(floor(lifting_width / flowWidth / 2) * flowWidth * 2));
                                 }else {
                                     outerExpoly = offset_ex(innerExpoly, brim_width_mod, jtRound, SCALED_RESOLUTION);
                                 }

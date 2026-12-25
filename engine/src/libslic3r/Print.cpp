@@ -1911,8 +1911,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                          "brim_type", object->model_object());
             }
 
-            if (ocfg.brim_type == btAutoBrim || ocfg.brim_type == btEar || ocfg.brim_type == btPainted)
-                warn(L("Belt printers support outer and inner brim only. Auto, Mouse ear and Painted "
+            if (ocfg.brim_type == btAutoBrim || ocfg.brim_type == btEar || ocfg.brim_type == btPainted || ocfg.brim_type == btLiftingEdges)
+                warn(L("Belt printers support outer and inner brim only. Auto, Mouse ear, Painted and Lifting edges "
                        "brim are printed as Outer brim only, using Brim width."),
                      "brim_type", object->model_object());
 

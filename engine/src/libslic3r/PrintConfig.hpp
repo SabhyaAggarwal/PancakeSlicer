@@ -437,6 +437,7 @@ enum BrimType {
     btOuterAndInner,
     btNoBrim,
     btLeadingEdgeOnly,
+    btLiftingEdges,
 };
 
 enum TimelapseType : int {

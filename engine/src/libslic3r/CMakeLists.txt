@@ -400,6 +400,8 @@ set(lisbslic3r_sources
     Layer.hpp
     LayerGaps.cpp
     LayerGaps.hpp
+    LiftingEdges.cpp
+    LiftingEdges.hpp
     LayerRegion.cpp
     ZRivets.cpp
     ZRivets.hpp

@@ -544,6 +544,7 @@ static const t_config_enum_values s_keys_map_BrimType = {
     {"brim_ears", btEar},
     {"painted", btPainted},
     {"leading_edge_only", btLeadingEdgeOnly},
+    {"lifting_edges", btLiftingEdges},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimType)
 
@@ -2112,7 +2113,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Brim type");
     def->category = L("Support");
     def->tooltip = L("This controls the generation of the brim at outer and/or inner side of models. "
-                     "Auto means the brim width is analyzed and calculated automatically.");
+                     "Auto means the brim width is analyzed and calculated automatically. "
+                     "Lifting edges works out where the part pulls up off the bed as it cools and adds brim only there, or none if it stays down.");
     def->enum_keys_map = &ConfigOptionEnum<BrimType>::get_enum_values();
     def->enum_values.emplace_back("auto_brim");
     def->enum_values.emplace_back("brim_ears");
@@ -2122,6 +2124,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.emplace_back("outer_and_inner");
     def->enum_values.emplace_back("no_brim");
     def->enum_values.emplace_back("leading_edge_only");
+    def->enum_values.emplace_back("lifting_edges");
     def->enum_labels.emplace_back(L("Auto"));
     def->enum_labels.emplace_back(L("Mouse ear"));
     def->enum_labels.emplace_back(L("Painted"));
@@ -2130,6 +2133,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Outer and inner brim"));
     def->enum_labels.emplace_back(L("No-brim"));
     def->enum_labels.emplace_back(L("Leading edge only"));
+    def->enum_labels.emplace_back(L("Lifting edges"));
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<BrimType>(btAutoBrim));
 

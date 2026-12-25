@@ -6961,7 +6961,7 @@
       "options": [
         "brim_width"
       ],
-      "condition": "((brim_type != \"no_brim\") && brim_type != \"auto_brim\" && brim_type != \"painted\") || ((brim_type != \"no_brim\") && (belt_printer == true && (belt_slice_rotation == \"x\" || belt_slice_rotation == \"y\") && (belt_slice_rotation_angle >= 1 && belt_slice_rotation_angle <= 85 || belt_slice_rotation_angle <= -1 && belt_slice_rotation_angle >= -85)))",
+      "condition": "((brim_type != \"no_brim\") && brim_type != \"auto_brim\" && brim_type != \"lifting_edges\" && brim_type != \"painted\") || ((brim_type != \"no_brim\") && (belt_printer == true && (belt_slice_rotation == \"x\" || belt_slice_rotation == \"y\") && (belt_slice_rotation_angle >= 1 && belt_slice_rotation_angle <= 85 || belt_slice_rotation_angle <= -1 && belt_slice_rotation_angle >= -85)))",
       "effect": "enabled",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:1006",
       "condition_source": "have_brim_width || (have_brim && is_belt_tilted)"
