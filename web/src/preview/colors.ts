@@ -264,8 +264,6 @@ export interface Ranges {
   slope: ColorRange;
 }
 
-export function updateCachedRanges(_d: PreviewData) {}
-
 export function computeRanges(d: PreviewData, vis: Visibility): Ranges {
   const b = d.rangeBuckets;
   const custom = !vis.hiddenRoles.has(18);

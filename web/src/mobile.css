@@ -75,7 +75,7 @@
   :where(.orca-parity) .prefs-row > span:first-child { flex: 1 1 0; min-width: 0 !important; }
 }
 @media (pointer: coarse), (hover: none), (max-width: 599px) {
-  :where(.orca-parity) button:not(.check, .pf-radio, .orca-switch, .control-check, .orca-radio, .info-tip, .color-swatch, .color-trigger, .ls-plus, .notif-link, .rail-slot-use), :where(.orca-parity) .dropdown, :where(.orca-parity) .text, :where(.orca-parity) [role=menuitem] { min-height: 44px; }
+  :where(.orca-parity) button:not(.check, .pf-radio, .control-check, .info-tip, .color-swatch, .color-trigger, .ls-plus, .notif-link, .rail-slot-use), :where(.orca-parity) .dropdown, :where(.orca-parity) .text, :where(.orca-parity) [role=menuitem] { min-height: 44px; }
   :where(.orca-parity) .icon-btn, :where(.orca-parity) .app-menu-button, :where(.orca-parity) .pk-star { min-width: 44px; }
   :where(.orca-parity) :is(.opt-line, .option-row) .opt-undo > :is(button, .icon-btn) { flex: none; width: 44px; height: 44px; margin: -12px; }
   :where(.orca-parity) .fr-drop-title, :where(.orca-parity) .fr-drop .fr-add kbd { display: none; }
@@ -147,7 +147,7 @@
   :where(.orca-parity) .canvas-area .canvas-toolbar :is(.icon-btn, .canvas-more) { width: auto; min-width: 44px; height: 44px; min-height: 44px; }
   :where(.orca-parity) :is(.rail-fold, .rail-act, .preset-more, .plate-icon, .printer-live) { min-width: 44px; min-height: 44px; }
   :where(.orca-parity) .rail-head { --rail-act: 44px; min-height: 44px; }
-  :where(.orca-parity) :is(.check, .control-check, .orca-radio, .pf-radio, .orca-switch) { flex-shrink: 0; }
+  :where(.orca-parity) :is(.check, .control-check, .pf-radio) { flex-shrink: 0; }
   :where(.orca-parity) :is(.select-row, .lg-opt, .lg-switch, .opt-check, .orca-check-label, .pf-facet-choice) { min-height: 44px; }
   :where(.orca-parity) :is(.pk-star, .pk-clear, .lg-collapse, .tool-fold) { min-width: 44px; min-height: 44px; }
   :where(.orca-parity) .modal-close { min-width: 44px; min-height: 44px; }
@@ -203,7 +203,7 @@
 }
 @media (pointer: coarse), (hover: none) {
   :where(.orca-parity) label.modal-check, :where(.orca-parity) .send-options label.modal-check, :where(.orca-parity) :is(.modal, [role=dialog]) .form-row { min-height: 44px; }
-  :where(.orca-parity) :is(.transform-floating .xf-steps, .seg.pj-view) { --seg-h: 46px; }
+  :where(.orca-parity) .seg.pj-view { --seg-h: 46px; }
   :where(.orca-parity) :is(.info-tip, .pj-item .control-check, .ol-expand, .modal .link, .rail-slot-use, .xf-fold, .transform-floating .xf-btn) { position: relative; }
   :where(.orca-parity) :is(.info-tip, .pj-item .control-check, .ol-expand, .modal .link, .rail-slot-use, .xf-fold, .transform-floating .xf-btn)::before {
     content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

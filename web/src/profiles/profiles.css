@@ -133,7 +133,7 @@
 :where(.orca-parity) .dyn-speed-override { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); color: var(--ink-3); font-size: var(--t-small); }
 
 
-:where(.orca-parity) :is(.pf-results-heading, .pf-results-actions) > .btn.slant[aria-pressed=true] { --slant-bg: var(--slant-fill-selected); }
+:where(.orca-parity) .pf-results-heading > .btn.slant[aria-pressed=true] { --slant-bg: var(--slant-fill-selected); }
 
 .pf-conflict-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
 :where(.orca-parity) .pf-change-groups { min-height: 0; overflow: auto; display: flex; flex-direction: column; }

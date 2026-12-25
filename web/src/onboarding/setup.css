@@ -35,7 +35,6 @@
 :where(.orca-parity) .setup-shot img { display: block; width: min(100cqw, 100cqh * var(--ar, 1)); height: auto; aspect-ratio: var(--ar, auto); border-radius: var(--r-3); border: 1px solid var(--line); background: var(--canvas); }
 :where(.orca-parity) .setup-shot figcaption { flex: none; color: var(--ink-3); font: var(--t-small); }
 :where(.orca-parity) .setup-search { width: 100%; }
-:where(.orca-parity) .setup-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 :where(.orca-parity) .setup-panel:has(.setup-nozzles) > .setup-foot { padding-top: 0; border-top: 0; }
 :where(.orca-parity) .setup-nozzles { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-6); margin: 0 calc(-1 * var(--s-5)); padding: var(--s-4) var(--s-5); border-top: 1px solid var(--line); }
 :where(.orca-parity) .setup-chip { height: 32px; padding: 0 var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--control-radius); background: none; color: var(--ink-2); font: var(--t-body); cursor: pointer; white-space: nowrap; }
@@ -116,5 +115,4 @@
   :where(.orca-parity) .setup-tour-art { flex-direction: column; }
 }
 :where(.orca-parity) .setup-kind .combo { width: 200px; height: 36px; }
-:where(.orca-parity) .setup-chips:has(> .modal-check) { column-gap: var(--s-5); }
 :where(.orca-parity) .setup-name { margin: 0; }

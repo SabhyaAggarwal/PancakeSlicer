@@ -32,7 +32,6 @@
 :where(.orca-parity) .pf-list-head { flex: none; display: flex; flex-direction: column; justify-content: center; gap: var(--s-3); box-sizing: border-box; min-height: var(--pf-head); padding: 0 var(--s-4) 0 var(--s-5); }
 :where(.orca-parity) .pf-results-heading { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-height: var(--h-control); }
 :where(.orca-parity) .pf-results-count { flex: 1 0 auto; margin-right: auto; color: var(--ink-3); font: var(--t-body); white-space: nowrap; }
-:where(.orca-parity) .pf-results-actions { flex: none; display: flex; align-items: center; gap: var(--s-3); margin-left: auto; }
 :where(.orca-parity) .pf-results-heading strong { margin-right: auto; min-width: 0; font: var(--t-label); overflow-wrap: anywhere; }
 :where(.orca-parity) .pf-results-heading > .btn { flex: none; }
 :where(.orca-parity) .pf-results-tools { flex: none; display: flex; align-items: center; gap: var(--s-3); }
