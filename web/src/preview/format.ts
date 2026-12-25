@@ -1,11 +1,13 @@
 export const MAGIC = 'ORCAMV01';
 export const TRANSFER_MAGIC = 'ORCAMT02';
 export const PACKED_MAGIC = 'ORCAMP01';
-export const TRANSFER_FORM = 'mp1';
+export const PACKED2_MAGIC = 'ORCAMP02';
+export const TRANSFER_FORM = 'mp2';
 
 export const CHUNK = 16384;
 export const transferBlockSize = (k: number) => CHUNK >> Math.max(0, 4 - k);
 export const BLOCK = 16384;
+export const CUM_TIME_STRIDE = 1024;
 
 export const MoveType = {
   Noop: 0, Retract: 1, Unretract: 2, Seam: 3, ToolChange: 4, ColorChange: 5, PausePrint: 6, CustomGCode: 7,
@@ -66,7 +68,7 @@ export interface Header {
   layerStride: number;
   metaBytes: number;
   block: number;
-  transfer: 0 | 1 | 2;
+  transfer: 0 | 1 | 2 | 3;
   mode?: number;
   extended: boolean;
   oriented?: boolean;
@@ -87,6 +89,70 @@ export interface States {
   patch: Int16Array;
 }
 
+export type StateArray = Uint8Array | Uint16Array | Uint32Array;
+export type LayerArray = Uint16Array | Uint32Array;
+
+export interface RangeStat {
+  min: number;
+  max: number;
+  count: number;
+}
+
+export interface RangeBuckets {
+  height: RangeStat;
+  widthMain: RangeStat;
+  widthCustom: RangeStat;
+  flowMain: RangeStat;
+  flowCustom: RangeStat;
+  actualFlowMain: RangeStat;
+  actualFlowCustom: RangeStat;
+  fan: RangeStat;
+  temperature: RangeStat;
+  shell: RangeStat;
+  beadHeight: RangeStat;
+  pa: RangeStat;
+  speedExt: RangeStat;
+  speedTravel: RangeStat;
+  speedWipe: RangeStat;
+  actualSpeedExt: RangeStat;
+  actualSpeedTravel: RangeStat;
+  actualSpeedWipe: RangeStat;
+  accelExt: RangeStat;
+  accelTravel: RangeStat;
+  accelWipe: RangeStat;
+  jerkExt: RangeStat;
+  jerkTravel: RangeStat;
+  jerkWipe: RangeStat;
+}
+
+export interface LayerRun {
+  id: number;
+  shell: number;
+  first: number;
+  z: number;
+  extZ: number;
+  hasExtZ: boolean;
+  time: number;
+  colorPrintOpt: boolean;
+}
+
+export interface ChunkStats {
+  roleTime: Float64Array;
+  roleFilament: Float64Array;
+  roleFilamentByExtruder: (Float64Array | undefined)[];
+  travelTime: number;
+  filamentMm: number[];
+  bboxMin: [number, number, number];
+  bboxMax: [number, number, number];
+  optionIds: Uint32Array;
+  layerRuns: LayerRun[];
+  ranges: RangeBuckets;
+  hasClearance: boolean;
+  hasExtruder: boolean;
+  hasCp: boolean;
+  totalTime: number;
+}
+
 export interface MoveChunk {
   start: number;
   count: number;
@@ -105,7 +171,7 @@ export interface MoveChunk {
   height: Float32Array;
   mm3: Float32Array;
   time: Float32Array;
-  state: Uint32Array;
+  state: StateArray;
   gcode: Uint32Array;
   layer: Uint32Array;
 }
@@ -119,13 +185,14 @@ export interface LayerRec {
 export function readHeader(dv: DataView): Header {
   let magic = '';
   for (let i = 0; i < 8; ++i) magic += String.fromCharCode(dv.getUint8(i));
-  if (magic !== MAGIC && magic !== TRANSFER_MAGIC && magic !== PACKED_MAGIC) throw new Error(`invalid toolpath stream header (${JSON.stringify(magic)})`);
+  if (magic !== MAGIC && magic !== TRANSFER_MAGIC && magic !== PACKED_MAGIC && magic !== PACKED2_MAGIC) throw new Error(`invalid toolpath stream header (${JSON.stringify(magic)})`);
   if (dv.getUint32(24, true) !== 1) throw new Error(`unrecognized measurement units (${dv.getUint32(24, true)})`);
   const u64 = (o: number) => {
     const v = dv.getBigUint64(o, true);
     if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('item count is out of range');
     return Number(v);
   };
+  const isPacked = magic === PACKED_MAGIC || magic === PACKED2_MAGIC;
   const h: Header = {
     headerSize: dv.getUint32(8, true),
     moveStride: dv.getUint32(12, true),
@@ -135,9 +202,9 @@ export function readHeader(dv: DataView): Header {
     stateCount: dv.getUint32(40, true),
     layerCount: dv.getUint32(44, true),
     metaBytes: u64(48),
-    block: magic === MAGIC ? 0 : magic === PACKED_MAGIC ? dv.getUint32(56, true) : u64(56),
-    mode: magic === PACKED_MAGIC ? dv.getUint32(60, true) : undefined,
-    transfer: magic === PACKED_MAGIC ? 2 : magic === TRANSFER_MAGIC ? 1 : 0,
+    block: magic === MAGIC ? 0 : isPacked ? dv.getUint32(56, true) : u64(56),
+    mode: isPacked ? dv.getUint32(60, true) : undefined,
+    transfer: magic === PACKED2_MAGIC ? 3 : magic === PACKED_MAGIC ? 2 : magic === TRANSFER_MAGIC ? 1 : 0,
     extended: (dv.getUint32(28, true) & 1) !== 0,
     oriented: (dv.getUint32(28, true) & 0x10000) !== 0,
     tableRotary: (dv.getUint32(28, true) & 0x20000) !== 0,
@@ -153,6 +220,10 @@ export const allocStates = (n: number): States => ({
   jerk: new Float32Array(n), printZ: new Float32Array(n), label: new Int32Array(n), shell: new Uint8Array(n),
   band: new Int8Array(n), patch: new Int16Array(n),
 });
+
+export function allocStateArray(n: number, stateCount: number): StateArray {
+  return stateCount <= 256 ? new Uint8Array(n) : stateCount <= 65536 ? new Uint16Array(n) : new Uint32Array(n);
+}
 
 const STATE_KEYS = Object.keys(allocStates(0)) as (keyof States)[];
 
