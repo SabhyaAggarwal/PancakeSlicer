@@ -4678,9 +4678,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write(m_writer.travel_to_z(std::max(m_writer.get_position().z(), this->nonplanar_travel_z()), "lift above the part", true,
                                         this->conformal_max_speed_z()));
     const double end_z = m_writer.get_position().z();
-    if (m_nonplanar_ceiling <= 0. && m_writer.tool_kinematics().rotary_count() == 0 && !m_config.belt_printer.value &&
-        end_z < m_config.printable_height.value)
-        file.write(m_writer.travel_to_z(std::min(end_z + 1., m_config.printable_height.value), "lift off the finished print", true));
+    double highest_z = m_config.printable_height.value;
+    for (const double height : print.get_extruder_printable_height())
+        if (height > 0.)
+            highest_z = std::min(highest_z, height);
+    const double clear_z = std::min(std::max(end_z, m_max_layer_z + m_config.z_offset.value) + 1., highest_z);
+    if (m_nonplanar_ceiling <= 0. && m_writer.tool_kinematics().rotary_count() == 0 && !m_config.belt_printer.value && end_z < clear_z)
+        file.write(m_writer.travel_to_z(clear_z, "lift off the finished print", true));
 
     {
         std::string gcode;
@@ -6121,7 +6125,8 @@ std::string GCode::generate_timelapse_gcode(const Print &print, coordf_t print_z
         timelapse_gcode = this->placeholder_parser_process("timelapse_gcode", print.config().time_lapse_gcode.value, m_writer.filament()->id(), &config) + "\n";
     }
 
-    if (!timelapse_gcode.empty() && !(is_BBL_Printer() && custom_gcode_only_m_codes(timelapse_gcode))) {
+    const bool head_stayed = skip_pos_pick && is_BBL_Printer() && custom_gcode_only_m_codes(timelapse_gcode);
+    if (!timelapse_gcode.empty() && !head_stayed) {
         m_writer.set_current_position_clear(false);
 
         double temp_z_after_tool_change;
@@ -7114,8 +7119,11 @@ LayerResult GCode::process_layer(
                         if (island_order.size() > 1) {
                             Points island_centroids;
                             island_centroids.reserve(island_order.size());
-                            for (size_t i : island_order)
-                                island_centroids.emplace_back(layer_to_print.object_layer->lslices[i].contour.centroid());
+                            const double mm = scale_(1.);
+                            for (size_t i : island_order) {
+                                const Point c = layer_to_print.object_layer->lslices[i].contour.centroid();
+                                island_centroids.emplace_back(coord_t(std::round(c.x() / mm) * mm), coord_t(std::round(c.y() / mm) * mm));
+                            }
                             const Point start_near = instance_to_print.print_object.bounding_box().min;
                             std::vector<size_t> chain = chain_points(island_centroids, &start_near);
                             std::vector<size_t> ordered;
