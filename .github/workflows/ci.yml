@@ -58,6 +58,9 @@ jobs:
               - '!**/*.md'
             engine:
               - 'engine/**'
+              - '!engine/tests/{catch2,data,filament_group,libnest2d,libslic3r}/**'
+              - '!engine/tests/fff_print/test_*'
+              - '!engine/scripts/tests/**'
               - '!**/*.md'
             pipeline:
               - '{.github/workflows/{ci,release*}.yml,.github/scripts/build/**,desktop/scripts/{stage-ci,bundle-native-notices,compact-profiles}.py,deploy/Dockerfile,deploy/test.sh,server/Dockerfile}'

@@ -149,7 +149,8 @@ jobs:
             linux)
               cp -a build-native/tool/lib desktop/build/engine-${{ inputs.target }}/lib
               chmod -R a+rX desktop/build/engine-${{ inputs.target }}/lib
-              XZ_DEFAULTS=-T0 ELECTRON_BUILDER_COMPRESSION_LEVEL=5 npm run dist:${{ inputs.target }} --prefix desktop ;;
+              fast=(); [ "$PUBLISH" = true ] || fast=(-- -c.deb.compression=gz)
+              XZ_DEFAULTS=-T0 ELECTRON_BUILDER_COMPRESSION_LEVEL=5 npm run dist:${{ inputs.target }} --prefix desktop "${fast[@]}" ;;
             mac)
               sudo sysctl -w kern.maxfiles=524288 kern.maxfilesperproc=262144
               ulimit -n 262144

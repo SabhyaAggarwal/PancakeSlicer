@@ -4,7 +4,7 @@
 #   engine.sh <os> <arch> [--configure-only]     the configure step lives in engine-<os>.sh
 set -euo pipefail
 os=$1 arch=$2 mode=${3:-}
-common=(-DCMAKE_BUILD_TYPE=Release -DSLIC3R_GUI=OFF -DSLIC3R_CAD=OFF -DBUILD_TESTS=ON -DDEP_BUILD_DIR="$PWD/engine/deps/build")
+common=(-DCMAKE_BUILD_TYPE=Release -DSLIC3R_GUI=OFF -DSLIC3R_CAD=OFF -DBUILD_TESTS=OFF -DSLIC3R_BUILD_SLICE_TOOL=ON -DDEP_BUILD_DIR="$PWD/engine/deps/build")
 ccache=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 source "$(dirname "$0")/engine-$os.sh"
 configure "$arch"
