@@ -3,7 +3,10 @@ export const SHORT_LABELS: Record<string, string> = {
   nonplanar_adaptive_bands: 'Adaptive shell height',
   nonplanar_surface_resolution: 'Surface resolution',
   nonplanar_surface_spacing: 'Line spacing',
-  elefant_foot_compensation: 'Elephant foot',
+  elefant_foot_compensation: 'Elephant foot', elefant_foot_layers_density: 'Elephant foot density', elefant_foot_compensation_layers: 'Elephant foot layers',
+  xy_hole_compensation: 'Hole compensation', xy_contour_compensation: 'Contour compensation',
+  thick_bridges: 'Thick external bridges', thick_internal_bridges: 'Thick internal bridges', dont_filter_internal_bridges: 'Small internal bridges',
+  support_remaining_areas_after_wave_overhangs: 'Support unfilled areas',
   hole_to_polyhole: 'Holes to polyholes',
   only_one_wall_top: 'One wall on top',
   only_one_wall_first_layer: 'One wall, 1st layer',
@@ -24,13 +27,14 @@ export const SHORT_LABELS: Record<string, string> = {
 
 const SWAPS: [RegExp, string][] = [
   [/^Recommended nozzle temperature$/, 'Nozzle temp. range'], [/^(Enable|Use|Activate) /, ''], [/ \(beta\)$/, ''], [/\btemperature\b/, 'temp'], [/\binitial layer\b/, '1st layer'], [/\bfirst layer\b/, '1st layer'],
-  [/\bMaximum\b/, 'Max'], [/\bMinimum\b/, 'Min'], [/\bmaximum\b/, 'max'], [/\bminimum\b/, 'min'], [/\bthreshold\b/, 'limit'], [/\bcompensation\b/, 'comp.'],
-  [/\b[Aa]cceleration\b/, 'accel.'], [/\bperimeters?\b/, 'wall'], [/\bdiameter\b/, 'dia.'], [/\bexternal\b/, 'ext.'], [/\binternal\b/, 'int.'], [/\bfilament\b/, 'filament'],
+  [/\bMaximum\b/, 'Max'], [/\bMinimum\b/, 'Min'], [/\bmaximum\b/, 'max'], [/\bminimum\b/, 'min'], [/\bthreshold\b/, 'limit'],
+  [/\b[Aa]cceleration\b/, 'accel.'], [/\bperimeters?\b/, 'wall'], [/\bdiameter\b/, 'dia.'], [/\bfilament\b/, 'filament'],
 ];
+const LONGER: [RegExp, string][] = [[/\bcompensation\b/, 'comp.'], [/\bexternal\b/, 'ext.'], [/\binternal\b/, 'int.']];
 
 export function displayLabel(key: string, label: string): string {
   if (SHORT_LABELS[key]) return SHORT_LABELS[key];
   if (label.length <= 20) return label;
-  const out = SWAPS.reduce((l, [re, to]) => l.replace(re, to), label);
+  const short = SWAPS.reduce((l, [re, to]) => l.replace(re, to), label), out = short.length <= 30 ? short : LONGER.reduce((l, [re, to]) => l.replace(re, to), short);
   return out.charAt(0).toUpperCase() + out.slice(1);
 }

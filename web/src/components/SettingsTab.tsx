@@ -54,12 +54,17 @@ export interface ProfileFields { readOnlyKeys?: ReadonlySet<string>; name: strin
   sources?: Record<string, SettingSource>; sourceText?: Record<string, string>; resetToBase?(key: string): void;
   overridden?(key: string): boolean | undefined }
 export interface Aux { label: string; icon?: string; content: React.ReactNode; modified?: boolean; initial?: boolean }
-const PAGE_NAMES: Record<string, string> = { Multimaterial: 'Materials' };
+const PAGE_NAMES: Record<string, string> = { Multimaterial: 'Materials', 'Basic information': 'Basic', 'Motion ability': 'Motion', 'Machine G-code': 'G-code' };
+const JOINS: Record<string, string> = { Seam: 'Walls and surfaces', Ironing: 'Walls and surfaces', 'Wall generator': 'Walls and surfaces', 'Z-Hop': 'Retraction' };
+const joinLoneRows = <G extends { title: string; lines: TabLine[] }>(groups: G[]): G[] => {
+  const lone = (g: G) => g.lines.length === 1 && !!JOINS[g.title] && groups.some((o) => o.title === JOINS[g.title]);
+  return groups.filter((g) => !lone(g)).map((g) => ({ ...g, lines: [...g.lines, ...groups.filter((o) => lone(o) && JOINS[o.title] === g.title).flatMap((o) => o.lines)] }));
+};
 const longWords = (text: string): string[] => text.toLowerCase().match(/[a-z]{3,}/g) ?? [];
 const sharesWord = (a: string, b: string) => longWords(a).some((w) => longWords(b).includes(w));
 
-export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overrides, readOnly = false, auxiliary }: { type: PresetType; slot?: number; compact?: boolean; hidePreset?: boolean; editor?: ProfileFields;
-  overrides?: ObjectOverrides | null; readOnly?: boolean; auxiliary?: Aux | Aux[] }) {
+export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overrides, readOnly = false, auxiliary, lead }: { type: PresetType; slot?: number; compact?: boolean; hidePreset?: boolean; editor?: ProfileFields;
+  overrides?: ObjectOverrides | null; readOnly?: boolean; auxiliary?: Aux | Aux[]; lead?: React.ReactNode }) {
   const { desc, error } = useTab(TAB_OF[type]);
   const overriddenKey = useStore((s) => type === 'process' && !overrides ? JSON.stringify(s.objects.reduce<Record<string, string[]>>((m, o) => {
     for (const k of Object.keys(o.settings)) (m[k] ??= []).push(o.name.replace(/\.(stl|obj|3mf|step|stp)$/i, ''));
@@ -140,11 +145,12 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
         .filter((line, _, all) => line.options.length || (customRow(line) && all.some((l) => l.options.includes('nonplanar_head')))) }))
       .filter((g) => g.lines.length) }))
     .filter((p) => p.groups.length), [desc, env, states, uiMode, config, availability, type, focusKey, overrides?.keys]);
-  const pages = useMemo((): (typeof ownPages[number] & { holds?: string })[] => {
+  const joined = useMemo((): (typeof ownPages[number] & { holds?: string })[] => {
     const extruder = ownPages.findIndex((p) => p.title === 'Extruder'), [first] = ownPages;
     if (!editor || type !== 'machine' || extruder < 1 || first.groups.flatMap((g) => g.lines).length > 2) return ownPages;
     return [{ ...first, groups: [...first.groups, ...ownPages[extruder].groups], holds: 'Extruder' }, ...ownPages.filter((_, i) => i && i !== extruder)];
   }, [ownPages, !!editor, type]);
+  const pages = useMemo(() => joined.map((p) => ({ ...p, groups: joinLoneRows(p.groups) })), [joined]);
   const legacyKeys = useMemo(() => type !== 'process' || overrides ? [] : (desc?.pages ?? []).flatMap((p) => p.groups).filter((g) => RETIRED_GROUPS.has(g.title))
     .flatMap((g) => g.lines.filter((line) => !line.options.some((k) => states[splitKey(k)[0]]?.visible === false)).flatMap((line) => line.options.filter((k) => {
       const key = splitKey(k)[0], rank = lineMode(line, k);
@@ -248,7 +254,8 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
       <Tabs.Content forceMount value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx,pages.length-1))} className="page-body" ref={body}>
         {aux ? aux.content : <><div className="page-flow" data-few={few ? '' : undefined}>
         {type === 'machine' && !editor && <NozzleField />}
-        {type === 'machine' && !overrides && (page?.title === 'Extruder' || page?.holds === 'Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}
+        {type === 'machine' && !overrides && (lead && page === pages[0] ? <section className="optgroup page-lead"><h3 className="optgroup-title page-lead-title">Nozzle and plate</h3>{lead}{page?.holds === 'Extruder' && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}</section>
+          : (page?.title === 'Extruder' || page?.holds === 'Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />)}
         {!valuesReady && (answer.state === 'failed'
           ? <div className="settings-load" role="alert"><span>{answer.error ?? 'Hmm, we couldn\'t resolve these settings.'}</span></div>
           : <div className="settings-load" role="status"><span>Resolving…</span></div>)}
@@ -283,7 +290,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
           const sub = (l: TabLine, k: string) => l.overrides?.[splitKey(k)[0]]?.label ?? OPTIONS[splitKey(k)[0]]?.label ?? '';
           const perExtruder = !overrides && g.lines.some((l) => l.options.some((k) => variantKeys.has(splitKey(k)[0])));
           const only = g.lines.length === 1 && g.lines[0].options.length === 1 ? g.lines[0] : undefined;
-          const fixed = !!only && (!!ownLine || !perExtruder && !single && sharesWord(g.title, only.label ?? OPTIONS[splitKey(only.options[0])[0]]?.label ?? ''));
+          const fixed = !few && !!only && (!!ownLine || !perExtruder && !single && sharesWord(g.title, only.label ?? OPTIONS[splitKey(only.options[0])[0]]?.label ?? ''));
           const pairable = g.lines.length > 0 && own < 0 && g.lines.every((l) => l.options.length === 2 && !l.index_labels && !l.indexed_columns && !customRow(l));
           const pairs = pairable && sub(g.lines[0], g.lines[0].options[0]) && g.lines.every((l) => sub(l, l.options[0]) === sub(g.lines[0], g.lines[0].options[0]) && sub(l, l.options[1]) === sub(g.lines[0], g.lines[0].options[1]))
             ? [sub(g.lines[0], g.lines[0].options[0]), sub(g.lines[0], g.lines[0].options[1])] : null;

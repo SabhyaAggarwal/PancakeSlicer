@@ -265,7 +265,7 @@ function TextBox(props: { value: string; label?: string; multiline?: boolean; nu
   const label = props.label ?? props.def?.label ?? 'Value';
   const percentOnly = !!props.numeric && /^percents?$/.test(props.def?.type ?? '') && props.def?.sidetext?.trim() === '%';
   const shown = (v: string) => percentOnly ? v.replace(/\s*%\s*$/, '') : v;
-  const [text, setText] = useState(shown(props.value));
+  const [text, setText] = useState(shown(props.value)), [typing, setTyping] = useState(false);
   const issue = props.numeric && props.def && text.trim() !== '' ? fieldIssue(text, bounded(props.def)) : undefined;
   const latest = useRef(text), byKey = useRef(false);
   latest.current = text;
@@ -313,8 +313,8 @@ function TextBox(props: { value: string; label?: string; multiline?: boolean; nu
         onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { byKey.current = true; (e.target as HTMLInputElement).blur(); } }} />
     </span>
   );
-  const side = props.def?.sidetext?.trim().replace(/^money(?=\/)/, ''), either = side?.match(/^(.+?) or %$/)?.[1], pct = text.trim().endsWith('%');
-  const unit = !side ? undefined : pct ? (side === '%' || either ? undefined : side) : either ?? side;
+  const side = props.def?.sidetext?.trim().replace(/^money(?=\/)/, ''), either = side?.match(/^(.+?) or %$/)?.[1], pct = text.trim().endsWith('%'), split = pct && !typing && (side === '%' || !!either);
+  const unit = split ? '%' : !side ? undefined : pct ? (side === '%' || either ? undefined : side) : either ?? side;
   return (
     <span className="control-number">
       <input
@@ -325,10 +325,11 @@ function TextBox(props: { value: string; label?: string; multiline?: boolean; nu
         aria-invalid={!!issue || undefined}
         aria-describedby={issue ? errorId : undefined}
         className={`text num ${unit ? 'has-unit' : ''}`}
-        value={text}
+        value={split ? text.trim().slice(0, -1) : text}
         readOnly={props.readOnly}
         onChange={(e) => { latest.current = e.target.value; setText(e.target.value); }}
-        onBlur={commit}
+        onFocus={() => setTyping(true)}
+        onBlur={() => { setTyping(false); commit(); }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') { byKey.current = true; (e.target as HTMLInputElement).blur(); }
           else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepNumber(e.key === 'ArrowUp' ? 1 : -1, e.shiftKey, true); }

@@ -200,7 +200,7 @@
 :where(.orca-parity) .sidebar .optgroup-aside { box-sizing: content-box; width: max(clamp(104px, calc(0.32 * (100% - 2 * var(--space-section, var(--s-5)))), 140px), min(calc(0.5 * (100% - 2 * var(--space-section, var(--s-5)))), 176px)); padding-right: var(--space-section, var(--s-5)); }
 :where(.orca-parity) .sidebar .optgroup-aside .opt-field { flex: 1; }
 :where(.orca-parity) .sidebar .optgroup-aside .opt-undo { order: -1; margin-left: calc(-1 * (var(--opt-end, 20px) + var(--s-3))); }
-:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number { position: relative; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
+:where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number { position: relative; grid-template-columns: minmax(0, 1fr) minmax(38px, max-content); column-gap: 0; }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--field-h); box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: var(--control-radius); background: var(--selector-bg); pointer-events: none; transition: border-color var(--dur-1) var(--ease); }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number:hover:not(:focus-within)::before { border-color: var(--ink-3); }
 :where(.orca-parity) :is(.sidebar, .pf-full-editor, .settings-tab, .device-row) .opt-field > .control-number:focus-within::before { border-color: var(--ink); }
