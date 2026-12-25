@@ -171,15 +171,23 @@ func (c *call) installPath() error {
 			return err
 		}
 	}
-	if dir, err = filepath.Abs(dir); err != nil {
-		return err
-	}
 	name := cmp.Or(c.str("name"), "pancake")
 	if filepath.Base(name) != name {
 		return usage("--name is a command name, not a path")
 	}
 	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(name), ".exe") {
 		name += ".exe"
+	}
+	if home, err := os.UserHomeDir(); err == nil && c.on("refresh") && c.str("dir") == "" {
+		for _, other := range []string{filepath.Join(home, ".local", "bin"), "/usr/local/bin"} {
+			if _, err := os.Lstat(filepath.Join(other, name)); err == nil && ours(filepath.Join(other, name)) {
+				dir = other
+				break
+			}
+		}
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return err
 	}
 	target := filepath.Join(dir, name)
 	info, statErr := os.Lstat(target)

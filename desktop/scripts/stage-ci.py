@@ -198,6 +198,15 @@ def main():
         + (f' -X main.buildSourceSHA256={args.source_sha256}' if args.source_sha256 else ''),
         '-o', server, '.', cwd=ROOT / 'server', env=env)
     server.chmod(0o755)
+    cli = build / f'cli-{args.os}-{args.arch}'
+    if cli.exists():
+        shutil.rmtree(cli)
+    cli.mkdir()
+    pancake = cli / ('pancake' + suffix)
+    version = os.environ.get('TAG', '').removeprefix('v') if os.environ.get('PUBLISH') == 'true' else revision[:12]
+    run('go', 'build', '-trimpath', '-mod=vendor', '-ldflags', f'-s -w -X main.version={version}',
+        '-o', pancake, './cmd/pancake', cwd=ROOT / 'server', env=env)
+    payload_modes(cli, {pancake})
     executables = {native, server}
     guard = None
     if args.os == 'win':
@@ -209,6 +218,7 @@ def main():
     shutil.copy2(ROOT / 'server/schemas.json', engine / 'schemas.json')
     if args.os == 'mac':
         run('codesign', '--force', '--sign', '-', server)
+        run('codesign', '--force', '--sign', '-', pancake)
     payload_modes(engine, executables)
     payload_modes(web, set())
     resource_hash, count = resource_identity(resources)

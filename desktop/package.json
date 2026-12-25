@@ -50,6 +50,10 @@
         "to": "engine"
       },
       {
+        "from": "build/cli-${os}-${arch}",
+        "to": "cli"
+      },
+      {
         "from": "../LICENSE",
         "to": "LICENSE"
       }
@@ -83,7 +87,8 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "signIgnore": [
-        "Contents/Resources/engine/.*"
+        "Contents/Resources/engine/.*",
+        "Contents/Resources/cli/.*"
       ]
     },
     "dmg": {

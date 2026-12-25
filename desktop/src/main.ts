@@ -1,6 +1,6 @@
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray, type MenuItemConstructorOptions } from 'electron';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
 import { checkEngine, loadSettings, openModels, opensModels, saveSettings, type SavedSettings } from './settings';
 
 const MAC = process.platform === 'darwin';
@@ -28,6 +29,7 @@ let stoppingServer: Promise<void> | undefined;
 let origin = '';
 let serverToken = '';
 let serverExecutable = '';
+let cliExecutable = '';
 let localTokenId = '';
 let ownsLocalConnection = false;
 let localSyncChain: Promise<void> = Promise.resolve();
@@ -169,10 +171,10 @@ async function readLaunchModels(after: number) {
 
 
 function payload() {
-  if (app.isPackaged) return { web: path.join(process.resourcesPath, 'web'), engine: path.join(process.resourcesPath, 'engine') };
+  if (app.isPackaged) return { web: path.join(process.resourcesPath, 'web'), engine: path.join(process.resourcesPath, 'engine'), cli: path.join(process.resourcesPath, 'cli', `pancake${EXE}`) };
   const build = path.join(__dirname, '..', 'build');
   const os = MAC ? 'mac' : process.platform === 'win32' ? 'win' : 'linux';
-  return { web: path.join(build, 'web'), engine: process.env.ORCA_DESKTOP_ENGINE ?? path.join(build, `engine-${os}-${process.arch}`) };
+  return { web: path.join(build, 'web'), engine: process.env.ORCA_DESKTOP_ENGINE ?? path.join(build, `engine-${os}-${process.arch}`), cli: path.join(build, `cli-${os}-${process.arch}`, `pancake${EXE}`) };
 }
 
 interface BundleIdentity {
@@ -472,6 +474,7 @@ function menu() {
       submenu: [
         { label: 'Report a problem…', click: reportProblem },
         { label: 'Copy diagnostics', click: () => clipboard.writeText(diagnostics()) },
+        { label: 'Install command line tool…', click: () => void installCliFromMenu() },
         { label: 'Open logs folder', click: () => void shell.openPath(path.join(app.getPath('userData'), 'logs')) },
       ],
     },
@@ -483,8 +486,9 @@ function localAccessPrefsPath(): string {
   return path.join(app.getPath('userData'), 'local-access.json');
 }
 
-function localConnectionPath(): string {
-  return path.join(app.getPath('userData'), 'local-connection.json');
+function sessionPath(): string {
+  const dir = process.env.ORCA_DESKTOP_USER_DATA ? app.getPath('userData') : path.join(app.getPath('appData'), 'pancakeslicer');
+  return path.join(dir, 'desktop-session.json');
 }
 
 function loadLocalAccessPrefs(): { enabled: boolean; printerControl: boolean } {
@@ -511,7 +515,7 @@ function saveLocalAccessPrefs(next: { enabled: boolean; printerControl: boolean 
 function clearLocalConnection() {
   if (!ownsLocalConnection) return;
   ownsLocalConnection = false;
-  try { fs.rmSync(localConnectionPath(), { force: true }); } catch {}
+  try { fs.rmSync(sessionPath(), { force: true }); } catch {}
 }
 
 async function syncLocalAccessNow() {
@@ -546,9 +550,10 @@ async function syncLocalAccessNow() {
       return;
     }
     localTokenId = created.id;
-    const target = localConnectionPath();
+    const target = sessionPath();
     const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.rmSync(path.join(app.getPath('userData'), 'local-connection.json'), { force: true });
     fs.writeFileSync(tmp, JSON.stringify({ url: origin, token: created.token, pid: process.pid, scopes }, null, 2) + '\n', { mode: 0o600 });
     fs.renameSync(tmp, target);
     ownsLocalConnection = true;
@@ -568,8 +573,43 @@ function localAccessInfo() {
     enabled: localAccessPrefs.enabled,
     printerControl: localAccessPrefs.printerControl,
     url: origin,
-    binaryPath: process.env.APPIMAGE ? 'pancakeslicer' : serverExecutable,
+    binaryPath: cliExecutable || (process.env.APPIMAGE ? 'pancakeslicer' : serverExecutable),
   };
+}
+
+const runFile = promisify(execFile);
+
+async function cliCommand(args: string[], env = process.env) {
+  const { stdout } = await runFile(payload().cli, args, { env, timeout: 15_000, windowsHide: true });
+  return JSON.parse(stdout) as { path: string; installed?: boolean; on_path?: boolean };
+}
+
+async function prepareCli() {
+  const { cli } = payload();
+  if (!fs.existsSync(cli)) return;
+  const moves = !!process.env.APPIMAGE || /\/AppTranslocation\/|^\/Volumes\//.test(cli);
+  cliExecutable = moves ? (await cliCommand(['install-path', '--dir', path.join(app.getPath('userData'), 'bin'), '--copy', '--json'])).path : cli;
+  if (app.isPackaged && !process.env.ORCA_DESKTOP_USER_DATA) await cliCommand(['install-path', '--refresh', '--json']);
+}
+
+async function installCli() {
+  const env = { ...process.env };
+  if (!WINDOWS && env.SHELL) {
+    const shown = await runFile(env.SHELL, ['-lic', 'printf "\\nPATH=%s\\n" "$PATH"'], { timeout: 5000 }).catch(() => null);
+    env.PATH = /^PATH=(.+)$/m.exec(shown?.stdout ?? '')?.[1] ?? env.PATH;
+  }
+  return cliCommand(['install-path', '--json'], env);
+}
+
+async function installCliFromMenu() {
+  try {
+    const { path: file, on_path } = await installCli();
+    await dialog.showMessageBox({ message: `Installed ${file}`, detail: on_path ? 'Run pancake help in a new terminal.' : `Add ${path.dirname(file)} to your PATH to run pancake from a terminal.` });
+  } catch (error) {
+    let text = (error as { stderr?: string }).stderr ?? '';
+    try { text = (JSON.parse(text) as { error: { message: string } }).error.message; } catch {}
+    dialog.showErrorBox('PancakeSlicer', text || (error instanceof Error ? error.message : String(error)));
+  }
 }
 
 function showWindow() {
@@ -617,6 +657,7 @@ function settingsIpc() {
     settings = next;
     return settingsInfo();
   });
+  ipcMain.handle('orca-desktop:install-cli', (e) => { fromApp(e); return installCli(); });
   ipcMain.handle('orca-desktop:choose-engine', async (e) => {
     fromApp(e);
     const picked = await dialog.showOpenDialog(win!, { title: 'Choose slicing engine', properties: ['openFile'], filters: WINDOWS ? [{ name: 'Programs', extensions: ['exe'] }] : [] });
@@ -774,7 +815,7 @@ async function start() {
   ipc();
   const serving = startEngine();
   void serving.catch(() => {});
-  if (app.commandLine.hasSwitch('service-only')) { origin = (await serving).origin; await syncLocalAccess(); return; }
+  if (app.commandLine.hasSwitch('service-only')) { origin = (await serving).origin; await Promise.all([syncLocalAccess(), prepareCli().catch(console.error)]); return; }
   const rendererSession = session.fromPartition('orca-service-renderer', { cache: false });
   if (rendererSession.isPersistent() || rendererSession.getStoragePath() !== null) throw new Error('Oops! The app window needs an isolated in-memory session to run safely.');
   win = new BrowserWindow({
@@ -857,6 +898,7 @@ async function start() {
   const service = await serving;
   origin = service.origin;
   await syncLocalAccess().catch(console.error);
+  void prepareCli().catch(console.error);
   await rendererSession.cookies.set({ url: origin, name: 'pancake_session', value: service.session,
     path: '/', httpOnly: true, sameSite: 'strict' });
   if (win && !closing) await win.loadURL(origin);
