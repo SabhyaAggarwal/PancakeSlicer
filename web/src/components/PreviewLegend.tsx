@@ -8,7 +8,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { effectiveConfig, getState, useStore } from '../state/store';
 import {
   CURVED_COLOR, EXTENDED_VIEWS, clearanceColor, NONPLANAR_COLORS, NONPLANAR_HUES, NONPLANAR_PLANAR_COLOR, OPTION_COLORS, RANGE_PALETTE, ROLE_COLORS, VIEW_TYPES, hexToRgb,
-  nonplanarIndexColor, type ColorRange, type RGB, type Ranges, type ViewType,
+  LINE_CHANGES, nonplanarIndexColor, type ColorRange, type RGB, type Ranges, type ViewType,
 } from '../preview/colors';
 import type { PreviewData } from '../preview/data';
 import { ROLE_NAMES, spacedTime, type PrintStatistics } from '../preview/format';
@@ -16,6 +16,7 @@ import type { PreviewScene } from '../preview/PreviewScene';
 import { canExtend, type PreviewUi } from './PreviewView';
 import { clearanceScale } from '../preview/clearance';
 import { BP } from '../breakpoints';
+import { jumpToMove } from '../preview/jump';
 import { phoneSheetQuery } from '../workspace-sheet';
 import { Sep } from '../separator';
 import { slotFilaments } from '../profiles/slots';
@@ -211,6 +212,7 @@ export const Legend = memo(function Legend(props: {
           </table>
         );
       }
+      case 'visible_lines': return <VisibleLinesKey d={d} />;
       case 'nonplanar': return <NonplanarKey d={d} ui={ui} setUi={setUi} ranges={ranges} mode={String((record as { inputs?: { mode?: unknown } } | undefined)?.inputs?.mode ?? '')} />;
     }
   };
@@ -273,6 +275,26 @@ export const Legend = memo(function Legend(props: {
     </div>
   );
 });
+
+function VisibleLinesKey({ d }: { d: PreviewData }) {
+  const lines = d.computeVisibleLines();
+  if (!lines) return <div className="lg-row" role="status">Loading…</div>;
+  return (
+    <>
+      <div className="lg-sec label-caps">Change from the layer below (%)</div>
+      {[...LINE_CHANGES].reverse().map((c) => <div className="lg-row" key={c.label}><Swatch c={c.color} /><span className="lg-num">{c.label}</span></div>)}
+      <div className="lg-sec label-caps">Most visible</div>
+      {lines.worst.length === 0 && <div className="lg-row lg-dim">None</div>}
+      <div className="lg-roles lg-lines">
+        {lines.worst.map((l) => (
+          <button key={l.move} type="button" className="lg-role-row" onClick={() => jumpToMove(l.move)}>
+            <Swatch c={LINE_CHANGES.find((c) => l.change < c.upTo)!.color} /><span className="lg-role-name lg-num">{l.z.toFixed(2)} mm</span><span className="lg-role-time">{(l.change * 100).toFixed(0)}%</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
 
 function NonplanarKey({ d, ui, setUi, ranges, mode }: { d: PreviewData; ui: PreviewUi; setUi(f: (u: PreviewUi) => PreviewUi): void; ranges: Ranges | null; mode?: string }) {
   const st = d.states!;

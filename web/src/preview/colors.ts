@@ -124,7 +124,7 @@ export function roundToBin(value: number): number {
 export type ViewType =
   | 'feature' | 'filament' | 'speed' | 'height' | 'width' | 'flow' | 'layer_time' | 'layer_time_log'
   | 'fan' | 'temperature' | 'acceleration' | 'jerk' | 'pressure_advance' | 'nonplanar'
-  | 'actual_speed' | 'actual_flow' | 'clearance';
+  | 'actual_speed' | 'actual_flow' | 'clearance' | 'visible_lines';
 
 export const EXTENDED_VIEWS = new Set<ViewType>(['actual_speed', 'actual_flow', 'clearance']);
 
@@ -146,6 +146,15 @@ export const VIEW_TYPES: { key: ViewType; label: string }[] = [
   { key: 'fan', label: 'Fan speed' },
   { key: 'temperature', label: 'Temperature' },
   { key: 'pressure_advance', label: 'Pressure advance' },
+  { key: 'visible_lines', label: 'Visible lines' },
+];
+
+export const LINE_CHANGES: { label: string; upTo: number; color: RGB }[] = [
+  { label: '0–10', upTo: 0.1, color: RANGE_PALETTE[0] },
+  { label: '10–30', upTo: 0.3, color: RANGE_PALETTE[2] },
+  { label: '30–60', upTo: 0.6, color: RANGE_PALETTE[5] },
+  { label: '60–100', upTo: 1, color: RANGE_PALETTE[7] },
+  { label: '100+', upTo: Infinity, color: RANGE_PALETTE[10] },
 ];
 
 export type NonplanarColor = 'shell' | 'band' | 'patch' | 'bead_height' | 'slope' | 'curved';
@@ -283,7 +292,7 @@ export interface ColorContext {
 
 export function colorKey(c: ColorContext): string | null {
   const r = c.ranges;
-  if (c.view === 'layer_time' || c.view === 'layer_time_log' || c.view === 'filament' || (c.view === 'nonplanar' && c.nonplanar === 'slope')) return null;
+  if (c.view === 'layer_time' || c.view === 'layer_time_log' || c.view === 'filament' || c.view === 'visible_lines' || (c.view === 'nonplanar' && c.nonplanar === 'slope')) return null;
   const range: ColorRange | undefined = c.view === 'nonplanar'
     ? (c.nonplanar === 'bead_height' ? r.beadHeight : r.shell)
     : ({ height: r.height, width: r.width, speed: r.speed, actual_speed: r.actualSpeed, actual_flow: r.actualFlow, acceleration: r.acceleration,
@@ -403,6 +412,18 @@ function vertexColor(d: PreviewData, c: ColorContext): (i: number) => number {
       const tools = Array.from({ length: 256 }, (_, k) => packRGB(pal[k % Math.max(1, pal.length)] ?? DUMMY_COLOR));
       const changed = layered((l) => (d.colorPrintOptionLayers.has(l) ? 1 : 0));
       return (i) => (changed(i) ? dummy : tools[cp[i]]);
+    }
+    case 'visible_lines': {
+      const change = d.visibleLines?.change;
+      const none = packRGB(NONPLANAR_PLANAR_COLOR);
+      if (!change) return () => none;
+      const colors = LINE_CHANGES.map((b) => packRGB(b.color));
+      return (i) => {
+        const v = change[i];
+        if (Number.isNaN(v)) return none;
+        for (let k = 0; k < LINE_CHANGES.length; ++k) if (v < LINE_CHANGES[k].upTo) return colors[k];
+        return none;
+      };
     }
     case 'nonplanar': {
       const planar = packRGB(NONPLANAR_PLANAR_COLOR), curved = curvedColor();
