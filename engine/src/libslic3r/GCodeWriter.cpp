@@ -1039,6 +1039,7 @@ std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool 
 
 std::string GCodeWriter::_travel_to_z(double z, const std::string &comment, double max_speed)
 {
+    const double drop = m_pos(2) - z;
     m_pos(2) = z;
 
     double speed = this->config.travel_speed_z.get_at(m_cached_extruder_idx);
@@ -1062,6 +1063,11 @@ std::string GCodeWriter::_travel_to_z(double z, const std::string &comment, doub
         w.emit_xyz(machine);
     } else {
         w.emit_z(z);
+        if (m_prime_on_landing && drop > 0.05)
+            if (const double dE = filament()->unretract(); dE > EPSILON) {
+                speed = std::min(speed, filament()->deretract_speed() * drop / dE);
+                w.emit_e(filament()->E());
+            }
     }
     w.emit_f(speed * 60.0);
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);

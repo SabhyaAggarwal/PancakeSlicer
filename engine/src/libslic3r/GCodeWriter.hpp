@@ -111,6 +111,7 @@ public:
     std::string eager_lift(const LiftType type);
     std::string lazy_lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     void        cancel_lazy_lift() { m_to_lift = 0.; m_lifted = 0.; }
+    void        set_prime_on_landing(bool prime) { m_prime_on_landing = prime; }
     std::string unlift();
     const Vec3d& get_position() const { return m_pos; }
     Vec3d&       get_position() { return m_pos; }
@@ -194,6 +195,7 @@ protected:
 
     FirstLayerPointTest    m_first_layer_point_test;
     bool                   m_force_normal_lift = false;
+    bool                   m_prime_on_landing = false;
 
     std::unique_ptr<MachineKinematics> m_kinematics;
 

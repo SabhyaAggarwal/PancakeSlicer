@@ -7600,7 +7600,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom" ||
             key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "seam_avoid_gaps" || key == "support_interface_cross" ||
             key == "support_skip_small_gaps" || key == "grid_infill_turns" || key == "fine_detail_walls" || key == "seam_in_threads" ||
-            key == "strong_seams" || key == "reinforce_feet")
+            key == "strong_seams" || key == "reinforce_feet" || key == "prime_on_landing")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -11186,6 +11186,9 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     Point first_point = path.first_point();
     const double absolute_first_z = z_absolute ? absolute_point(path.polyline.points.front()).z() : 0.;
     const bool positioned = !m_conformal_points.empty() && dynamic_cast<const ExtrusionPathConformal *>(&path) != nullptr;
+    m_writer.set_prime_on_landing(m_config.prime_on_landing && dynamic_cast<const ExtrusionPathConformal *>(&path) == nullptr &&
+                                  !m_config.use_firmware_retraction && m_config.gcode_flavor.value != gcfMakerWare &&
+                                  m_writer.tool_kinematics().rotary_count() == 0);
     if (!positioned && (!m_last_pos_defined || m_last_pos.to_point() != first_point || m_need_change_layer_lift_z ||
         slope_need_z_travel || (z_absolute && std::abs(m_writer.get_position().z() - absolute_first_z) > 0.0005))) {
         const bool _last_pos_undefined = !m_last_pos_defined;
@@ -11272,6 +11275,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         m_conformal_prime = filament->take_retraction();
     } else
         gcode += this->unretract();
+    m_writer.set_prime_on_landing(false);
     m_conformal_retract = 0.;
     m_config.apply(m_calib_config);
 

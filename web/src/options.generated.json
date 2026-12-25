@@ -13851,6 +13851,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:7994",
     "type_id": 8
   },
+  "prime_on_landing": {
+    "key": "prime_on_landing",
+    "type": "Bool",
+    "label": "Prime while landing",
+    "full_label": "",
+    "tooltip": "After a travel, push the retracted filament back while the nozzle comes down from its Z hop. Without this the nozzle lands first and then waits on the print while it primes, at the start of every line. Has no effect without a Z hop.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "wipe_speed": {
     "key": "wipe_speed",
     "type": "FloatOrPercent",

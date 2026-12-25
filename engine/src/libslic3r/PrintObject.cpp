@@ -1938,6 +1938,7 @@ const std::unordered_set<std::string> &PrintObject::gcode_only_options()
         "seam_slope_min_length",
         "seam_slope_steps",
         "seam_slope_inner_walls",
+        "prime_on_landing",
         "support_interface_speed",
         "overhang_1_4_speed",
         "overhang_2_4_speed",

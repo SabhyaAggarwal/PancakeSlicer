@@ -8090,6 +8090,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("prime_on_landing", coBool);
+    def->label = L("Prime while landing");
+    def->category = L("Quality");
+    def->tooltip = L("After a travel, push the retracted filament back while the nozzle comes down from its Z hop. Without this the nozzle "
+                     "lands first and then waits on the print while it primes, at the start of every line. Has no effect without a Z hop.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("wipe_speed", coFloatOrPercent);
     def->label = L("Wipe speed");
     def->category = L("Speed");
