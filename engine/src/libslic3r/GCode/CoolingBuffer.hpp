@@ -42,6 +42,7 @@ public:
         std::string          gcode;
         std::string          out;
         size_t               layer_id{ 0 };
+        size_t               layers{ 0 };
         bool                 flush{ false };
         bool                 last_layer{ false };
         bool                 written{ false };

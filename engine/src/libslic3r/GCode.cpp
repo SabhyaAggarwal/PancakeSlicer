@@ -5056,7 +5056,20 @@ public:
             return true;
         }), m_held.end());
     }
-    void estimated() { m_estimated.fetch_add(1, std::memory_order_release); }
+    void cooled(size_t layers)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_texts.emplace_back(layers, false);
+    }
+    void estimated(size_t text)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_texts[text - m_first_text].second = true;
+        for (; !m_texts.empty() && m_texts.front().second; ++m_first_text) {
+            m_estimated += m_texts.front().first;
+            m_texts.pop_front();
+        }
+    }
     void release()
     {
         for (;;) {
@@ -5064,7 +5077,7 @@ public:
             bool   trim;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
-                if (m_written_layers.empty() || m_written_layers.front().first + 2 > m_estimated.load(std::memory_order_acquire))
+                if (m_written_layers.empty() || m_written_layers.front().first + 2 > m_estimated)
                     return;
                 layer = m_written_layers.front().second;
                 if ((trim = m_written_layers.front().first >= m_next_trim))
@@ -5089,7 +5102,9 @@ private:
     std::vector<Layer *>                    m_held;
     std::mutex                              m_mutex;
     std::deque<std::pair<size_t, Layer *>>  m_written_layers;
-    std::atomic<size_t>                     m_estimated{ 0 };
+    std::deque<std::pair<size_t, bool>>     m_texts;
+    size_t                                  m_first_text{ 0 };
+    size_t                                  m_estimated{ 0 };
 };
 
 template<typename PrecomputedLayer, typename LayersAt, typename Release, typename Precompute>
@@ -5234,6 +5249,7 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
     using Moves    = GCodeProcessorResult::Moves;
     constexpr size_t max_spare_chunks = 3;
     const auto spare_chunks = std::make_shared<tbb::concurrent_queue<Moves::Chunk>>();
+    const auto massed = std::make_shared<size_t>(0), settled = std::make_shared<size_t>(0);
     GCodeProcessor &processor = output_stream.processor();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
                [spare_chunks, &processor](std::string gcode) -> Parsed {
@@ -5254,10 +5270,11 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    return estimate;
                }) &
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
-               [&processor, estimated](Estimate estimate) -> Estimate {
+               [&processor, estimated, massed](Estimate estimate) -> Estimate {
                    processor.add_object_masses(*estimate);
+                   const size_t text = (*massed)++;
                    if (GCodeProcessor::is_scanned(*estimate))
-                       estimated();
+                       estimated(text);
                    return estimate;
                }) &
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::parallel,
@@ -5288,14 +5305,16 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    return estimate;
                }) &
            tbb::make_filter<Estimate, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&processor, estimated](Estimate estimate) {
+               [&processor, estimated, settled](Estimate estimate) {
                    processor.settle(*estimate);
+                   const size_t text = (*settled)++;
                    if (!GCodeProcessor::is_scanned(*estimate))
-                       estimated();
+                       estimated(text);
                });
 }
 
-static auto cooling_filters(CoolingBuffer &cooling_buffer)
+template<typename Cooled>
+static auto cooling_filters(CoolingBuffer &cooling_buffer, Cooled cooled)
 {
     using Job  = CoolingBuffer::Job;
     using Jobs = std::vector<Job>;
@@ -5323,7 +5342,13 @@ static auto cooling_filters(CoolingBuffer &cooling_buffer)
                    return jobs;
                }) &
            tbb::make_filter<Jobs, std::string>(slic3r_tbb_filtermode::serial_in_order,
-               [&cooling_buffer](Jobs jobs) -> std::string { return cooling_buffer.finish(std::move(jobs)); });
+               [&cooling_buffer, cooled](Jobs jobs) -> std::string {
+                   size_t layers = 0;
+                   for (const Job &job : jobs)
+                       layers += job.layers;
+                   cooled(layers);
+                   return cooling_buffer.finish(std::move(jobs));
+               });
 }
 
 void GCode::process_layers(
@@ -5400,14 +5425,14 @@ void GCode::process_layers(
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
             return pressure_equalizer->process_layer(std::move(in));
         });
-    const auto cooling = cooling_filters(*m_cooling_buffer);
+    const auto cooling = cooling_filters(*m_cooling_buffer, [&printed_layers](size_t layers) { printed_layers.cooled(layers); });
     const auto pa_processor_filter = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&pa_processor = *this->m_pa_processor](std::string in) -> std::string {
                 return pa_processor.process_layer(std::move(in));
             }
         );
     
-    const auto output = output_filters(output_stream, recycled, [&printed_layers]() { printed_layers.estimated(); });
+    const auto output = output_filters(output_stream, recycled, [&printed_layers](size_t text) { printed_layers.estimated(text); });
     const size_t layers_in_flight = print.memory_use() == Print::MemoryUse::Low ? 2 : m_release_printed ? 8 : 12;
     tbb::task_arena arena(m_release_printed ? std::min(int(layers_in_flight), tbb::this_task_arena::max_concurrency()) : tbb::task_arena::automatic);
 
@@ -5502,14 +5527,14 @@ void GCode::process_layers(
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
              return pressure_equalizer->process_layer(std::move(in));
         });
-    const auto cooling = cooling_filters(*m_cooling_buffer);
+    const auto cooling = cooling_filters(*m_cooling_buffer, [](size_t) {});
     const auto pa_processor_filter = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&pa_processor = *this->m_pa_processor](std::string in) -> std::string {
             return pa_processor.process_layer(std::move(in));
         }
     );
     
-    const auto output = output_filters(output_stream, recycled, []() {});
+    const auto output = output_filters(output_stream, recycled, [](size_t) {});
     const size_t layers_in_flight = print.memory_use() == Print::MemoryUse::Low ? 2 : m_release_printed ? 8 : 12;
     tbb::task_arena arena(m_release_printed ? std::min(int(layers_in_flight), tbb::this_task_arena::max_concurrency()) : tbb::task_arena::automatic);
 

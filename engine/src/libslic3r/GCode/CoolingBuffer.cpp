@@ -482,6 +482,7 @@ CoolingBuffer::Job CoolingBuffer::scan(std::string &&gcode, size_t layer_id, boo
     Job job;
     job.gcode      = std::move(gcode);
     job.layer_id   = layer_id;
+    job.layers     = 1;
     job.flush      = flush;
     job.last_layer = last_layer;
     const std::string_view text(job.gcode);
@@ -550,6 +551,7 @@ void CoolingBuffer::chain(Job &job)
             m_next_pos[axis] = job.last_position[axis];
     if (job.last_extruder >= 0)
         m_next_extruder = (unsigned int) job.last_extruder;
+    job.layers += std::exchange(m_pending.layers, 0);
     if (!m_pending.gcode.empty()) {
         job.gcode    = m_pending.gcode.append(job.gcode);
         job.position = m_pending.position;
