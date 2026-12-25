@@ -54,6 +54,7 @@ export interface ProfileFields { readOnlyKeys?: ReadonlySet<string>; name: strin
   sources?: Record<string, SettingSource>; sourceText?: Record<string, string>; resetToBase?(key: string): void;
   overridden?(key: string): boolean | undefined }
 export interface Aux { label: string; icon?: string; content: React.ReactNode; modified?: boolean; initial?: boolean }
+const PAGE_NAMES: Record<string, string> = { Multimaterial: 'Materials' };
 const longWords = (text: string): string[] => text.toLowerCase().match(/[a-z]{3,}/g) ?? [];
 const sharesWord = (a: string, b: string) => longWords(a).some((w) => longWords(b).includes(w));
 
@@ -169,7 +170,8 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
   const focus = useStore((s) => (s.settingsFocus?.type === type ? s.settingsFocus : null));
   const strip = useRef<HTMLDivElement>(null);
   const breaks = useTabFit(strip, `${pages.map((p) => p.title).join('|')}|${auxes.map((a) => a.label).join('|')}`);
-  const openByDefault = editor || overrides && !compact ? typeof window !== 'undefined' && window.innerWidth >= 1100 : uiMode === 'simple';
+  const few = !!editor && type === 'machine' && groups.flatMap((g) => g.lines).length <= 8;
+  const openByDefault = few || (editor || overrides && !compact ? typeof window !== 'undefined' && window.innerWidth >= 1100 : uiMode === 'simple');
   const body = useRef<HTMLDivElement>(null);
   const textMeasure = useRef<CanvasRenderingContext2D | null>(null);
   const rowKeys = groups.flatMap((g) => g.lines.flatMap((l) => l.options)).join(',');
@@ -237,14 +239,14 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
       <Tabs.Root className="settings-pages" value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx, pages.length - 1))} onValueChange={v => {const a = v.startsWith('aux:') ? Number(v.slice(4)) : null; setAuxIdx(a); if (a === null) setPageIdx(Number(v));}}><Tabs.List ref={strip} className="page-bar" data-rows={breaks.length + 1} aria-label={`${TYPE_NAME[type]} settings`}>
         {pages.map((p, i) => [breaks.includes(i) && <span key={`break-${i}`} className="tab-break" aria-hidden />, (
           <Tabs.Trigger key={p.title} value={String(i)} aria-label={p.title} className={`page-tab ${p === page && !auxiliaryOn ? 'active' : ''} ${pageMark(p) ? `modified ${pageMark(p)}` : ''}`} onClick={() => setPageIdx(i)}>
-            <span className="page-tab-label">{p.title}</span>
+            <span className="page-tab-label">{PAGE_NAMES[p.title] ?? p.title}</span>
           </Tabs.Trigger>
         )])}
         {auxes.map((a, i) => [breaks.includes(pages.length + i) && <span key={`break-aux-${i}`} className="tab-break" aria-hidden />,
           <Tabs.Trigger key={`aux-${i}`} value={`aux:${i}`} className={`page-tab ${auxIdx === i ? 'active' : ''} ${a.modified ? 'modified unsaved' : ''}`}><span className="page-tab-label">{a.label}</span></Tabs.Trigger>])}
       </Tabs.List>
       <Tabs.Content forceMount value={auxiliaryOn ? `aux:${auxIdx}` : String(Math.min(pageIdx,pages.length-1))} className="page-body" ref={body}>
-        {aux ? aux.content : <><div className="page-flow">
+        {aux ? aux.content : <><div className="page-flow" data-few={few ? '' : undefined}>
         {type === 'machine' && !editor && <NozzleField />}
         {type === 'machine' && !overrides && (page?.title === 'Extruder' || page?.holds === 'Extruder') && <ExtruderRows grid printerId={editor?.name} disabled={readOnly} />}
         {!valuesReady && (answer.state === 'failed'

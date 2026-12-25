@@ -16,13 +16,10 @@ export function NozzleField() {
   return printer ? <NozzleSize printerId={printer} grid/> : null;
 }
 
-const PLATE_SHORT: Record<string, string> = { 'Smooth Cool Plate': 'Cool Plate', 'Engineering Plate': 'Engineering', 'Smooth High Temp Plate': 'High Temp',
-  'Smooth PEI Plate': 'Smooth PEI', 'Textured PEI Plate': 'Textured PEI', 'Textured Cool Plate': 'Textured Cool', 'Cool Plate (SuperTack)': 'SuperTack' };
-
 export function PlateTypeField({ bare = false }: { bare?: boolean }) {
   const setup = useStore((s) => plateSetup(s));
   if (!setup?.plates.length) return null;
-  const options = setup.plates.map((p) => ({ value: p.value, label: p.label, short: PLATE_SHORT[p.label] }));
+  const options = setup.plates.map((p) => ({ value: p.value, label: p.label }));
   const field = <Dropdown className="combo rail-plate-combo" aria-label="Build plate" value={setup.plate}
     onValueChange={(value) => void setBuildPlate(value)} options={options} />;
   return bare ? field : <div className="rail-row rail-plate">{field}</div>;}

@@ -73,6 +73,9 @@ function PrinterSummary() {
 function RailAction({glyph, label, disabled, onClick}: {glyph: GlyphName; label: string; disabled?: boolean; onClick(): void}) {
   return <button type="button" className="icon-btn rail-act" aria-label={label} disabled={disabled} onClick={onClick}><Glyph name={glyph}/></button>;
 }
+function RailEdit({label, disabled, onClick}: {label: string; disabled?: boolean; onClick(): void}) {
+  return <button type="button" className="rail-menu rail-edit" aria-label={label} disabled={disabled} onClick={onClick}>Edit</button>;
+}
 const edit = (type: PresetType, name?: string) => name && openSlideOutEditor(type, name);
 
 function PrinterSection() {
@@ -80,7 +83,7 @@ function PrinterSection() {
   const [failedCover, setFailedCover] = useState<string>();
   const cover = ready && machine ? printerCover(machine.vendor, machine.config, machine.model) : undefined;
   return <RailSection title="Printer" summary={<PrinterSummary/>} meta={ready && <><PrinterLive/><PrinterChangesMark/></>} actions={<>
-    <RailAction glyph="settings" label="Edit printer" disabled={!ready} onClick={() => edit('machine', name)}/>
+    <RailEdit label="Edit printer" disabled={!ready} onClick={() => edit('machine', name)}/>
     {ready && <SlotMenu/>}
   </>}>
     <div className="rail-row rail-printer">
@@ -185,7 +188,7 @@ function SlotRows() {
         </> : <PresetCombo type="filament" slot={at}/>}
         <span className="rail-tail">
           {mix ? <RailAction glyph="edit" label="Edit mixed filaments" onClick={() => setState({ appDialog: 'mixed' })}/>
-            : <><ChangesMark type="filament" slot={at} compact/><RailAction glyph="settings" label={`Edit ${name} filament`} disabled={!slots[at]} onClick={() => edit('filament', slots[at])}/></>}
+            : <><ChangesMark type="filament" slot={at} compact/><RailEdit label={`Edit ${name} filament`} disabled={!slots[at]} onClick={() => edit('filament', slots[at])}/></>}
           {removable && <RailAction glyph="trash" label={`Remove ${name}`} onClick={() => removeSlot(at)}/>}
         </span>
       </div>
@@ -255,7 +258,7 @@ export function Sidebar() {
     <ProfileLibraryNotice/>
     <PrinterSection/>
     {ready && <>
-      <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailAction glyph="settings" label="Edit print settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
+      <RailSection title="Print settings" summary={processName} className="process-section" meta={<ChangesMark type="process"/>} actions={<><ViewChoices/><RailEdit label="Edit print settings" disabled={!process} onClick={() => edit('process', process)}/><PresetActions type="process"/></>}>
         <div className="rail-row rail-row-wide"><PresetCombo type="process"/></div>
         <AutoInputs/>
         <div className="process-panel">{cached ? <SettingsSkeleton/> : <Suspense fallback={<SettingsSkeleton/>}><SettingsTab type="process" compact hidePreset/></Suspense>}</div>

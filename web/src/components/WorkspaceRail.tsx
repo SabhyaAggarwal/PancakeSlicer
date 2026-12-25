@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode, type PointerEvent } from 'react';
+import { Glyph } from './Glyph';
 import { setSettingsSheet, setSettingsSnap, useOverlayRail, usePhoneSheet, useSettingsSnap, type SettingsSnap } from '../workspace-sheet';
 
 const snaps: SettingsSnap[] = ['peek', 'full'];
@@ -87,7 +88,7 @@ export default function WorkspaceRail({ children }: { children: ReactNode }) {
             const direction = ['ArrowUp', 'ArrowRight'].includes(event.key) ? 1 : ['ArrowDown', 'ArrowLeft'].includes(event.key) ? -1 : 0;
             if (phone && direction) { event.preventDefault(); setSettingsSnap(snaps[Math.max(0, Math.min(snaps.length - 1, snaps.indexOf(snap) + direction))]); }
           }}><span className="workspace-sheet-grip" /><strong>Settings</strong><span className="workspace-sheet-caret" /></button>
-        {open && <button type="button" className="btn workspace-sheet-done" onClick={close}>Done</button>}
+        {open && <button type="button" className="icon-btn workspace-sheet-done" aria-label="Close settings" onClick={close}><Glyph name="close" size={14}/></button>}
       </header>}
       <div id="workspace-settings-body" className="workspace-settings-body" inert={overlay && !open} aria-hidden={overlay && !open || undefined}>{children}</div>
     </div>
