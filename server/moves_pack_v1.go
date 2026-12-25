@@ -628,7 +628,7 @@ func packModeV1(f io.ReadSeeker) (int, error) {
 	s.r.Reset(f)
 	s.left -= int(skip)
 	rows, _, err := s.block(nil, movePackBlock)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return 0, err
 	}
 	best, fewest := 0, math.MaxInt
