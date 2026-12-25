@@ -5139,6 +5139,12 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                    recycled.give(std::move(gcode));
                    return estimate;
                }) &
+           tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
+               [&processor, estimated](Estimate estimate) -> Estimate {
+                   processor.add_object_masses(*estimate);
+                   estimated();
+                   return estimate;
+               }) &
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::parallel,
                [&processor](Estimate estimate) -> Estimate {
                    processor.estimate_motion(*estimate);
@@ -5156,15 +5162,18 @@ static auto output_filters(OutputStream &output_stream, RecycledBuffers &recycle
                }) &
            tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::serial_in_order,
                [&processor, spare_chunks](Estimate estimate) -> Estimate {
-                   processor.take_spare_move_chunks(max_spare_chunks, [&spare_chunks](Moves::Chunk &chunk) { return spare_chunks->try_pop(chunk); });
+                   if (GCodeProcessor::is_scanned(*estimate))
+                       processor.take_spare_move_chunks(max_spare_chunks, [&spare_chunks](Moves::Chunk &chunk) { return spare_chunks->try_pop(chunk); });
                    processor.commit(*estimate);
                    return estimate;
                }) &
+           tbb::make_filter<Estimate, Estimate>(slic3r_tbb_filtermode::parallel,
+               [&processor](Estimate estimate) -> Estimate {
+                   processor.place_moves(*estimate);
+                   return estimate;
+               }) &
            tbb::make_filter<Estimate, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&processor, estimated](Estimate estimate) {
-                   processor.add_object_masses(std::move(estimate));
-                   estimated();
-               });
+               [&processor](Estimate estimate) { processor.settle(*estimate); });
 }
 
 static auto cooling_filters(CoolingBuffer &cooling_buffer)

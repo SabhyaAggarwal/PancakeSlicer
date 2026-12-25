@@ -5,12 +5,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <cstring>
 #include <mutex>
-#include <optional>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -20,9 +21,12 @@ inline bool is_timed_move(EMoveType type) { return type == EMoveType::Extrude ||
 template<class T> class CarriedVector
 {
 public:
-    void start(size_t first_id, size_t room)
+    void start(size_t first_id, size_t room, size_t expected)
     {
         m_items.clear();
+        if (m_items.capacity() > 2 * (room + expected))
+            m_items = {};
+        m_items.reserve(room + expected);
         m_items.resize(room);
         m_first    = room;
         m_first_id = first_id;
@@ -52,10 +56,34 @@ private:
     size_t         m_first_id{ 0 };
 };
 
+template<class Buffer> class SpareBuffers
+{
+public:
+    Buffer take()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_buffers.empty())
+            return {};
+        Buffer buffer = std::move(m_buffers.back());
+        m_buffers.pop_back();
+        return buffer;
+    }
+    void give(Buffer &buffer)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_buffers.emplace_back(std::move(buffer));
+        buffer = {};
+    }
+
+private:
+    std::mutex          m_mutex;
+    std::vector<Buffer> m_buffers;
+};
+
 struct GCodeProcessor::Estimate
 {
-    using Move   = GCodeProcessorResult::MoveVertex;
-    using Blocks = std::array<CarriedVector<PlannedBlock>, 2>;
+    using Move  = GCodeProcessorResult::MoveVertex;
+    using State = GCodeProcessorResult::MoveState;
 
     struct Context
     {
@@ -67,20 +95,35 @@ struct GCodeProcessor::Estimate
         bool           nonplanar{ false };
     };
 
-    struct Step
+    struct Style
     {
-        AxisCoords   delta;
-        float        feedrate;
-        unsigned int move;
+        Move         move;
+        unsigned int context{ 0 };
+        bool         fixed_z{ false };
+    };
+
+    struct Record
+    {
+        AxisCoords   end;
+        float        mm3_per_mm;
+        unsigned int line_id;
         unsigned int g1_line_id;
         unsigned int remaining_internal_g1_lines;
-        unsigned int context;
+        unsigned int style;
         EMoveType    type;
+        bool         step : 1;
+        bool         step_on_previous : 1;
         bool         follows_block : 1;
-        bool         tool_change : 1;
-        bool         timed : 1;
         bool         arc_continuation : 1;
         bool         stealth_arc_continuation : 1;
+        bool         own_vertex : 1;
+    };
+
+    struct Jump
+    {
+        size_t     id;
+        AxisCoords start;
+        AxisCoords delta;
     };
 
     struct Flush
@@ -99,75 +142,158 @@ struct GCodeProcessor::Estimate
 
     struct Carried
     {
-        std::vector<Step>                         steps;
-        std::array<std::vector<PlannedBlock>, 2>  blocks;
-        std::vector<Move>                         moves;
-        std::vector<Vec3d>                        tips;
-        std::vector<Context>                      contexts;
-        std::vector<GCodeProcessorResult::MoveState> states;
-        size_t                                    first_move{ 0 };
+        std::vector<Record>                      records;
+        std::vector<Jump>                        jumps;
+        std::vector<Style>                       styles;
+        std::vector<Context>                     contexts;
+        std::vector<State>                       states;
+        std::array<std::vector<PlannedBlock>, 2> blocks;
+        std::vector<std::pair<size_t, float>>    speeds;
+        size_t                                   first_record{ 0 };
 
         void resume(GCodeProcessor &processor) const;
     };
 
     struct LookBack
     {
+        struct Step
+        {
+            AxisCoords delta;
+            float      feedrate;
+            EMoveType  type;
+            bool       follows_block;
+            Context    context;
+        };
         std::array<TimeMachine::State, 2> states;
         std::array<PlannedBlock, 2>       blocks;
         std::vector<Step>                 steps;
-        std::vector<Context>              contexts;
         bool                              after_tool_change{ false };
+    };
+
+    struct Result
+    {
+        std::array<float, 2> time{ 0.f, 0.f };
+        float                cruise_feedrate{ 0.f };
+        float                final_feedrate{ 0.f };
+        std::array<float, 2> changes{ 0.f, 0.f };
+        unsigned int         g1_line_id;
+        unsigned int         remaining_internal_g1_lines;
+        unsigned int         context;
+        EMoveType            type;
+        bool                 timed : 1;
+        bool                 arc_continuation : 1;
+        bool                 stealth_arc_continuation : 1;
+    };
+
+    class Deltas
+    {
+    public:
+        Deltas(const Estimate &estimate, size_t first)
+            : m_estimate(estimate)
+            , m_jump(std::lower_bound(estimate.jumps.begin(), estimate.jumps.end(), first, [](const Jump &jump, size_t id) { return jump.id < id; }))
+        {}
+        AxisCoords next(size_t id, const AxisCoords &start)
+        {
+            if (m_jump != m_estimate.jumps.end() && m_jump->id == id)
+                return (m_jump++)->delta;
+            AxisCoords        delta;
+            const AxisCoords &end = m_estimate.records[id].end;
+            for (size_t axis = 0; axis < delta.size(); ++axis)
+                delta[axis] = end[axis] - start[axis];
+            return delta;
+        }
+
+    private:
+        const Estimate                   &m_estimate;
+        std::vector<Jump>::const_iterator m_jump;
     };
 
     GCodeReader::ParsedBuffer buffer;
     size_t                    serial_from{ size_t(-1) };
     bool                      scanned{ false };
 
-    std::vector<Context>                         contexts;
-    std::vector<GCodeProcessorResult::MoveState> states;
-    CarriedVector<Step>                          steps;
-    CarriedVector<Move>                          moves;
-    CarriedVector<Vec3d>                         tips;
-    std::vector<Flush>                           flushes;
-    ExtrudedMasses                               masses;
-    LookBack                                     before;
+    CarriedVector<Record> records;
+    std::vector<Jump>     jumps;
+    std::vector<Style>    styles;
+    std::vector<Context>  contexts;
+    std::vector<State>    states;
+    std::vector<Flush>    flushes;
+    AxisCoords            start;
+    LookBack              before;
+    size_t                first_step{ 0 };
+    size_t                steps{ 0 };
 
-    Blocks                                  blocks;
-    std::array<TimeMachine::State, 2>       last_states;
-    bool                                    has_last_states{ false };
-    size_t                                  finished_moves{ 0 };
-    Carried                                 tail;
+    std::array<CarriedVector<PlannedBlock>, 2> blocks;
+    std::array<TimeMachine::State, 2>          last_states;
+    size_t                                     finished_records{ 0 };
+    Carried                                    tail;
 
-    std::vector<Move>                 finished;
-    std::vector<Vec3d>                finished_tips;
-    std::array<std::vector<float>, 2> times;
-    std::vector<unsigned int>         finished_ids;
-    std::vector<unsigned int>         changed_states;
-    std::vector<unsigned int>         state_ids;
-    std::optional<float>              previous_feedrate;
+    std::vector<Result>                                  results;
+    std::vector<std::pair<size_t, float>>                speeds;
+    std::vector<unsigned int>                            changed_states;
+    ankerl::unordered_dense::map<uint64_t, unsigned int> temperature_states;
+    size_t                                               boundary{ 0 };
+    size_t                                               finished_moves{ 0 };
 
+    std::vector<unsigned int> state_ids;
+    size_t                    first_move{ 0 };
+    Move                     *previous_move{ nullptr };
+    std::vector<Move *>       move_chunks;
+    std::vector<JointPose *>  joint_chunks;
+
+    static Move     vertex(const GCodeProcessor &processor, const Record &record, const Style &style, const AxisCoords &delta);
+    static uint64_t temperature_key(unsigned int state, float temperature)
+    {
+        uint32_t bits;
+        std::memcpy(&bits, &temperature, sizeof(bits));
+        return uint64_t(state) << 32 | bits;
+    }
     void commit_times(GCodeProcessorResult &result, TimeMachine &machine, const Flush &flush, size_t mode, size_t first);
 };
 
 struct GCodeProcessor::Estimator
 {
-    static constexpr size_t CarriedSteps = TimeProcessor::Planner::refresh_threshold;
-    static constexpr size_t CarriedMoves = 2 * CarriedSteps;
+    static constexpr size_t       CarriedSteps   = TimeProcessor::Planner::refresh_threshold;
+    static constexpr size_t       CarriedRecords = 2 * CarriedSteps;
+    static constexpr unsigned int NoStyle        = static_cast<unsigned int>(-1);
 
-    std::mutex               mutex;
-    std::vector<EstimatePtr> spares;
+    struct Step
+    {
+        AxisCoords   delta;
+        unsigned int remaining_internal_g1_lines;
+        bool         pending{ false };
+        bool         moved{ false };
+        bool         on_previous{ false };
+        bool         follows_block{ false };
+        bool         arc_continuation{ false };
+        bool         stealth_arc_continuation{ false };
+    };
 
-    bool               serial{ false };
-    size_t             next_step{ 0 };
-    size_t             next_move{ 0 };
-    size_t             open_blocks{ 0 };
-    Vec3f              last_position{ Vec3f::Zero() };
-    bool               context_stale{ true };
-    Estimate::LookBack look_back;
-    ankerl::unordered_dense::map<GCodeProcessorResult::MoveState, unsigned int, MoveStateHash> state_ids;
-    std::array<unsigned int, 2> recent_states{ 0, 0 };
+    SpareBuffers<CarriedVector<Estimate::Record>> spare_records;
+    SpareBuffers<CarriedVector<PlannedBlock>>     spare_blocks;
+    SpareBuffers<std::vector<Estimate::Result>>   spare_results;
+
+    bool                         serial{ false };
+    size_t                       next_step{ 0 };
+    size_t                       next_record{ 0 };
+    size_t                       open_blocks{ 0 };
+    AxisCoords                   last_end;
+    Vec3f                        last_position{ Vec3f::Zero() };
+    unsigned int                 last_style{ NoStyle };
+    Step                         step;
+    bool                         context_stale{ true };
+    bool                         style_stale{ true };
+    float                        feedrate{ 0.f };
+    float                        width{ 0.f };
+    float                        height{ 0.f };
+    std::array<unsigned int, 15> styles;
+    Estimate::LookBack           look_back;
+    std::array<unsigned int, 2>  recent_states{ 0, 0 };
+    ankerl::unordered_dense::map<Estimate::State, unsigned int, MoveStateHash> state_ids;
 
     Estimate::Carried carried;
+
+    std::atomic<size_t> placed_moves{ 0 };
 };
 
 template<class Block> void plan_block_speeds(Block *blocks, size_t count)

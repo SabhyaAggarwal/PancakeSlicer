@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 namespace Slic3r {
@@ -108,30 +109,33 @@ void GCodeProcessor::TimeMachine::SpeedChange::place(GCodeProcessorResult::MoveV
     move.timing_only = true;
 }
 
-size_t GCodeProcessor::TimeMachine::find_speed_changes(const PlannedBlock& block, const Trapezoid& trapezoid, const GCodeProcessorResult::MoveVertex& from,
-                                                       const GCodeProcessorResult::MoveVertex& to, float from_temperature, float to_temperature,
-                                                       std::array<SpeedChange, 2>& changes)
+GCodeProcessor::TimeMachine::SpeedChange GCodeProcessor::TimeMachine::speed_change(const GCodeProcessorResult::MoveVertex& from, const GCodeProcessorResult::MoveVertex& to,
+                                                                                 float from_temperature, float to_temperature, float t)
 {
-    size_t count = 0;
     const bool interpolate = from.type == to.type;
-    const auto add = [&](float t) {
-        const Vec3f position = from.position + t * (to.position - from.position);
-        if ((position - from.position).norm() > EPSILON &&
-            (position - to.position).norm() > EPSILON) {
-            SpeedChange& change = changes[count++];
-            change.position = position;
-            change.delta_extruder = interpolate ? lerp(from.delta_extruder, to.delta_extruder, t) : to.delta_extruder;
-            change.width = interpolate ? lerp(from.width, to.width, t) : to.width;
-            change.height = interpolate ? lerp(from.height, to.height, t) : to.height;
-            change.temperature = interpolate ? lerp(from_temperature, to_temperature, t) : to_temperature;
-            change.fraction = t;
-        }
+    SpeedChange change;
+    change.position = from.position + t * (to.position - from.position);
+    change.delta_extruder = interpolate ? lerp(from.delta_extruder, to.delta_extruder, t) : to.delta_extruder;
+    change.width = interpolate ? lerp(from.width, to.width, t) : to.width;
+    change.height = interpolate ? lerp(from.height, to.height, t) : to.height;
+    change.temperature = interpolate ? lerp(from_temperature, to_temperature, t) : to_temperature;
+    change.fraction = t;
+    return change;
+}
+
+std::array<float, 2> GCodeProcessor::TimeMachine::speed_change_fractions(const PlannedBlock& block, const Trapezoid& trapezoid, const Vec3f& from, const Vec3f& to)
+{
+    std::array<float, 2> fractions{ 0.0f, 0.0f };
+    const auto add = [&](size_t index, float t) {
+        const Vec3f position = from + t * (to - from);
+        if ((position - from).norm() > EPSILON && (position - to).norm() > EPSILON)
+            fractions[index] = t;
     };
     if (EPSILON < trapezoid.accelerate_until && trapezoid.accelerate_until < block.distance - EPSILON)
-        add(trapezoid.accelerate_until / block.distance);
+        add(0, trapezoid.accelerate_until / block.distance);
     if (trapezoid.deceleration_distance(block.distance) > EPSILON && trapezoid.decelerate_after > trapezoid.accelerate_until + EPSILON)
-        add(trapezoid.decelerate_after / block.distance);
-    return count;
+        add(1, trapezoid.decelerate_after / block.distance);
+    return fractions;
 }
 
 float GCodeProcessor::MotionSettings::axis_jerk_with_jd(size_t mode, Axis axis, float acceleration) const
@@ -502,7 +506,37 @@ GCodeProcessor::PlannedBlock GCodeProcessor::MotionSettings::plan(size_t mode, c
     return block;
 }
 
-void GCodeProcessor::add_step(EMoveType type, const AxisCoords& delta, size_t move, unsigned int remaining_internal_g1_lines, bool arc)
+void GCodeProcessor::add_step(const AxisCoords& delta, unsigned int remaining_internal_g1_lines, bool arc)
+{
+    Estimator& scan = *m_estimator;
+    scan.step.delta = delta;
+    scan.step.remaining_internal_g1_lines = remaining_internal_g1_lines;
+    scan.step.pending = true;
+    scan.step.moved = m_end_position[Z] - m_start_position[Z] != delta[Z];
+    scan.step.on_previous = false;
+    scan.step.follows_block = scan.open_blocks > 0;
+    scan.step.arc_continuation = arc && !m_arc_first_block;
+    scan.step.stealth_arc_continuation = arc;
+    if (arc)
+        m_arc_first_block = false;
+    ++m_scan->steps;
+    if (++scan.open_blocks > TimeProcessor::Planner::refresh_threshold)
+        add_flush(TimeProcessor::Planner::queue_size, 0.0f, EMoveType::Noop);
+}
+
+void GCodeProcessor::add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type)
+{
+    size_t& open_blocks = m_estimator->open_blocks;
+    if (open_blocks < 2 && additional_time <= 0.0f)
+        return;
+    const bool synchronize_at_end = m_result.nonplanar && additional_time > 0.0f && target_move_type == EMoveType::Noop && open_blocks > keep_last_n_blocks;
+    m_scan->flushes.push_back({ m_scan->first_step + m_scan->steps, m_scan->records.end_id(), m_scan->states.size(), open_blocks, keep_last_n_blocks,
+                                additional_time, target_move_type, synchronize_at_end, 0, 0 });
+    if (open_blocks >= 2)
+        open_blocks = keep_last_n_blocks;
+}
+
+unsigned int GCodeProcessor::add_style(EMoveType type, size_t axes)
 {
     Estimator& scan = *m_estimator;
     if (scan.context_stale || m_scan->contexts.empty()) {
@@ -520,38 +554,75 @@ void GCodeProcessor::add_step(EMoveType type, const AxisCoords& delta, size_t mo
         scan.context_stale = false;
     }
 
-    Estimate::Step step;
-    step.delta = delta;
-    step.feedrate = m_feedrate;
-    step.move = static_cast<unsigned int>(move);
-    step.g1_line_id = m_g1_line_id;
-    step.remaining_internal_g1_lines = remaining_internal_g1_lines;
-    step.context = static_cast<unsigned int>(m_scan->contexts.size() - 1);
-    step.type = type;
-    step.follows_block = scan.open_blocks > 0;
-    step.tool_change = type == EMoveType::Tool_change;
-    step.timed = false;
-    step.arc_continuation = arc && !m_arc_first_block;
-    step.stealth_arc_continuation = arc;
-    if (arc)
-        m_arc_first_block = false;
-    m_scan->steps.push_back(step);
-    ++scan.open_blocks;
-    if (!step.tool_change && scan.open_blocks > TimeProcessor::Planner::refresh_threshold)
-        add_flush(TimeProcessor::Planner::queue_size, 0.0f, EMoveType::Noop);
+    Estimate::Style style;
+    style.move.extrusion_role = m_extrusion_role;
+    style.move.extruder_id = static_cast<unsigned char>(get_filament_id());
+    style.move.cp_color_id = m_cp_color.current;
+    style.move.feedrate = m_feedrate;
+    style.move.width = m_width;
+    style.move.height = m_height;
+    style.move.layer_id = std::max<unsigned int>(1, m_layer_id) - 1;
+    style.move.state = intern_move_state(move_state(type, axes), true);
+    style.context = static_cast<unsigned int>(m_scan->contexts.size() - 1);
+    style.fixed_z = m_processing_start_custom_gcode && m_result.belt_tilt_angle == 0.f;
+    m_scan->styles.push_back(style);
+    return static_cast<unsigned int>(m_scan->styles.size() - 1);
 }
 
-void GCodeProcessor::add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type)
+void GCodeProcessor::add_record(EMoveType type, size_t axes)
 {
-    size_t& open_blocks = m_estimator->open_blocks;
-    if (open_blocks < 2 && additional_time <= 0.0f)
-        return;
-    const bool synchronize_at_end = m_result.nonplanar && additional_time > 0.0f && target_move_type == EMoveType::Noop && open_blocks > keep_last_n_blocks;
-    m_scan->flushes.push_back({ m_scan->steps.end_id(), m_scan->moves.end_id(), m_scan->states.size(), open_blocks, keep_last_n_blocks, additional_time, target_move_type,
-                                synchronize_at_end, 0, 0 });
-    if (open_blocks >= 2)
-        open_blocks = keep_last_n_blocks;
+    Estimator& scan = *m_estimator;
+    if (scan.style_stale || m_feedrate != scan.feedrate || m_width != scan.width || m_height != scan.height) {
+        scan.styles.fill(Estimator::NoStyle);
+        scan.style_stale = false;
+        scan.feedrate = m_feedrate;
+        scan.width = m_width;
+        scan.height = m_height;
+    }
+    unsigned int& style = scan.styles[(type == EMoveType::Travel ? 0 : type == EMoveType::Retract || type == EMoveType::Unretract ? 5 : 10) + axes];
+    if (style == Estimator::NoStyle)
+        style = add_style(type, axes);
+
+    Estimate::Record record;
+    record.own_vertex = false;
+    record.end = m_end_position;
+    record.mm3_per_mm = m_mm3_per_mm;
+    record.line_id = m_last_line_id;
+    record.g1_line_id = m_g1_line_id;
+    record.style = style;
+    record.type = type;
+    record.step = scan.step.pending && type != EMoveType::Seam;
+    record.step_on_previous = record.step && scan.step.on_previous;
+    record.follows_block = scan.step.follows_block;
+    record.arc_continuation = record.step && scan.step.arc_continuation;
+    record.stealth_arc_continuation = record.step && scan.step.stealth_arc_continuation;
+    record.remaining_internal_g1_lines = record.step ? scan.step.remaining_internal_g1_lines : 0;
+    if (m_start_position != scan.last_end || (record.step && (scan.step.moved || scan.step.on_previous))) {
+        Estimate::Jump jump{ m_scan->records.end_id(), m_start_position, scan.step.delta };
+        for (size_t axis = 0; !record.step && axis < 4; ++axis)
+            jump.delta[axis] = m_end_position[axis] - m_start_position[axis];
+        m_scan->jumps.push_back(jump);
+    }
+    if (type == EMoveType::Seam)
+        scan.step.on_previous = true;
+    else
+        scan.step.pending = false;
+    m_scan->records.push_back(record);
+    scan.last_end = m_end_position;
+    scan.last_style = style;
 }
+
+Vec3f GCodeProcessor::last_move_position() const
+{
+    if (!m_scan)
+        return m_result.moves.back().position;
+    if (m_estimator->last_style == Estimator::NoStyle)
+        return m_estimator->last_position;
+    const Estimate::Style& style = m_scan->styles[m_estimator->last_style];
+    return vertex_position(m_estimator->last_end, style.fixed_z, style.move.extruder_id);
+}
+
+bool GCodeProcessor::is_scanned(const Estimate& estimate) { return estimate.scanned; }
 
 void GCodeProcessor::start_estimator()
 {
@@ -559,51 +630,61 @@ void GCodeProcessor::start_estimator()
     Estimator& scan = *m_estimator;
     GCodeProcessorResult::Moves& moves = m_result.moves;
     const std::vector<TimeBlock>& open = m_time_processor.machines[0].blocks;
-    if (m_tool_kinematics || m_options_z_corrector.move_id() || moves.empty() ||
+    const size_t kept_moves = open.empty() ? moves.size() : std::min<size_t>(moves.size(), open.front().move_id);
+    if (m_tool_kinematics || m_options_z_corrector.move_id() || kept_moves == 0 ||
         std::any_of(open.begin(), open.end(), [](const TimeBlock& block) { return block.move_id == 0; })) {
         scan.serial = true;
         return;
     }
 
     Estimate::Carried& carried = scan.carried;
-    scan.next_move = moves.size();
+    scan.next_record = moves.size();
     scan.next_step = scan.open_blocks = open.size();
     scan.last_position = moves.back().position;
-    const size_t kept_moves = open.empty() ? moves.size() : std::min<size_t>(moves.size(), open.front().move_id);
-    carried.first_move = kept_moves - 1;
-    for (size_t i = carried.first_move; i < moves.size(); ++i) {
-        GCodeProcessorResult::MoveVertex& move = carried.moves.emplace_back(moves[i]);
-        carried.states.push_back(m_result.state(move));
-        move.state = static_cast<unsigned int>(carried.states.size() - 1);
-        if (keep_joints())
-            carried.tips.push_back(i < m_result.joints.size() ? m_result.joints[i].xyz : Vec3d::Zero());
-    }
-    for (const TimeBlock& block : open) {
-        Estimate::Context& context = carried.contexts.emplace_back();
-        context.skippable_type = block.skippable_type;
-        context.layer_id = block.layer_id;
-        context.feed_interval = block.feed_interval;
-        context.prepare_stage = block.prepare_stage;
-        context.nonplanar = block.nonplanar;
-        Estimate::Step& step = carried.steps.emplace_back();
-        step.move = block.move_id;
-        step.g1_line_id = block.g1_line_id;
-        step.remaining_internal_g1_lines = block.remaining_internal_g1_lines;
-        step.context = static_cast<unsigned int>(carried.contexts.size() - 1);
-        step.type = block.move_type;
-        step.arc_continuation = block.arc_continuation;
+    scan.last_end.fill(std::numeric_limits<double>::max());
+    scan.placed_moves = kept_moves;
+    carried.first_record = kept_moves - 1;
+    for (size_t i = carried.first_record; i < moves.size(); ++i) {
+        Estimate::Style& style = carried.styles.emplace_back();
+        style.move = moves[i];
+        style.move.state = static_cast<unsigned int>(carried.states.size());
+        style.context = static_cast<unsigned int>(carried.contexts.size());
+        carried.states.push_back(m_result.state(moves[i]));
+        carried.contexts.emplace_back();
+        Estimate::Record record{};
+        record.style = static_cast<unsigned int>(carried.styles.size() - 1);
+        record.type = moves[i].type;
+        record.own_vertex = true;
+        if (i < m_result.joints.size())
+            for (size_t axis = 0; axis < 3; ++axis)
+                record.end[axis] = m_result.joints[i].xyz[axis];
+        carried.records.push_back(record);
     }
     for (size_t mode = 0; mode < 2; ++mode) {
         TimeMachine& machine = m_time_processor.machines[mode];
-        assert(!machine.enabled || machine.blocks.size() == open.size());
-        for (size_t i = 0; machine.enabled && i < machine.blocks.size(); ++i) {
-            carried.blocks[mode].push_back(machine.blocks[i]);
-            if (mode == 1)
-                carried.steps[i].stealth_arc_continuation = machine.blocks[i].arc_continuation;
-        }
         scan.look_back.states[mode] = machine.prev;
         if (!machine.blocks.empty())
             scan.look_back.blocks[mode] = machine.blocks.back();
+        assert(!machine.enabled || machine.blocks.size() == open.size());
+        for (const TimeBlock& block : machine.blocks) {
+            carried.blocks[mode].push_back(block);
+            const bool on_previous = moves[block.move_id].type == EMoveType::Seam;
+            Estimate::Record& record = carried.records[block.move_id + (on_previous ? 1 : 0) - carried.first_record];
+            record.step = true;
+            record.step_on_previous = on_previous;
+            record.g1_line_id = block.g1_line_id;
+            record.remaining_internal_g1_lines = block.remaining_internal_g1_lines;
+            if (mode == 0)
+                record.arc_continuation = block.arc_continuation;
+            else
+                record.stealth_arc_continuation = block.arc_continuation;
+            Estimate::Context& context = carried.contexts[carried.styles[record.style].context];
+            context.skippable_type = block.skippable_type;
+            context.layer_id = block.layer_id;
+            context.feed_interval = block.feed_interval;
+            context.prepare_stage = block.prepare_stage;
+            context.nonplanar = block.nonplanar;
+        }
     }
     for (TimeMachine& machine : m_time_processor.machines)
         machine.blocks.clear();
@@ -622,35 +703,60 @@ void GCodeProcessor::stop_estimator()
     settings_changed();
 }
 
+GCodeProcessorResult::MoveVertex GCodeProcessor::Estimate::vertex(const GCodeProcessor& processor, const Record& record, const Style& style, const AxisCoords& delta)
+{
+    Move move = style.move;
+    if (record.own_vertex)
+        return move;
+    move.gcode_id = record.line_id;
+    move.type = record.type;
+    move.position = processor.vertex_position(record.end, style.fixed_z, move.extruder_id);
+    move.delta_extruder = static_cast<float>(delta[E]);
+    move.mm3_per_mm = record.mm3_per_mm;
+    return move;
+}
+
 void GCodeProcessor::Estimate::Carried::resume(GCodeProcessor& processor) const
 {
     GCodeProcessorResult& result = processor.m_result;
-    const size_t offset = result.moves.size() - 1 - first_move;
-    for (size_t i = 1; i < moves.size(); ++i) {
-        result.moves.push_back(moves[i]);
-        result.moves.back().state = processor.intern_move_state(states[moves[i].state], false);
+    auto jump = std::upper_bound(jumps.begin(), jumps.end(), first_record, [](size_t id, const Jump& jump) { return id < jump.id; });
+    std::array<size_t, 2> next_block{ 0, 0 };
+    for (size_t i = 1; i < records.size(); ++i) {
+        const Record& record = records[i];
+        const Style& style = styles[record.style];
+        const Context& context = contexts[style.context];
+        AxisCoords delta;
+        for (size_t axis = 0; axis < 4; ++axis)
+            delta[axis] = record.end[axis] - records[i - 1].end[axis];
+        if (jump != jumps.end() && jump->id == first_record + i)
+            delta = (jump++)->delta;
+        result.moves.push_back(vertex(processor, record, style, delta));
+        result.moves.back().state = processor.intern_move_state(states[style.move.state], false);
         if (processor.keep_joints()) {
             result.joints.resize(result.moves.size());
-            result.joints.back().xyz = tips[i];
+            result.joints.back().xyz = Vec3d(record.end[X], record.end[Y], record.end[Z]);
         }
-    }
-    for (size_t mode = 0; mode < 2; ++mode)
-        for (size_t i = 0; i < blocks[mode].size(); ++i) {
-            const Step& step = steps[i];
-            const Context& context = contexts[step.context];
+        if (!record.step)
+            continue;
+        for (size_t mode = 0; mode < 2; ++mode) {
+            if (blocks[mode].empty())
+                continue;
             TimeBlock& block = processor.m_time_processor.machines[mode].blocks.emplace_back();
-            static_cast<PlannedBlock&>(block) = blocks[mode][i];
-            block.move_type = step.type;
+            static_cast<PlannedBlock&>(block) = blocks[mode][next_block[mode]++];
+            block.move_type = record.type;
             block.skippable_type = context.skippable_type;
-            block.move_id = static_cast<unsigned int>(step.move + offset);
-            block.g1_line_id = step.g1_line_id;
-            block.remaining_internal_g1_lines = step.remaining_internal_g1_lines;
+            block.move_id = static_cast<unsigned int>(result.moves.size() - (record.step_on_previous ? 2 : 1));
+            block.g1_line_id = record.g1_line_id;
+            block.remaining_internal_g1_lines = record.remaining_internal_g1_lines;
             block.layer_id = context.layer_id;
             block.feed_interval = context.feed_interval;
             block.prepare_stage = context.prepare_stage;
             block.nonplanar = context.nonplanar;
-            block.arc_continuation = mode == 0 ? step.arc_continuation : step.stealth_arc_continuation;
+            block.arc_continuation = mode == 0 ? record.arc_continuation : record.stealth_arc_continuation;
         }
+    }
+    for (const auto& [id, feedrate] : speeds)
+        result.moves[result.moves.size() + id - first_record - records.size()].actual_feedrate = feedrate;
 }
 
 GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer& buffer)
@@ -658,48 +764,30 @@ GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer
     if (!m_estimator)
         start_estimator();
     Estimator& scan = *m_estimator;
-    EstimatePtr estimate;
-    {
-        std::lock_guard<std::mutex> lock(scan.mutex);
-        if (!scan.spares.empty()) {
-            estimate = std::move(scan.spares.back());
-            scan.spares.pop_back();
-        }
-    }
-    if (!estimate)
-        estimate = std::make_shared<Estimate>();
+    EstimatePtr estimate = std::make_shared<Estimate>();
     Estimate& e = *estimate;
-    e.masses.styles.clear();
-    e.masses.runs.clear();
-    e.masses.moves.clear();
     e.scanned = !scan.serial;
-    e.serial_from = scan.serial ? 0 : size_t(-1);
     if (scan.serial) {
+        e.serial_from = 0;
         e.buffer = std::move(buffer);
         return estimate;
     }
 
-    e.contexts.clear();
-    e.flushes.clear();
-    e.states = { GCodeProcessorResult::MoveState() };
-    e.steps.start(scan.next_step, Estimator::CarriedSteps);
-    e.moves.start(scan.next_move, Estimator::CarriedMoves);
-    e.tips.start(scan.next_move, keep_joints() ? Estimator::CarriedMoves : 0);
-    for (size_t mode = 0; mode < 2; ++mode)
-        e.blocks[mode].start(scan.next_step, estimates(mode) ? Estimator::CarriedSteps : 0);
+    e.states.emplace_back();
+    e.start = scan.last_end;
     e.before = scan.look_back;
-    e.masses.moves.reserve(buffer.lines.size());
+    e.first_step = scan.next_step;
+    e.records = scan.spare_records.take();
+    e.records.start(scan.next_record, Estimator::CarriedRecords, buffer.lines.size());
+    scan.recent_states = { 0, 0 };
     scan.state_ids.clear();
     scan.state_ids.try_emplace(e.states.front(), 0u);
-    scan.recent_states = { 0, 0 };
+    scan.last_style = Estimator::NoStyle;
 
     {
-        const ScopeGuard done([this]() {
-            m_scan = nullptr;
-            m_deferred_masses = nullptr;
-        });
+        const ScopeGuard done([this]() { m_scan = nullptr; });
         m_scan = &e;
-        m_deferred_masses = &e.masses;
+        settings_changed();
         const auto needs_serial = [](const GCodeReader::GCodeLine& line) {
             const std::string_view cmd = line.cmd();
             const std::string_view raw = line.raw();
@@ -736,64 +824,73 @@ GCodeProcessor::EstimatePtr GCodeProcessor::scan_layer(GCodeReader::ParsedBuffer
                 ++line_id;
                 process_gcode_line(line, false);
             });
+        scan.last_position = last_move_position();
     }
     if (scan.serial)
         e.buffer = std::move(buffer);
 
-    scan.next_step = e.steps.end_id();
-    scan.next_move = e.moves.end_id();
+    scan.next_step = e.first_step + e.steps;
+    scan.next_record = e.records.end_id();
     Estimate::LookBack& look_back = scan.look_back;
-    if (e.steps.end_id() > e.steps.first_id())
-        look_back.after_tool_change = e.steps[e.steps.end_id() - 1].tool_change;
-    size_t first = e.steps.end_id();
-    for (size_t found = 0; first > e.steps.first_id() && found < 2;)
-        found += e.steps[--first].tool_change ? 0 : 1;
-    for (size_t id = first; id < e.steps.end_id(); ++id) {
-        if (e.steps[id].tool_change)
+    size_t first = e.records.end_id();
+    for (size_t seen = 0, found = 0; first > e.records.first_id() && found < 2;) {
+        const Estimate::Record& record = e.records[--first];
+        if (!record.step)
             continue;
-        if (look_back.steps.size() == 2) {
+        if (seen++ == 0)
+            look_back.after_tool_change = record.type == EMoveType::Tool_change;
+        found += record.type != EMoveType::Tool_change;
+    }
+    Estimate::Deltas deltas(e, first);
+    for (size_t id = first; id < e.records.end_id(); ++id) {
+        const Estimate::Record& record = e.records[id];
+        const AxisCoords delta = deltas.next(id, id == e.records.first_id() ? e.start : e.records[id - 1].end);
+        if (!record.step || record.type == EMoveType::Tool_change)
+            continue;
+        if (look_back.steps.size() == 2)
             look_back.steps.erase(look_back.steps.begin());
-            look_back.contexts.erase(look_back.contexts.begin());
-        }
-        look_back.steps.push_back(e.steps[id]);
-        look_back.contexts.push_back(e.contexts[e.steps[id].context]);
+        const Estimate::Style& style = e.styles[record.style];
+        look_back.steps.push_back({ delta, style.move.feedrate, record.type, record.follows_block, e.contexts[style.context] });
     }
     return estimate;
 }
 
 void GCodeProcessor::estimate_motion(Estimate& e) const
 {
-    e.has_last_states = false;
     if (!e.scanned)
         return;
-    const size_t begin = e.steps.first_id(), end = e.steps.end_id();
     for (size_t mode = 0; mode < 2; ++mode) {
         if (!estimates(mode))
             continue;
         std::array<TimeMachine::State, 2> states{ e.before.states[mode], e.before.states[mode] };
         TimeMachine::State *prev = &states[0], *curr = &states[1];
         PlannedBlock before = e.before.blocks[mode];
-        for (size_t i = 0; i < e.before.steps.size(); ++i) {
-            const Estimate::Step& step = e.before.steps[i];
-            before = e.before.contexts[i].motion.plan(mode, step.delta, step.feedrate, step.type, *prev, *curr, step.follows_block ? &before : nullptr);
+        for (const Estimate::LookBack::Step& step : e.before.steps) {
+            before = step.context.motion.plan(mode, step.delta, step.feedrate, step.type, *prev, *curr, step.follows_block ? &before : nullptr);
             std::swap(prev, curr);
         }
         if (e.before.after_tool_change)
             before = PlannedBlock();
         CarriedVector<PlannedBlock>& blocks = e.blocks[mode];
-        blocks.append(end - begin);
+        blocks = m_estimator->spare_blocks.take();
+        blocks.start(e.first_step, Estimator::CarriedSteps, e.steps);
         const PlannedBlock* prev_block = &before;
-        for (size_t id = begin; id < end; ++id) {
-            const Estimate::Step& step = e.steps[id];
-            PlannedBlock& block = blocks[id];
-            if (step.tool_change)
-                block = PlannedBlock();
+        Estimate::Deltas deltas(e, 0);
+        const AxisCoords* start = &e.start;
+        for (size_t id = e.records.first_id(); id < e.records.end_id(); ++id) {
+            const Estimate::Record& record = e.records[id];
+            const AxisCoords delta = deltas.next(id, *start);
+            start = &record.end;
+            if (!record.step)
+                continue;
+            if (record.type == EMoveType::Tool_change)
+                prev_block = &blocks.push_back(PlannedBlock());
             else {
-                block = e.contexts[step.context].motion.plan(mode, step.delta, step.feedrate, step.type, *prev, *curr, step.follows_block ? prev_block : nullptr);
+                const Estimate::Style& style = e.styles[record.style];
+                prev_block = &blocks.push_back(e.contexts[style.context].motion.plan(mode, delta, style.move.feedrate, record.type, *prev, *curr,
+                                                                                     record.follows_block ? prev_block : nullptr));
                 std::swap(prev, curr);
-                e.has_last_states = true;
             }
-            prev_block = &block;
         }
         e.last_states[mode] = *prev;
     }
@@ -804,19 +901,26 @@ void GCodeProcessor::plan_speeds(Estimate& e)
     if (!e.scanned)
         return;
     Estimate::Carried& carried = m_estimator->carried;
-    for (Estimate::Step& step : carried.steps)
-        step.context += static_cast<unsigned int>(e.contexts.size());
-    for (Estimate::Move& move : carried.moves)
-        move.state += static_cast<unsigned int>(e.states.size());
+    for (Estimate::Record& record : carried.records)
+        record.style += static_cast<unsigned int>(e.styles.size());
+    for (Estimate::Style& style : carried.styles) {
+        style.context += static_cast<unsigned int>(e.contexts.size());
+        style.move.state += static_cast<unsigned int>(e.states.size());
+    }
+    e.styles.insert(e.styles.end(), carried.styles.begin(), carried.styles.end());
     e.contexts.insert(e.contexts.end(), carried.contexts.begin(), carried.contexts.end());
     e.states.insert(e.states.end(), carried.states.begin(), carried.states.end());
-    e.steps.prepend(carried.steps);
-    e.moves.prepend(carried.moves);
-    e.tips.prepend(carried.tips);
+    e.jumps.insert(e.jumps.begin(), carried.jumps.begin(), carried.jumps.end());
+    e.speeds = carried.speeds;
+    e.records.prepend(carried.records);
     for (size_t mode = 0; mode < 2; ++mode)
-        e.blocks[mode].prepend(carried.blocks[mode]);
+        if (estimates(mode))
+            e.blocks[mode].prepend(carried.blocks[mode]);
 
-    size_t first = e.steps.first_id();
+    const size_t end_step = e.first_step + e.steps;
+    e.first_step = e.blocks[0].first_id();
+    e.steps = end_step - e.first_step;
+    size_t first = e.first_step;
     const Estimate::Flush* last_flush = nullptr;
     for (Estimate::Flush& flush : e.flushes) {
         assert(flush.count == flush.steps - first);
@@ -834,15 +938,30 @@ void GCodeProcessor::plan_speeds(Estimate& e)
         flush.finished = first;
     }
 
-    e.finished_moves = e.moves.end_id();
-    if (first < e.steps.end_id())
-        e.finished_moves = std::min<size_t>(e.finished_moves, e.steps[first].move);
+    size_t record = e.records.end_id();
+    const auto step_back = [&e, &record]() {
+        while (!e.records[--record].step) {}
+        return record - (e.records[record].step_on_previous ? 1 : 0);
+    };
+    e.finished_records = e.records.end_id();
+    for (size_t step = end_step; step > first; --step)
+        e.finished_records = step_back();
+    carried.first_record = e.finished_records - 1;
+    carried.speeds.clear();
+    if (last_flush != nullptr) {
+        const size_t last = step_back();
+        const PlannedBlock& block = e.blocks[0][first - 1];
+        if (last + 1 == e.finished_records && last + 1 < last_flush->moves && e.records[last + 1].type == EMoveType::Seam && is_timed_move(e.records[last].type))
+            carried.speeds.emplace_back(last + 1, block.final_speed(block.trapezoid()));
+    }
 
-    carried.first_move = e.finished_moves - 1;
-    e.moves.copy_from(carried.first_move, carried.moves);
-    e.steps.copy_from(first, carried.steps);
-    if (keep_joints())
-        e.tips.copy_from(carried.first_move, carried.tips);
+    e.records.copy_from(carried.first_record, carried.records);
+    carried.jumps.assign(std::lower_bound(e.jumps.begin(), e.jumps.end(), carried.first_record,
+                                          [](const Estimate::Jump& jump, size_t id) { return jump.id < id; }), e.jumps.end());
+    if (carried.first_record > e.records.first_id() && (carried.jumps.empty() || carried.jumps.front().id != carried.first_record)) {
+        const AxisCoords& start = e.records[carried.first_record - 1].end;
+        carried.jumps.insert(carried.jumps.begin(), { carried.first_record, start, Estimate::Deltas(e, carried.first_record).next(carried.first_record, start) });
+    }
     for (size_t mode = 0; mode < 2; ++mode)
         if (estimates(mode))
             e.blocks[mode].copy_from(first, carried.blocks[mode]);
@@ -858,16 +977,9 @@ void GCodeProcessor::plan_speeds(Estimate& e)
             index = static_cast<unsigned int>(to.size() - 1);
         }
     };
-    carry_used(carried.steps, [](Estimate::Step& step) -> unsigned int& { return step.context; }, e.contexts, carried.contexts);
-    carry_used(carried.moves, [](Estimate::Move& move) -> unsigned int& { return move.state; }, e.states, carried.states);
-
-    if (last_flush != nullptr) {
-        const size_t move = e.steps[first - 1].move;
-        if (move + 1 == e.finished_moves && move + 1 < last_flush->moves && e.moves[move + 1].type == EMoveType::Seam && is_timed_move(e.moves[move].type)) {
-            const PlannedBlock& block = e.blocks[0][first - 1];
-            carried.moves[1].actual_feedrate = block.final_speed(block.trapezoid());
-        }
-    }
+    carry_used(carried.records, [](Estimate::Record& record) -> unsigned int& { return record.style; }, e.styles, carried.styles);
+    carry_used(carried.styles, [](Estimate::Style& style) -> unsigned int& { return style.context; }, e.contexts, carried.contexts);
+    carry_used(carried.styles, [](Estimate::Style& style) -> unsigned int& { return style.move.state; }, e.states, carried.states);
 
     if (e.serial_from != size_t(-1))
         e.tail = std::move(carried);
@@ -877,152 +989,133 @@ void GCodeProcessor::finish_moves(Estimate& e) const
 {
     if (!e.scanned)
         return;
-    using Move = Estimate::Move;
-    e.finished.clear();
-    e.finished_tips.clear();
-    e.finished_ids.clear();
-    e.changed_states.clear();
-    e.previous_feedrate.reset();
-    for (std::vector<float>& times : e.times)
-        times.clear();
+    const bool stealth = estimates(1);
+    const size_t finished_steps = e.flushes.empty() ? e.first_step : e.flushes.back().finished;
+    e.results = m_estimator->spare_results.take();
+    e.results.clear();
+    if (e.results.capacity() > 2 * (finished_steps - e.first_step) + Estimator::CarriedSteps)
+        e.results = {};
+    e.results.reserve(finished_steps - e.first_step);
+    e.boundary = e.records.first_id();
+    e.finished_moves = e.finished_records - e.boundary - 1;
 
-    const bool stealth = estimates(1), with_tips = keep_joints();
-    size_t next_move = e.moves.first_id() + 1;
-    size_t seam = size_t(-1);
-    const Estimate::Flush* seam_flush = nullptr;
-    float seam_feedrate = 0.0f;
-    const auto add = [&](const Move& move, size_t id) {
-        e.finished.push_back(move);
-        if (with_tips)
-            e.finished_tips.push_back(e.tips[id]);
-    };
-    const auto add_unchanged = [&](size_t id) {
-        add(e.moves[id], id);
-        if (id == seam)
-            e.finished.back().actual_feedrate = seam_feedrate;
-    };
-    ankerl::unordered_dense::map<uint64_t, unsigned int> warmer_states;
     size_t known_states = e.states.size();
-    const auto state_at = [&](unsigned int state, float temperature) {
-        uint32_t bits;
-        std::memcpy(&bits, &temperature, sizeof(bits));
-        const auto [it, inserted] = warmer_states.try_emplace(uint64_t(state) << 32 | bits, static_cast<unsigned int>(e.states.size()));
+    const auto add_state = [&](unsigned int state, float temperature) {
+        const auto [it, inserted] = e.temperature_states.try_emplace(Estimate::temperature_key(state, temperature), static_cast<unsigned int>(e.states.size()));
         if (inserted) {
-            GCodeProcessorResult::MoveState changed = e.states[state];
+            Estimate::State changed = e.states[state];
             changed.temperature = temperature;
             e.states.push_back(changed);
         }
         if (it->second >= known_states)
             e.changed_states.push_back(it->second);
-        return it->second;
     };
 
-    size_t id = e.steps.first_id();
+    size_t step = e.first_step;
+    size_t id = e.records.first_id();
+    const Estimate::Flush* seam_flush = nullptr;
+    Estimate::Deltas deltas(e, id);
+    GCodeProcessorResult::MoveVertex from, to = Estimate::vertex(*this, e.records[id], e.styles[e.records[id].style], deltas.next(id, e.records[id].end));
     for (Estimate::Flush& flush : e.flushes) {
-        for (; id < flush.finished; ++id) {
-            Estimate::Step& step = e.steps[id];
-            for (; next_move < step.move; ++next_move)
-                add_unchanged(next_move);
-            ++next_move;
+        while (step < flush.finished) {
+            const Estimate::Record& record = e.records[++id];
+            const Estimate::Style& style = e.styles[record.style];
+            from = to;
+            to = Estimate::vertex(*this, record, style, deltas.next(id, e.records[id - 1].end));
+            if (!record.step)
+                continue;
 
-            const PlannedBlock& block = e.blocks[0][id];
+            const PlannedBlock& block = e.blocks[0][step];
             const Trapezoid trapezoid = block.trapezoid();
-            e.times[0].push_back(block.time(trapezoid));
-            Move move = e.moves[step.move];
-            move.time[0] = e.times[0].back();
+            Estimate::Result result;
+            result.time[0] = block.time(trapezoid);
             if (stealth) {
-                const PlannedBlock& stealth_block = e.blocks[1][id];
-                e.times[1].push_back(stealth_block.time(stealth_block.trapezoid()));
-                move.time[1] = e.times[1].back();
+                const PlannedBlock& stealth_block = e.blocks[1][step];
+                result.time[1] = stealth_block.time(stealth_block.trapezoid());
             }
-            if (step.move == seam)
-                move.actual_feedrate = seam_feedrate;
-            step.timed = is_timed_move(move.type);
-            if (step.timed) {
-                const Move& before = e.moves[step.move - 1];
-                if (!is_timed_move(before.type) && !(step.move - 1 == seam && seam_flush == &flush)) {
-                    if (e.finished.empty())
-                        e.previous_feedrate = block.feedrate_profile.entry;
-                    else
-                        e.finished.back().actual_feedrate = block.feedrate_profile.entry;
-                }
-                const float temperature = e.states[move.state].temperature;
-                std::array<TimeMachine::SpeedChange, 2> changes;
-                const size_t count = TimeMachine::find_speed_changes(block, trapezoid, before, move, e.states[before.state].temperature, temperature, changes);
-                for (size_t i = 0; i < count; ++i) {
-                    Move changed = move;
-                    changes[i].place(changed, trapezoid.cruise_feedrate, m_compact);
-                    if (changes[i].temperature != temperature)
-                        changed.state = state_at(move.state, changes[i].temperature);
-                    add(changed, step.move);
-                }
-                move.actual_feedrate = block.final_speed(trapezoid);
-                if (step.move + 1 < flush.moves && e.moves[step.move + 1].type == EMoveType::Seam) {
-                    seam = step.move + 1;
+            result.g1_line_id = record.g1_line_id;
+            result.remaining_internal_g1_lines = record.remaining_internal_g1_lines;
+            result.context = style.context;
+            result.type = record.type;
+            result.timed = !record.step_on_previous && is_timed_move(record.type);
+            result.arc_continuation = record.arc_continuation;
+            result.stealth_arc_continuation = record.stealth_arc_continuation;
+            if (result.timed) {
+                if (!is_timed_move(from.type) && !(seam_flush == &flush && e.speeds.back().first == id - 1))
+                    e.speeds.emplace_back(id - 1, block.feedrate_profile.entry);
+                result.cruise_feedrate = trapezoid.cruise_feedrate;
+                result.final_feedrate = block.final_speed(trapezoid);
+                result.changes = TimeMachine::speed_change_fractions(block, trapezoid, from.position, to.position);
+                const float from_temperature = e.states[from.state].temperature, to_temperature = e.states[to.state].temperature;
+                for (float change : result.changes)
+                    if (change != 0.0f) {
+                        ++e.finished_moves;
+                        if (from.type == to.type)
+                            if (const float temperature = lerp(from_temperature, to_temperature, change); temperature != to_temperature)
+                                add_state(to.state, temperature);
+                    }
+                if (id + 1 < flush.moves && id + 1 < e.finished_records && e.records[id + 1].type == EMoveType::Seam) {
+                    e.speeds.emplace_back(id + 1, result.final_feedrate);
                     seam_flush = &flush;
-                    seam_feedrate = move.actual_feedrate;
                 }
             }
-            e.finished_ids.push_back(static_cast<unsigned int>(e.finished.size()));
-            add(move, step.move);
+            e.results.push_back(result);
+            ++step;
         }
-        known_states         = e.states.size();
+        known_states = e.states.size();
         flush.changed_states = e.changed_states.size();
     }
-    for (; next_move < e.finished_moves; ++next_move)
-        add_unchanged(next_move);
+    for (CarriedVector<PlannedBlock>& blocks : e.blocks)
+        m_estimator->spare_blocks.give(blocks);
 }
 
 void GCodeProcessor::commit(Estimate& e)
 {
-    if (e.scanned) {
-        for (size_t mode = 0; mode < 2; ++mode)
-            if (estimates(mode) && e.has_last_states)
-                m_time_processor.machines[mode].prev = e.last_states[mode];
-        size_t first = e.steps.first_id();
-        for (const Estimate::Flush& flush : e.flushes) {
-            for (size_t mode = 0; mode < 2; ++mode)
-                if (estimates(mode))
-                    e.commit_times(m_result, m_time_processor.machines[mode], flush, mode, first);
-            first = flush.finished;
-        }
-
-        GCodeProcessorResult::Moves& moves = m_result.moves;
-        if (e.previous_feedrate)
-            moves.back().actual_feedrate = *e.previous_feedrate;
-        constexpr unsigned int unknown = static_cast<unsigned int>(-1);
-        e.state_ids.assign(e.states.size(), unknown);
-        const auto add_state = [&](size_t state) {
-            if (e.state_ids[state] == unknown)
-                e.state_ids[state] = intern_move_state(e.states[state], false);
-        };
-        size_t scanned_states = 0, changed_states = 0;
-        for (const Estimate::Flush& flush : e.flushes) {
-            for (; scanned_states < flush.states; ++scanned_states)
-                add_state(scanned_states);
-            for (size_t i = flush.changed_states; i > changed_states; --i)
-                add_state(e.changed_states[i - 1]);
-            changed_states = flush.changed_states;
-        }
-        for (; scanned_states < e.states.size(); ++scanned_states)
-            add_state(scanned_states);
-        for (const Estimate::Move& move : e.finished) {
-            moves.push_back(move);
-            moves.back().state = e.state_ids[move.state];
-        }
-        if (keep_joints())
-            for (size_t i = 0, first_joint = moves.size() - e.finished_tips.size(); i < e.finished_tips.size(); ++i) {
-                m_result.joints.resize(first_joint + i + 1);
-                m_result.joints.back().xyz = e.finished_tips[i];
-            }
-        if (m_compact)
-            archive_finished_moves(false);
-    }
-    if (e.serial_from == size_t(-1))
+    if (!e.scanned)
         return;
-    if (e.scanned)
-        e.tail.resume(*this);
-    process_serially(e);
+    for (size_t mode = 0; mode < 2; ++mode)
+        if (estimates(mode))
+            m_time_processor.machines[mode].prev = e.last_states[mode];
+    size_t first = e.first_step;
+    for (const Estimate::Flush& flush : e.flushes) {
+        for (size_t mode = 0; mode < 2; ++mode)
+            if (estimates(mode))
+                e.commit_times(m_result, m_time_processor.machines[mode], flush, mode, first);
+        first = flush.finished;
+    }
+
+    constexpr unsigned int unknown = static_cast<unsigned int>(-1);
+    e.state_ids.assign(e.states.size(), unknown);
+    const auto add_state = [&](size_t state) {
+        if (e.state_ids[state] == unknown)
+            e.state_ids[state] = intern_move_state(e.states[state], false);
+    };
+    size_t scanned_states = 0, changed_states = 0;
+    for (const Estimate::Flush& flush : e.flushes) {
+        for (; scanned_states < flush.states; ++scanned_states)
+            add_state(scanned_states);
+        for (size_t i = flush.changed_states; i > changed_states; --i)
+            add_state(e.changed_states[i - 1]);
+        changed_states = flush.changed_states;
+    }
+    for (; scanned_states < e.states.size(); ++scanned_states)
+        add_state(scanned_states);
+
+    if (m_compact)
+        archive_finished_moves(m_estimator->placed_moves.load(std::memory_order_acquire), false);
+    GCodeProcessorResult::Moves& moves = m_result.moves;
+    constexpr size_t chunk_size = GCodeProcessorResult::Moves::chunk_size;
+    static_assert(chunk_size == decltype(m_result.joints)::chunk_size);
+    e.first_move = moves.size();
+    e.previous_move = &moves.back();
+    moves.resize(e.first_move + e.finished_moves);
+    if (keep_joints())
+        m_result.joints.resize(moves.size());
+    for (size_t chunk = e.first_move / chunk_size * chunk_size; chunk < moves.size(); chunk += chunk_size) {
+        e.move_chunks.push_back(&moves[chunk]);
+        if (keep_joints())
+            e.joint_chunks.push_back(&m_result.joints[chunk]);
+    }
 }
 
 void GCodeProcessor::Estimate::commit_times(GCodeProcessorResult& result, TimeMachine& machine, const Flush& flush, size_t mode, size_t first)
@@ -1034,10 +1127,9 @@ void GCodeProcessor::Estimate::commit_times(GCodeProcessorResult& result, TimeMa
     }
     TimeMachine::AdditionalTimes additional_times = machine.take_additional_times(flush.synchronize_at_end ? 0.0f : flush.additional_time, flush.target_move_type);
     for (size_t id = first; id < flush.finished; ++id) {
-        const Step& step = steps[id];
+        Result& step = results[id - first_step];
         const Context& context = contexts[step.context];
-        const size_t index = id - steps.first_id();
-        const float own_time = times[mode][index];
+        const float own_time = step.time[mode];
         float block_time = own_time + machine.host_feed.stall(context.feed_interval, context.nonplanar,
                                                               mode == 0 ? step.arc_continuation : step.stealth_arc_continuation, machine.time);
         if (flush.synchronize_at_end && id + 1 == flush.finished)
@@ -1046,18 +1138,84 @@ void GCodeProcessor::Estimate::commit_times(GCodeProcessorResult& result, TimeMa
         machine.add_block_time(block_time, context.prepare_stage, context.layer_id);
         if (context.skippable_type != SkipType::stNone)
             result.skippable_part_time[context.skippable_type] += own_time;
-        if (block_time != own_time)
-            finished[finished_ids[index]].time[mode] = block_time;
+        step.time[mode] = block_time;
         if (mode != 0 || step.timed)
             machine.cache_line_time(step.g1_line_id, step.remaining_internal_g1_lines);
     }
     machine.m_additional_time_buffer.assign(additional_times.buffer.begin() + additional_times.next, additional_times.buffer.end());
 }
 
-void GCodeProcessor::process_serially(Estimate& e)
+void GCodeProcessor::place_moves(Estimate& e) const
 {
-    const ScopeGuard done([this]() { m_deferred_masses = nullptr; });
-    m_deferred_masses = &e.masses;
+    if (!e.scanned)
+        return;
+    constexpr size_t chunk_size = GCodeProcessorResult::Moves::chunk_size;
+    const bool with_joints = keep_joints();
+    size_t next = e.first_move % chunk_size;
+    const auto place = [&](const GCodeProcessorResult::MoveVertex& move, const AxisCoords& end) {
+        GCodeProcessorResult::MoveVertex& placed = e.move_chunks[next / chunk_size][next % chunk_size];
+        placed = move;
+        placed.state = e.state_ids[move.state];
+        if (with_joints) {
+            JointPose& joint = e.joint_chunks[next / chunk_size][next % chunk_size];
+            joint = JointPose();
+            joint.xyz = Vec3d(end[X], end[Y], end[Z]);
+        }
+        ++next;
+    };
+
+    size_t id = e.records.first_id();
+    auto speed = e.speeds.cbegin();
+    auto result = e.results.cbegin();
+    while (speed != e.speeds.cend() && speed->first == id)
+        ++speed;
+    Estimate::Deltas deltas(e, id);
+    GCodeProcessorResult::MoveVertex from, to = Estimate::vertex(*this, e.records[id], e.styles[e.records[id].style], deltas.next(id, e.records[id].end));
+    for (++id; id < e.finished_records; ++id) {
+        const Estimate::Record& record = e.records[id];
+        from = to;
+        to = Estimate::vertex(*this, record, e.styles[record.style], deltas.next(id, e.records[id - 1].end));
+        GCodeProcessorResult::MoveVertex move = to;
+        for (; speed != e.speeds.cend() && speed->first == id; ++speed)
+            move.actual_feedrate = speed->second;
+        const bool holds_next_step = id + 1 < e.records.end_id() && e.records[id + 1].step_on_previous;
+        if (holds_next_step || (record.step && !record.step_on_previous)) {
+            const Estimate::Result& step = *result++;
+            if (step.timed) {
+                const float from_temperature = e.states[from.state].temperature, to_temperature = e.states[to.state].temperature;
+                for (float t : step.changes)
+                    if (t != 0.0f) {
+                        const TimeMachine::SpeedChange change = TimeMachine::speed_change(from, to, from_temperature, to_temperature, t);
+                        GCodeProcessorResult::MoveVertex changed = to;
+                        change.place(changed, step.cruise_feedrate, m_compact);
+                        if (change.temperature != to_temperature)
+                            changed.state = e.temperature_states.find(Estimate::temperature_key(to.state, change.temperature))->second;
+                        place(changed, record.end);
+                    }
+                move.actual_feedrate = step.final_feedrate;
+            }
+            move.time = step.time;
+        }
+        place(move, record.end);
+    }
+    assert(next == e.first_move % chunk_size + e.finished_moves && result == e.results.cend());
+    m_estimator->spare_records.give(e.records);
+    m_estimator->spare_results.give(e.results);
+}
+
+void GCodeProcessor::settle(Estimate& e)
+{
+    if (e.scanned) {
+        for (const auto& [id, feedrate] : e.speeds)
+            if (id == e.boundary)
+                e.previous_move->actual_feedrate = feedrate;
+        m_estimator->placed_moves.store(e.first_move + e.finished_moves, std::memory_order_release);
+        if (e.serial_from != size_t(-1))
+            e.tail.resume(*this);
+    }
+    if (e.serial_from == size_t(-1))
+        return;
+
     settings_changed();
     size_t line_id = 0;
     GCodeReader::replay(e.buffer,
@@ -1079,14 +1237,35 @@ void GCodeProcessor::process_serially(Estimate& e)
             else
                 process_gcode_line(line, false);
         });
-    e.buffer = {};
 }
 
-void GCodeProcessor::add_object_masses(EstimatePtr estimate)
+void GCodeProcessor::add_object_masses(const Estimate& e)
 {
-    add_object_masses(estimate->masses);
-    std::lock_guard<std::mutex> lock(m_estimator->mutex);
-    m_estimator->spares.push_back(std::move(estimate));
+    if (!e.scanned)
+        return;
+    Estimate::Deltas deltas(e, 0);
+    auto jump = e.jumps.cbegin();
+    const AxisCoords* previous = &e.start;
+    unsigned int last_style = Estimator::NoStyle;
+    MassStyle style;
+    float area = 0.0f;
+    for (size_t id = e.records.first_id(); id < e.records.end_id(); ++id) {
+        const Estimate::Record& record = e.records[id];
+        const AxisCoords delta = deltas.next(id, *previous);
+        const AxisCoords& start = jump != e.jumps.cend() && jump->id == id ? (jump++)->start : *previous;
+        previous = &record.end;
+        if (record.type != EMoveType::Extrude)
+            continue;
+        const GCodeProcessorResult::MoveVertex& move = e.styles[record.style].move;
+        if (record.style != last_style) {
+            last_style = record.style;
+            style = mass_style(move.extruder_id, move.extrusion_role, move.height, move.layer_id);
+            area = filament_area(move.extruder_id);
+        }
+        const float volume = area * delta[E];
+        if (has_object_mass(move.extrusion_role, volume))
+            add_object_mass(style, Vec3d(start[X], start[Y], start[Z]) + style.offset, Vec3d(record.end[X], record.end[Y], record.end[Z]) + style.offset, volume);
+    }
 }
 
 }

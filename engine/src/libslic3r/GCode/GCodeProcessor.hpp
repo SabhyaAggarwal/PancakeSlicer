@@ -784,9 +784,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 void place(GCodeProcessorResult::MoveVertex& move, float actual_feedrate, bool compact) const;
             };
 
-            static size_t find_speed_changes(const PlannedBlock& block, const Trapezoid& trapezoid, const GCodeProcessorResult::MoveVertex& from,
-                                             const GCodeProcessorResult::MoveVertex& to, float from_temperature, float to_temperature,
-                                             std::array<SpeedChange, 2>& changes);
+            static std::array<float, 2> speed_change_fractions(const PlannedBlock& block, const Trapezoid& trapezoid, const Vec3f& from, const Vec3f& to);
+            static SpeedChange speed_change(const GCodeProcessorResult::MoveVertex& from, const GCodeProcessorResult::MoveVertex& to,
+                                            float from_temperature, float to_temperature, float t);
 
             struct ActualSpeedMove
             {
@@ -1228,33 +1228,13 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             int body{ -1 };
         };
         using MassLocator = std::function<MassLocation(const Vec3d &point, bool support)>;
-        struct ExtrudedMasses
+        struct MassStyle
         {
-            struct Style
-            {
-                Vec3d         offset;
-                Vec3d         half_height;
-                double        density;
-                float         height;
-                int           filament_id;
-                ExtrusionRole role;
-                size_t        layer;
-            };
-            struct Run
-            {
-                double start_x, start_y, start_z;
-                double end_z;
-                size_t style;
-                size_t count;
-            };
-            struct Move
-            {
-                double x, y;
-                float  volume;
-            };
-            std::vector<Style> styles;
-            std::vector<Run>   runs;
-            std::vector<Move>  moves;
+            Vec3d         offset;
+            Vec3d         half_height;
+            double        density;
+            ExtrusionRole role;
+            size_t        layer;
         };
 
     private:
@@ -1312,7 +1292,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         SkipType m_skippable_type{SkipType::stNone};
         int m_object_label_id{-1};
         MassLocator m_mass_locator;
-        ExtrudedMasses *m_deferred_masses{ nullptr };
         float m_print_z{0.0f};
         std::vector<float> m_remaining_volume;
         ExtruderTemps m_filament_nozzle_temp;
@@ -1473,7 +1452,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void plan_speeds(Estimate& estimate);
         void finish_moves(Estimate& estimate) const;
         void commit(Estimate& estimate);
-        void add_object_masses(EstimatePtr estimate);
+        void place_moves(Estimate& estimate) const;
+        void settle(Estimate& estimate);
+        void add_object_masses(const Estimate& estimate);
+        static bool is_scanned(const Estimate& estimate);
         template<typename TakeChunk> void take_spare_move_chunks(size_t count, TakeChunk take_chunk)
         {
             GCodeProcessorResult::Moves::Chunk chunk;
@@ -1638,20 +1620,24 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         const MotionSettings& motion_settings();
         bool estimates(size_t mode) const { return m_time_processor.machines[mode].enabled; }
         void settings_changed();
-        void add_step(EMoveType type, const AxisCoords& delta, size_t move, unsigned int remaining_internal_g1_lines, bool arc);
+        void add_step(const AxisCoords& delta, unsigned int remaining_internal_g1_lines, bool arc);
+        void add_record(EMoveType type, size_t axes);
+        unsigned int add_style(EMoveType type, size_t axes);
+        GCodeProcessorResult::MoveState move_state(EMoveType type, size_t axes);
+        float filament_area(int filament_id) const;
+        Vec3f vertex_position(const AxisCoords& end, bool fixed_z, unsigned char filament_id) const;
         void add_flush(size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type);
         void start_estimator();
         void stop_estimator();
-        void process_serially(Estimate& estimate);
         Vec3f last_move_position() const;
 
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
         unsigned int intern_move_state(const GCodeProcessorResult::MoveState &state, bool scanned);
-        void archive_finished_moves(bool is_final);
+        void archive_finished_moves(size_t end, bool is_final);
         bool keep_joints() const { return m_tool_kinematics != nullptr || m_keep_tips; }
-        void add_object_masses(const ExtrudedMasses& extruded);
-        void add_object_mass(int filament_id, float volume);
-        void add_object_mass(const ExtrudedMasses::Style &style, const Vec3d &start, const Vec3d &end, float volume);
+        static bool has_object_mass(ExtrusionRole role, float volume);
+        MassStyle mass_style(int filament_id, ExtrusionRole role, float height, size_t layer) const;
+        void add_object_mass(const MassStyle &style, const Vec3d &start, const Vec3d &end, float volume);
         void finalize_object_masses();
 
         void set_extrusion_role(ExtrusionRole role);
