@@ -826,6 +826,7 @@ indexed_triangle_set deform_mesh(const indexed_triangle_set &mesh, const LayerFi
     const double         max_2 = max_edge * max_edge;
     for (int pass = 0; pass < 16; ++pass) {
         std::unordered_map<uint64_t, int> mids;
+        mids.reserve(its.indices.size());
         auto split = [&](int a, int b) {
             const stl_vertex &va = its.vertices[size_t(a)], &vb = its.vertices[size_t(b)];
             return (va.z() > z0 || vb.z() > z0) && (va - vb).cast<double>().squaredNorm() > max_2;

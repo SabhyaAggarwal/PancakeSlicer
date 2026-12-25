@@ -96,10 +96,16 @@ ConformalLayerField::Column ConformalLayerField::column(const Vec2d &xy) const
     const double fx = std::clamp((xy.x() - m_origin.x()) / m_pitch, 0., double(m_nx - 1) - 1e-9);
     const double fy = std::clamp((xy.y() - m_origin.y()) / m_pitch, 0., double(m_ny - 1) - 1e-9);
     const size_t i = size_t(fx), j = size_t(fy);
+    const size_t idx0 = i * m_ny + j;
+    const Column &a = m_cols[idx0], &b = m_cols[idx0 + m_ny], &c = m_cols[idx0 + 1], &d = m_cols[idx0 + m_ny + 1];
+    if (a.omega == 0. && b.omega == 0. && c.omega == 0. && d.omega == 0.) {
+        Column out;
+        out.omega = 0.;
+        return out;
+    }
     const double tx = fx - double(i), ty = fy - double(j);
-    const Column &a = m_cols[i * m_ny + j], &b = m_cols[(i + 1) * m_ny + j], &c = m_cols[i * m_ny + j + 1],
-                 &d = m_cols[(i + 1) * m_ny + j + 1];
-    const double wa = (1. - tx) * (1. - ty), wb = tx * (1. - ty), wc = (1. - tx) * ty, wd = tx * ty;
+    const double one_tx = 1. - tx, one_ty = 1. - ty;
+    const double wa = one_tx * one_ty, wb = tx * one_ty, wc = one_tx * ty, wd = tx * ty;
     Column out;
     out.T     = wa * a.T + wb * b.T + wc * c.T + wd * d.T;
     out.c     = wa * a.c + wb * b.c + wc * c.c + wd * d.c;
@@ -133,9 +139,61 @@ double ConformalLayerField::lowest_ramp_floor() const
     return lo;
 }
 
-double ConformalLayerField::phi(const Vec3d &p) const { return this->column_phi(this->column(p.head<2>()), p.z()); }
+double ConformalLayerField::phi(const Vec3d &p) const
+{
+    const double fx = std::clamp((p.x() - m_origin.x()) / m_pitch, 0., double(m_nx - 1) - 1e-9);
+    const double fy = std::clamp((p.y() - m_origin.y()) / m_pitch, 0., double(m_ny - 1) - 1e-9);
+    const size_t i = size_t(fx), j = size_t(fy);
+    const size_t idx0 = i * m_ny + j;
+    const Column &a = m_cols[idx0], &b = m_cols[idx0 + m_ny], &c = m_cols[idx0 + 1], &d = m_cols[idx0 + m_ny + 1];
+    if ((a.omega == 0. && b.omega == 0. && c.omega == 0. && d.omega == 0.) ||
+        (p.z() <= a.zb && p.z() <= b.zb && p.z() <= c.zb && p.z() <= d.zb))
+        return p.z();
+    const double tx = fx - double(i), ty = fy - double(j);
+    const double one_tx = 1. - tx, one_ty = 1. - ty;
+    const double wa = one_tx * one_ty, wb = tx * one_ty, wc = one_tx * ty, wd = tx * ty;
+    Column out;
+    out.omega = wa * a.omega + wb * b.omega + wc * c.omega + wd * d.omega;
+    if (out.omega <= 0.)
+        return p.z();
+    out.zb = wa * a.zb + wb * b.zb + wc * c.zb + wd * d.zb;
+    if (p.z() <= out.zb)
+        return p.z();
+    out.T    = wa * a.T + wb * b.T + wc * c.T + wd * d.T;
+    out.L    = wa * a.L + wb * b.L + wc * c.L + wd * d.L;
+    out.d    = wa * a.d + wb * b.d + wc * c.d + wd * d.d;
+    out.tf   = wa * a.tf + wb * b.tf + wc * c.tf + wd * d.tf;
+    out.ease = wa * a.ease + wb * b.ease + wc * c.ease + wd * d.ease;
+    return this->column_phi(out, p.z());
+}
 
-double ConformalLayerField::z_at(const Vec2d &xy, double level) const { return this->column_z(this->column(xy), level); }
+double ConformalLayerField::z_at(const Vec2d &xy, double level) const
+{
+    const double fx = std::clamp((xy.x() - m_origin.x()) / m_pitch, 0., double(m_nx - 1) - 1e-9);
+    const double fy = std::clamp((xy.y() - m_origin.y()) / m_pitch, 0., double(m_ny - 1) - 1e-9);
+    const size_t i = size_t(fx), j = size_t(fy);
+    const size_t idx0 = i * m_ny + j;
+    const Column &a = m_cols[idx0], &b = m_cols[idx0 + m_ny], &c = m_cols[idx0 + 1], &d = m_cols[idx0 + m_ny + 1];
+    if ((a.omega == 0. && b.omega == 0. && c.omega == 0. && d.omega == 0.) ||
+        (level <= a.zb && level <= b.zb && level <= c.zb && level <= d.zb))
+        return level;
+    const double tx = fx - double(i), ty = fy - double(j);
+    const double one_tx = 1. - tx, one_ty = 1. - ty;
+    const double wa = one_tx * one_ty, wb = tx * one_ty, wc = one_tx * ty, wd = tx * ty;
+    Column out;
+    out.omega = wa * a.omega + wb * b.omega + wc * c.omega + wd * d.omega;
+    if (out.omega <= 0.)
+        return level;
+    out.zb = wa * a.zb + wb * b.zb + wc * c.zb + wd * d.zb;
+    if (level <= out.zb)
+        return level;
+    out.T    = wa * a.T + wb * b.T + wc * c.T + wd * d.T;
+    out.L    = wa * a.L + wb * b.L + wc * c.L + wd * d.L;
+    out.d    = wa * a.d + wb * b.d + wc * c.d + wd * d.d;
+    out.tf   = wa * a.tf + wb * b.tf + wc * c.tf + wd * d.tf;
+    out.ease = wa * a.ease + wb * b.ease + wc * c.ease + wd * d.ease;
+    return this->column_z(out, level);
+}
 
 namespace {
 
@@ -184,35 +242,53 @@ void nearest_source(const std::vector<char> &source, size_t nx, size_t ny, doubl
                 out[size_t(i * Near + j)] = std::hypot(double(i), double(j));
         return out;
     }();
-    const auto steps = [](long i, long j) {
+    const double *near_ptr = near_steps.data();
+    const auto steps = [near_ptr](long i, long j) {
         i = std::abs(i), j = std::abs(j);
-        return i < Near && j < Near ? near_steps[size_t(i * Near + j)] : std::hypot(double(i), double(j));
+        return i < Near && j < Near ? near_ptr[size_t(i * Near + j)] : std::hypot(double(i), double(j));
     };
-    nearest.assign(nx * ny, size_t(-1));
-    dist.assign(nx * ny, std::numeric_limits<double>::infinity());
-    std::vector<uint32_t> queue;
-    queue.reserve(nx * ny);
-    for (size_t k = 0; k < nx * ny; ++k)
-        if (source[k])
-            nearest[k] = k, dist[k] = 0., queue.push_back(uint32_t(k));
-    const uint32_t row = uint32_t(ny);
+    const size_t N = nx * ny;
+    nearest.assign(N, size_t(-1));
+    dist.assign(N, std::numeric_limits<double>::infinity());
+    std::vector<uint32_t> coord_i(N), coord_j(N);
+    struct QItem { uint32_t k, i, j; };
+    std::vector<QItem> queue;
+    queue.reserve(N);
+    for (size_t i = 0; i < nx; ++i) {
+        const size_t base = i * ny;
+        for (size_t j = 0; j < ny; ++j) {
+            const size_t k = base + j;
+            coord_i[k] = uint32_t(i);
+            coord_j[k] = uint32_t(j);
+            if (source[k]) {
+                nearest[k] = k;
+                dist[k] = 0.;
+                queue.push_back({ uint32_t(k), uint32_t(i), uint32_t(j) });
+            }
+        }
+    }
+    const long lnx = long(nx), lny = long(ny);
     for (size_t next = 0; next < queue.size(); ++next) {
-        const uint32_t k = queue[next];
-        const long i = long(k / row), j = long(k % row);
-        const size_t s = nearest[k];
-        const long   si = long(uint32_t(s) / row), sj = long(uint32_t(s) % row);
-        for (long di = -1; di <= 1; ++di)
-            for (long dj = -1; dj <= 1; ++dj) {
-                const long ii = i + di, jj = j + dj;
-                if ((di == 0 && dj == 0) || ii < 0 || jj < 0 || ii >= long(nx) || jj >= long(ny))
-                    continue;
-                const size_t q = size_t(ii) * ny + size_t(jj);
-                const double dd = g * steps(ii - si, jj - sj);
+        const QItem cur = queue[next];
+        const long i = long(cur.i), j = long(cur.j);
+        const size_t s = nearest[cur.k];
+        const long si = long(coord_i[s]), sj = long(coord_j[s]);
+        const long ii0 = std::max(0L, i - 1), ii1 = std::min(lnx - 1, i + 1);
+        const long jj0 = std::max(0L, j - 1), jj1 = std::min(lny - 1, j + 1);
+        for (long ii = ii0; ii <= ii1; ++ii) {
+            const size_t qbase = size_t(ii) * ny;
+            const long di_s = ii - si;
+            for (long jj = jj0; jj <= jj1; ++jj) {
+                if (ii == i && jj == j) continue;
+                const size_t q = qbase + size_t(jj);
+                const double dd = g * steps(di_s, jj - sj);
                 if (dd + 1e-9 < dist[q]) {
-                    dist[q] = dd, nearest[q] = s;
-                    queue.push_back(uint32_t(q));
+                    dist[q] = dd;
+                    nearest[q] = s;
+                    queue.push_back({ uint32_t(q), uint32_t(ii), uint32_t(jj) });
                 }
             }
+        }
     }
 }
 
@@ -380,30 +456,45 @@ std::shared_ptr<const ConformalLayerField> build_conformal_layer_field(const ind
         return std::make_pair(base + s_lo * wa, base + s_hi * wa);
     };
     auto envelopes = [&](const std::vector<size_t> &cells, int ci, std::vector<double> &up, std::vector<double> &dn) {
-        for (size_t k : cells) {
+        struct Nb { uint32_t q; double step; };
+        struct CellNb { uint32_t k; uint8_t n; Nb nb[8]; };
+        std::vector<CellNb> graph(cells.size());
+        for (size_t idx = 0; idx < cells.size(); ++idx) {
+            const size_t k = cells[idx];
             const auto [lo, hi] = bounds(k);
             up[k] = hi, dn[k] = lo;
+            CellNb &cn = graph[idx];
+            cn.k = uint32_t(k);
+            cn.n = 0;
+            const long i = long(k / ny), j = long(k % ny);
+            for (long di = -1; di <= 1; ++di)
+                for (long dj = -1; dj <= 1; ++dj) {
+                    const long ii = i + di, jj = j + dj;
+                    if ((di == 0 && dj == 0) || ii < 0 || jj < 0 || ii >= long(nx) || jj >= long(ny))
+                        continue;
+                    const size_t q = size_t(ii) * ny + size_t(jj);
+                    if (comp[q] == ci)
+                        cn.nb[cn.n++] = { uint32_t(q), step_of[di + 1][dj + 1] };
+                }
         }
+        const size_t nc = graph.size();
         for (int pass = 0; pass < 200; ++pass) {
             bool changed = false;
             for (int dir = 0; dir < 2; ++dir)
-                for (size_t idx = 0; idx < cells.size(); ++idx) {
-                    const size_t k = cells[dir == 0 ? idx : cells.size() - 1 - idx];
-                    const long   i = long(k / ny), j = long(k % ny);
-                    for (long di = -1; di <= 1; ++di)
-                        for (long dj = -1; dj <= 1; ++dj) {
-                            const long ii = i + di, jj = j + dj;
-                            if ((di == 0 && dj == 0) || ii < 0 || jj < 0 || ii >= long(nx) || jj >= long(ny))
-                                continue;
-                            const size_t q = size_t(ii) * ny + size_t(jj);
-                            if (comp[q] != ci)
-                                continue;
-                            const double step = step_of[di + 1][dj + 1];
-                            if (up[q] + step < up[k] - 1e-9)
-                                up[k] = up[q] + step, changed = true;
-                            if (dn[q] - step > dn[k] + 1e-9)
-                                dn[k] = dn[q] - step, changed = true;
-                        }
+                for (size_t idx = 0; idx < nc; ++idx) {
+                    const CellNb &cn = graph[dir == 0 ? idx : nc - 1 - idx];
+                    const size_t k = cn.k;
+                    double uk = up[k], dk = dn[k];
+                    for (uint8_t m = 0; m < cn.n; ++m) {
+                        const size_t q = cn.nb[m].q;
+                        const double step = cn.nb[m].step;
+                        if (up[q] + step < uk - 1e-9)
+                            uk = up[q] + step, changed = true;
+                        if (dn[q] - step > dk + 1e-9)
+                            dk = dn[q] - step, changed = true;
+                    }
+                    up[k] = uk;
+                    dn[k] = dk;
                 }
             if (!changed)
                 break;
@@ -1013,6 +1104,8 @@ size_t layer_order_head_conflicts(const std::vector<FieldRoad> &roads, size_t la
         }
     if (kernel.empty())
         return 0;
+    std::sort(kernel.begin(), kernel.end(), [](const Reach &a, const Reach &b) { return a.h < b.h; });
+    const double kernel_min_h = kernel.front().h;
     struct Spot { size_t cell; double low, high; };
     std::vector<std::vector<const FieldRoad *>> laid(layers);
     for (const FieldRoad &rd : roads)
@@ -1053,16 +1146,27 @@ size_t layer_order_head_conflicts(const std::vector<FieldRoad> &roads, size_t la
     tbb::parallel_for(tbb::blocked_range<size_t>(0, chunks, 1), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t c = range.begin(); c < range.end(); ++c) {
             std::vector<double> &top = tops[c];
+            double top_max = none;
+            for (double v : top)
+                if (v > top_max) top_max = v;
+            const long lnx = long(nx), lny = long(ny);
             for (size_t k = chunk_begin(c); k < chunk_begin(c + 1); ++k) {
-                for (const Spot &s : spots[k])
-                    top[s.cell] = std::max(top[s.cell], s.high);
                 for (const Spot &s : spots[k]) {
+                    if (s.high > top[s.cell]) top[s.cell] = s.high;
+                    if (s.high > top_max) top_max = s.high;
+                }
+                for (const Spot &s : spots[k]) {
+                    const double thresh = s.low + head.contact_tolerance;
+                    if (top_max - kernel_min_h <= thresh)
+                        continue;
                     const long i = long(s.cell / ny), j = long(s.cell % ny);
                     for (const Reach &q : kernel) {
+                        if (top_max - q.h <= thresh)
+                            break;
                         const long ii = i + q.di, jj = j + q.dj;
-                        if (ii < 0 || jj < 0 || ii >= long(nx) || jj >= long(ny))
+                        if (ii < 0 || jj < 0 || ii >= lnx || jj >= lny)
                             continue;
-                        if (top[size_t(ii) * ny + size_t(jj)] - q.h > s.low + head.contact_tolerance) {
+                        if (top[size_t(ii) * ny + size_t(jj)] - q.h > thresh) {
                             ++conflicts[c];
                             break;
                         }
@@ -1270,42 +1374,128 @@ FieldOrder band_order_roads(std::vector<FieldRoad> &roads, size_t layers, double
                     parts[g].z.push_back(mean_z(e));
             if (std::count_if(sets.begin(), sets.end(), [](const ExtrusionEntitiesPtr &p) { return !p.empty(); }) > 1) {
                 constexpr double Reach = 0.55, Rise = 0.03;
-                const auto key = [](double x, double y) { return (int64_t(std::floor(x / Reach)) << 32) ^ (int64_t(std::floor(y / Reach)) & 0xffffffff); };
-                std::array<std::unordered_map<int64_t, std::vector<Vec3d>>, 4> pts;
-                for (size_t si = 0; si < 4; ++si)
+                constexpr double Reach2 = Reach * Reach;
+                constexpr double InvReach = 1. / Reach;
+                std::array<std::vector<Vec3d>, 4> raw_pts;
+                int ix0 = std::numeric_limits<int>::max(), ix1 = std::numeric_limits<int>::min();
+                int iy0 = std::numeric_limits<int>::max(), iy1 = std::numeric_limits<int>::min();
+                for (size_t si = 0; si < 4; ++si) {
+                    auto &dst = raw_pts[si];
                     for (const ExtrusionEntity *e : sets[si]) {
                         const auto &pl = static_cast<const ExtrusionPathConformal *>(e)->polyline.points;
                         for (size_t i = 1; i < pl.size(); ++i) {
                             const Vec3d a = unscale(pl[i - 1]), b = unscale(pl[i]);
                             const int   m = std::max(1, int(std::ceil((b - a).head<2>().norm() / 0.25)));
+                            const Vec3d d = b - a;
                             for (int j = 0; j <= m; ++j) {
-                                const Vec3d q = a + (b - a) * (double(j) / m);
-                                pts[si][key(q.x(), q.y())].push_back(q);
+                                const Vec3d q = a + d * (double(j) / m);
+                                dst.push_back(q);
+                                const int cx = int(std::floor(q.x() / Reach));
+                                const int cy = int(std::floor(q.y() / Reach));
+                                if (cx < ix0) ix0 = cx;
+                                if (cx > ix1) ix1 = cx;
+                                if (cy < iy0) iy0 = cy;
+                                if (cy > iy1) iy1 = cy;
                             }
                         }
                     }
-                const auto conflicts = [&](size_t a, size_t b) {
-                    size_t n = 0;
-                    for (const auto &[k, list] : pts[b])
-                        for (const Vec3d &q : list) {
+                }
+                const int64_t gnx = ix0 <= ix1 ? int64_t(ix1) - ix0 + 1 : 0;
+                const int64_t gny = iy0 <= iy1 ? int64_t(iy1) - iy0 + 1 : 0;
+                std::array<std::array<size_t, 4>, 4> c {};
+                if (gnx > 0 && gny > 0 && gnx * gny <= 262144) {
+                    const size_t ncells = size_t(gnx * gny);
+                    struct CellGrid {
+                        std::vector<uint32_t> begin;
+                        std::vector<double>   zmax;
+                        std::vector<Vec3d>    pts;
+                        double                all_zmax = -std::numeric_limits<double>::infinity();
+                    };
+                    std::array<CellGrid, 4> grids;
+                    for (size_t si = 0; si < 4; ++si) {
+                        const auto &src = raw_pts[si];
+                        if (src.empty()) continue;
+                        CellGrid &gr = grids[si];
+                        gr.begin.assign(ncells + 1, 0);
+                        gr.zmax.assign(ncells, -std::numeric_limits<double>::infinity());
+                        std::vector<uint32_t> cidx(src.size());
+                        for (size_t i = 0; i < src.size(); ++i) {
+                            const int cx = int(std::floor(src[i].x() / Reach)) - ix0;
+                            const int cy = int(std::floor(src[i].y() / Reach)) - iy0;
+                            const uint32_t slot = uint32_t(size_t(cx) * size_t(gny) + size_t(cy));
+                            cidx[i] = slot;
+                            ++gr.begin[slot + 1];
+                            if (src[i].z() > gr.zmax[slot]) gr.zmax[slot] = src[i].z();
+                            if (src[i].z() > gr.all_zmax) gr.all_zmax = src[i].z();
+                        }
+                        for (size_t k = 0; k < ncells; ++k) gr.begin[k + 1] += gr.begin[k];
+                        gr.pts.resize(src.size());
+                        std::vector<uint32_t> cur(gr.begin.begin(), gr.begin.end() - 1);
+                        for (size_t i = 0; i < src.size(); ++i)
+                            gr.pts[cur[cidx[i]]++] = src[i];
+                    }
+                    const auto conflicts = [&](size_t a, size_t b) {
+                        const CellGrid &ga = grids[a];
+                        size_t n = 0;
+                        for (const Vec3d &q : raw_pts[b]) {
+                            const double zlim = q.z() + Rise;
+                            if (ga.all_zmax <= zlim) continue;
                             bool hit = false;
-                            for (int dx = -1; dx <= 1 && !hit; ++dx)
-                                for (int dy = -1; dy <= 1 && !hit; ++dy)
-                                    if (auto it = pts[a].find(key(q.x() + dx * Reach, q.y() + dy * Reach)); it != pts[a].end())
-                                        for (const Vec3d &p : it->second)
-                                            if ((p - q).head<2>().squaredNorm() < Reach * Reach && p.z() > q.z() + Rise) {
-                                                hit = true;
-                                                break;
-                                            }
+                            for (int dx = -1; dx <= 1 && !hit; ++dx) {
+                                const int cx = int(std::floor((q.x() + dx * Reach) / Reach)) - ix0;
+                                if (cx < 0 || cx >= int(gnx)) continue;
+                                const size_t row = size_t(cx) * size_t(gny);
+                                for (int dy = -1; dy <= 1 && !hit; ++dy) {
+                                    const int cy = int(std::floor((q.y() + dy * Reach) / Reach)) - iy0;
+                                    if (cy < 0 || cy >= int(gny)) continue;
+                                    const size_t slot = row + size_t(cy);
+                                    if (ga.zmax[slot] <= zlim) continue;
+                                    const uint32_t e0 = ga.begin[slot], e1 = ga.begin[slot + 1];
+                                    for (uint32_t idx = e0; idx < e1; ++idx) {
+                                        const Vec3d &p = ga.pts[idx];
+                                        if (p.z() > zlim && (p - q).head<2>().squaredNorm() < Reach2) {
+                                            hit = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                             n += hit;
                         }
-                    return n;
-                };
-                std::array<std::array<size_t, 4>, 4> c {};
-                for (size_t x = 0; x < 4; ++x)
-                    for (size_t y = 0; y < 4; ++y)
-                        if (x != y && !sets[x].empty() && !sets[y].empty())
-                            c[x][y] = conflicts(x, y);
+                        return n;
+                    };
+                    for (size_t x = 0; x < 4; ++x)
+                        for (size_t y = 0; y < 4; ++y)
+                            if (x != y && !sets[x].empty() && !sets[y].empty())
+                                c[x][y] = conflicts(x, y);
+                } else {
+                    const auto key = [](double x, double y) { return (int64_t(std::floor(x / Reach)) << 32) ^ (int64_t(std::floor(y / Reach)) & 0xffffffff); };
+                    std::array<std::unordered_map<int64_t, std::vector<Vec3d>>, 4> pts;
+                    for (size_t si = 0; si < 4; ++si)
+                        for (const Vec3d &q : raw_pts[si])
+                            pts[si][key(q.x(), q.y())].push_back(q);
+                    const auto conflicts = [&](size_t a, size_t b) {
+                        size_t n = 0;
+                        for (const auto &[k, list] : pts[b])
+                            for (const Vec3d &q : list) {
+                                bool hit = false;
+                                for (int dx = -1; dx <= 1 && !hit; ++dx)
+                                    for (int dy = -1; dy <= 1 && !hit; ++dy)
+                                        if (auto it = pts[a].find(key(q.x() + dx * Reach, q.y() + dy * Reach)); it != pts[a].end())
+                                            for (const Vec3d &p : it->second)
+                                                if ((p - q).head<2>().squaredNorm() < Reach2 && p.z() > q.z() + Rise) {
+                                                    hit = true;
+                                                    break;
+                                                }
+                                n += hit;
+                            }
+                        return n;
+                    };
+                    for (size_t x = 0; x < 4; ++x)
+                        for (size_t y = 0; y < 4; ++y)
+                            if (x != y && !sets[x].empty() && !sets[y].empty())
+                                c[x][y] = conflicts(x, y);
+                }
                 std::array<size_t, 4> perm { 0, 1, 2, 3 }, best_perm = perm;
                 size_t best = std::numeric_limits<size_t>::max();
                 do {
