@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -357,6 +358,30 @@ func TestMCPPrinters(t *testing.T) {
 		t.Errorf("saved camera picture: %v", err)
 	}
 	rig.overHTTP(t, "").fails(t, "camera_snapshot", map[string]any{"printer": "office", "output_path": target}, "no_shared_files", "/api/v1/files")
+}
+
+func TestMCPVideoFrame(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg")
+	}
+	clip, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=15:duration=3", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "15",
+		"-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1").Output()
+	if err != nil {
+		t.Skipf("no H.264 encoder: %v", err)
+	}
+	endless, feed := io.Pipe()
+	defer endless.Close()
+	go feed.Write(clip)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, err := mcpVideoFrame(ctx, endless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if small, width, height := mcpShrink(raw, 160); width != 160 || height != 90 || len(small) == 0 {
+		t.Errorf("frame is %dx%d", width, height)
+	}
 }
 
 func TestMCPArguments(t *testing.T) {

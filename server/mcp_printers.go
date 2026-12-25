@@ -458,15 +458,19 @@ func mcpVideoFrame(ctx context.Context, video io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("this camera needs ffmpeg")
 	}
-	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-probesize", "500000", "-analyzeduration", "0", "-f", "mp4", "-i", "pipe:0",
-		"-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "pipe:1")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-probesize", "32768", "-analyzeduration", "0", "-f", "mp4", "-i", "pipe:0",
+		"-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-flush_packets", "1", "pipe:1")
 	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -474,11 +478,19 @@ func mcpVideoFrame(ctx context.Context, video io.Reader) ([]byte, error) {
 		io.Copy(in, video)
 		in.Close()
 	}()
-	err = cmd.Wait()
-	if out.Len() > 0 {
-		return out.Bytes(), nil
+	var picture []byte
+	chunk := make([]byte, 64<<10)
+	for {
+		n, err := out.Read(chunk)
+		if picture = append(picture, chunk[:n]...); bytes.HasSuffix(picture, []byte{0xff, 0xd9}) {
+			cancel()
+			cmd.Wait()
+			return picture, nil
+		}
+		if err != nil {
+			return nil, cmpErr(cmd.Wait(), errors.New("the video holds no picture"))
+		}
 	}
-	return nil, err
 }
 
 func mcpShrink(raw []byte, size int) ([]byte, int, int) {

@@ -395,6 +395,7 @@ var mcpAdvice = map[string]string{
 	"skip_every_object":             "printer_control action=cancel",
 	"hang_second_waiting_live":      "printer_status, then retry in a few seconds",
 	"bed_not_cleared":               "camera_snapshot to check the plate, then pass bed_cleared=true",
+	"library_invalid":               "library action=record shows the profile it names",
 	"last_admin":                    "revoke the other tokens first",
 	"print_mismatch":                "ask the user, then pass the problem text in accept",
 	"print_incompatible":            "slice_model for this printer",
@@ -437,6 +438,9 @@ func mcpAdvise(tool string, args mcpArgs, err error) error {
 		p.Next = mcpAdvice["printer_network_off"]
 	default:
 		p.Next = mcpAdvice[p.Code]
+	}
+	if p.Next == "" && p.Status >= 500 && !args.has("printer") {
+		p.Next = "settings action=logs, or try again"
 	}
 	if p.Next == "" && args.has("printer") && (strings.HasPrefix(tool, "printer_") || strings.HasPrefix(tool, "camera_")) && tool != "printer_status" {
 		p.Next = "printer_status, or printer_credentials to talk to it directly"
