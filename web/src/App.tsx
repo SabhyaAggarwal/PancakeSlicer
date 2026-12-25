@@ -307,7 +307,7 @@ export default function App() {
       setDragOver(false);
       if (!accepts(e) || e.defaultPrevented) return;
       e.preventDefault();
-      void importFiles(e.dataTransfer!.files);
+      void importFiles(e.dataTransfer!.files, { entries: [...e.dataTransfer!.items].filter((i) => i.kind === 'file').map((i) => i.webkitGetAsEntry()) });
     };
     const events = { dragenter: enter, dragleave: leave, dragover: over, drop } as const;
     for (const [k, f] of Object.entries(events)) window.addEventListener(k, f as EventListener);
