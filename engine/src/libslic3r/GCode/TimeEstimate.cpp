@@ -868,7 +868,8 @@ void GCodeProcessor::plan_speeds(Estimate& e)
     for (size_t step = end_step; step > first; --step)
         e.finished_records = step_back();
     carried.first_record = e.finished_records - 1;
-    carried.speeds.clear();
+    carried.speeds.erase(std::remove_if(carried.speeds.begin(), carried.speeds.end(), [&e](const auto& speed) { return speed.first < e.finished_records; }),
+                         carried.speeds.end());
     if (last_flush != nullptr) {
         const size_t last = step_back();
         const PlannedBlock& block = e.blocks[0][first - 1];
