@@ -23,6 +23,7 @@ import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, neares
 import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
 import type { DiskLink } from './plater/reimport';
+import { copiesIn } from './plater/object-names';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
 import { stepImportDialog, type StepImportOptions } from './components/StepImportDialog';
 import {
@@ -206,7 +207,7 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   const versions = await reimport.newVersions(added, opts.link);
   if (!task.current() || !canImport()) { added.forEach(dispose); task.done(); return imported; }
   if (opts.link && !versions.size) { added.forEach(dispose); task.done(); return imported; }
-  const fresh = added.filter((o) => !versions.has(o));
+  const fresh = added.filter((o) => !versions.has(o)).map((o) => ({ ...o, instances: Array.from({ length: copiesIn(o.name) }, (_, i) => (i ? { ...o.instances[0], id: newId() } : o.instances[0])) }));
   const simplified = added.flatMap((o) => o.simplification ? [o.simplification] : []);
   if (simplified.length) void import('./simplify/ui').then((m) => m.noteSimplified(simplified));
   const place = (list: PlateObject[]) => list.length && undoable(list.length > 1 ? 'Add objects' : 'Add object', () => setState((s) => {
@@ -231,13 +232,15 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
     const last = list[list.length - 1];
     return { objects, selected: { object: last.id, instance: last.instances[0].id, allInstances: true } };
   }));
-  const news = [...versions.keys()];
+  const news = [...versions.keys()], copies = fresh.filter((o) => o.instances.length > 1);
   const dated = [...getState().objects, ...getState().projectPlates.flatMap((p) => p.objects)].filter((o) => [...versions.values()].some((old) => old.has(o.source)));
   if (news.length) undoable('Update from file', () => { setState((s) => reimport.putVersions(s, versions, area)); place(fresh); });
   else place(fresh);
   const back = captureUndo();
   if (news.length) toast(dated.some((o) => o.paint) ? 'object_updated_paint' : 'object_updated', { name: news.length > 1 ? `${news.length} parts` : dated[0].name },
     { action: opts.link ? { label: 'Undo', run: back } : { label: 'Keep both', run: () => { if (back()) place([...news, ...fresh]); } } });
+  else if (copies.length) toast('copies_from_name', { n: copies.reduce((n, o) => n + o.instances.length, 0), value: copies.length > 1 ? 's' : '' },
+    { action: { label: copies.length > 1 ? 'One of each' : 'Only one', run: () => { if (back()) place(fresh.map((o) => ({ ...o, instances: [o.instances[0]] }))); } } });
   task.done();
   return imported + added.length;
 }

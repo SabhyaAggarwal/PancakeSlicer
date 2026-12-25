@@ -25,6 +25,7 @@ export const NOTICES = {
   opened: { kind: 'info', text: () => `Opened` },
   object_updated: { kind: 'info', text: (p: { name: Param }) => `Updated ${p.name}`, ms: 8000, interrupt: true },
   object_updated_paint: { kind: 'info', text: (p: { name: Param }) => `Updated ${p.name}`, step: 'Its painted supports, seams and colors were cleared.', ms: 12_000, interrupt: true },
+  copies_from_name: { kind: 'info', text: (p: { n: Param; value: Param }) => `Added ${p.n} copies, as in the file name${p.value}`, ms: 8000, interrupt: true },
   plate_locked: { kind: 'error', text: () => `This plate is locked`, step: "Click the lock icon next to the plate to unlock it first." },
   plate_full_theres_no: { kind: 'error', text: () => `The plate is full—there's no room for another copy!`, step: "Try scaling the model down, removing a few copies, or adding another plate." },
   plate_full_couldnt_fit: { kind: 'error', text: () => `The plate is full—couldn't fit any more copies!`, step: "Try scaling the model down, removing a few copies, or adding another plate." },
