@@ -20,11 +20,10 @@ static constexpr double MaxGap    = 5.;
 static constexpr int    MaxLevels = 3;
 static constexpr int    Full      = 250;
 
-Field::Field(const PrintObject &object, size_t region_id, double angle, const std::function<void()> &throw_if_canceled) : m_angle(angle)
+Field::Field(const PrintObject &object, size_t region_id, const Flow &flow, double angle, const std::function<void()> &throw_if_canceled) : m_angle(angle)
 {
     const PrintRegion       &region = object.printing_region(region_id);
     const PrintRegionConfig &config = region.config();
-    const Flow               flow   = region.flow(object, frInfill, object.config().layer_height);
     const int                rows   = std::max(1, config.fill_multiline.value);
     m_width   = rows * flow.width();
     m_spacing = rows * flow.spacing();

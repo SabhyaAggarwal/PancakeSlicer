@@ -1894,7 +1894,7 @@ FillAdaptiveTriangles::Fields PrintObject::prepare_adaptive_triangles_fields() c
             if (const PrintRegionConfig &config = this->printing_region(region_id).config();
                 config.sparse_infill_density > 0 && config.sparse_infill_density < 100 && config.sparse_infill_pattern == ipAdaptiveTriangles)
                 fields[region_id] = std::make_unique<FillAdaptiveTriangles::Field>(
-                    *this, region_id,
+                    *this, region_id, this->printing_region(region_id).flow(*this, frInfill, m_config.layer_height),
                     calculate_infill_rotation_angle(this, m_layers.front()->id(), config.infill_direction.value, config.sparse_infill_rotate_template.value),
                     [this]() { m_print->throw_if_canceled(); });
     return fields;

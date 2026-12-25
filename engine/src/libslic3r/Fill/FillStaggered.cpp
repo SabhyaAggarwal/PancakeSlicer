@@ -5,14 +5,11 @@
 #include "../ExtrusionEntity.hpp"
 #include "../ExtrusionEntityCollection.hpp"
 #include "../Layer.hpp"
-#include "../Nonplanar/ConformalShells.hpp"
-#include "../Nonplanar/Wave.hpp"
-#include "../Print.hpp"
+#include "../PrintConfig.hpp"
 #include "../Surface.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -25,7 +22,6 @@ namespace {
 constexpr int    Directions = 3;
 constexpr double SampleStep = 1.;
 constexpr double RampSlope  = 0.015;
-constexpr double PatchClear = 1.;
 
 struct Area
 {
@@ -59,35 +55,21 @@ ExPolygons not_shared(const Layer *layer, const Layer *other, int thickness, dou
     return here.empty() || there.empty() ? here : diff_ex(here, offset_ex(there, float(scale_(tolerance))));
 }
 
-double curved_ceiling(const PrintObject &object)
-{
-    double ceiling = std::numeric_limits<double>::max();
-    for (const Nonplanar::ConformalPatch &patch : object.conformal().patches)
-        ceiling = std::min(ceiling, patch.z_min - PatchClear);
-    for (const NonplanarSurface &surface : object.nonplanar_surfaces())
-        ceiling = std::min(ceiling, double(surface.stats.min.z) - PatchClear);
-    return ceiling;
-}
-
 }
 
 class StaggeredHeights
 {
 public:
-    StaggeredHeights(const Layer &layer, const PrintRegionConfig &config, int thickness, double height, double line_width, int families) : m_height(height)
+    StaggeredHeights(const Layer &layer, const PrintRegionConfig &config, std::optional<double> top, int thickness, double height, double line_width, int families) : m_height(height)
     {
-        const PrintObject  &object = *layer.object();
-        const PrintConfig  &print  = object.print()->config();
-        const NonplanarMode mode   = object.config().nonplanar_mode.value;
-        if ((mode != NonplanarMode::Off && !curved_tops_mode(mode)) || Nonplanar::wave_enabled(object) || config.zaa_enabled.value ||
-            print.spiral_mode.value || print.belt_printer.value || object.print()->extruders().size() > 1)
+        if (!top)
             return;
         const double highest = double(families - 1) / families;
         const bool   bricks  = !config.is_infill_first.value && config.brick_walls.value == BrickWalls::HalfLayer && 1.75 * height < line_width;
         m_lowest             = bricks ? 0.5 : 0.;
         m_step               = bricks ? 0.5 / (families - 1) : (config.nonplanar_sublayer_walls.value ? std::min(0.5, highest) : highest) / (families - 1);
         m_drop               = config.is_infill_first.value ? m_step * (families - 1) : 0.;
-        const double ceiling = curved_ceiling(object);
+        const double ceiling = *top;
         m_own.set(&layer, thickness, line_width, ceiling, bricks, m_drop > 0.);
         m_below.set(step(&layer, -thickness), thickness, line_width, ceiling, bricks, m_drop > 0.);
         m_reach = 0.5 * m_step * (families - 1) * std::max(m_own.room, m_below.room) / RampSlope;
@@ -290,7 +272,7 @@ void FillStaggered::fill_surface_extrusion(const Surface *surface, const FillPar
 
     const ExtrusionPath model(params.extrusion_role, params.flow.mm3_per_mm(), params.flow.width(), params.flow.height());
     if (!m_heights)
-        m_heights = std::make_shared<const StaggeredHeights>(*this->layer, *params.config, surface->thickness_layers, params.flow.height(), this->spacing, families);
+        m_heights = std::make_shared<const StaggeredHeights>(*this->layer, *params.config, this->ceiling, surface->thickness_layers, params.flow.height(), this->spacing, families);
     for (int family = 0; family < families; ++family) {
         if (lines[family].empty())
             continue;

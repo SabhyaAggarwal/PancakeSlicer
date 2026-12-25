@@ -1,3 +1,4 @@
+#include <limits>
 #include <optional>
 #include <algorithm>
 #include <assert.h>
@@ -21,8 +22,10 @@
 #include "../Geometry.hpp"
 #include "../Layer.hpp"
 #include "../Print.hpp"
+#include "../Nonplanar/ConformalShells.hpp"
 #include "../Nonplanar/CurvedTopsSurface.hpp"
 #include "../Nonplanar/Repair.hpp"
+#include "../Nonplanar/Wave.hpp"
 #include "../PrintConfig.hpp"
 #include "../Surface.hpp"
 
@@ -878,6 +881,22 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
 #endif
 }
 
+static std::optional<double> staggered_ceiling(const PrintObject &object, const PrintRegionConfig &region)
+{
+    const PrintConfig  &print = object.print()->config();
+    const NonplanarMode mode  = object.config().nonplanar_mode.value;
+    if ((mode != NonplanarMode::Off && !curved_tops_mode(mode)) || Nonplanar::wave_enabled(object) || region.zaa_enabled.value ||
+        print.spiral_mode.value || print.belt_printer.value || object.print()->extruders().size() > 1)
+        return std::nullopt;
+    constexpr double clear   = 1.;
+    double           ceiling = std::numeric_limits<double>::max();
+    for (const Nonplanar::ConformalPatch &patch : object.conformal().patches)
+        ceiling = std::min(ceiling, patch.z_min - clear);
+    for (const NonplanarSurface &surface : object.nonplanar_surfaces())
+        ceiling = std::min(ceiling, double(surface.stats.min.z) - clear);
+    return ceiling;
+}
+
 static std::optional<double> auto_top_angle(const LayerRegion &layerm, int surface_id, std::optional<double> level)
 {
     const double       spacing = layerm.flow(frTopSolidInfill).spacing();
@@ -1681,8 +1700,10 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
         else if (surface_fill.params.pattern == ipAdaptiveTriangles)
             dynamic_cast<FillAdaptiveTriangles::Filler *>(f.get())->field = this->object()->adaptive_triangles_field(surface_fill.region_id);
-        else if (auto *staggered = dynamic_cast<FillStaggered*>(f.get()))
-            staggered->layer = this;
+        else if (auto *staggered = dynamic_cast<FillStaggered*>(f.get())) {
+            staggered->layer   = this;
+            staggered->ceiling = staggered_ceiling(*this->object(), m_regions[surface_fill.region_id]->region().config());
+        }
         bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
         double link_max_length = 0.;
         if (! surface_fill.params.bridge) {

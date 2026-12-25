@@ -8,15 +8,6 @@
 
 namespace Slic3r {
 
-double support_span(const PrintObjectConfig &config)
-{
-    if (!config.support_strips.value || !config.enable_support.value || !is_auto(config.support_type.value) ||
-        config.support_on_build_plate_only.value || config.support_critical_regions_only.value || config.support_top_z_distance.value == 0. ||
-        config.support_style.value == smsNative)
-        return 0.;
-    return config.max_bridge_length.value > 0. ? config.max_bridge_length.value : 10.;
-}
-
 static Polygons strips_across_lines(const ExPolygon &roof, const Polygons &held, double angle, double span, double strip, double edge)
 {
     ExPolygon turned = roof;

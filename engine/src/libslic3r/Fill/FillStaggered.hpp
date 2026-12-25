@@ -4,6 +4,7 @@
 #include "FillRectilinear.hpp"
 
 #include <memory>
+#include <optional>
 
 namespace Slic3r {
 
@@ -13,7 +14,8 @@ class StaggeredHeights;
 class FillStaggered : public FillTriangles
 {
 public:
-    const Layer *layer = nullptr;
+    const Layer          *layer = nullptr;
+    std::optional<double> ceiling;
 
     Fill* clone() const override { return new FillStaggered(*this); }
     ~FillStaggered() override = default;

@@ -287,8 +287,6 @@ set(core_sources
     SLA/SupportPoint.hpp
     Support/BeltFloorContext.cpp
     Support/BeltFloorContext.hpp
-    Support/SupportStrips.cpp
-    Support/SupportStrips.hpp
     Surface.cpp
     Surface.hpp
     SurfaceCollection.cpp
@@ -562,6 +560,8 @@ set(libslic3r_sources
     Support/SupportParameters.hpp
     Support/SupportSpotsGenerator.cpp
     Support/SupportSpotsGenerator.hpp
+    Support/SupportStrips.cpp
+    Support/SupportStrips.hpp
     Support/TreeModelVolumes.cpp
     Support/TreeModelVolumes.hpp
     Support/TreeSupport.cpp

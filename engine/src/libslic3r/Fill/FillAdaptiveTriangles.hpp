@@ -23,7 +23,7 @@ namespace FillAdaptiveTriangles {
 class Field
 {
 public:
-    Field(const PrintObject &object, size_t region_id, double angle, const std::function<void()> &throw_if_canceled);
+    Field(const PrintObject &object, size_t region_id, const Flow &flow, double angle, const std::function<void()> &throw_if_canceled);
 
     Polylines lines(double z, const ExPolygon &expolygon) const;
 
