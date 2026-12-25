@@ -1465,6 +1465,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<BrickWalls>, brick_walls))
     ((ConfigOptionPercent, brick_wall_flow))
     ((ConfigOptionBool, reinforce_holes))
+    ((ConfigOptionBool, reinforce_feet))
     ((ConfigOptionFloat, minimum_sparse_infill_area))
     ((ConfigOptionInt, internal_solid_filament_id))
     ((ConfigOptionInt, top_surface_filament_id))

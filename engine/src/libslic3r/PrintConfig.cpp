@@ -7384,6 +7384,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
                       "plastic instead of air. Adds nothing where the walls are already that thick.");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("reinforce_feet", coBool);
+    def->label    = L("Reinforce the base of pins and ribs");
+    def->category = L("Strength");
+    def->tooltip  = L("Pins, bosses, ribs and uprights snap off where they meet the rest of the part, because the infill inside them is mostly "
+                      "air there. This prints the infill solid for 2 mm at that spot. For anything up to 16 mm thick that is taller than it is thick.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

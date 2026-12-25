@@ -12248,6 +12248,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "reinforce_feet": {
+    "key": "reinforce_feet",
+    "type": "Bool",
+    "label": "Reinforce the base of pins and ribs",
+    "full_label": "",
+    "tooltip": "Pins, bosses, ribs and uprights snap off where they meet the rest of the part, because the infill inside them is mostly air there. This prints the infill solid for 2 mm at that spot. For anything up to 16 mm thick that is taller than it is thick.",
+    "category": "Strength",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "post_process": {
     "key": "post_process",
     "type": "Strings",

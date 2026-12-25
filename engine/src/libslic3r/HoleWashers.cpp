@@ -30,6 +30,24 @@ Polygons washers_around_holes(const Layer &layer)
     return washers;
 }
 
+void print_solid(LayerRegion &layerm, const ExPolygons &solid)
+{
+    Surfaces surfaces;
+    for (Surface &surface : layerm.fill_surfaces.surfaces) {
+        if (surface.surface_type != stInternal) {
+            surfaces.emplace_back(std::move(surface));
+            continue;
+        }
+        for (ExPolygon &rest : diff_ex(ExPolygons{ surface.expolygon }, solid))
+            surfaces.emplace_back(surface, std::move(rest));
+        for (ExPolygon &ring : intersection_ex(ExPolygons{ surface.expolygon }, solid)) {
+            surfaces.emplace_back(surface, std::move(ring));
+            surfaces.back().surface_type = stInternalSolid;
+        }
+    }
+    layerm.fill_surfaces.surfaces = std::move(surfaces);
+}
+
 void reinforce_holes(PrintObject &object)
 {
     const LayerPtrs &layers = object.layers();
@@ -51,20 +69,7 @@ void reinforce_holes(PrintObject &object)
             solid = opening_ex(intersection_ex(solid, offset_ex(diff_ex(layers[k - 1]->lslices, sparse_below), 0.5f * line)), 0.25f * line);
             if (solid.empty())
                 continue;
-            Surfaces surfaces;
-            for (Surface &surface : layerm->fill_surfaces.surfaces) {
-                if (surface.surface_type != stInternal) {
-                    surfaces.emplace_back(std::move(surface));
-                    continue;
-                }
-                for (ExPolygon &rest : diff_ex(ExPolygons{ surface.expolygon }, solid))
-                    surfaces.emplace_back(surface, std::move(rest));
-                for (ExPolygon &ring : intersection_ex(ExPolygons{ surface.expolygon }, solid)) {
-                    surfaces.emplace_back(surface, std::move(ring));
-                    surfaces.back().surface_type = stInternalSolid;
-                }
-            }
-            layerm->fill_surfaces.surfaces = std::move(surfaces);
+            print_solid(*layerm, solid);
         }
     }
 }

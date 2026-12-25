@@ -135,6 +135,7 @@
 #include "ZRivets.hpp"
 #include "BrickWalls.hpp"
 #include "HoleWashers.hpp"
+#include "SolidFeet.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -688,6 +689,9 @@ void PrintObject::prepare_infill()
             layer->lslices_separated_component_ids = std::move(ids[i]);
         }
     }
+
+    reinforce_feet(*this);
+    m_print->throw_if_canceled();
 
     this->bridge_over_infill();
     m_print->throw_if_canceled();
@@ -2327,6 +2331,7 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth"
                    || opt_key == "reinforce_holes"
+                   || opt_key == "reinforce_feet"
                    || opt_key == "z_rivets"
                    || opt_key == "z_rivet_span") {
             steps.emplace_back(posPrepareInfill);
