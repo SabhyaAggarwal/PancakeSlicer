@@ -1,12 +1,9 @@
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS engine
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      build-essential cmake ninja-build autoconf automake libtool texinfo pkgconf nasm yasm gettext ccache \
-      libcurl4-openssl-dev libssl-dev libgl-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev libx11-dev libudev-dev \
-      libva-dev libjpeg-turbo8-dev liblzma-dev libxkbcommon-dev libwayland-dev wayland-protocols extra-cmake-modules \
-      libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libegl-dev ca-certificates git python3 \
+      build-essential cmake ninja-build pkgconf autoconf automake libtool texinfo nasm \
+      libfontconfig1-dev libfreetype-dev libx11-dev libjpeg-turbo8-dev liblzma-dev ca-certificates git python3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-ENV CCACHE_DISABLE=1
 COPY engine/deps engine/deps
 COPY engine/cmake engine/cmake
 COPY .github/scripts/build .github/scripts/build
