@@ -135,6 +135,8 @@ type movePacker struct {
 	near                     [3]int
 	prev                     moveRow
 	before                   uint32
+	prevBead                 float64
+	prevBeadW, prevBeadH     uint32
 	d                        [4][3]int
 	lastZ                    int
 	xyPick                   [16]packPick
@@ -267,6 +269,27 @@ func (m *moveCoder) finish() []byte {
 	return m.out[12:]
 }
 
+func (m *moveCoder) renorm() {
+	for m.width < 1<<24 {
+		m.width <<= 8
+		if m.low < 0xff000000 || m.low > math.MaxUint32 {
+			over := byte(m.low >> 32)
+			for ; m.carry > 0; m.carry-- {
+				m.out = append(m.out, m.cache+over)
+				m.cache = 0xff
+			}
+			m.cache = byte(m.low >> 24)
+		}
+		m.carry++
+		m.low = m.low & 0xffffff << 8
+		if m.width >= 1<<24 {
+			return
+		}
+		m.width <<= 8
+		m.shift()
+	}
+}
+
 func (m *moveCoder) bit(at, b int) {
 	s := m.probs[at]
 	p, n := s>>4, s&15
@@ -287,9 +310,8 @@ func (m *moveCoder) bit(at, b int) {
 		p -= p >> n
 	}
 	m.probs[at] = p<<4 | n
-	for m.width < 1<<24 {
-		m.width <<= 8
-		m.shift()
+	if m.width < 1<<24 {
+		m.renorm()
 	}
 }
 
@@ -423,7 +445,12 @@ func (m *movePacker) geometry(pr, r *moveRow) {
 	if same == 1 {
 		qv, ov = [3]uint32{twin.width, twin.height, twin.feed}, [3]uint32{from.width, from.height, from.feed}
 	}
-	bead := float64(float(r.height) * (float(r.width) - float64(float(r.height)*beadCorner)))
+	bead := m.prevBead
+	if r.width != m.prevBeadW || r.height != m.prevBeadH {
+		h := float(r.height)
+		bead = h * (float(r.width) - h*beadCorner)
+		m.prevBead, m.prevBeadW, m.prevBeadH = bead, r.width, r.height
+	}
 	now, was := [3]uint32{r.width, r.height, r.feed}, [3]uint32{pr.width, pr.height, pr.feed}
 	for k := range now {
 		m.value(k, now[k], was[k], qv[k], ov[k], key, (t*2+changed)*8, changed, same, t == 10 && bead > 0, bead)
@@ -1183,6 +1210,49 @@ func (s *moveSource) inside(i, k int) bool {
 	return true
 }
 
+func (m *moveTimer) scoreMotion(rows []moveRow) int {
+	missed := 0
+	for i := range rows {
+		r, p := &rows[i], &m.plans[i]
+		t := int(r.flags & 15)
+		if p.length > 0 {
+			v0 := float64(m.v) / 100
+			reach := float64(2 * p.accel * p.length)
+			low, high := math.Sqrt(max(0, float64(v0*v0)-reach)), math.Sqrt(float64(v0*v0)+reach)
+			guess := round(max(low, min(high, m.limits[i], p.speed)) * 100)
+			off := r.v - guess
+			if abs(off) <= 1+r.v/2000 {
+				off = 0
+			}
+			missed += bits.Len32(uint32(abs(off)))
+			rv := guess + off
+			v1 := float64(rv) / 100
+			top := max(v0, v1, min(p.cruise, math.Sqrt(float64(p.accel*p.length)+(float64(v0*v0)+float64(v1*v1))/2)))
+			if top <= 0 {
+				top = 0.01
+			}
+			at, n, _ := packMotion(p, v0, v1, top, t >= 8)
+			ok := r.fits(p, at, n) && (n == 0 || math.Abs(r.cruise-top) < 0.02+top*1e-3)
+			if !ok {
+				missed += 8
+				if r.inner > 0 {
+					top = r.cruise
+				}
+				top = float64(max(round(top*100), 1)) / 100
+				if p.x == 0 && p.y == 0 && p.z != 0 && r.inner > 0 && top > v0+1 && top > v1+1 && top < p.speed-1 {
+					if a := round((float64(top*top)-(float64(v0*v0)+float64(v1*v1))/2)/p.length/10) * 10; a > 0 {
+						m.zAccel = float64(a)
+					}
+				}
+			}
+			m.v = rv
+		} else {
+			m.v = r.v
+		}
+	}
+	return missed
+}
+
 func packMode(f io.ReadSeeker) (int, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return 0, err
@@ -1202,20 +1272,16 @@ func packMode(f io.ReadSeeker) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
 	best, fewest := 0, math.MaxInt
-	tried := make([]moveRow, len(rows))
-	m := newMoveTimer(0, s.defs)
+	m := &moveTimer{defs: s.defs, jx: 9, zAccel: 1e9}
 	for _, mode := range planModes {
-		copy(tried, rows)
-		for i := range tried {
-			tried[i].twin = -1
-		}
-		m.mode, m.v, m.rows, m.missed, m.last = mode, tried[0].v, 0, 0, packPlan{}
-		m.start()
-		m.plan(tried, &tried[0])
-		m.motion(tried)
-		if m.missed < fewest {
-			best, fewest = mode, m.missed
+		m.mode, m.v, m.last, m.jx, m.jz, m.je, m.zAccel = mode, rows[0].v, packPlan{}, 9, 0, 0, 1e9
+		m.plan(rows, &rows[0])
+		if score := m.scoreMotion(rows); score < fewest {
+			best, fewest = mode, score
 		}
 	}
 	return best, nil
@@ -1550,6 +1616,7 @@ func (m *movePacker) resetSegment(initProbs []uint32) {
 	m.rows, m.match, m.matched, m.trail = 0, -1, 0, 0
 	m.near = [3]int{}
 	m.prev, m.before = moveRow{}, 0
+	m.prevBead, m.prevBeadW, m.prevBeadH = 0, 0, 0
 	m.d = [4][3]int{}
 	m.lastZ = 0
 	m.xyPick = [16]packPick{}

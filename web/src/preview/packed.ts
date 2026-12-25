@@ -115,6 +115,9 @@ export class PackedMoves {
   private prZ = 0;
   private prDe = 0;
   private beforeFlags = 0;
+  private prevBead = 0;
+  private prevBeadW = 0;
+  private prevBeadH = 0;
 
   private d0 = 0; private d1 = 0; private d2 = 0;
   private d3 = 0; private d4 = 0;
@@ -243,6 +246,7 @@ export class PackedMoves {
     this.recentV0.reset(); this.recentV1.reset(); this.recentV2.reset();
     this.recentRetract.reset(); this.recentFlow.reset();
     this.cap0 = 0; this.cap1 = 0;
+    this.prevBead = 0; this.prevBeadW = 0; this.prevBeadH = 0;
     this.flow.fill(0);
     this.jx = 9; this.jz = 0; this.je = 0; this.zAccel = 1e9;
     this.lastX = 0; this.lastY = 0;
@@ -490,8 +494,14 @@ export class PackedMoves {
     const at = (t * 2 + changed) * 8;
     const width = this.value(0, this.prWidth, same ? this.hw[q] : 0, same ? this.hw[o] : 0, key, at, changed, same, 0);
     const height = this.value(1, this.prHeight, same ? this.hh[q] : 0, same ? this.hh[o] : 0, key, at, changed, same, 0);
-    const high = toFloat(height);
-    let bead = high * (toFloat(width) - high * BEAD_CORNER);
+    let bead = this.prevBead;
+    if (width !== this.prevBeadW || height !== this.prevBeadH) {
+      const high = toFloat(height);
+      bead = high * (toFloat(width) - high * BEAD_CORNER);
+      this.prevBead = bead;
+      this.prevBeadW = width;
+      this.prevBeadH = height;
+    }
     const feed = this.value(2, this.prFeed, same ? this.hf[q] : 0, same ? this.hf[o] : 0, key, at, changed, same, t === 10 && bead > 0 ? bead : 0);
     const diff = (width !== this.prWidth ? 1 : 0) | (height !== this.prHeight ? 2 : 0) | (feed !== this.prFeed ? 4 : 0) | (st !== this.prState ? 8 : 0);
     const line = this.prLine + (same ? this.hline[q] - this.hline[o] : 1) + this.num(c.line + (t * 64 + diff * 4 + changed * 2 + same) * NUM);
