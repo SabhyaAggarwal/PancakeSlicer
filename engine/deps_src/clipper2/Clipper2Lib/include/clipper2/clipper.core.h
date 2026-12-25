@@ -121,6 +121,9 @@ namespace Clipper2Lib {
         const double rest = value - static_cast<double>(whole);
         return whole + static_cast<T>(rest >= 0.5) - static_cast<T>(rest <= -0.5);
       }
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    if constexpr (std::is_same_v<T, int64_t> && std::is_floating_point_v<T2>)
+      return vcvtad_s64_f64(static_cast<double>(value));
 #endif
     return static_cast<T>(std::round(value));
   }
