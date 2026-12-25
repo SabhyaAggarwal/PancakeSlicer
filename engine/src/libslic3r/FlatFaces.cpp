@@ -19,7 +19,7 @@ void settle_flat_faces(PrintObject &object)
     if (object.print()->config().belt_printer.value)
         return;
     constexpr float Reach = 0.002f, MinArea = 1.f;
-    struct Face { float lo, hi, area; };
+    struct Face { float lo, hi, area; bool up; };
     std::vector<Face> faces;
     float top = 0.f;
     for (const ModelVolume *volume : object.model_object()->volumes) {
@@ -34,25 +34,24 @@ void settle_flat_faces(PrintObject &object)
                 top = std::max(top, hi);
             if (hi - lo < 2.f * Reach)
                 if (const Vec3f n = (b - a).cross(c - a); std::abs(n.z()) > 0.9999f * n.norm())
-                    faces.push_back({ lo, hi, 0.5f * n.norm() });
+                    faces.push_back({ lo, hi, 0.5f * n.norm(), n.z() > 0.f });
         }
     }
     std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) { return a.lo < b.lo; });
     for (Layer *layer : object.layers()) {
         const float z  = float(layer->slice_z);
-        float       lo = std::numeric_limits<float>::max(), hi = -lo, area = 0.f, below = 0.f;
+        float       lo = std::numeric_limits<float>::max(), hi = -lo;
+        float       below[2] = { 0.f, 0.f }, above[2] = { 0.f, 0.f };
         for (auto it = std::lower_bound(faces.begin(), faces.end(), z - 3.f * Reach, [](const Face &f, float v) { return f.lo < v; });
              it != faces.end() && it->lo <= z + Reach; ++it)
             if (it->hi >= z - Reach) {
                 lo = std::min(lo, it->lo);
                 hi = std::max(hi, it->hi);
-                area += it->area;
-                if (it->lo + it->hi < 2.f * z)
-                    below += it->area;
+                (it->lo + it->hi < 2.f * z ? below : above)[it->up] += it->area;
             }
-        if (area < MinArea || lo >= z || hi < z)
+        if (std::min(below[0], above[0]) + std::min(below[1], above[1]) < MinArea)
             continue;
-        layer->slice_z = hi >= top || below > 0.5f * area ? hi + Reach : lo - Reach;
+        layer->slice_z = hi >= top || below[0] + below[1] > above[0] + above[1] ? hi + Reach : lo - Reach;
     }
 }
 
