@@ -1426,7 +1426,7 @@ ExPolygons PerimeterGenerator::open_walls_for_bridges(const ExPolygon &island)
         return {};
 
     opened = union_(opened);
-    ExtrusionEntityCollection kept = clip_inner_perimeters_in_zone(walls, opened, 1);
+    ExtrusionEntityCollection kept = clip_inner_perimeters_in_zone(walls, PreparedClip(opened), get_extents(opened), 1);
     walls.swap(kept);
     if (this->gap_fill != nullptr && !this->gap_fill->entities.empty()) {
         append(opened, intersection(this->gap_fill->polygons_covered_by_width(10.f), m_bridged_gaps));
