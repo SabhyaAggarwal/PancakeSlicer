@@ -7599,7 +7599,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (key.compare(0, 10, "brick_wall") == 0 && !brick_walls) return true;
         if (key == "nonplanar_adaptive_bands" || key == "brim_perforated" || key == "reinforce_holes" || key == "widen_round_bottom" ||
             key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "seam_avoid_gaps" || key == "support_interface_cross" ||
-            key == "support_skip_small_gaps" || key == "grid_infill_turns" || key == "fine_detail_walls")
+            key == "support_skip_small_gaps" || key == "grid_infill_turns" || key == "fine_detail_walls" || key == "seam_in_threads")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

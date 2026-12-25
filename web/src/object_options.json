@@ -33,6 +33,7 @@
 "seam_position",
 "staggered_inner_seams",
 "seam_avoid_gaps",
+"seam_in_threads",
 "slice_closing_radius",
 "slicing_mode",
 "enable_support",

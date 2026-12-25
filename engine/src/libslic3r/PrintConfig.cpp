@@ -7881,6 +7881,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<SeamPosition>(spAligned));
 
+    def = this->add("seam_in_threads", coBool);
+    def->label = L("Hide seams in screw threads");
+    def->category = L("Quality");
+    def->tooltip = L("Put the seam at the bottom of the groove on bolts, nuts, jar lids and other printed threads, turning with it on every layer. "
+                     "Otherwise the seam climbs over the ridges, where its small bumps make threads bind. "
+                     "Everything else keeps the seam position set above.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("staggered_inner_seams", coBool);
     def->label = L("Staggered inner seams");
     def->category = L("Quality");

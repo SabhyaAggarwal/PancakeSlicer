@@ -1,0 +1,151 @@
+#include "ThreadSeams.hpp"
+
+#include "libslic3r/AABBTreeLines.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/libslic3r.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+#include <tbb/parallel_for.h>
+
+namespace Slic3r::SeamPlacerImpl {
+
+void sink_seams_into_threads(const PrintObject &po, std::vector<PrintObjectSeamData::LayerSeams> &layers)
+{
+    struct Groove {
+        Perimeter *perimeter;
+        size_t seam_index;
+        Vec3f seam;
+        Vec2f center;
+        float angle, depth, length;
+        int layers_to_crest;
+    };
+    constexpr double reach = 6.;
+    constexpr float shallowest = 0.2f;
+    using Outlines = std::vector<AABBTreeLines::LinesDistancer<Linef>>;
+    Outlines outsides(layers.size()), holes(layers.size());
+    std::vector<std::vector<Groove>> grooves(layers.size());
+    tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        ExPolygons outside, hole;
+        for (const ExPolygon &island : po.layers()[i]->lslices) {
+            outside.emplace_back(island.contour);
+            for (const Polygon &polygon : island.holes)
+                hole.emplace_back(polygon);
+        }
+        outsides[i] = AABBTreeLines::LinesDistancer<Linef>(to_unscaled_linesf(outside));
+        holes[i] = AABBTreeLines::LinesDistancer<Linef>(to_unscaled_linesf(hole));
+    });
+    tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        const std::vector<SeamCandidate> &points = layers[i].points;
+        for (size_t start = 0, end; start < points.size(); start = end) {
+            Perimeter &perimeter = points[start].perimeter;
+            end = perimeter.end_index;
+            const size_t count = end - start;
+            auto at = [&](size_t k) -> const SeamCandidate & { return points[start + k % count]; };
+            const Vec2f origin = at(0).position.head<2>();
+            std::vector<float> walked{ 0.f };
+            Vec2f center = Vec2f::Zero();
+            float area = 0.f, bend = 0.f;
+            bool painted = false;
+            for (size_t k = 0; k < count; ++k) {
+                const Vec2f a = at(k).position.head<2>() - origin, b = at(k + 1).position.head<2>() - origin;
+                area += 0.5f * cross2(a, b);
+                center += cross2(a, b) * (a + b) / 6.f;
+                walked.push_back(walked.back() + (b - a).norm());
+                bend += at(k).local_ccw_angle;
+                painted |= at(k).type != EnforcedBlockedSeamPoint::Neutral;
+            }
+            const float length = walked.back();
+            if (painted || perimeter.precise_seam_point || 4.f * float(PI) * area < 0.9f * length * length)
+                continue;
+            center = origin + center / area;
+
+            const bool is_hole = bend < 0.f;
+            const Outlines &outlines = is_hole ? holes : outsides;
+            auto bump = [&](const Vec2d &point, int step) {
+                float peak = 0.f, back = 0.f;
+                int layers_to_crest = 0;
+                for (int j = int(i) + step; j >= 0 && j < int(layers.size()) && !outlines[j].get_lines().empty() && std::abs(po.layers()[j]->print_z - po.layers()[i]->print_z) < reach; j += step) {
+                    const float out = std::max(0.f, (is_hole ? 1.f : -1.f) * float(outlines[j].distance_from_lines<true>(point)) - 0.5f * perimeter.flow_width);
+                    if (out > peak + 0.02f) {
+                        peak = out;
+                        layers_to_crest = std::abs(j - int(i));
+                    }
+                    back = std::max(back, peak - out);
+                }
+                return std::make_pair(back, layers_to_crest);
+            };
+            std::vector<float> depth;
+            std::vector<int> layers_to_crest;
+            for (size_t k = 0; k < count; ++k) {
+                const Vec2d point = at(k).position.head<2>().cast<double>();
+                const auto [deep, layers_away] = std::max(bump(point, 1), bump(point, -1));
+                depth.push_back(deep);
+                layers_to_crest.push_back(layers_away);
+            }
+            const auto [crest, root] = std::minmax_element(depth.begin(), depth.end());
+            if (*root < shallowest || *crest > 0.25f * *root)
+                continue;
+
+            const size_t first = crest - depth.begin();
+            const float bottom = 0.9f * *root;
+            auto along = [&](size_t k) { return walked[(first + k) % count] + (first + k >= count ? length : 0.f); };
+            auto edge = [&](size_t k) {
+                const float from = depth[(first + k - 1) % count], to = depth[(first + k) % count];
+                return along(k - 1) + (along(k) - along(k - 1)) * (bottom - from) / (to - from);
+            };
+            for (size_t k = 1; k < count; ++k) {
+                if (depth[(first + k) % count] < bottom)
+                    continue;
+                const float enter = edge(k);
+                while (depth[(first + k) % count] >= bottom)
+                    ++k;
+                const float middle = std::fmod(0.5f * (enter + edge(k)), length);
+                const size_t index = std::min(size_t(std::upper_bound(walked.begin(), walked.end(), middle) - walked.begin()), count) - 1;
+                const Vec3f a = at(index).position, b = at(index + 1).position;
+                const Vec3f seam = a + (b - a) * ((middle - walked[index]) / std::max(walked[index + 1] - walked[index], 1e-6f));
+                const Vec2f arm = seam.head<2>() - center;
+                grooves[i].push_back({ &perimeter, start + index, seam, center, std::atan2(arm.y(), arm.x()), *root, length, layers_to_crest[index] });
+            }
+        }
+    });
+    for (size_t i = 0; i < layers.size(); ++i)
+        for (const Groove &lowest : grooves[i]) {
+            std::vector<const Groove *> thread{ &lowest };
+            float turn = 0.f, turned = 0.f;
+            int layers_to_crest = lowest.layers_to_crest;
+            for (size_t j = i + 1; j < layers.size(); ++j) {
+                const Groove &last = *thread.back();
+                const Groove *next = nullptr;
+                float off = 0.f;
+                for (const Groove &groove : grooves[j])
+                    if ((groove.center - last.center).norm() < last.depth && std::abs(groove.length - last.length) < last.depth) {
+                        const float miss = std::remainder(groove.angle - last.angle - turn, 2.f * float(PI));
+                        if (next == nullptr || std::abs(miss) < std::abs(off)) {
+                            next = &groove;
+                            off = miss;
+                        }
+                    }
+                const float step = turn + off;
+                if (next == nullptr || std::abs(step) < 0.07f || (thread.size() > 1 && std::abs(off) > 0.03f + 0.25f * std::abs(turn)))
+                    break;
+                turn += off / float(thread.size());
+                turned += std::abs(step);
+                layers_to_crest = std::min(layers_to_crest, next->layers_to_crest);
+                thread.push_back(next);
+            }
+            if (turned > float(PI) && std::abs(turn) * layers_to_crest < 1.5f * float(PI))
+                for (const Groove *groove : thread) {
+                    groove->perimeter->seam_index = groove->seam_index;
+                    groove->perimeter->final_seam_position = groove->seam;
+                    groove->perimeter->finalized = true;
+                }
+        }
+}
+
+} // namespace Slic3r::SeamPlacerImpl

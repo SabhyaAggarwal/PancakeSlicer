@@ -57,6 +57,7 @@
 
 #include "libslic3r/Utils.hpp"
 #include "PreciseSeam.hpp"
+#include "ThreadSeams.hpp"
 
 #ifdef DEBUG_FILES
 #include <boost/nowide/cstdio.hpp>
@@ -1705,6 +1706,9 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
       BOOST_LOG_TRIVIAL(debug)
           << "SeamPlacer: pick_seam_point : end";
     }
+    throw_if_canceled_func();
+    if (po->config().seam_in_threads.value)
+      sink_seams_into_threads(*po, m_seam_per_object[po].layers);
     throw_if_canceled_func();
     if (configured_seam_preference == spAligned || configured_seam_preference == spRear || configured_seam_preference == spAlignedBack) {
       BOOST_LOG_TRIVIAL(debug)
