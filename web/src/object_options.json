@@ -133,6 +133,7 @@
 "initial_layer_jerk",
 "travel_jerk",
 "precise_z_height",
+"keep_joint_gaps",
 "default_junction_deviation",
 "interlocking_beam",
 "interlocking_beam_width",

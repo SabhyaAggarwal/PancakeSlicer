@@ -1278,7 +1278,7 @@ static std::vector<std::string> s_Preset_print_options{
     "detect_narrow_internal_solid_infill",
     "gcode_add_line_number",
     "enable_arc_fitting",
-    "precise_z_height",
+    "precise_z_height", "keep_joint_gaps",
     "adaptive_layer_height_error",
     "overhang_layer_contact",
     "infill_combination",

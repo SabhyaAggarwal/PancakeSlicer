@@ -7750,7 +7750,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "first_layer_holes_last" || key == "fit_sideways_holes" || key == "support_interface_cross" || key == "support_skip_small_gaps" ||
             key == "fine_detail_walls" || key == "reinforce_feet" || key == "prime_on_landing" || key == "pause_for_inserts" ||
             key == "hot_layer_after_pause" || key == "brace_tall_parts" || key == "fewer_filament_changes" || key == "skip_hidden_colors" ||
-            key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls")
+            key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls" ||
+            key == "keep_joint_gaps")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")

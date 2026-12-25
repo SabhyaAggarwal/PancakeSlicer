@@ -20,6 +20,7 @@
 #include "HiddenColours.hpp"
 #include "HoveringFeet.hpp"
 #include "HangingHoles.hpp"
+#include "JointGaps.hpp"
 #include "Nonplanar/CurvedTopsSurface.hpp"
 #include "FlatFaces.hpp"
 #include "RoundCurves.hpp"
@@ -923,6 +924,8 @@ void PrintObject::slice()
     this->slice_volumes();
     m_print->throw_if_canceled();
     extend_hovering_feet(*this);
+    keep_joint_gaps(*this);
+    m_print->throw_if_canceled();
     if (const RepairedMeshErrors repaired = this->model_object()->get_object_stl_stats().repaired_errors; repaired.repaired()) {
         const std::string message = (boost::format(_u8L("%1%: mesh repaired on load: %2%.")) % this->model_object()->name % repaired.summary()).str();
         BOOST_LOG_TRIVIAL(warning) << message;

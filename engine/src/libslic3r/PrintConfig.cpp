@@ -4375,6 +4375,14 @@ void PrintConfigDef::init_fff_params()
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(0));
 
+    def           = this->add("keep_joint_gaps", coBool);
+    def->label    = L("Keep joint gaps open");
+    def->category = L("Quality");
+    def->tooltip  = L("A flat gap between parts printed together, like a wheel under the head of its axle, is rounded to whole layers, so a 0.3 mm gap can shrink to a single 0.2 mm layer and fuse. "
+                      "This leaves out one more layer wherever the gap would come out thinner than it was drawn.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def          = this->add("adaptive_layer_height_error", coFloat);
     def->label = L("Adaptive layer height");
     def->category = L("Quality");

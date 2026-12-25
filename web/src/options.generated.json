@@ -6855,6 +6855,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:4428",
     "type_id": 8
   },
+  "keep_joint_gaps": {
+    "key": "keep_joint_gaps",
+    "type": "Bool",
+    "label": "Keep joint gaps open",
+    "full_label": "",
+    "tooltip": "A flat gap between parts printed together, like a wheel under the head of its axle, is rounded to whole layers, so a 0.3 mm gap can shrink to a single 0.2 mm layer and fuse. This leaves out one more layer wherever the gap would come out thinner than it was drawn.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "adaptive_layer_height_error": {
     "key": "adaptive_layer_height_error",
     "type": "Float",
