@@ -18,6 +18,10 @@ const (
 	movePackMagic   = "ORCAMP01"
 	movePackForm    = "mp1"
 	movePackSuffix  = ".mp1"
+	movePack2Magic  = "ORCAMP02"
+	movePack2Form   = "mp2"
+	movePack2Suffix = ".mp2"
+	movePack2Seg    = 1 << 20
 	movePackBlock   = 16384
 	movePackHistory = 1 << 16
 	packNum         = 160
@@ -227,10 +231,15 @@ func newMoveTimer(mode int, defs [][8]uint32) *moveTimer {
 }
 
 func (m *moveCoder) start() {
-	m.restart(m.out[:0])
+	m.restart(m.out)
 }
 
 func (m *moveCoder) restart(out []byte) {
+	if cap(out) < 1<<18 {
+		out = make([]byte, 11, 1<<18)
+	} else {
+		out = out[:11]
+	}
 	m.out, m.low, m.width, m.cache, m.carry = out, 0, math.MaxUint32, 0, 1
 }
 
@@ -255,13 +264,17 @@ func (m *moveCoder) finish() []byte {
 	for i := 0; i < 5; i++ {
 		m.shift()
 	}
-	return m.out[1:]
+	return m.out[12:]
 }
 
 func (m *moveCoder) bit(at, b int) {
 	s := m.probs[at]
 	p, n := s>>4, s&15
-	bound := (m.width >> 12) * max(p>>4, 1)
+	q := p >> 4
+	if q == 0 {
+		q = 1
+	}
+	bound := (m.width >> 12) * q
 	if n < 4 {
 		n++
 	}
@@ -569,12 +582,13 @@ func (m *movePacker) state(pr, r *moveRow, key, t, changed, same int) {
 	}
 	def := m.defs[r.state]
 	key = int(packHash(int(was), key) >> 2)
-	defer func() { m.keyed[3][key] = id + 1 }()
 	fresh := int(id) == m.states
 	if !m.flag(c.stateSame+(changed*2+same)*16+t, fresh || id != was) {
+		m.keyed[3][key] = id + 1
 		return
 	}
 	if k := m.keyed[3][key]; k > 0 && k-1 != was && !m.flag(c.stateKey+changed, k-1 != id) {
+		m.keyed[3][key] = id + 1
 		return
 	}
 	if m.flag(c.stateNew+changed, !fresh) {
@@ -583,6 +597,7 @@ func (m *movePacker) state(pr, r *moveRow, key, t, changed, same int) {
 		if k == 63 {
 			m.raw(32, id)
 		}
+		m.keyed[3][key] = id + 1
 		return
 	}
 	m.stateRecent.take(id)
@@ -608,6 +623,7 @@ func (m *movePacker) state(pr, r *moveRow, key, t, changed, same int) {
 			m.raw(32, v)
 		}
 	}
+	m.keyed[3][key] = id + 1
 }
 
 func packWhole(v uint32, scale, unit float64) (int, bool) {
@@ -1008,6 +1024,9 @@ type moveSource struct {
 	buf      []byte
 	have     int
 	left     int
+	nearRaw  [3]uint32
+	nearVal  [3]uint32
+	nearInit [3]bool
 }
 
 func openMoveSource(src io.Reader) (*moveSource, error) {
@@ -1050,26 +1069,13 @@ func openMoveSource(src io.Reader) (*moveSource, error) {
 
 var errUnpackable = errors.New("move stream has no packed form")
 
-type rawMove []byte
-
-func (r rawMove) word(k int) uint32 { return binary.LittleEndian.Uint32(r[k*4:]) }
-
-func (r rawMove) val(k int) float64 { return float(r.word(k)) }
-
-func (r rawMove) clear() int {
-	if v := r.val(14); v == v {
-		return round(v * 500)
+func (s *moveSource) near(idx int, raw uint32, scale, unit float64) uint32 {
+	if s.nearInit[idx] && raw == s.nearRaw[idx] {
+		return s.nearVal[idx]
 	}
-	return noClearance
-}
-
-func (s *moveSource) move(i int) rawMove { return s.buf[i*extMoveStride:][:extMoveStride] }
-
-func (s *moveSource) state(r rawMove) uint32 {
-	if id := int(r.word(12)); id < len(s.stateIDs) {
-		return s.stateIDs[id]
-	}
-	return s.stateIDs[0]
+	v := packNear(raw, scale, unit)
+	s.nearRaw[idx], s.nearVal[idx], s.nearInit[idx] = raw, v, true
+	return v
 }
 
 func (s *moveSource) block(rows []moveRow, size int) ([]moveRow, int, error) {
@@ -1079,36 +1085,68 @@ func (s *moveSource) block(rows []moveRow, size int) ([]moveRow, int, error) {
 	}
 	s.left -= n
 	n += s.have
+	le := binary.LittleEndian
+	buf := s.buf
+	stateIDs := s.stateIDs
+	nStates := uint32(len(stateIDs))
 	rows = rows[:0]
 	i := 0
 	for i < n {
-		k, flags := i, s.move(i).word(1)
-		for k-i < 3 && flags&0x80 != 0 {
-			if k++; k == n {
-				break
-			}
-			flags = s.move(k).word(1)
+		k := i
+		for k < n && k-i < 3 && le.Uint32(buf[k*extMoveStride+4:])&0x80 != 0 {
+			k++
 		}
 		if k == n && s.left > 0 && i > 0 {
 			break
 		}
-		if k == n || k-i > 2 || flags&0x7f < 8 || flags&0x7f > 10 || !s.inside(i, k) {
-			k = i
+		if k != i {
+			if k == n || k-i > 2 {
+				k = i
+			} else {
+				kf := le.Uint32(buf[k*extMoveStride+4:]) & 0x7f
+				if kf < 8 || kf > 10 || !s.inside(i, k) {
+					k = i
+				}
+			}
 		}
-		m, first := s.move(k), s.move(i)
-		rows = append(rows, moveRow{line: m.word(0), flags: m.word(1), layer: m.word(11), state: s.state(m),
-			feed: packNear(m.word(6), 1000, feedUnit), width: packNear(m.word(7), 1e5, 1), height: packNear(m.word(8), 1e5, 1), mm3: m.word(9),
-			x: round(m.val(2) * 1000), y: round(m.val(3) * 1000), z: round(m.val(4) * 1000), de: round(m.val(5) * 1e5),
-			v: round(m.val(13) * 100), time: m.val(10), inner: k - i, cruise: first.val(13)})
+		ko := k * extMoveStride
+		id := le.Uint32(buf[ko+48:])
+		if id >= nStates {
+			id = 0
+		}
+		rows = append(rows, moveRow{
+			line:   le.Uint32(buf[ko:]),
+			flags:  le.Uint32(buf[ko+4:]),
+			layer:  le.Uint32(buf[ko+44:]),
+			state:  stateIDs[id],
+			feed:   s.near(0, le.Uint32(buf[ko+24:]), 1000, feedUnit),
+			width:  s.near(1, le.Uint32(buf[ko+28:]), 1e5, 1),
+			height: s.near(2, le.Uint32(buf[ko+32:]), 1e5, 1),
+			mm3:    le.Uint32(buf[ko+36:]),
+			x:      round(float(le.Uint32(buf[ko+8:])) * 1000),
+			y:      round(float(le.Uint32(buf[ko+12:])) * 1000),
+			z:      round(float(le.Uint32(buf[ko+16:])) * 1000),
+			de:     round(float(le.Uint32(buf[ko+20:])) * 1e5),
+			v:      round(float(le.Uint32(buf[ko+52:])) * 100),
+			time:   float(le.Uint32(buf[ko+40:])),
+			inner:  k - i,
+			cruise: float(le.Uint32(buf[i*extMoveStride+52:])),
+		})
 		r := &rows[len(rows)-1]
-		for j := i; j < k; j++ {
-			p := s.move(j)
-			r.clear[j-i], r.at[j-i] = p.clear(), [3]float64{p.val(2), p.val(3), p.val(4)}
+		for j := i; j <= k; j++ {
+			jo := j * extMoveStride
+			if cv := float(le.Uint32(buf[jo+56:])); cv == cv {
+				r.clear[j-i] = round(cv * 500)
+			} else {
+				r.clear[j-i] = noClearance
+			}
+			if j < k {
+				r.at[j-i] = [3]float64{float(le.Uint32(buf[jo+8:])), float(le.Uint32(buf[jo+12:])), float(le.Uint32(buf[jo+16:]))}
+			}
 		}
-		r.clear[k-i] = m.clear()
 		i = k + 1
 	}
-	s.have = copy(s.buf, s.buf[i*extMoveStride:n*extMoveStride]) / extMoveStride
+	s.have = copy(buf, buf[i*extMoveStride:n*extMoveStride]) / extMoveStride
 	return rows, i, nil
 }
 
@@ -1116,14 +1154,29 @@ func (s *moveSource) inside(i, k int) bool {
 	if k == i {
 		return true
 	}
-	end, first := s.move(k), s.move(i)
-	if !(end.val(6) > 0) || end.val(13) < 0 {
+	le := binary.LittleEndian
+	buf := s.buf
+	ko := k * extMoveStride
+	if !(float(le.Uint32(buf[ko+24:])) > 0) || float(le.Uint32(buf[ko+52:])) < 0 {
 		return false
 	}
+	nStates := uint32(len(s.stateIDs))
+	ks := le.Uint32(buf[ko+48:])
+	var kid uint32
+	if ks < nStates {
+		kid = s.stateIDs[ks]
+	}
+	k0, k1, k6, k9, k11 := le.Uint32(buf[ko:]), le.Uint32(buf[ko+4:])|0x80, le.Uint32(buf[ko+24:]), le.Uint32(buf[ko+36:]), le.Uint32(buf[ko+44:])
+	i13 := le.Uint32(buf[i*extMoveStride+52:])
 	for j := i; j < k; j++ {
-		p := s.move(j)
-		if p.word(1) != end.word(1)|0x80 || p.word(0) != end.word(0) || p.word(6) != end.word(6) || p.word(9) != end.word(9) ||
-			p.word(11) != end.word(11) || s.state(p) != s.state(end) || p.val(10) != 0 || p.word(13) != first.word(13) || !(p.val(13) > 0) {
+		jo := j * extMoveStride
+		js := le.Uint32(buf[jo+48:])
+		var jid uint32
+		if js < nStates {
+			jid = s.stateIDs[js]
+		}
+		if le.Uint32(buf[jo+4:]) != k1 || le.Uint32(buf[jo:]) != k0 || le.Uint32(buf[jo+24:]) != k6 || le.Uint32(buf[jo+36:]) != k9 ||
+			le.Uint32(buf[jo+44:]) != k11 || jid != kid || float(le.Uint32(buf[jo+40:])) != 0 || le.Uint32(buf[jo+52:]) != i13 || !(float(le.Uint32(buf[jo+52:])) > 0) {
 			return false
 		}
 	}
@@ -1225,7 +1278,7 @@ func (s *moveSource) encode(m *movePacker, t *moveTimer, frame func(coder *moveC
 		defer close(shaped)
 		defer packRecover(&shapeErr)
 		for job := range parsed {
-			m.restart(job.coder.out[:0])
+			m.restart(job.coder.out)
 			job.from = m.prev
 			from := &job.from
 			for i := range job.rows {
@@ -1262,52 +1315,94 @@ func packable(path string) error {
 	if err != nil {
 		return err
 	}
-	workers := min(4, runtime.GOMAXPROCS(0))
-	at, left := int64(movesHeaderMin)+int64(len(s.stateIDs))*32, atomic.Int64{}
-	left.Store(int64(s.moves))
-	found := make(chan error, workers)
-	for range workers {
-		go func() {
-			buf := make([]byte, movePackBlock*extMoveStride)
-			for {
-				end := left.Add(-movePackBlock) + movePackBlock
-				if end <= 0 {
-					found <- nil
-					return
-				}
-				n := min(end, movePackBlock)
-				if _, err := f.ReadAt(buf[:n*extMoveStride], at+(end-n)*extMoveStride); err != nil {
-					found <- fmt.Errorf("move stream moves: %w", err)
-					return
-				}
-				if !packableMoves(buf[:n*extMoveStride]) {
-					left.Store(0)
-					found <- errUnpackable
-					return
-				}
-			}
-		}()
-	}
-	for range workers {
-		err = errors.Join(err, <-found)
-	}
-	return err
-}
-
-func packableMoves(b []byte) bool {
-	limits := [15]float64{2: 1e4, 3: 1e4, 4: 1e4, 5: 5e3, 9: 1e6, 10: 5e4, 13: 1e5}
-	for ; len(b) > 0; b = b[extMoveStride:] {
-		m := rawMove(b[:extMoveStride])
-		for _, k := range [...]int{2, 3, 4, 5, 9, 10, 13} {
-			if !(math.Abs(m.val(k)) < limits[k]) {
+	const (
+		limPos   = uint32(0x461c4000)
+		limDe    = uint32(0x459c4000)
+		limMm3   = uint32(0x49742400)
+		limTime  = uint32(0x47435000)
+		limVel   = uint32(0x47c35000)
+		limClear = uint32(0x47c35000)
+		expInf   = uint32(0x7f800000)
+		absMask  = uint32(0x7fffffff)
+	)
+	checkBuf := func(b []byte) bool {
+		le := binary.LittleEndian
+		for len(b) >= extMoveStride {
+			if le.Uint32(b[8:])&absMask >= limPos ||
+				le.Uint32(b[12:])&absMask >= limPos ||
+				le.Uint32(b[16:])&absMask >= limPos ||
+				le.Uint32(b[20:])&absMask >= limDe ||
+				le.Uint32(b[36:])&absMask >= limMm3 ||
+				le.Uint32(b[40:])&absMask >= limTime ||
+				le.Uint32(b[52:])&absMask >= limVel ||
+				le.Uint32(b[0:]) >= 1<<29 ||
+				le.Uint32(b[44:]) >= 1<<29 {
 				return false
 			}
+			if cu := le.Uint32(b[56:]) & absMask; cu >= limClear && cu <= expInf {
+				return false
+			}
+			b = b[extMoveStride:]
 		}
-		if v := m.val(14); v == v && !(math.Abs(v) < 1e5) || m.word(0) >= 1<<29 || m.word(11) >= 1<<29 {
-			return false
+		return true
+	}
+	workers := 1
+	if s.moves > 262144 {
+		workers = min(runtime.GOMAXPROCS(0), 8)
+	}
+	if workers == 1 {
+		for n := 0; s.left > 0; s.left -= n {
+			n = min(s.left, movePackBlock)
+			if _, err := io.ReadFull(s.r, s.buf[:n*extMoveStride]); err != nil {
+				return fmt.Errorf("move stream moves: %w", err)
+			}
+			if !checkBuf(s.buf[:n*extMoveStride]) {
+				return errUnpackable
+			}
+		}
+		return nil
+	}
+	baseOff := int64(movesHeaderMin) + int64(len(s.stateIDs))*32
+	chunkMoves := (s.moves + workers - 1) / workers
+	errs := make([]error, workers)
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		start := w * chunkMoves
+		if start >= s.moves {
+			break
+		}
+		end := min(start+chunkMoves, s.moves)
+		wg.Add(1)
+		go func(idx, from, to int) {
+			defer wg.Done()
+			buf := make([]byte, movePackBlock*extMoveStride)
+			off := baseOff + int64(from)*extMoveStride
+			for left := to - from; left > 0 && !failed.Load(); {
+				n := min(left, movePackBlock)
+				bytes := n * extMoveStride
+				if _, err := f.ReadAt(buf[:bytes], off); err != nil {
+					errs[idx] = fmt.Errorf("move stream moves: %w", err)
+					failed.Store(true)
+					return
+				}
+				if !checkBuf(buf[:bytes]) {
+					errs[idx] = errUnpackable
+					failed.Store(true)
+					return
+				}
+				off += int64(bytes)
+				left -= n
+			}
+		}(w, start, end)
+	}
+	wg.Wait()
+	for _, e := range errs {
+		if e != nil {
+			return e
 		}
 	}
-	return true
+	return nil
 }
 
 func encodeMovePack(src io.Reader, dst io.Writer, flush func() error) error {
@@ -1336,8 +1431,10 @@ func encodeMovePack(src io.Reader, dst io.Writer, flush func() error) error {
 	}
 	frame := func(coder *moveCoder, a, b int) error {
 		body := coder.finish()
-		head := le.AppendUint32(le.AppendUint32(le.AppendUint32(nil, uint32(a)), uint32(b)), uint32(len(body)))
-		if err := writeAll(dst, append(head, body...)); err != nil {
+		le.PutUint32(coder.out[0:], uint32(a))
+		le.PutUint32(coder.out[4:], uint32(b))
+		le.PutUint32(coder.out[8:], uint32(len(body)))
+		if err := writeAll(dst, coder.out); err != nil {
 			return err
 		}
 		return flush()
@@ -1376,4 +1473,376 @@ func (m *movePacker) tail(s *moveSource, frame func(coder *moveCoder, a, b int) 
 		m.tree(c.meta, 8, int(b))
 	}
 	return frame(&m.moveCoder, s.layers, s.meta)
+}
+
+type pack2Seg struct {
+	start int
+	end   int
+	first bool
+}
+
+func readRowAt(f io.ReaderAt, baseOff int64, idx int, stateIDs []uint32) (moveRow, int, int, error) {
+	var raw [extMoveStride]byte
+	if _, err := f.ReadAt(raw[:], baseOff+int64(idx)*extMoveStride); err != nil {
+		return moveRow{}, noClearance, 0, err
+	}
+	le := binary.LittleEndian
+	id := le.Uint32(raw[48:])
+	if int(id) >= len(stateIDs) {
+		id = 0
+	}
+	r := moveRow{
+		line:   le.Uint32(raw[0:]),
+		flags:  le.Uint32(raw[4:]),
+		layer:  le.Uint32(raw[44:]),
+		state:  stateIDs[id],
+		feed:   packNear(le.Uint32(raw[24:]), 1000, feedUnit),
+		width:  packNear(le.Uint32(raw[28:]), 1e5, 1),
+		height: packNear(le.Uint32(raw[32:]), 1e5, 1),
+		mm3:    le.Uint32(raw[36:]),
+		x:      round(float(le.Uint32(raw[8:])) * 1000),
+		y:      round(float(le.Uint32(raw[12:])) * 1000),
+		z:      round(float(le.Uint32(raw[16:])) * 1000),
+		de:     round(float(le.Uint32(raw[20:])) * 1e5),
+		v:      round(float(le.Uint32(raw[52:])) * 100),
+	}
+	clr, lastClr := noClearance, 0
+	if cv := float(le.Uint32(raw[56:])); cv == cv {
+		clr = round(cv * 500)
+		lastClr = clr
+	}
+	return r, clr, lastClr, nil
+}
+
+func alignSegStart(f io.ReaderAt, baseOff int64, idx, total int) (int, error) {
+	if idx <= 0 {
+		return 0, nil
+	}
+	if idx >= total {
+		return total, nil
+	}
+	var probe [4 * extMoveStride]byte
+	avail := min(4, total-idx+1)
+	if _, err := f.ReadAt(probe[:avail*extMoveStride], baseOff+int64(idx-1)*extMoveStride); err != nil {
+		return 0, err
+	}
+	le := binary.LittleEndian
+	for k := 0; k < avail; k++ {
+		if le.Uint32(probe[k*extMoveStride+4:])&0x80 == 0 {
+			return idx + k, nil
+		}
+	}
+	return idx, nil
+}
+
+func (m *movePacker) resetSegment(initProbs []uint32) {
+	copy(m.probs, initProbs)
+	for i := range m.stateIDs {
+		m.stateIDs[i] = int32(i)
+	}
+	m.states = len(m.defs)
+	clear(m.past)
+	clear(m.sequences)
+	clear(m.corners)
+	for i := range m.keyed {
+		clear(m.keyed[i])
+	}
+	m.rows, m.match, m.matched, m.trail = 0, -1, 0, 0
+	m.near = [3]int{}
+	m.prev, m.before = moveRow{}, 0
+	m.d = [4][3]int{}
+	m.lastZ = 0
+	m.xyPick = [16]packPick{}
+	m.minorPick = [16]packPick{}
+	m.zPick = [32]packPick{}
+	m.flagsRecent, m.stateRecent = packRecent{}, packRecent{}
+	m.defRecent = [8]packRecent{}
+	m.valueRecent = [3]packRecent{}
+	m.retractRecent, m.flowRecent = packRecent{}, packRecent{}
+	m.caps = [2]float64{}
+	m.flow = [32]float64{}
+	m.area = 2.405281875
+	m.start()
+}
+
+func (m *moveTimer) resetSegment(initProbs []uint32) {
+	copy(m.probs, initProbs)
+	clear(m.hv)
+	m.rows = 0
+	m.twinPick = packPick{}
+	m.jx, m.jz, m.je, m.zAccel = 9, 0, 0, 1e9
+	m.last = packPlan{}
+	m.v, m.late = 0, 0
+	m.clear, m.lastClear = noClearance, 0
+	m.missed = 0
+}
+
+func encodePack2Segment(f io.ReaderAt, baseOff int64, defs [][8]uint32, stateIDs []uint32, seg pack2Seg, m *movePacker, t *moveTimer, initPack, initTimer []uint32, buf []byte, rows []moveRow, br *bufio.Reader) ([]byte, []moveRow, error) {
+	le := binary.LittleEndian
+	m.resetSegment(initPack)
+	t.resetSegment(initTimer)
+	var seed [68]byte
+	if seg.start > 0 {
+		from, clr, lastClr, err := readRowAt(f, baseOff, seg.start-1, stateIDs)
+		if err != nil {
+			return nil, rows, err
+		}
+		m.prev = from
+		m.before = from.flags
+		t.v = from.v
+		t.clear = clr
+		t.lastClear = lastClr
+		le.PutUint32(seed[0:], from.line)
+		le.PutUint32(seed[4:], from.flags)
+		le.PutUint32(seed[8:], from.layer)
+		le.PutUint32(seed[12:], from.state)
+		le.PutUint32(seed[16:], from.feed)
+		le.PutUint32(seed[20:], from.width)
+		le.PutUint32(seed[24:], from.height)
+		le.PutUint32(seed[28:], from.mm3)
+		le.PutUint32(seed[32:], uint32(int32(from.x)))
+		le.PutUint32(seed[36:], uint32(int32(from.y)))
+		le.PutUint32(seed[40:], uint32(int32(from.z)))
+		le.PutUint32(seed[44:], uint32(int32(from.de)))
+		le.PutUint32(seed[48:], uint32(int32(from.v)))
+		le.PutUint32(seed[52:], uint32(int32(clr)))
+		le.PutUint32(seed[56:], uint32(int32(lastClr)))
+		le.PutUint64(seed[60:], math.Float64bits(m.area))
+	} else {
+		nc := int32(noClearance)
+		le.PutUint32(seed[52:], uint32(nc))
+		le.PutUint64(seed[60:], math.Float64bits(m.area))
+	}
+	segMoves := seg.end - seg.start
+	sr := io.NewSectionReader(f, baseOff+int64(seg.start)*extMoveStride, int64(segMoves)*extMoveStride)
+	br.Reset(sr)
+	s := &moveSource{
+		r:        br,
+		moves:    segMoves,
+		left:     segMoves,
+		defs:     defs,
+		stateIDs: stateIDs,
+		buf:      buf,
+	}
+	out := make([]byte, 16, 16+68+segMoves/8)
+	out = append(out, seed[:]...)
+	blocks := 0
+	for k, done := 0, 0; done < segMoves; k++ {
+		sz := movePackBlock
+		if seg.first {
+			sz = int(transferBlockSize(k))
+		}
+		var n int
+		var err error
+		rows, n, err = s.block(rows, sz)
+		if err != nil {
+			return nil, rows, err
+		}
+		from := m.prev
+		prev := &from
+		for i := range rows {
+			m.geometry(prev, &rows[i])
+			prev = &rows[i]
+		}
+		m.prev = *prev
+		t.resume(&m.moveCoder)
+		t.plan(rows, &from)
+		t.motion(rows)
+		body := t.finish()
+		m.out = t.out
+		out = le.AppendUint32(out, uint32(n))
+		out = le.AppendUint32(out, uint32(len(rows)))
+		out = le.AppendUint32(out, uint32(len(body)))
+		out = append(out, body...)
+		m.start()
+		done += n
+		blocks++
+	}
+	le.PutUint32(out[0:], uint32(seg.start))
+	le.PutUint32(out[4:], uint32(segMoves))
+	le.PutUint32(out[8:], uint32(blocks))
+	le.PutUint32(out[12:], uint32(len(out)-16))
+	return out, rows, nil
+}
+
+func encodeMovePack2(src io.Reader, dst io.Writer, flush func() error) error {
+	f, ok := src.(io.ReadSeeker)
+	if !ok {
+		return errUnpackable
+	}
+	ra, ok := src.(io.ReaderAt)
+	if !ok {
+		return errUnpackable
+	}
+	mode, err := packMode(f)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	s, err := openMoveSource(f)
+	if err != nil {
+		return err
+	}
+	le := binary.LittleEndian
+	copy(s.head, movePack2Magic)
+	le.PutUint32(s.head[40:], uint32(len(s.defs)))
+	le.PutUint32(s.head[56:], movePackBlock)
+	le.PutUint32(s.head[60:], uint32(mode))
+	if err := writeAll(dst, s.head); err != nil {
+		return err
+	}
+	stateBytes := make([]byte, len(s.defs)*32)
+	for i, d := range s.defs {
+		for k := 0; k < 8; k++ {
+			le.PutUint32(stateBytes[i*32+k*4:], d[k])
+		}
+	}
+	if err := writeAll(dst, stateBytes); err != nil {
+		return err
+	}
+	baseOff := int64(movesHeaderMin) + int64(len(s.stateIDs))*32
+	var segs []pack2Seg
+	if s.moves > 0 {
+		firstEnd := s.moves
+		if s.moves > movePackBlock*2 {
+			firstEnd, err = alignSegStart(ra, baseOff, movePackBlock, s.moves)
+			if err != nil {
+				return err
+			}
+		}
+		segs = append(segs, pack2Seg{start: 0, end: firstEnd, first: true})
+		for cur := firstEnd; cur < s.moves; {
+			next := min(cur+movePack2Seg, s.moves)
+			if next < s.moves {
+				next, err = alignSegStart(ra, baseOff, next, s.moves)
+				if err != nil {
+					return err
+				}
+				if next <= cur {
+					next = min(cur+movePack2Seg, s.moves)
+				}
+			}
+			segs = append(segs, pack2Seg{start: cur, end: next})
+			cur = next
+		}
+	}
+	m0 := newMovePacker(s.defs)
+	t0 := newMoveTimer(mode, s.defs)
+	initPack := make([]uint32, len(m0.probs))
+	copy(initPack, m0.probs)
+	initTimer := make([]uint32, len(t0.probs))
+	copy(initTimer, t0.probs)
+	br0 := bufio.NewReaderSize(nil, 256<<10)
+	var rows0 []moveRow
+	if len(segs) > 0 {
+		var seg0 []byte
+		seg0, rows0, err = encodePack2Segment(ra, baseOff, s.defs, s.stateIDs, segs[0], m0, t0, initPack, initTimer, s.buf, rows0, br0)
+		if err != nil {
+			return err
+		}
+		if err := writeAll(dst, seg0); err != nil {
+			return err
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+	}
+	if len(segs) > 1 {
+		rest := segs[1:]
+		workers := min(runtime.GOMAXPROCS(0), 8, len(rest))
+		type segRes struct {
+			idx  int
+			data []byte
+			err  error
+		}
+		jobs := make(chan int, len(rest))
+		for i := range rest {
+			jobs <- i
+		}
+		close(jobs)
+		results := make(chan segRes, workers*2)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(w int) {
+				defer wg.Done()
+				var wm *movePacker
+				var wt *moveTimer
+				var wbuf []byte
+				var wrows []moveRow
+				var wbr *bufio.Reader
+				if w == 0 {
+					wm, wt, wbuf, wrows, wbr = m0, t0, s.buf, rows0, br0
+				} else {
+					wm = newMovePacker(s.defs)
+					wt = newMoveTimer(mode, s.defs)
+					wbuf = make([]byte, movePackBlock*extMoveStride)
+					wbr = bufio.NewReaderSize(nil, 256<<10)
+				}
+				for idx := range jobs {
+					var data []byte
+					var err error
+					data, wrows, err = encodePack2Segment(ra, baseOff, s.defs, s.stateIDs, rest[idx], wm, wt, initPack, initTimer, wbuf, wrows, wbr)
+					results <- segRes{idx: idx, data: data, err: err}
+				}
+			}(w)
+		}
+		go func() {
+			wg.Wait()
+			close(results)
+		}()
+		pending := make(map[int][]byte, workers*2)
+		nextWrite := 0
+		var firstErr error
+		for res := range results {
+			if res.err != nil {
+				if firstErr == nil {
+					firstErr = res.err
+				}
+				continue
+			}
+			if firstErr != nil {
+				continue
+			}
+			pending[res.idx] = res.data
+			for {
+				data, ok := pending[nextWrite]
+				if !ok {
+					break
+				}
+				delete(pending, nextWrite)
+				if err := writeAll(dst, data); err != nil {
+					firstErr = err
+					break
+				}
+				if err := flush(); err != nil {
+					firstErr = err
+					break
+				}
+				nextWrite++
+			}
+		}
+		if firstErr != nil {
+			return firstErr
+		}
+	}
+	tailOff := baseOff + int64(s.moves)*extMoveStride
+	if _, err := f.Seek(tailOff, io.SeekStart); err != nil {
+		return err
+	}
+	s.r.Reset(f)
+	m0.resetSegment(initPack)
+	return m0.tail(s, func(coder *moveCoder, a, b int) error {
+		body := coder.finish()
+		le.PutUint32(coder.out[0:], uint32(a))
+		le.PutUint32(coder.out[4:], uint32(b))
+		le.PutUint32(coder.out[8:], uint32(len(body)))
+		if err := writeAll(dst, coder.out); err != nil {
+			return err
+		}
+		coder.start()
+		return flush()
+	})
 }

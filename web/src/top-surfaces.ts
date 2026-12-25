@@ -188,7 +188,7 @@ function cellsOf(d: PreviewData): Map<number, number[]> {
   const range = new Map<number, [number, number]>();
   for (let i = 1; i < d.loaded; ++i) {
     if (!isCurved(i)) continue;
-    const key = st.patch[d.state[i]] * 256 + st.shell[d.state[i]], z = d.pos[i * 4 + 2], r = range.get(key);
+    const key = st.patch[d.state[i]] * 256 + st.shell[d.state[i]], z = d.pos[i * 3 + 2], r = range.get(key);
     if (r) { r[0] = Math.min(r[0], z); r[1] = Math.max(r[1], z); } else range.set(key, [z, z]);
   }
   const kept = new Set<number>();
@@ -198,10 +198,10 @@ function cellsOf(d: PreviewData): Map<number, number[]> {
     const patch = st.patch[d.state[i]];
     const curved = isCurved(i) && (patch < 0 || kept.has(patch));
     if (!curved) { prev = -1; continue; }
-    const x = d.pos[i * 4], y = d.pos[i * 4 + 1], z = d.pos[i * 4 + 2];
+    const x = d.pos[i * 3], y = d.pos[i * 3 + 1], z = d.pos[i * 3 + 2];
     put(x, y, z);
     if (prev >= 0) {
-      const px = d.pos[prev * 4], py = d.pos[prev * 4 + 1], pz = d.pos[prev * 4 + 2];
+      const px = d.pos[prev * 3], py = d.pos[prev * 3 + 1], pz = d.pos[prev * 3 + 2];
       const n = Math.min(200, Math.floor(Math.hypot(x - px, y - py) / (CELL * 0.8)));
       for (let k = 1; k < n; ++k) { const t = k / n; put(px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t); }
     }

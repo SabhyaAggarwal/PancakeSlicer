@@ -20,7 +20,7 @@ function partBox(d: PreviewData): [THREE.Vector3, THREE.Vector3] | null {
   const p = new THREE.Vector3();
   for (let i = 1; i < d.loaded; ++i) {
     if ((d.type[i] & 0x7f) !== MoveType.Extrude || NOT_PART.has(d.role[i])) continue;
-    p.set(d.pos[i * 4], d.pos[i * 4 + 1], d.pos[i * 4 + 2]);
+    p.set(d.pos[i * 3], d.pos[i * 3 + 1], d.pos[i * 3 + 2]);
     min.min(p);
     max.max(p);
   }
