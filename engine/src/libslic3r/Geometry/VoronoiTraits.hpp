@@ -3,11 +3,14 @@
 
 #include <boost/polygon/voronoi.hpp>
 
+#include "VoronoiCircles.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <type_traits>
 #include <utility>
 
 namespace Slic3r::Geometry {
@@ -47,8 +50,6 @@ public:
         VoronoiInt out;
         if (single() && other.single())
             out.combine_single(*this, other, other.m_count);
-        else if (pair_limbs() && other.pair_limbs())
-            out.combine_128(*this, other, other.m_count);
         else
             out.combine(*this, other, false);
         return out;
@@ -59,8 +60,6 @@ public:
         VoronoiInt out;
         if (single() && other.single())
             out.combine_single(*this, other, -other.m_count);
-        else if (pair_limbs() && other.pair_limbs())
-            out.combine_128(*this, other, -other.m_count);
         else
             out.combine(*this, other, true);
         return out;
@@ -80,19 +79,8 @@ public:
         return out;
     }
 
-    VoronoiInt operator*(int32_t value) const
-    {
-        VoronoiInt out;
-        out.multiply_scalar(*this, int64_t(value));
-        return out;
-    }
-
-    VoronoiInt operator*(int64_t value) const
-    {
-        VoronoiInt out;
-        out.multiply_scalar(*this, value);
-        return out;
-    }
+    VoronoiInt operator*(int32_t value) const { return *this * VoronoiInt(value); }
+    VoronoiInt operator*(int64_t value) const { return *this * VoronoiInt(value); }
 
     std::pair<double, int> p() const
     {
@@ -114,20 +102,7 @@ public:
 
     double d() const
     {
-        const int size = this->size();
-        if (size == 0)
-            return 0.;
-        if (size <= 2) {
-            const double v = double(m_limbs[0]);
-            return m_count < 0 ? -v : v;
-        }
         const std::pair<double, int> value = p();
-        if (value.second <= 927) {
-            const uint64_t bits = uint64_t(1023 + value.second) << 52;
-            double         scale;
-            std::memcpy(&scale, &bits, sizeof(scale));
-            return value.first * scale;
-        }
         return std::ldexp(value.first, value.second);
     }
 
@@ -144,104 +119,11 @@ private:
 
     int  limbs() const { return (size() + 1) >> 1; }
     bool single() const { return unsigned(m_count + 2) <= 4 && m_count != 0; }
-    bool pair_limbs() const { return unsigned(m_count + 4) <= 8 && m_count != 0; }
-    unsigned __int128 u128() const
-    {
-        return size() <= 2 ? (unsigned __int128) m_limbs[0] : (((unsigned __int128) m_limbs[1] << 64) | m_limbs[0]);
-    }
 
     void set_count(int size, bool negative)
     {
         const int trimmed = size - (chunk(size - 1) == 0);
         m_count           = negative ? -trimmed : trimmed;
-    }
-
-    void combine_128(const VoronoiInt &l, const VoronoiInt &r, int32_t r_count)
-    {
-        const unsigned __int128 a = l.u128(), b = r.u128();
-        if ((l.m_count ^ r_count) >= 0) {
-            const unsigned __int128 total = a + b;
-            const uint64_t          lo    = uint64_t(total);
-            const uint64_t          hi    = uint64_t(total >> 64);
-            m_limbs[0]                    = lo;
-            m_limbs[1]                    = hi;
-            if (total < a) {
-                m_limbs[2] = 1;
-                m_count    = l.m_count < 0 ? -5 : 5;
-            } else {
-                const int sz = (hi >> 32) != 0 ? 4 : 3;
-                m_count      = l.m_count < 0 ? -sz : sz;
-            }
-        } else {
-            if (a == b) {
-                m_count = 0;
-                return;
-            }
-            const bool              swap = a < b;
-            const unsigned __int128 diff = swap ? b - a : a - b;
-            const uint64_t          lo   = uint64_t(diff);
-            const uint64_t          hi   = uint64_t(diff >> 64);
-            m_limbs[0]                   = lo;
-            int sz;
-            if (hi != 0) {
-                m_limbs[1] = hi;
-                sz         = (hi >> 32) != 0 ? 4 : 3;
-            } else {
-                sz = (lo >> 32) != 0 ? 2 : 1;
-            }
-            m_count = ((l.m_count < 0) != swap) ? -sz : sz;
-        }
-    }
-
-    void multiply_scalar(const VoronoiInt &l, int64_t value)
-    {
-        if (l.m_count == 0 || value == 0) {
-            m_count = 0;
-            return;
-        }
-        const uint64_t mag = value < 0 ? -uint64_t(value) : uint64_t(value);
-        if (mag == 1) {
-            *this = l;
-            if (value < 0)
-                m_count = -m_count;
-            return;
-        }
-        const bool neg     = (l.m_count < 0) != (value < 0);
-        const int  l_size  = l.size();
-        const int  l_limbs = (l_size + 1) >> 1;
-        if (mag == 2) {
-            uint64_t carry = 0;
-            for (int i = 0; i < l_limbs; ++i) {
-                const uint64_t v = l.m_limbs[i];
-                m_limbs[i]       = (v << 1) | carry;
-                carry            = v >> 63;
-            }
-            int sz = l_size;
-            if (sz & 1) {
-                if ((m_limbs[l_limbs - 1] >> 32) != 0)
-                    ++sz;
-            } else if (carry != 0 && sz < max_chunks) {
-                m_limbs[l_limbs] = carry;
-                ++sz;
-            }
-            m_count = neg ? -sz : sz;
-            return;
-        }
-        const int size = l_size + ((mag >> 32) != 0 ? 2 : 1);
-        if (size > max_chunks) {
-            multiply_truncated(l, VoronoiInt(value));
-            return;
-        }
-        uint64_t carry = 0;
-        for (int i = 0; i < l_limbs; ++i) {
-            const unsigned __int128 total = (unsigned __int128) l.m_limbs[i] * mag + carry;
-            m_limbs[i]                    = uint64_t(total);
-            carry                         = uint64_t(total >> 64);
-        }
-        const int out_limbs = (size + 1) >> 1;
-        if (l_limbs < out_limbs)
-            m_limbs[l_limbs] = carry;
-        set_count(size, neg);
     }
 
     void combine_single(const VoronoiInt &l, const VoronoiInt &r, int32_t r_count)
@@ -374,23 +256,6 @@ private:
             return;
         }
         const int out_limbs = (size + 1) >> 1;
-        if (l_limbs == 2 && r_limbs == 2) {
-            const uint64_t          a0   = l.m_limbs[0], a1 = l.m_limbs[1];
-            const uint64_t          b0   = r.m_limbs[0], b1 = r.m_limbs[1];
-            const unsigned __int128 p00  = (unsigned __int128) a0 * b0;
-            const unsigned __int128 p01  = (unsigned __int128) a0 * b1;
-            const unsigned __int128 p10  = (unsigned __int128) a1 * b0;
-            const unsigned __int128 p11  = (unsigned __int128) a1 * b1;
-            m_limbs[0]                   = uint64_t(p00);
-            const unsigned __int128 mid1 = (p00 >> 64) + uint64_t(p01) + uint64_t(p10);
-            m_limbs[1]                   = uint64_t(mid1);
-            const unsigned __int128 mid2 = (mid1 >> 64) + (p01 >> 64) + (p10 >> 64) + uint64_t(p11);
-            m_limbs[2]                   = uint64_t(mid2);
-            if (out_limbs > 3)
-                m_limbs[3] = uint64_t(mid2 >> 64) + uint64_t(p11 >> 64);
-            set_count(size, (l.m_count ^ r.m_count) < 0);
-            return;
-        }
         switch (r_limbs) {
         case 1: multiply_limbs<1>(l, r, l_limbs, 1, out_limbs); break;
         case 2: multiply_limbs<2>(l, r, l_limbs, 2, out_limbs); break;
@@ -452,7 +317,6 @@ inline bool is_zero(const VoronoiInt &value) { return value.count() == 0; }
 class VoronoiFloat
 {
 public:
-    VoronoiFloat() : m_value(0.), m_exponent(0) {}
     explicit VoronoiFloat(double value) { split(value, 0); }
     VoronoiFloat(double value, int exponent) { split(value, exponent); }
 
@@ -460,7 +324,7 @@ public:
     bool is_neg() const { return m_value < 0; }
     bool is_zero() const { return m_value == 0; }
 
-    VoronoiFloat operator-() const { return VoronoiFloat(Raw{}, -m_value, m_exponent); }
+    VoronoiFloat operator-() const { return VoronoiFloat(-m_value, m_exponent); }
     VoronoiFloat operator+(const VoronoiFloat &other) const { return sum(other, other.m_value); }
     VoronoiFloat operator-(const VoronoiFloat &other) const { return sum(other, -other.m_value); }
     VoronoiFloat operator*(const VoronoiFloat &other) const { return VoronoiFloat(m_value * other.m_value, m_exponent + other.m_exponent); }
@@ -479,9 +343,6 @@ public:
     double d() const { return m_exponent >= -1000 && m_exponent <= 1000 ? m_value * power(m_exponent) : std::ldexp(m_value, m_exponent); }
 
 private:
-    struct Raw {};
-    VoronoiFloat(Raw, double value, int exponent) : m_value(value), m_exponent(exponent) {}
-
     static constexpr int max_significant_exponent_difference = 54;
 
     static double power(int exponent)
@@ -494,11 +355,6 @@ private:
 
     void split(double value, int exponent)
     {
-        if (value == 0.) {
-            m_value    = value;
-            m_exponent = exponent;
-            return;
-        }
         uint64_t bits;
         std::memcpy(&bits, &value, sizeof(bits));
         const int biased = int(bits >> 52) & 0x7ff;
@@ -515,7 +371,7 @@ private:
     VoronoiFloat sum(const VoronoiFloat &other, double other_value) const
     {
         if (m_value == 0. || other.m_exponent > m_exponent + max_significant_exponent_difference)
-            return VoronoiFloat(Raw{}, other_value, other.m_exponent);
+            return VoronoiFloat(other_value, other.m_exponent);
         if (other_value == 0. || m_exponent > other.m_exponent + max_significant_exponent_difference)
             return *this;
         return m_exponent >= other.m_exponent ?
@@ -560,77 +416,92 @@ struct VoronoiNumbers
     using to_efpt_converter_type = ToExtendedFloat;
 };
 
+#else
+
+using VoronoiNumbers = boost::polygon::detail::voronoi_ctype_traits<boost::int32_t>;
+
+#endif
+
 struct VoronoiTraits : VoronoiNumbers {};
 
-class VoronoiRoots
+using VoronoiSite = boost::polygon::detail::site_event<boost::int32_t>;
+
+struct VoronoiCircle : boost::polygon::detail::circle_event<double>
 {
-public:
-    VoronoiRoots(const VoronoiInt *radicands, int count) : m_radicands(radicands)
-    {
-        for (int i = 0; i < count; ++i)
-            m_roots[i] = root(radicands[i]);
-        m_product      = radicands[0] * radicands[1];
-        m_product_root = root(m_product);
-    }
+    enum Shape : uint8_t { TwoPointsAndSegment, PointAndTwoSegments, ThreeSegments };
+    enum Part : uint8_t { CentreX = 1, CentreY = 2 };
 
-    static VoronoiFloat convert(const VoronoiInt &value) { return VoronoiNumbers::ToExtendedFloat()(value); }
-    static VoronoiFloat root(const VoronoiInt &value) { return convert(value).sqrt(); }
-    static bool same_side(const VoronoiFloat &a, const VoronoiFloat &b) { return (!a.is_neg() && !b.is_neg()) || (!a.is_pos() && !b.is_pos()); }
+    VoronoiCircle() = default;
+    VoronoiCircle(double x, double y, double lower_x) : boost::polygon::detail::circle_event<double>(x, y, lower_x) {}
 
-    const VoronoiFloat& at(int i) const { return m_roots[i]; }
-    const VoronoiInt&   product() const { return m_product; }
-    const VoronoiFloat& product_root() const { return m_product_root; }
-    const VoronoiInt&   radicand(int i) const { return m_radicands[i]; }
-
-    VoronoiFloat whole_and_product(const VoronoiInt &whole, const VoronoiInt &factor) const
-    {
-        const VoronoiFloat a = convert(whole), b = convert(factor) * m_product_root;
-        return same_side(a, b) ? a + b : convert(whole * whole - factor * factor * m_product) / (a - b);
-    }
-
-private:
-    const VoronoiInt *m_radicands;
-    VoronoiFloat      m_roots[4];
-    VoronoiInt        m_product;
-    VoronoiFloat      m_product_root;
+    uint32_t sites[3] = {};
+    Shape    shape    = TwoPointsAndSegment;
+    uint8_t  index    = 0;
+    uint8_t  pending  = 0;
 };
 
-class VoronoiPair
+template<typename Site, typename Circle> struct VoronoiCircleMaker
 {
-public:
-    VoronoiPair(const VoronoiInt *factors, const VoronoiRoots &roots) : m_factors(factors), m_roots(roots) {}
+    using Exact = typename boost::polygon::detail::voronoi_predicates<VoronoiNumbers>::template mp_circle_formation_functor<Site, Circle>;
 
-    VoronoiFloat sum()
+    template<typename Sites> static void settle(VoronoiCircle &circle, const Sites &sites)
     {
-        const VoronoiFloat a = VoronoiRoots::convert(m_factors[0]) * m_roots.at(0), b = VoronoiRoots::convert(m_factors[1]) * m_roots.at(1);
-        if (VoronoiRoots::same_side(a, b))
-            return a + b;
-        this->square();
-        return VoronoiRoots::convert(m_first - m_second) / (a - b);
-    }
-
-    VoronoiInt squares()
-    {
-        this->square();
-        return m_first + m_second;
-    }
-
-    VoronoiInt doubled_product() const { return m_factors[0] * m_factors[1] * 2; }
-
-private:
-    void square()
-    {
-        if (m_squared)
+        if (circle.pending == 0)
             return;
-        m_first   = m_factors[0] * m_factors[0] * m_roots.radicand(0);
-        m_second  = m_factors[1] * m_factors[1] * m_roots.radicand(1);
-        m_squared = true;
+        const auto site_of = [&circle, &sites](int i) {
+            Site site = sites[circle.sites[i] >> 1];
+            if (circle.sites[i] & 1)
+                site.inverse();
+            return site;
+        };
+        const uint8_t pending = std::exchange(circle.pending, uint8_t(0));
+        const bool    x = (pending & VoronoiCircle::CentreX) != 0, y = (pending & VoronoiCircle::CentreY) != 0;
+        VoronoiCircle settled = circle;
+        compute(circle.shape, site_of(0), site_of(1), site_of(2), circle.index, settled, x, y, false);
+        if (x)
+            circle.x(settled.x());
+        if (y)
+            circle.y(settled.y());
     }
 
-    const VoronoiInt   *m_factors;
-    const VoronoiRoots &m_roots;
-    VoronoiInt          m_first, m_second;
-    bool                m_squared{ false };
+    static void form(VoronoiCircle::Shape shape, const Site &site1, const Site &site2, const Site &site3, int index, Circle &circle, bool recompute_x, bool recompute_y, bool recompute_lower_x)
+    {
+        if constexpr (std::is_same_v<Circle, VoronoiCircle>) {
+            if (shape == VoronoiCircle::PointAndTwoSegments && !recompute_lower_x) {
+                compute(shape, site1, site2, site3, index, circle, recompute_x, recompute_y, false);
+                return;
+            }
+            const auto upright = [](const Site &site) { return site.is_segment() && site.x0() == site.x1(); };
+            const bool y_now   = recompute_y && (upright(site1) || upright(site2) || upright(site3));
+            if (y_now || recompute_lower_x)
+                compute(shape, site1, site2, site3, index, circle, false, y_now, recompute_lower_x);
+            circle.pending = uint8_t((recompute_x ? VoronoiCircle::CentreX : 0) | (recompute_y && !y_now ? VoronoiCircle::CentreY : 0));
+            circle.shape   = shape;
+            circle.index   = uint8_t(index);
+            int i = 0;
+            for (const Site *site : { &site1, &site2, &site3 })
+                circle.sites[i++] = uint32_t(site->sorted_index() << 1) | uint32_t(site->is_inverse());
+        } else
+            compute(shape, site1, site2, site3, index, circle, recompute_x, recompute_y, recompute_lower_x);
+    }
+
+    static void compute(VoronoiCircle::Shape shape, const Site &site1, const Site &site2, const Site &site3, int index, Circle &circle, bool recompute_x, bool recompute_y, bool recompute_lower_x)
+    {
+        switch (shape) {
+        case VoronoiCircle::TwoPointsAndSegment:
+            if (!Circles::two_points_and_segment(site1, site2, site3, index, circle, recompute_x, recompute_y, recompute_lower_x))
+                Exact().pps(site1, site2, site3, index, circle, recompute_x, recompute_y, recompute_lower_x);
+            break;
+        case VoronoiCircle::PointAndTwoSegments:
+            if (!Circles::point_and_two_segments(site1, site2, site3, index, circle, recompute_x, recompute_y, recompute_lower_x))
+                Exact().pss(site1, site2, site3, index, circle, recompute_x, recompute_y, recompute_lower_x);
+            break;
+        case VoronoiCircle::ThreeSegments:
+            if (!Circles::three_segments(site1, site2, site3, circle, recompute_x, recompute_y, recompute_lower_x))
+                Exact().sss(site1, site2, site3, circle, recompute_x, recompute_y, recompute_lower_x);
+            break;
+        }
+    }
 };
 
 }
@@ -642,194 +513,25 @@ template<typename Site, typename Circle>
 class voronoi_predicates<Slic3r::Geometry::VoronoiTraits>::mp_circle_formation_functor
     : public voronoi_predicates<Slic3r::Geometry::VoronoiNumbers>::mp_circle_formation_functor<Site, Circle>
 {
-    using Int   = Slic3r::Geometry::VoronoiInt;
-    using Float = Slic3r::Geometry::VoronoiFloat;
-    using Roots = Slic3r::Geometry::VoronoiRoots;
-    using Pair  = Slic3r::Geometry::VoronoiPair;
+    using Shape = Slic3r::Geometry::VoronoiCircle;
+    using Maker = Slic3r::Geometry::VoronoiCircleMaker<Site, Circle>;
 
 public:
+    void pps(const Site &site1, const Site &site2, const Site &site3, int segment_index, Circle &circle, bool recompute_x, bool recompute_y, bool recompute_lower_x)
+    {
+        Maker::form(Shape::TwoPointsAndSegment, site1, site2, site3, segment_index, circle, recompute_x, recompute_y, recompute_lower_x);
+    }
+
     void pss(const Site &site1, const Site &site2, const Site &site3, int point_index, Circle &circle, bool recompute_x, bool recompute_y, bool recompute_lower_x)
     {
-        const auto &start1 = site2.point1(), &end1 = site2.point0(), &start2 = site3.point0(), &end2 = site3.point1();
-        Int         a[2], b[2], c[2], A[4], B[4];
-        a[0]                  = int64_t(end1.x()) - int64_t(start1.x());
-        b[0]                  = int64_t(end1.y()) - int64_t(start1.y());
-        a[1]                  = int64_t(end2.x()) - int64_t(start2.x());
-        b[1]                  = int64_t(end2.y()) - int64_t(start2.y());
-        const Int orientation = a[1] * b[0] - a[0] * b[1];
-        if (is_zero(orientation)) {
-            voronoi_predicates<Slic3r::Geometry::VoronoiNumbers>::mp_circle_formation_functor<Site, Circle>::pss(
-                site1, site2, site3, point_index, circle, recompute_x, recompute_y, recompute_lower_x);
-            return;
-        }
-        c[0]         = b[0] * end1.x() - a[0] * end1.y();
-        c[1]         = a[1] * end2.y() - b[1] * end2.x();
-        const Int ix = a[0] * c[1] + a[1] * c[0];
-        const Int iy = b[0] * c[1] + b[1] * c[0];
-        const Int dx = ix - orientation * site1.x();
-        const Int dy = iy - orientation * site1.y();
-        if (is_zero(dx) && is_zero(dy)) {
-            const double denominator = orientation.d(), x = ix.d() / denominator, y = iy.d() / denominator;
-            circle                   = Circle(x, y, x);
-            return;
-        }
-
-        const Int sign = ((point_index == 2) ? 1 : -1) * (is_neg(orientation) ? 1 : -1);
-        A[0]           = a[1] * -dx + b[1] * -dy;
-        A[1]           = a[0] * -dx + b[0] * -dy;
-        A[2]           = sign;
-        A[3]           = 0;
-        B[0]           = a[0] * a[0] + b[0] * b[0];
-        B[1]           = a[1] * a[1] + b[1] * b[1];
-        B[2]           = a[0] * a[1] + b[0] * b[1];
-        B[3]           = (a[0] * dy - b[0] * dx) * (a[1] * dy - b[1] * dx) * -2;
-        const Roots  roots(B, 2);
-        const Float  last_root   = Roots::root(B[3]);
-        const Float  nested      = nested_root(roots, B[2]);
-        const double scale       = nested_sum(A, roots, last_root, nested).d();
-        const double denominator = scale * orientation.d();
-        const Int    distance = dx * dx + dy * dy, along1 = dx * a[1] + dy * b[1], along0 = dx * a[0] + dy * b[0];
-        if (recompute_y) {
-            A[0] = b[1] * distance - iy * along1;
-            A[1] = b[0] * distance - iy * along0;
-            A[2] = iy * sign;
-            circle.y(nested_sum(A, roots, last_root, nested).d() / denominator);
-        }
-        if (recompute_x || recompute_lower_x) {
-            A[0] = a[1] * distance - ix * along1;
-            A[1] = a[0] * distance - ix * along0;
-            A[2] = ix * sign;
-            if (recompute_x)
-                circle.x(nested_sum(A, roots, last_root, nested).d() / denominator);
-            if (recompute_lower_x) {
-                A[3] = orientation * distance * (scale < 0 ? -1 : 1);
-                circle.lower_x(nested_sum(A, roots, last_root, nested).d() / denominator);
-            }
-        }
+        Maker::form(Shape::PointAndTwoSegments, site1, site2, site3, point_index, circle, recompute_x, recompute_y, recompute_lower_x);
     }
 
     void sss(const Site &site1, const Site &site2, const Site &site3, Circle &circle, bool recompute_x, bool recompute_y, bool recompute_lower_x)
     {
-        const Site *sites[3] = { &site1, &site2, &site3 };
-        Int         a[3], b[3], c[3], A[4], B[3];
-        for (int i = 0; i < 3; ++i) {
-            const Site &site = *sites[i];
-            a[i]             = int64_t(site.x1()) - int64_t(site.x0());
-            b[i]             = int64_t(site.y1()) - int64_t(site.y0());
-            c[i]             = int64_t(site.x0()) * int64_t(site.y1()) - int64_t(site.y0()) * int64_t(site.x1());
-        }
-        for (int i = 0; i < 3; ++i)
-            B[i] = a[i] * a[i] + b[i] * b[i];
-        const auto cross = [&A](const Int *l, const Int *r) {
-            for (int i = 0; i < 3; ++i)
-                A[i] = l[(i + 1) % 3] * r[(i + 2) % 3] - l[(i + 2) % 3] * r[(i + 1) % 3];
-        };
-        const Roots roots(B, 3);
-        cross(a, b);
-        const double denominator = triple_sum(A, roots).d();
-        if (recompute_y) {
-            cross(b, c);
-            circle.y(triple_sum(A, roots).d() / denominator);
-        }
-        if (recompute_x || recompute_lower_x) {
-            for (int i = 0; i < 3; ++i)
-                A[i] = a[(i + 1) % 3] * c[(i + 2) % 3] - a[(i + 2) % 3] * c[(i + 1) % 3];
-            if (recompute_x)
-                circle.x(triple_sum(A, roots).d() / denominator);
-            if (recompute_lower_x) {
-                A[3] = 0;
-                for (int i = 0; i < 3; ++i)
-                    A[3] = A[3] + A[i] * b[i];
-                circle.lower_x(triple_sum_and_whole(A, roots).d() / denominator);
-            }
-        }
-    }
-
-private:
-    static Float nested_root(const Roots &roots, const Int &whole)
-    {
-        const Float a = roots.product_root(), b = Roots::convert(whole);
-        return (Roots::same_side(a, b) ? a + b : Roots::convert(roots.product() - whole * whole) / (a - b)).sqrt();
-    }
-
-    static Float triple_sum(const Int *A, const Roots &roots)
-    {
-        Pair        pair(A, roots);
-        const Float a = pair.sum(), b = Roots::convert(A[2]) * roots.at(2);
-        if (Roots::same_side(a, b))
-            return a + b;
-        return roots.whole_and_product(pair.squares() - A[2] * A[2] * roots.radicand(2), pair.doubled_product()) / (a - b);
-    }
-
-    static Float pair_and_whole(Pair &pair, const Int &whole, const Roots &roots)
-    {
-        const Float a = pair.sum(), b = Roots::convert(whole);
-        if (Roots::same_side(a, b))
-            return a + b;
-        return roots.whole_and_product(pair.squares() - whole * whole, pair.doubled_product()) / (a - b);
-    }
-
-    static Float triple_sum_and_whole(const Int *A, const Roots &roots)
-    {
-        Pair        pair(A, roots);
-        const Float a = pair.sum(), c = Roots::convert(A[2]) * roots.at(2), d = Roots::convert(A[3]);
-        const Float b = Roots::same_side(c, d) ? c + d : Roots::convert(A[2] * A[2] * roots.radicand(2) - A[3] * A[3]) / (c - d);
-        if (Roots::same_side(a, b))
-            return a + b;
-        const Int   whole = pair.squares() - A[2] * A[2] * roots.radicand(2) - A[3] * A[3], twice = pair.doubled_product(), mixed = A[2] * A[3] * -2;
-        const Float e = roots.whole_and_product(whole, twice), f = Roots::convert(mixed) * roots.at(2);
-        if (Roots::same_side(e, f))
-            return (e + f) / (a - b);
-        const Int rest = whole * whole + twice * twice * roots.product() - mixed * mixed * roots.radicand(2);
-        return roots.whole_and_product(rest, whole * twice * 2) / (e - f) / (a - b);
-    }
-
-    static Float nested_sum(const Int *A, const Roots &roots, const Float &last_root, const Float &nested)
-    {
-        Pair        pair(A, roots);
-        const Float right = Roots::convert(A[2]) * last_root * nested;
-        const Int  &middle = roots.radicand(2), &last = roots.radicand(3);
-        if (is_zero(A[3])) {
-            const Float left = pair.sum();
-            if (Roots::same_side(left, right))
-                return left + right;
-            const Int square = A[2] * A[2] * last;
-            return roots.whole_and_product(pair.squares() - square * middle, pair.doubled_product() - square) / (left - right);
-        }
-        const Float left = pair_and_whole(pair, A[3], roots);
-        if (Roots::same_side(left, right))
-            return left + right;
-        const Int   factors[2] = { A[3] * A[0] * 2, A[3] * A[1] * 2 };
-        const Int   whole      = pair.squares() + A[3] * A[3] - A[2] * A[2] * middle * last;
-        const Int   factor     = pair.doubled_product() - A[2] * A[2] * last;
-        Pair        scaled(factors, roots);
-        const Float l = scaled.sum(), r = roots.whole_and_product(whole, factor);
-        if (Roots::same_side(l, r))
-            return (l + r) / (left - right);
-        const Int rest = scaled.squares() - whole * whole - factor * factor * roots.radicand(0) * roots.radicand(1);
-        return roots.whole_and_product(rest, (factors[0] * factors[1] - whole * factor) * 2) / (l - r) / (left - right);
+        Maker::form(Shape::ThreeSegments, site1, site2, site3, 0, circle, recompute_x, recompute_y, recompute_lower_x);
     }
 };
-
-}
-
-namespace Slic3r::Geometry {
-
-using VoronoiBuilder = boost::polygon::voronoi_builder<boost::int32_t, VoronoiTraits>;
-
-#else
-
-using VoronoiBuilder = boost::polygon::default_voronoi_builder;
-
-#endif
-
-template<typename SegmentIterator, typename Diagram>
-void build_voronoi(SegmentIterator begin, SegmentIterator end, Diagram *diagram)
-{
-    VoronoiBuilder builder;
-    boost::polygon::insert(begin, end, &builder);
-    builder.construct(diagram);
-}
 
 }
 
