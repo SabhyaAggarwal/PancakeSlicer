@@ -74,7 +74,7 @@
 :where(.orca-parity) .op-body .search-bar { margin-bottom: var(--s-1); border-radius: var(--control-radius); }
 :where(.orca-parity) .canvas-area:has(.objects-panel) :is(.transform-anchor, .manip-panel) { top: calc(var(--cv-band) + 44px); }
 @media (min-width: 900px) {
-  :where(.orca-parity) .canvas-area:has(.objects-panel) .notifications { max-width: calc(100% - 156px - 2 * var(--cv-inset) - clamp(260px, 34cqw, 340px)); }
+  :where(.orca-parity) .canvas-area[data-viewport=prepare]:has(.objects-panel) .notifications { max-width: calc(100% - 156px - 2 * var(--cv-inset) - clamp(260px, 34cqw, 340px)); }
 }
 :where(.orca-parity) .outliner-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-2) var(--s-3); }
 @container (max-width: 780px) {

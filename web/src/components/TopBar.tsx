@@ -11,7 +11,7 @@ import { ProjectTitle } from '../projects/ProjectTitle';
 import { MenuButton, type MenuEntry } from './Menu';
 import { showProjects } from '../flow/project';
 import { openPalette } from '../commands/registry';
-import { Suspense, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { memo, Suspense, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { arrangeAll, canExport, STALE_RESULT_TIP, download, newProject, openFileDialog, openProjectDialog, outputKind, outsideVolumeWarning, saveProject, slice } from '../actions';
 import { deleteAll, removeSelected, setState, useStore, type State } from '../state/store';
 import { bootShape, statusLineShown } from '../boot-shape';
@@ -54,7 +54,7 @@ const ArchiveDialog = preloadable(() => import('./ArchiveDialog'));
 
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
 
-export function TopBar() {
+export const TopBar = memo(function TopBar() {
   useSyncExternalStore(subscribeCamera, cameraSnapshot);
   const view = useViewOptions();
   const nonplanarView = useNonplanarView();
@@ -198,7 +198,7 @@ export function TopBar() {
     {tab === 'projects' && <div id="topbar-slot" className="topbar-slot"/>}
     {archive && <Suspense fallback={null}><ArchiveDialog files={archive} close={() => setArchive(null)} /></Suspense>}
   </header>;
-}
+});
 
 function SideOptions({ options, value, onChange, actions = [], className = 'btn', disabled }: { options: string[]; value?: string; onChange?(v: string): void; actions?: MenuEntry[]; className?: string; disabled?: boolean }) {
   const items: MenuEntry[] = [...options.map(o => ({label: o, checked: o === value, action: () => onChange?.(o)})), ...(options.length && actions.length ? ['sep' as const] : []), ...actions];

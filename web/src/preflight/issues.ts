@@ -64,13 +64,20 @@ const withSettings = (s: State, id: number, patch: Config) => ({ objects: s.obje
 const settingsFix = (label: string, id: number, patch: Config): Fix => ({
   label, edit: (s) => withSettings(s, id, patch), run: () => undoable(label, () => setState((s) => withSettings(s, id, patch))),
 });
-function layFlat(o: PlateObject): Fix | null {
+const flattest = new WeakMap<THREE.BufferGeometry, { pose: string; normal: THREE.Vector3 | null }>();
+function flattestNormal(o: PlateObject, inst: PlateObject['instances'][number]): THREE.Vector3 | null {
+  const linear = linearOf(o, inst), pose = linear.elements.join(), known = flattest.get(o.geometry);
+  if (known?.pose === pose) return known.normal;
   const hull = (o.geometry.userData.hull as Float32Array | undefined) ?? (o.geometry.attributes.position.count <= 50_000 ? o.geometry.attributes.position.array : null);
-  const inst = o.instances[0];
-  if (!hull || !inst) return null;
-  const planes = layOnFacePlanes(hull, linearOf(o, inst)), best = largestPlane(planes);
-  if (best < 0) return null;
-  const next = (s: State) => ({ objects: s.objects.map((x) => (x.id === o.id ? layOnFace(x, inst.id, planes[best].normal) : x)) });
+  if (!hull) return null;
+  const planes = layOnFacePlanes(hull, linear), best = largestPlane(planes), normal = best < 0 ? null : planes[best].normal;
+  flattest.set(o.geometry, { pose, normal });
+  return normal;
+}
+function layFlat(o: PlateObject): Fix | null {
+  const inst = o.instances[0], normal = inst && flattestNormal(o, inst);
+  if (!normal) return null;
+  const next = (s: State) => ({ objects: s.objects.map((x) => (x.id === o.id ? layOnFace(x, inst.id, normal) : x)) });
   return { label: 'Lay flat', edit: next, run: () => undoable('Lay flat', () => setState(next)) };
 }
 

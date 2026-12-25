@@ -356,7 +356,7 @@ export async function saveProjectSnapshot(runtime: RecoveryRuntime, capture: {
     const meta = { name: nameOf(document), savedAt: Date.now(), objects: plateCount(document), revision, change: changeForSave(id, document, revision) };
     const committed: CheckpointDocument = { ...stored, recoveryCheckpoint: receipt.checkpoint };
     const retireDraft = drafted ? receipt.checkpoint : undefined;
-    const { project: listedMeta, ...acknowledgement } = await storage.save(id, meta, committed, meta.objects === 0 ? null : runtime.activeWrite(id, gen, version) ? thumbnail() ?? undefined : undefined, retireDraft);
+    const { project: listedMeta, ...acknowledgement } = await storage.save(id, meta, committed, meta.objects === 0 ? null : runtime.activeWrite(id, gen, version) ? await thumbnail() ?? undefined : undefined, retireDraft);
     savedVersionBase(id, document);
     if (runtime.activeWrite(id, gen, version)) project.send({ type: 'SAVED', id, ...meta, ...acknowledgement, checkpoint: receipt.checkpoint });
     if (!runtime.activeWrite(id, gen, version) || project.get().value !== 'conflict') {

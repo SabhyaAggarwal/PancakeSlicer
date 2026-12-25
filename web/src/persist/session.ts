@@ -54,9 +54,9 @@ export async function encode(doc: Doc): Promise<{ stored: StoredDoc; blobs: Map<
   return { stored: { ...stored, files: Object.fromEntries([...blobs].map(([k, b]) => [k, b instanceof File ? b.name : k])) }, blobs };
 }
 
-let drawThumbnail: (() => string | null) | null = null;
-export const registerThumbnail = (draw: () => string | null) => { drawThumbnail = draw; };
-export const thumbnail = (): string | null => drawThumbnail?.() ?? null;
+let drawThumbnail: (() => Promise<string | null>) | null = null;
+export const registerThumbnail = (draw: () => Promise<string | null>) => { drawThumbnail = draw; };
+export const thumbnail = async (): Promise<string | null> => await drawThumbnail?.() ?? null;
 
 export async function decode(doc: StoredDoc, get: (key: string) => Promise<Blob | null>): Promise<Partial<State>> {
   const blobs = new Map(await Promise.all(Object.entries(doc.files ?? {}).map(async ([k, name]) => {

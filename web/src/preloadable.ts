@@ -1,4 +1,4 @@
-import { createElement, lazy, type ComponentProps, type ComponentType } from 'react';
+import { createElement, lazy, memo, type ComponentProps, type ComponentType } from 'react';
 
 const queue: Array<() => Promise<unknown>> = [];
 let started = false, running = 0;
@@ -10,7 +10,7 @@ export function preloadable<T extends ComponentType<any>>(load: () => Promise<{ 
   let pending: Promise<{ default: T }> | null = null;
   const preload = () => pending ??= load().then((m) => { loaded = m.default; return m; }, (error: unknown) => { pending = null; throw error; });
   const Lazy = lazy(preload);
-  const View = (props: ComponentProps<T>) => createElement((loaded ?? Lazy) as ComponentType<ComponentProps<T>>, props);
+  const View = memo((props: ComponentProps<T>) => createElement((loaded ?? Lazy) as ComponentType<ComponentProps<T>>, props)) as unknown as (props: ComponentProps<T>) => ReturnType<typeof createElement>;
   if (idle) { queue.push(preload); drain(); }
   return Object.assign(View, { preload });
 }
@@ -31,4 +31,18 @@ function drain() {
 export function whenIdle(task: () => void, timeout = 3000) {
   if ('requestIdleCallback' in window) requestIdleCallback(() => task(), { timeout });
   else setTimeout(task, 1500);
+}
+
+let lastInput = 0;
+if (typeof window !== 'undefined') for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'])
+  window.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, passive: true });
+export function whenQuiet(task: () => void, quiet = 1500): () => void {
+  let timer = 0, done = false;
+  const check = () => {
+    const left = quiet - (performance.now() - lastInput);
+    if (left > 0) timer = window.setTimeout(check, left);
+    else whenIdle(() => { if (done) return; if (performance.now() - lastInput < quiet) check(); else task(); });
+  };
+  check();
+  return () => { done = true; clearTimeout(timer); };
 }

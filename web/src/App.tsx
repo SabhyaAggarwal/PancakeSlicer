@@ -59,6 +59,7 @@ import { assembly, setAssembly, useAssembly } from './plater/assembly';
 import { toggleSidebar, useRailWidth, useSidebarHidden } from './sidebar';
 import { RailResizer } from './components/RailResizer';
 import { loadedPreviewView, loadPreviewView } from './components/preview-loader';
+import { warmPreviewCanvas } from './preview/warm-canvas';
 
 const PresetDialog = preloadable(() => import('./components/Dialogs').then((m) => ({ default: m.PresetDialog })));
 const PresetUx = preloadable(() => import('./components/PresetUx'));
@@ -72,7 +73,7 @@ const Palette = preloadable(() => import('./commands/Palette'));
 
 import { useSyncExternalStore } from 'react';
 import { paletteQuery, subscribePalette } from './commands/registry';
-import { preloadable, whenIdle } from './preloadable';
+import { preloadable, whenIdle, whenQuiet } from './preloadable';
 import { useMachine } from './flow/fsm';
 import { setup as setupFlow } from './onboarding/setup-flow';
 const useSetup = <T,>(sel: (s: ReturnType<typeof setupFlow.get>) => T) => useMachine(setupFlow, sel);
@@ -152,7 +153,18 @@ export default function App() {
   const previewOpened = useRef(false);
   const slideOutOpened = useRef(false);
   if (useStore((s) => !!s.slideOut)) slideOutOpened.current = true;
-  if (tab === 'preview' || jobDone) previewOpened.current = true;
+  const [previewWarm, setPreviewWarm] = useState(false);
+  if (tab === 'preview' || jobDone || previewWarm) previewOpened.current = true;
+  useEffect(() => {
+    if (!platerLoaded || empty || !graphicsCapability().webgl2) return;
+    let stop = whenQuiet(() => {
+      if (previewOpened.current) return;
+      warmPreviewCanvas();
+      const timer = window.setTimeout(() => { stop = whenQuiet(() => void PreviewView.preload().then(() => setPreviewWarm(true), () => {})); }, 1000);
+      stop = () => clearTimeout(timer);
+    });
+    return () => stop();
+  }, [platerLoaded, empty]);
   const previewViewer = useRef<ComponentType>(undefined);
   if (previewOpened.current) previewViewer.current ??= loadedPreviewView() ?? PreviewView;
   const Viewer = previewViewer.current ?? PreviewView;
@@ -329,7 +341,7 @@ export default function App() {
         <Suspense fallback={<SidebarSkeleton />}><WorkspaceRail><Suspense fallback={<SidebarSkeleton />}><Sidebar /></Suspense></WorkspaceRail></Suspense>
         {!sidebarHidden && <RailResizer />}
         <div className="canvas-area" data-viewport={tab}>
-          <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
+          <PageScope page="prepare">{!empty && <div style={{ display: tab === 'prepare' ? 'contents' : 'none' }}><Suspense fallback={null}><ObjectsPanel/></Suspense></div>}
           {sidebarHidden && (
             <button type="button" className="btn sidebar-reveal" aria-expanded={false} onClick={() => toggleSidebar(false)}>Settings</button>
           )}
