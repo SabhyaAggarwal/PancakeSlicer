@@ -8717,6 +8717,150 @@ void GCode::extrude_path(std::string& gcode, const ExtrusionPath& path, const st
     }
 }
 
+namespace {
+
+struct LocalStop
+{
+    Vec2d  in;
+    Vec2d  out;
+    size_t idx        = 0;
+    bool   reversible = false;
+    bool   reversed   = false;
+};
+
+static void optimize_stop_chain(std::vector<LocalStop> &stops, bool has_end, double entry_free, double mid_free, double exit_free, double retract_cost)
+{
+    constexpr size_t reach       = 64;
+    constexpr size_t longest_run = 3;
+    constexpr int    max_passes  = 4;
+    const double     min_gain    = scale_(0.01);
+    const size_t     count       = stops.size();
+    const size_t     end_idx     = has_end ? count - 1 : count;
+    if (end_idx <= 1)
+        return;
+
+    auto hop = [entry_free, mid_free, exit_free, retract_cost, has_end, end_idx](size_t from_idx, size_t to_idx, const Vec2d &a, const Vec2d &b) {
+        const double length = (b - a).norm();
+        double       lim    = mid_free;
+        if (from_idx == 0)
+            lim = entry_free;
+        else if (has_end && to_idx == end_idx)
+            lim = exit_free;
+        return length >= lim ? length + retract_cost : length;
+    };
+    auto hop_after = [&stops, &hop, count](size_t from_idx, const Vec2d &from, size_t at) {
+        return at + 1 < count ? hop(from_idx, at + 1, from, stops[at + 1].in) : 0.;
+    };
+    auto turn_run = [&stops](size_t first, size_t last) {
+        std::reverse(stops.begin() + first, stops.begin() + last + 1);
+        for (size_t i = first; i <= last; ++i) {
+            std::swap(stops[i].in, stops[i].out);
+            stops[i].reversed = !stops[i].reversed;
+        }
+    };
+
+    for (int pass = 0; pass < max_passes; ++pass) {
+        bool improved = false;
+        for (size_t first = 1; first < end_idx; ++first) {
+            const Vec2d &from      = stops[first - 1].out;
+            const double entry     = hop(first - 1, first, from, stops[first].in);
+            double       best_gain = min_gain;
+            size_t       best_last = end_idx;
+            for (size_t last = first; last < std::min(end_idx, first + reach) && stops[last].reversible; ++last) {
+                const double gain = entry + hop_after(last, stops[last].out, last) -
+                                    hop(first - 1, first, from, stops[last].out) -
+                                    hop_after(last, stops[first].in, last);
+                if (gain > best_gain) {
+                    best_gain = gain;
+                    best_last = last;
+                }
+            }
+            if (best_last < end_idx) {
+                turn_run(first, best_last);
+                improved = true;
+            }
+        }
+        for (size_t run = 1; run <= longest_run; ++run)
+            for (size_t first = 1; first + run <= end_idx; ++first) {
+                const size_t last  = first + run - 1;
+                const Vec2d &in    = stops[first].in;
+                const Vec2d &out   = stops[last].out;
+                const Vec2d &from  = stops[first - 1].out;
+                const double saved = hop(first - 1, first, from, in) + hop_after(last, out, last) - hop_after(first - 1, from, last);
+                if (saved <= min_gain)
+                    continue;
+                const bool turnable = std::all_of(stops.begin() + first, stops.begin() + last + 1, [](const LocalStop &s) { return s.reversible; });
+                double     best_gain = min_gain;
+                size_t     best_at   = end_idx;
+                bool       best_turn = false;
+                for (size_t at = first > reach ? first - reach : 0; at < std::min(end_idx, last + reach); ++at) {
+                    if (at + 1 >= first && at <= last)
+                        continue;
+                    const Vec2d &before   = stops[at].out;
+                    const double open     = saved + hop_after(at, before, at);
+                    const double straight = open - hop(at, at + 1, before, in) - hop_after(last, out, at);
+                    const double turned   = turnable ? open - hop(at, at + 1, before, out) - hop_after(last, in, at) : 0.;
+                    if (std::max(straight, turned) > best_gain) {
+                        best_gain = std::max(straight, turned);
+                        best_at   = at;
+                        best_turn = turned > straight;
+                    }
+                }
+                if (best_at == end_idx)
+                    continue;
+                if (best_turn)
+                    turn_run(first, last);
+                if (best_at > last)
+                    std::rotate(stops.begin() + first, stops.begin() + last + 1, stops.begin() + best_at + 1);
+                else
+                    std::rotate(stops.begin() + best_at + 1, stops.begin() + first, stops.begin() + last + 1);
+                improved = true;
+            }
+        if (!improved)
+            break;
+    }
+}
+
+static BoundingBox extrusion_entity_bbox(const ExtrusionEntity &entity)
+{
+    BoundingBox bb;
+    if (const auto *path = dynamic_cast<const ExtrusionPath *>(&entity)) {
+        for (const Point3 &p : path->polyline.points)
+            bb.merge(p.to_point());
+    } else if (const auto *mp = dynamic_cast<const ExtrusionMultiPath *>(&entity)) {
+        for (const ExtrusionPath &p : mp->paths)
+            for (const Point3 &pt : p.polyline.points)
+                bb.merge(pt.to_point());
+    } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity)) {
+        for (const ExtrusionPath &p : loop->paths)
+            for (const Point3 &pt : p.polyline.points)
+                bb.merge(pt.to_point());
+    } else {
+        bb.merge(entity.first_point());
+        bb.merge(entity.last_point());
+    }
+    return bb;
+}
+
+static void collect_loop_sample_points(const ExtrusionLoop &loop, std::vector<Point> &out, size_t max_samples)
+{
+    size_t total = 0;
+    for (const ExtrusionPath &p : loop.paths)
+        total += p.polyline.points.size();
+    const size_t step = total > max_samples ? (total + max_samples - 1) / max_samples : 1;
+    out.clear();
+    out.reserve(std::min(total, max_samples) + 1);
+    size_t idx = 0;
+    for (const ExtrusionPath &p : loop.paths)
+        for (const Point3 &pt : p.polyline.points) {
+            if (idx % step == 0)
+                out.emplace_back(pt.to_point());
+            ++idx;
+        }
+}
+
+}
+
 void GCode::extrude_perimeters(std::string &gcode, const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only)
 {
     const std::string description = "perimeter";
@@ -8753,11 +8897,220 @@ void GCode::extrude_perimeters(std::string &gcode, const Print &print, const std
                     if (!waits_for_infill(ee))
                         wipe_support->append(*ee);
 
-            for (const ExtrusionEntity* ee : perimeters) {
-                if (curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee)) continue;
+            std::vector<const ExtrusionEntity *> active;
+            active.reserve(perimeters.size());
+            for (const ExtrusionEntity *ee : perimeters) {
+                if (curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee))
+                    continue;
                 if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
                     continue;
-                this->extrude_entity(gcode, *ee, description, -1., region.perimeters, wipe_support ? &*wipe_support : nullptr);
+                active.emplace_back(ee);
+            }
+            if (active.empty())
+                continue;
+
+            const bool can_place_seam = m_layer != nullptr && !m_config.spiral_mode && !m_loop_seam_placed;
+            auto real_entry = [this, can_place_seam](const ExtrusionEntity *ee, const Point &from) -> Point {
+                if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(ee);
+                    loop != nullptr && can_place_seam && !has_nonplanar_source(*loop)) {
+                    ExtrusionLoop probe = *loop;
+                    float         overhang = 0.f;
+                    m_seam_placer.place_seam(m_layer, probe, from, overhang);
+                    return probe.first_point();
+                }
+                return ee->first_point();
+            };
+
+            const bool is_outer_entity = [](const ExtrusionEntity *ee) {
+                return is_external_perimeter(ee->role()) || ee->role() == erOverhangPerimeter;
+            }(active.back());
+            if (can_place_seam && active.size() > 2 && !unsupported_loops_only &&
+                m_config.wall_sequence != WallSequence::InnerOuterInner) {
+                const bool inner_outer = m_config.wall_sequence == WallSequence::InnerOuter && is_outer_entity;
+                const bool outer_inner = m_config.wall_sequence == WallSequence::OuterInner &&
+                                         (is_external_perimeter(active.front()->role()) || active.front()->role() == erOverhangPerimeter);
+                if (inner_outer || outer_inner) {
+                    struct Stack {
+                        size_t      begin;
+                        size_t      end;
+                        BoundingBox bbox;
+                    };
+                    std::vector<Stack> stacks;
+                    const coord_t pad = coord_t(scale_(2. * EXTRUDER_CONFIG(nozzle_diameter)));
+                    size_t start = 0;
+                    for (size_t i = 0; i < active.size(); ++i) {
+                        const bool outer = is_external_perimeter(active[i]->role()) || active[i]->role() == erOverhangPerimeter;
+                        if (inner_outer && (outer || i + 1 == active.size())) {
+                            BoundingBox bb;
+                            for (size_t k = start; k <= i; ++k)
+                                bb.merge(extrusion_entity_bbox(*active[k]));
+                            bb.offset(pad);
+                            stacks.push_back({ start, i + 1, bb });
+                            start = i + 1;
+                        } else if (outer_inner && outer && i > start) {
+                            BoundingBox bb;
+                            for (size_t k = start; k < i; ++k)
+                                bb.merge(extrusion_entity_bbox(*active[k]));
+                            bb.offset(pad);
+                            stacks.push_back({ start, i, bb });
+                            start = i;
+                        }
+                    }
+                    if (outer_inner && start < active.size()) {
+                        BoundingBox bb;
+                        for (size_t k = start; k < active.size(); ++k)
+                            bb.merge(extrusion_entity_bbox(*active[k]));
+                        bb.offset(pad);
+                        stacks.push_back({ start, active.size(), bb });
+                    }
+                    if (stacks.size() >= 2) {
+                        std::vector<const ExtrusionEntity *> reordered;
+                        reordered.reserve(active.size());
+                        Point cur = this->last_pos();
+                        for (size_t a = 0; a < stacks.size();) {
+                            size_t b = a + 1;
+                            while (b < stacks.size()) {
+                                bool disjoint = true;
+                                for (size_t k = a; k < b; ++k)
+                                    if (stacks[k].bbox.overlap(stacks[b].bbox)) {
+                                        disjoint = false;
+                                        break;
+                                    }
+                                if (!disjoint)
+                                    break;
+                                ++b;
+                            }
+                            if (b - a >= 2) {
+                                std::vector<LocalStop> stops;
+                                stops.reserve(b - a + 2);
+                                stops.push_back({ cur.cast<double>(), cur.cast<double>(), 0, false, false });
+                                for (size_t s = a; s < b; ++s) {
+                                    const Point in_p  = real_entry(active[stacks[s].begin], cur);
+                                    const Point out_p = active[stacks[s].end - 1]->is_loop()
+                                                            ? real_entry(active[stacks[s].end - 1], in_p)
+                                                            : active[stacks[s].end - 1]->last_point();
+                                    stops.push_back({ in_p.cast<double>(), out_p.cast<double>(), s, false, false });
+                                }
+                                const bool has_end = b < stacks.size();
+                                if (has_end) {
+                                    const Point np = real_entry(active[stacks[b].begin], cur);
+                                    stops.push_back({ np.cast<double>(), np.cast<double>(), b, false, false });
+                                }
+                                const size_t m = b - a;
+                                std::vector<LocalStop> greedy;
+                                greedy.reserve(stops.size());
+                                greedy.push_back(stops[0]);
+                                std::vector<bool> used(m, false);
+                                Vec2d pos = stops[0].out;
+                                for (size_t step = 0; step < m; ++step) {
+                                    size_t best = 0;
+                                    double best_d = std::numeric_limits<double>::max();
+                                    for (size_t c = 0; c < m; ++c) {
+                                        if (used[c]) continue;
+                                        const double d = (stops[c + 1].in - pos).squaredNorm();
+                                        if (d < best_d) { best_d = d; best = c; }
+                                    }
+                                    used[best] = true;
+                                    greedy.push_back(stops[best + 1]);
+                                    pos = stops[best + 1].out;
+                                }
+                                if (has_end)
+                                    greedy.push_back(stops.back());
+                                const double big = std::numeric_limits<double>::max();
+                                optimize_stop_chain(greedy, has_end, big, big, big, 0.);
+                                for (size_t k = 1; k <= m; ++k) {
+                                    const Stack &st = stacks[greedy[k].idx];
+                                    for (size_t e = st.begin; e < st.end; ++e)
+                                        reordered.emplace_back(active[e]);
+                                }
+                                cur = Point(coord_t(greedy[m].out.x()), coord_t(greedy[m].out.y()));
+                            } else {
+                                const Stack &st = stacks[a];
+                                for (size_t e = st.begin; e < st.end; ++e)
+                                    reordered.emplace_back(active[e]);
+                                cur = active[st.end - 1]->is_loop() ? real_entry(active[st.end - 1], cur)
+                                                                    : active[st.end - 1]->last_point();
+                            }
+                            a = b;
+                        }
+                        active = std::move(reordered);
+                    }
+                }
+            }
+
+            const double retract_min  = scale_(FILAMENT_CONFIG(retraction_minimum_travel));
+            const double inner_free   = (!this->on_first_layer() && m_config.reduce_infill_retraction &&
+                                         m_config.sparse_infill_density.value > 0) ? scale_(4.95) : retract_min;
+            const double retract_cost = scale_(50.);
+            auto is_open_inner = [](const ExtrusionEntity *ee) {
+                return !ee->is_loop() && ee->can_reverse() && ee->role() == erPerimeter && !has_nonplanar_source(*ee);
+            };
+            for (size_t i = 0; i < active.size();) {
+                if (can_place_seam && is_open_inner(active[i])) {
+                    size_t j = i + 1;
+                    while (j < active.size() && is_open_inner(active[j]) && active[j]->inset_idx == active[i]->inset_idx)
+                        ++j;
+                    const Point from    = this->last_pos();
+                    const bool  has_end = j < active.size();
+                    const Point next_pt = has_end ? real_entry(active[j], from) : Point::Zero();
+                    const bool  prev_outer = is_perimeter(m_last_processor_extrusion_role) && m_last_processor_extrusion_role != erPerimeter;
+                    const double entry_free = prev_outer ? 0. : inner_free;
+                    const double exit_free  = (has_end && active[j]->role() == erPerimeter) ? inner_free : retract_min;
+
+                    std::vector<LocalStop> stops;
+                    stops.reserve(j - i + 2);
+                    stops.push_back({ from.cast<double>(), from.cast<double>(), 0, false, false });
+                    if (j - i > 1) {
+                        std::vector<bool> used(j - i, false);
+                        Vec2d pos = from.cast<double>();
+                        for (size_t step = 0; step < j - i; ++step) {
+                            size_t best = 0;
+                            bool   best_rev = false;
+                            double best_cost = std::numeric_limits<double>::max();
+                            const double lim = step == 0 ? entry_free : inner_free;
+                            for (size_t c = 0; c < j - i; ++c) {
+                                if (used[c]) continue;
+                                const Vec2d p0 = active[i + c]->first_point().cast<double>();
+                                const Vec2d p1 = active[i + c]->last_point().cast<double>();
+                                const double d0 = (p0 - pos).norm();
+                                const double d1 = (p1 - pos).norm();
+                                const double c0 = d0 >= lim ? d0 + retract_cost : d0;
+                                const double c1 = d1 >= lim ? d1 + retract_cost : d1;
+                                if (c0 < best_cost) { best_cost = c0; best = c; best_rev = false; }
+                                if (c1 < best_cost) { best_cost = c1; best = c; best_rev = true; }
+                            }
+                            used[best] = true;
+                            const Vec2d p0 = active[i + best]->first_point().cast<double>();
+                            const Vec2d p1 = active[i + best]->last_point().cast<double>();
+                            stops.push_back({ best_rev ? p1 : p0, best_rev ? p0 : p1, i + best, true, best_rev });
+                            pos = stops.back().out;
+                        }
+                    } else {
+                        stops.push_back({ active[i]->first_point().cast<double>(), active[i]->last_point().cast<double>(), i, true, false });
+                    }
+                    if (has_end)
+                        stops.push_back({ next_pt.cast<double>(), next_pt.cast<double>(), j, false, false });
+                    optimize_stop_chain(stops, has_end, entry_free, inner_free, exit_free, retract_cost);
+                    for (size_t k = 1; k <= j - i; ++k) {
+                        const ExtrusionEntity *src = active[stops[k].idx];
+                        std::unique_ptr<ExtrusionEntity> flipped;
+                        if (stops[k].reversed) {
+                            flipped.reset(src->clone());
+                            flipped->reverse();
+                            src = flipped.get();
+                        }
+                        this->extrude_entity(gcode, *src, description, -1., region.perimeters,
+                                             wipe_support ? &*wipe_support : nullptr);
+                        gcode += this->extrude_loop_pile(*src);
+                        if (wipe_support)
+                            wipe_support->append(*src);
+                    }
+                    i = j;
+                    continue;
+                }
+                const ExtrusionEntity *ee = active[i++];
+                this->extrude_entity(gcode, *ee, description, -1., region.perimeters,
+                                     wipe_support ? &*wipe_support : nullptr);
                 gcode += this->extrude_loop_pile(*ee);
                 if (wipe_support)
                     wipe_support->append(*ee);
@@ -11048,20 +11401,61 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
 
         std::vector<const ExtrusionEntity*> extrusions;
         extrusions.reserve(support_fills.entities.size());
-        for (const ExtrusionEntity* ee : support_fills.entities) {
-            const auto role = ee->role();
-            if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning)) {
-                extrusions.emplace_back(ee);
+        std::function<void(const ExtrusionEntityCollection &)> collect_support = [&](const ExtrusionEntityCollection &coll) {
+            for (const ExtrusionEntity *ee : coll.entities) {
+                if (const auto *sub = dynamic_cast<const ExtrusionEntityCollection *>(ee);
+                    sub != nullptr && !sub->no_sort &&
+                    (sub->role() == support_extrusion_role || support_extrusion_role == erMixed || sub->role() == erMixed)) {
+                    collect_support(*sub);
+                    continue;
+                }
+                const auto role = ee->role();
+                if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning))
+                    extrusions.emplace_back(ee);
             }
-        }
+        };
+        collect_support(support_fills);
         if (extrusions.empty())
             return gcode;
 
-        std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
-        if (!support_fills.no_sort)
-            chain_and_reorder_extrusion_entities(extrusions, m_last_pos.to_point(), reversed);
+        const double retract_min  = scale_(FILAMENT_CONFIG(retraction_minimum_travel));
+        const double support_free = (!this->on_first_layer() && m_config.reduce_infill_retraction &&
+                                     (support_extrusion_role == erSupportMaterial || support_extrusion_role == erMixed))
+                                        ? scale_(4.95)
+                                        : retract_min;
+        const double retract_cost = scale_(50.);
 
-        for (const ExtrusionEntity *ee : extrusions) {
+        std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
+        if (!support_fills.no_sort) {
+            chain_and_reorder_extrusion_entities(extrusions, m_last_pos.to_point(), reversed);
+            if (extrusions.size() > 1) {
+                std::vector<LocalStop> stops;
+                stops.reserve(extrusions.size() + 1);
+                const Point start = m_last_pos.to_point();
+                stops.push_back({ start.cast<double>(), start.cast<double>(), 0, false, false });
+                for (size_t i = 0; i < extrusions.size(); ++i)
+                    stops.push_back({ extrusions[i]->first_point().cast<double>(), extrusions[i]->last_point().cast<double>(),
+                                      i, extrusions[i]->is_loop() || extrusions[i]->can_reverse(), false });
+                const double entry_free = m_last_processor_extrusion_role == erSupportMaterial ? support_free : retract_min;
+                optimize_stop_chain(stops, false, entry_free, support_free, support_free, retract_cost);
+                std::vector<const ExtrusionEntity *> ordered;
+                ordered.reserve(extrusions.size());
+                for (size_t k = 1; k < stops.size(); ++k) {
+                    const ExtrusionEntity *src = extrusions[stops[k].idx];
+                    if (stops[k].reversed && !src->is_loop()) {
+                        ExtrusionEntity *clone = reversed.emplace_back(src->clone()).get();
+                        clone->reverse();
+                        src = clone;
+                    }
+                    ordered.emplace_back(src);
+                }
+                extrusions = std::move(ordered);
+            }
+        }
+
+        std::vector<Point> cand_pts, next_pts;
+        for (size_t i = 0; i < extrusions.size(); ++i) {
+            const ExtrusionEntity *ee = extrusions[i];
             ExtrusionRole role = ee->role();
             assert(is_support(role) || role == erIroning);
 
@@ -11081,7 +11475,39 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
                 this->extrude_multi_path(gcode, *multipath, label, speed_for_path(multipath->length(), role));
             }
             else if (loop) {
-                this->extrude_loop(gcode, *loop, label, speed_for_path(loop->length(), role));
+                Point best_seam;
+                const Point *seam_ptr = nullptr;
+                if (i + 1 < extrusions.size() && !m_config.spiral_mode) {
+                    collect_loop_sample_points(*loop, cand_pts, 32);
+                    if (!cand_pts.empty()) {
+                        next_pts.clear();
+                        if (const auto *next_loop = dynamic_cast<const ExtrusionLoop *>(extrusions[i + 1]))
+                            collect_loop_sample_points(*next_loop, next_pts, 24);
+                        else
+                            next_pts.emplace_back(extrusions[i + 1]->first_point());
+                        const Vec2d  from      = this->last_pos().cast<double>();
+                        const double in_free   = (m_last_processor_extrusion_role == erSupportMaterial && role == erSupportMaterial) ? support_free : retract_min;
+                        const double out_free  = (role == erSupportMaterial && extrusions[i + 1]->role() == erSupportMaterial) ? support_free : retract_min;
+                        const bool   entry_fix = is_perimeter(m_last_processor_extrusion_role) && m_last_processor_extrusion_role != erPerimeter;
+                        double       best_score = std::numeric_limits<double>::max();
+                        for (const Point &c : cand_pts) {
+                            const Vec2d  cv   = c.cast<double>();
+                            const double d_in = (cv - from).norm();
+                            double       d_out_sq = std::numeric_limits<double>::max();
+                            for (const Point &np : next_pts)
+                                d_out_sq = std::min(d_out_sq, (cv - np.cast<double>()).squaredNorm());
+                            const double d_out = std::sqrt(d_out_sq);
+                            const double c_in  = (!entry_fix && d_in >= in_free) ? d_in + retract_cost : d_in;
+                            const double c_out = d_out >= out_free ? d_out + retract_cost : d_out;
+                            if (c_in + c_out < best_score) {
+                                best_score = c_in + c_out;
+                                best_seam  = c;
+                                seam_ptr   = &best_seam;
+                            }
+                        }
+                    }
+                }
+                this->extrude_loop(gcode, *loop, label, speed_for_path(loop->length(), role), {}, seam_ptr);
             }
             else if (collection) {
                 gcode += extrude_support(*collection, support_extrusion_role);
@@ -12613,6 +13039,21 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
                 updated.points.front() = this->last_pos();
             flat_planar_clear = is_flat_planar_clear(updated);
         }
+        if (flat_planar_clear && lift_type == LiftType::SlopeLift && m_writer.filament() != nullptr &&
+            m_writer.get_zhop() == 0. && m_spiral_vase == nullptr && this->rotary_at_home() &&
+            !this->below_conformal_material()) {
+            const bool needs_lift = m_writer.filament()->retraction_length() > 0 || m_config.use_firmware_retraction;
+            const auto enforce = RetractLiftEnforceType(FILAMENT_CONFIG(retract_lift_enforce));
+            const bool last_top = m_last_notgapfill_extrusion_role == ExtrusionRole::erTopSolidInfill ||
+                                  m_last_notgapfill_extrusion_role == ExtrusionRole::erIroning;
+            const bool can_lift = enforce == RetractLiftEnforceType::rletAllSurfaces ||
+                (m_layer_index == 0 && (enforce == RetractLiftEnforceType::rletBottomOnly || enforce == RetractLiftEnforceType::rletTopAndBottom)) ||
+                (last_top && (enforce == RetractLiftEnforceType::rletTopOnly || enforce == RetractLiftEnforceType::rletTopAndBottom));
+            if (needs_lift && can_lift) {
+                m_writer.cancel_lazy_lift();
+                m_writer.lazy_lift(lift_type, false);
+            }
+        }
     } else {
         m_wipe.reset_path();
     }
@@ -12869,11 +13310,40 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
                     return false;
         if (support_layer != NULL && short_hop && role == erSupportMaterial && m_last_processor_extrusion_role == erSupportMaterial &&
             m_config.reduce_infill_retraction) {
-            const Layer *part  = support_layer->object()->get_first_layer_bellow_printz(support_layer->print_z, EPSILON);
-            auto         clear = [&travel, part_clearance](const Layer *layer) {
-                return layer == nullptr || RetractWhenCrossingPerimeters::travel_clear_of_slices(*layer, travel, part_clearance);
+            auto clear = [part_clearance](const Layer *layer, const Polyline &path) {
+                return layer == nullptr || RetractWhenCrossingPerimeters::travel_clear_of_slices(*layer, path, part_clearance);
             };
-            if (clear(part) && (part == nullptr || clear(part->lower_layer)))
+            bool all_clear = true;
+            if (m_curr_print != nullptr) {
+                const Point origin_shift = m_last_obj_copy.second;
+                for (const PrintObject *obj : m_curr_print->objects()) {
+                    const Layer *part = obj->get_first_layer_bellow_printz(support_layer->print_z, EPSILON);
+                    if (part == nullptr)
+                        continue;
+                    for (const PrintInstance &inst : obj->instances()) {
+                        const Point delta = origin_shift - inst.shift;
+                        if (delta.x() == 0 && delta.y() == 0) {
+                            if (!clear(part, travel) || !clear(part->lower_layer, travel)) {
+                                all_clear = false;
+                                break;
+                            }
+                        } else {
+                            Polyline shifted = travel;
+                            shifted.translate(delta);
+                            if (!clear(part, shifted) || !clear(part->lower_layer, shifted)) {
+                                all_clear = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!all_clear)
+                        break;
+                }
+            } else {
+                const Layer *part = support_layer->object()->get_first_layer_bellow_printz(support_layer->print_z, EPSILON);
+                all_clear = clear(part, travel) && (part == nullptr || clear(part->lower_layer, travel));
+            }
+            if (all_clear)
                 return false;
         }
     }
