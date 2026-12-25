@@ -15719,7 +15719,7 @@
     "type": "Bool",
     "label": "Interface filament only under flat areas",
     "full_label": "",
-    "tooltip": "On a slope every layer needs only a sliver of interface, and each sliver costs two filament changes. With this on, slopes get ordinary support with a gap of one layer, and the interface filament is used only on layers where a flat underside rests on the support.",
+    "tooltip": "On a slope every layer needs only a sliver of interface, and each sliver costs two filament changes. With this on, slopes get ordinary support with a gap of one layer, and the interface filament is used only on layers where a flat underside rests on the support. Does nothing when the top gap is between a quarter and three quarters of a layer.",
     "category": "Support",
     "sidetext": "",
     "enum_values": [],

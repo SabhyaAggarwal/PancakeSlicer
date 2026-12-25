@@ -1699,13 +1699,18 @@ void generate_support_toolpaths(
                     tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
                     done = true;
                 }
+                const auto starts_soon = [top = support_layer.print_z + 3. * support_layer.height + EPSILON](const SupportGeneratorLayersPtr &layers, size_t first) {
+                    return first < layers.size() && layers[first]->bottom_z < top;
+                };
+                const bool under_interface = starts_soon(top_contacts, idx_layer_top_contact) || starts_soon(interface_layers, idx_layer_interface) ||
+                                             starts_soon(base_interface_layers, idx_layer_base_interface);
                 if (! done)
                     fill_expolygons_with_sheath_generate_paths(
                         base_layer.extrusions,
                         base_layer.polygons_to_extrude(),
                         filler, density,
                         ExtrusionRole::erSupportMaterial, flow,
-                        support_params, sheath, no_sort, support_layer_id % 8 != 0);
+                        support_params, sheath, no_sort, support_layer_id % 8 != 0 && !under_interface);
             }
 
             if (! base_layer.empty() && ! base_interface_layer.empty() && ! base_layer.polygons_to_extrude().empty() && ! base_interface_layer.polygons_to_extrude().empty() &&

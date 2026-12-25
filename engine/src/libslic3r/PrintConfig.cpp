@@ -9010,7 +9010,8 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->category = L("Support");
     def->tooltip = L("On a slope every layer needs only a sliver of interface, and each sliver costs two filament changes. "
                      "With this on, slopes get ordinary support with a gap of one layer, "
-                     "and the interface filament is used only on layers where a flat underside rests on the support.");
+                     "and the interface filament is used only on layers where a flat underside rests on the support. "
+                     "Does nothing when the top gap is between a quarter and three quarters of a layer.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 

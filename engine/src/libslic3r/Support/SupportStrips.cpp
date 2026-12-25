@@ -67,7 +67,10 @@ Polygons gaps_between_strips(const Layer &layer, double span_mm)
                 continue;
             const ExPolygons reach = intersection_ex(offset_ex(surface.expolygon, float(walls)), layer.lslices);
             for (const ExPolygon &roof : diff_ex(reach, layer.lower_layer->lslices)) {
-                ExPolygons gaps = opening_ex(diff_ex(ExPolygons{ roof }, strips_across_lines(roof, held, surface.bridge_angle, span, strip, edge)), float(scale_(1.5)));
+                if (opening_ex(ExPolygons{ roof }, float(scale_(1.5))).empty())
+                    continue;
+                const Polygons beside = ClipperUtils::clip_clipper_polygons_with_subject_bbox(held, get_extents(roof).inflated(coord_t(edge)));
+                ExPolygons     gaps   = opening_ex(diff_ex(ExPolygons{ roof }, strips_across_lines(roof, beside, surface.bridge_angle, span, strip, edge)), float(scale_(1.5)));
                 Polygons   small;
                 for (const ExPolygon &piece : diff_ex(ExPolygons{ roof }, gaps))
                     if (piece.area() < 4. * strip * strip)

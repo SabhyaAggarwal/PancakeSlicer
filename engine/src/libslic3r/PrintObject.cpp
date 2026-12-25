@@ -1376,7 +1376,9 @@ void PrintObject::generate_support_material(bool with_belt_brim, const SupportNe
 #endif
         }
 
-        const FlatInterface         flat = flat_interface(*this);
+        FlatInterface               flat = flat_interface(*this);
+        if (flat == FlatInterface::Fill && has_thin_slot(*this))
+            flat = FlatInterface::Off;
         std::optional<PlainSupport> plain;
         if (flat == FlatInterface::Fill)
             plain.emplace(m_config, m_slicing_params);
@@ -2082,6 +2084,9 @@ bool PrintObject::invalidate_state_by_config_options(
         m_auto_planar = false;
         steps.emplace_back(posSlice);
     }
+    if (std::find(opt_keys.begin(), opt_keys.end(), "support_interface_flat_only") != opt_keys.end() ||
+        (m_config.support_interface_flat_only.value && std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) { return key.compare(0, 8, "support_") == 0; })))
+        steps.emplace_back(posPrepareInfill);
     if (m_config.support_strips.value && std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) {
             return key == "enable_support" || key == "support_type" || key == "support_style" || key == "support_on_build_plate_only" ||
                    key == "support_critical_regions_only";
@@ -2594,7 +2599,7 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
     }
 
     if (step >= posPerimeters && step <= posNonplanar && (this->has_conformal_support() || Nonplanar::support_free(m_config) ||
-                                                           (m_config.support_interface_cross.value && this->has_support_material())))
+                                                           ((m_config.support_interface_cross.value || m_config.support_strips.value) && this->has_support_material())))
         invalidated |= this->invalidate_step(posSupportMaterial);
     else if (step >= posPerimeters && step <= posNonplanar)
         for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)
@@ -2655,6 +2660,7 @@ void PrintObject::detect_surfaces_type()
                     bottom_is_fully_supported &= (m_config.support_interface_top_layers.value > 0 && m_config.max_bridge_length.value == 0 && m_config.support_critical_regions_only.value==false);
                 }
                 SurfaceType surface_type_bottom_other = bottom_is_fully_supported ? stBottom : stBottomBridge;
+                const bool  only_flat_is_held = bottom_is_fully_supported && flat_interface(*this) == FlatInterface::Fill;
                 for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
                     m_print->throw_if_canceled();
                     Layer       *layer  = m_layers[idx_layer];
@@ -2715,6 +2721,10 @@ void PrintObject::detect_surfaces_type()
                                             nonplanar_surfaces, ApplySafetyOffset::Yes),
                                 offset),
                             surface_type_bottom_other);
+                        if (only_flat_is_held)
+                            for (Surface &surface : bottom)
+                                if (!takes_flat_interface(surface.expolygon))
+                                    surface.surface_type = stBottomBridge;
                         if (interface_shells) {
                             surfaces_append(
                                 bottom,
