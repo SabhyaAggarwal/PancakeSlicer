@@ -258,6 +258,7 @@ enum class NonplanarTopPattern : unsigned char { Contour, Rectilinear, Concentri
 enum class NonplanarTopOrder : unsigned char { Continuous, Monotonic, Follow };
 enum class NonplanarFallback : unsigned char { ZAA, Planar, None };
 enum class TopTexture : unsigned char { None, Ribs, Knurl };
+enum class BrickWalls : unsigned char { None, HalfLayer, DoubleHeight };
 enum class NonplanarCollisionCheck : unsigned char { Off, Warn, Block };
 enum class NonplanarWave : unsigned char { Off, Top, Whole, Infill };
 enum class NonplanarWavePattern : unsigned char { Waves, Ripple, Crosshatch };
@@ -762,6 +763,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NonplanarTopPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NonplanarTopOrder)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NonplanarFallback)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TopTexture)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrickWalls)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NonplanarCollisionCheck)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NonplanarMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NonplanarGrain)
@@ -1451,6 +1453,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsNullable, inner_wall_speed))
     ((ConfigOptionInt, wall_loops))
     ((ConfigOptionBool, alternate_extra_wall))
+    ((ConfigOptionEnum<BrickWalls>, brick_walls))
+    ((ConfigOptionPercent, brick_wall_flow))
     ((ConfigOptionFloat, minimum_sparse_infill_area))
     ((ConfigOptionInt, internal_solid_filament_id))
     ((ConfigOptionInt, top_surface_filament_id))

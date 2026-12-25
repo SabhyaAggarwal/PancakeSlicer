@@ -357,6 +357,8 @@ public:
     bool auto_z_contouring() const { return m_shared_object ? m_shared_object->auto_z_contouring() : m_auto_z_contouring; }
     bool sublayer_walls_active() const { return m_sublayer_walls_active; }
     void set_sublayer_walls_active(bool active) { m_sublayer_walls_active = active; }
+    bool brick_walls_laid() const { return m_brick_walls_laid; }
+    void set_brick_walls_laid(bool laid) { m_brick_walls_laid = laid; }
     bool curved_fallback_zaa() const { return m_curved_fallback_zaa; }
     bool auto_planar_pass() const { return m_auto_planar_pass; }
     bool auto_floating_demoted() const { return m_auto_floating_demoted; }
@@ -630,6 +632,7 @@ private:
     std::vector<CurvedSurfaceDrop>         m_curved_dropped;
     void                                   drop_curved_planar_surfaces();
     bool                                   m_sublayer_walls_active = false;
+    bool                                   m_brick_walls_laid = false;
     bool                                   m_curved_fallback_zaa = false;
     bool                                   m_curved_fallback_off = false;
     size_t                                 m_curved_candidates = 0;

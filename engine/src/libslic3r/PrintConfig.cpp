@@ -779,6 +779,13 @@ static const t_config_enum_values s_keys_map_TopTexture = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TopTexture)
 
+static const t_config_enum_values s_keys_map_BrickWalls = {
+    { "none",          int(BrickWalls::None)         },
+    { "half_layer",    int(BrickWalls::HalfLayer)    },
+    { "double_height", int(BrickWalls::DoubleHeight) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrickWalls)
+
 static const t_config_enum_values s_keys_map_NonplanarCollisionCheck = {
     { "off",   int(NonplanarCollisionCheck::Off)   },
     { "warn",  int(NonplanarCollisionCheck::Warn)  },
@@ -7288,6 +7295,33 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->tooltip = L("Adds an extra inner wall on every other layer so infill locks vertically between the walls for a tougher part. Turn off Ensure vertical shell thickness when using this, and skip it with Lightning infill (which doesn't give the extra wall enough to grab onto).");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("brick_walls", coEnum);
+    def->label    = L("Brick walls");
+    def->category = L("Strength");
+    def->tooltip  = L("Stagger the inner walls like bricks so no layer line runs straight through the wall. Half layer raises every "
+                      "other inner wall by half a layer. Double height prints each inner wall every second layer at twice the height, "
+                      "with neighbouring walls taking turns, which also saves time on fine layers; two layers together must stay within "
+                      "60% of the nozzle diameter. The outer wall stays on the normal layers. Works best with 3 or more walls.");
+    def->enum_keys_map = &ConfigOptionEnum<BrickWalls>::get_enum_values();
+    def->enum_values.push_back("none");
+    def->enum_values.push_back("half_layer");
+    def->enum_values.push_back("double_height");
+    def->enum_labels.push_back(L("None"));
+    def->enum_labels.push_back(L("Half layer"));
+    def->enum_labels.push_back(L("Double height"));
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionEnum<BrickWalls>(BrickWalls::None));
+
+    def = this->add("brick_wall_flow", coPercent);
+    def->label    = L("Brick wall flow");
+    def->category = L("Strength");
+    def->tooltip  = L("Flow for the staggered walls. A little extra fills the gaps between them.");
+    def->sidetext = "%";
+    def->min      = 90;
+    def->max      = 120;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(105));
     
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

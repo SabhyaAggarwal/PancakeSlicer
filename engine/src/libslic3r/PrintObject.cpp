@@ -133,6 +133,7 @@
 #include "BeltBrim.hpp"
 #include "libslic3r/WaveOverhangs/WaveOverhangs.hpp"
 #include "ZRivets.hpp"
+#include "BrickWalls.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -503,6 +504,7 @@ void PrintObject::make_perimeters()
     if (! this->set_started(posPerimeters))
         return;
 
+    m_brick_walls_laid = false;
     m_print->set_status(15, L("Generating walls"));
     BOOST_LOG_TRIVIAL(info) << "Generating walls..." << log_memory_info();
 
@@ -1059,7 +1061,7 @@ static bool contours_paths(const PrintObject &object, const Print &print)
 
 bool PrintObject::need_z_contouring() const
 {
-    if (contours_paths(*this, *m_print) || Nonplanar::has_top_texture(*this) || Nonplanar::loop_pile_enabled(*this))
+    if (contours_paths(*this, *m_print) || Nonplanar::has_top_texture(*this) || Nonplanar::loop_pile_enabled(*this) || brick_walls_enabled(*this))
         return true;
     const NonplanarMode mode = m_config.nonplanar_mode.value;
     if (mode == NonplanarMode::Off || curved_tops_mode(mode))
@@ -1108,6 +1110,10 @@ void PrintObject::contour_z()
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "sublayer_walls_skipped", warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
     if (const std::string why = Nonplanar::add_loop_pile(*this); !why.empty())
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "loop_pile_skipped", warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
+    const BrickReport bricks = lay_brick_walls(*this);
+    for (const auto &[code, why] : { std::make_pair("brick_walls_skipped", bricks.skipped), std::make_pair("brick_walls_limited", bricks.limited) })
+        if (!why.empty())
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ code, warning_object(this->model_object()->name) }, this->model_object()->name + ": " + why + ".");
     BOOST_LOG_TRIVIAL(debug) << "Contouring in parallel - end";
 
     this->set_done(posContouring);
@@ -2052,6 +2058,8 @@ bool PrintObject::invalidate_state_by_config_options(
         } else if (
                opt_key == "wall_loops"
             || opt_key == "alternate_extra_wall"
+            || opt_key == "brick_walls"
+            || opt_key == "brick_wall_flow"
             || opt_key == "top_one_wall_type"
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"

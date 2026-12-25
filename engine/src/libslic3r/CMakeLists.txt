@@ -82,6 +82,8 @@ set(lisbslic3r_sources
     BlacklistedLibraryCheck.hpp
     BoundingBox.cpp
     BoundingBox.hpp
+    BrickWalls.cpp
+    BrickWalls.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

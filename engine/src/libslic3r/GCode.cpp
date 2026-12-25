@@ -183,6 +183,7 @@ using namespace std::literals::string_view_literals;
 #include "MultiNozzleUtils.hpp"
 #include "Slicing.hpp"
 #include "ZRivets.hpp"
+#include "BrickWalls.hpp"
 
 namespace fs = boost::filesystem;
 
@@ -7075,6 +7076,7 @@ LayerResult GCode::process_layer(
                         gcode += this->extrude_infill(print, by_region_specific, false);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
+                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true, true);
                     }
                     gcode += this->extrude_infill(print,by_region_specific, true);
                 }
@@ -7323,6 +7325,7 @@ LayerResult GCode::process_layer(
                         gcode += this->extrude_infill(print, by_region_specific, false);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
+                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true, true);
                         gcode += this->extrude_infill(print, by_region_specific, true);
                     }
                 }
@@ -7583,15 +7586,17 @@ void GCode::append_full_config(const Print &print, std::string &str)
     const bool curved_tops = std::any_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) {
         return curved_tops_mode(object->config().nonplanar_mode.value);
     });
+    const bool brick_walls = std::any_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) { return brick_walls_enabled(*object); });
     const bool z_rivets = std::any_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) {
         for (size_t i = 0; i < object->num_printing_regions(); ++i)
             if (object->printing_region(i).config().z_rivets.value)
                 return true;
         return false;
     });
-    auto is_banned = [&cfg, curved_tops, z_rivets](const std::string &key) {
+    auto is_banned = [&cfg, curved_tops, z_rivets, brick_walls](const std::string &key) {
         if (key.compare(0, 17, "nonplanar_curved_") == 0 && !curved_tops) return true;
         if (key.compare(0, 7, "z_rivet") == 0 && !z_rivets) return true;
+        if (key.compare(0, 10, "brick_wall") == 0 && !brick_walls) return true;
         if (key == "nonplanar_adaptive_bands")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
@@ -7654,6 +7659,7 @@ std::string GCode::change_layer(coordf_t print_z)
 {
     std::string gcode;
     m_nonplanar_printed_this_layer = false;
+    m_brick_tops.clear();
     m_last_native_curved = false;
     if (m_layer_count > 0)
         gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
@@ -7742,14 +7748,23 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     float seam_overhang = std::numeric_limits<float>::lowest();
     const bool conformal_loop = has_nonplanar_source(loop);
     if (m_loop_seam_placed) {
-    } else if (!m_config.spiral_mode && description == "perimeter") {
+    } else if (!m_config.spiral_mode && description == "perimeter" && loop.brick_raise <= 0.f) {
         assert(m_layer != nullptr);
         m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
-    } else
-        loop.split_at(last_pos, false);
+    } else {
+        double nearest = std::numeric_limits<double>::max();
+        Point  start   = last_pos;
+        if (loop.brick_raise > 0.f)
+            for (const ExtrusionPath &path : loop.paths)
+                for (const Point3 &p : path.polyline.points)
+                    if (const double d = (p.to_point() - last_pos).cast<double>().squaredNorm();
+                        d < nearest && unscale<double>(p.z()) > loop.brick_raise - 0.001)
+                        nearest = d, start = p.to_point();
+        loop.split_at(start, false);
+    }
 
     const auto seam_scarf_type = m_config.seam_slope_type.value;
-    bool enable_seam_slope = ! conformal_loop && ! m_loop_seam_placed &&
+    bool enable_seam_slope = ! conformal_loop && ! m_loop_seam_placed && ! loop.brick &&
         ((seam_scarf_type == SeamScarfType::External && !is_hole) || seam_scarf_type == SeamScarfType::All) &&
         !m_config.spiral_mode && !m_config.belt_printer.value &&
         !(m_layer != nullptr && Nonplanar::wave_enabled(*m_layer->object())) &&
@@ -7865,6 +7880,14 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
             gcode += this->_extrude(path, description, speed_for_path(path));
             m_multi_flow_segment_path_pa_set = true;
         }
+        if (loop.brick_raise > 0.f) {
+            BrickTop top;
+            for (const Line &line : loop.polygon().lines())
+                top.lines.emplace_back(Point::new_scale(this->point_to_gcode(line.a)), Point::new_scale(this->point_to_gcode(line.b)));
+            top.box = get_extents(top.lines);
+            top.z   = m_nominal_z + loop.brick_raise;
+            m_brick_tops.emplace_back(std::move(top));
+        }
     } else {
         double start_slope_ratio;
         if (m_config.seam_slope_start_height.percent) {
@@ -7920,8 +7943,12 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         paths.back().polyline.points.size() >= 2)
         wipe_on_loops_dest = wipe_on_loops_destination(paths, scale_(nozzle_diameter), is_ccw, is_hole);
 
+    const bool ramped_brick = loop.brick_raise > 0.f && std::any_of(paths.begin(), paths.end(), [&loop](const ExtrusionPath &path) {
+        return std::any_of(path.polyline.points.begin(), path.polyline.points.end(),
+                           [&loop](const Point3 &p) { return unscale<double>(p.z()) < loop.brick_raise - 0.001; });
+    });
     bool wipe_inward_applied = false;
-    if (conformal_loop || m_emitting_deferred) {
+    if (conformal_loop || m_emitting_deferred || ramped_brick) {
         m_wipe.reset_path();
     } else if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
         m_wipe.update_path(paths);
@@ -8073,6 +8100,27 @@ std::string GCode::extrude_raised_walls(const Print &print, const std::vector<La
         }
     }
     return gcode;
+}
+
+double GCode::brick_top_z(const Point &to) const
+{
+    constexpr double reach_mm = 0.8;
+    if (m_brick_tops.empty() || !m_last_pos_defined)
+        return 0.;
+    const Line   travel(Point::new_scale(this->point_to_gcode(m_last_pos.to_point())), Point::new_scale(this->point_to_gcode(to)));
+    const double reach = scale_(reach_mm);
+    BoundingBox  box   = get_extents(Points{ travel.a, travel.b });
+    box.offset(reach);
+    double z = 0.;
+    for (const BrickTop &top : m_brick_tops)
+        if (top.z > z && (m_config.reduce_crossing_wall.value ||
+                          (top.box.overlap(box) && std::any_of(top.lines.begin(), top.lines.end(), [&travel, reach](const Line &line) {
+                              Point at;
+                              return travel.intersection(line, &at) || line.distance_to(travel.a) < reach || line.distance_to(travel.b) < reach ||
+                                     travel.distance_to(line.a) < reach || travel.distance_to(line.b) < reach;
+                          }))))
+            z = top.z;
+    return z;
 }
 
 std::string GCode::extrude_loop_pile(const ExtrusionEntity &entity)
@@ -8539,8 +8587,9 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 wipe_support.emplace();
 
             const bool defer_unsupported = !is_infill_first;
-            auto waits_for_infill = [](const ExtrusionEntity *ee) {
-                return ee->is_loop() && static_cast<const ExtrusionLoop *>(ee)->print_after_infill;
+            auto waits_for_infill = [defer_unsupported](const ExtrusionEntity *ee) {
+                const auto *loop = ee->is_loop() ? static_cast<const ExtrusionLoop *>(ee) : nullptr;
+                return loop != nullptr && ((defer_unsupported && loop->print_after_infill) || loop->brick_raise > 0.f);
             };
 
             if (wipe_support && defer_unsupported && unsupported_loops_only)
@@ -8550,7 +8599,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 
             for (const ExtrusionEntity* ee : perimeters) {
                 if (curved_tops_mode(m_config.nonplanar_mode.value) && has_nonplanar_source(*ee)) continue;
-                if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
+                if (waits_for_infill(ee) != unsupported_loops_only)
                     continue;
                 gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters,
                                              wipe_support ? &*wipe_support : nullptr);
@@ -11162,6 +11211,12 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
             const double over = std::max({ m_writer.get_position().z(), target, m_nominal_z + depth + 0.1 });
             gcode += m_writer.travel_to_z(over, "lift over textured top", true, this->conformal_max_speed_z());
             gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", over);
+        } else if (const double brick = z_absolute ? 0. : this->brick_top_z(first_point); brick > 0.) {
+            const double over = std::max({ m_writer.get_position().z(), target, brick });
+            gcode += m_writer.travel_to_z(over, "lift over brick walls", true);
+            gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", over);
+            if (sloped != nullptr)
+                gcode += m_writer.travel_to_z(target, "set Z for scarf seam", true);
         } else
             gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", z, z_absolute && path.nonplanar_source ? &path : nullptr);
 
@@ -12450,7 +12505,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
                 for (size_t i = 1; i < travel.size(); ++i) {
                     if (i == 1) {
                         Vec2d dest2d = this->point_to_gcode(travel.points[i]);
-                        Vec3d dest3d(dest2d(0), dest2d(1), m_nominal_z);
+                        Vec3d dest3d(dest2d(0), dest2d(1), m_brick_tops.empty() || z == DBL_MAX ? m_nominal_z : z);
                         gcode += m_writer.travel_to_xyz(dest3d, comment, m_need_change_layer_lift_z);
                         m_need_change_layer_lift_z = false;
                     } else if (z != DBL_MAX && i == travel.size() - 1) {

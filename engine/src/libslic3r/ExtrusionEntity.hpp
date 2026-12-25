@@ -533,6 +533,8 @@ class ExtrusionLoop : public ExtrusionEntity
 public:
     ExtrusionPaths paths;
     bool print_after_infill = false;
+    bool brick = false;
+    float brick_raise = 0.f;
     ExtrusionPaths raised;
     ExtrusionPaths pile;
 

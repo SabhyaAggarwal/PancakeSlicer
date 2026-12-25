@@ -747,6 +747,14 @@ protected:
     Point3                              m_last_pos;
     bool                                m_last_pos_defined;
 
+    struct BrickTop {
+        BoundingBox box;
+        Lines       lines;
+        double      z;
+    };
+    std::vector<BrickTop>               m_brick_tops;
+    double brick_top_z(const Point &to) const;
+
     NonplanarHeightMap                  m_nonplanar_heights;
     bool                                m_emitting_deferred{ false };
     NonplanarClearanceModel             m_nonplanar_clearance;
