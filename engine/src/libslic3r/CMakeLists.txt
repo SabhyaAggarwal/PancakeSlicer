@@ -92,6 +92,8 @@ set(lisbslic3r_sources
     SolidFeet.hpp
     InsertPauses.cpp
     InsertPauses.hpp
+    TearOffBraces.cpp
+    TearOffBraces.hpp
     BridgeDetector.cpp
     BridgeDetector.hpp
     BeltBrim.cpp

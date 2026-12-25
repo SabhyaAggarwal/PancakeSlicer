@@ -2415,6 +2415,25 @@
     "source": "src/libslic3r/PrintConfig.cpp",
     "type_id": 8
   },
+  "brace_tall_parts": {
+    "key": "brace_tall_parts",
+    "type": "Bool",
+    "label": "Brace tall thin parts",
+    "full_label": "",
+    "tooltip": "Print thin V-shaped braces next to towers, legs, pins and walls that are too slim to stand still under the nozzle. They touch the part only at small tabs every 4 mm and tear off afterwards. Parts that are sturdy enough get none.",
+    "category": "Support",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "print_sequence": {
     "key": "print_sequence",
     "type": "Enum",

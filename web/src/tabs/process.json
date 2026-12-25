@@ -3193,7 +3193,8 @@
             "support_on_build_plate_only",
             "support_critical_regions_only",
             "support_remove_small_overhang",
-            "support_skip_small_gaps"
+            "support_skip_small_gaps",
+            "brace_tall_parts"
           ],
           "lines": [
             {
@@ -3320,6 +3321,15 @@
               "source": "src/slic3r/GUI/Tab.cpp",
               "modes": {
                 "support_skip_small_gaps": "Simple"
+              }
+            },
+            {
+              "options": [
+                "brace_tall_parts"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "brace_tall_parts": "Simple"
               }
             }
           ],
@@ -5386,6 +5396,7 @@
     "support_critical_regions_only": "Advanced",
     "support_remove_small_overhang": "Advanced",
     "support_skip_small_gaps": "Simple",
+    "brace_tall_parts": "Simple",
     "raft_layers": "Advanced",
     "raft_contact_distance": "Advanced",
     "support_filament": "Simple",

@@ -8350,6 +8350,14 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("brace_tall_parts", coBool);
+    def->label = L("Brace tall thin parts");
+    def->category = L("Support");
+    def->tooltip = L("Print thin V-shaped braces next to towers, legs, pins and walls that are too slim to stand still under the nozzle. "
+                     "They touch the part only at small tabs every 4 mm and tear off afterwards. Parts that are sturdy enough get none.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("timelapse_type", coEnum);
     def->label = L("Timelapse");
     def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes. If smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melt filament may leak from the nozzle during the process of taking a snapshot, a prime tower is required for smooth mode to wipe the nozzle.");

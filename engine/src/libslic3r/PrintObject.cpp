@@ -136,6 +136,7 @@
 #include "BrickWalls.hpp"
 #include "HoleWashers.hpp"
 #include "SolidFeet.hpp"
+#include "TearOffBraces.hpp"
 
 namespace Slic3r { enum class EnforcerBlockerType : int8_t; }
 
@@ -579,6 +580,10 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
+
+    if (m_config.brace_tall_parts.value && !m_print->config().spiral_mode.value && !add_tear_off_braces(*this))
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "brace_no_room", warning_object(this->model_object()->name) },
+            Slic3r::format(_u8L("%1%: no room for a brace next to some of its thin parts. Leave more space around it."), this->model_object()->name));
 
     this->set_done(posPerimeters);
 }
@@ -2072,6 +2077,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "alternate_extra_wall"
             || opt_key == "brick_walls"
             || opt_key == "brick_wall_flow"
+            || opt_key == "brace_tall_parts"
             || opt_key == "top_one_wall_type"
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"
