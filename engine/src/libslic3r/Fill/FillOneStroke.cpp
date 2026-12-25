@@ -12,6 +12,11 @@ namespace Slic3r {
 
 namespace {
 
+Polygons inside_near(const Polygons &shape, const ExPolygon &area)
+{
+    return shape.empty() ? Polygons() : intersection(shape, ClipperUtils::clip_clipper_polygons_with_subject_bbox(area, get_extents(shape).inflated(SCALED_EPSILON)));
+}
+
 constexpr double RowLean  = 0.36397;
 constexpr double LegSlope = 1.7320508;
 
@@ -122,7 +127,7 @@ ExPolygon link_holes(const ExPolygon &area, double line, std::vector<Piece> &pie
         Polygon plug = hole;
         plug.make_counter_clockwise();
         append(links, expand(plug, float(snap)));
-        append(cuts, intersection(offset(loose, float(line), jtMiter, 3., etOpenSquare), area));
+        append(cuts, inside_near(offset(loose, float(line), jtMiter, 3., etOpenSquare), area));
     }
     return inside;
 }
@@ -197,7 +202,7 @@ void link_walls(const ExPolygon &area, double line, std::vector<Piece> &loops)
         links.back().second.clip_start(spare);
     };
     auto join = [&](const Polyline &link) {
-        const Polygons strip = intersection(offset(link, float(line), jtMiter, 3., etOpenSquare), area);
+        const Polygons strip = inside_near(offset(link, float(line), jtMiter, 3., etOpenSquare), area);
         if (strip.empty())
             return;
         const BoundingBox box = get_extents(strip).inflated(coord_t(line));

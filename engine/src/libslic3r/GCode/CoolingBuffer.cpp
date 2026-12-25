@@ -315,20 +315,43 @@ float CoolingBuffer::take_cooling_share()
     return share > 0.f ? share : 1.f;
 }
 
-static float layer_height(const std::string &gcode)
+struct LayerSpan
+{
+    float height = 0.2f;
+    float level  = 0.2f;
+};
+
+static LayerSpan layer_span(const std::string &gcode)
 {
     const std::string change = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
     const std::string height = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height);
-    double            total  = 0.;
-    std::string_view  last;
+    std::vector<std::pair<double, double>> spans;
     for (size_t at = gcode.find(change); at != std::string::npos; at = gcode.find(change, at + 1))
         if (const size_t tag = gcode.find(height, at); tag != std::string::npos) {
             const std::string_view label = std::string_view(gcode).substr(at, gcode.find('\n', tag) - at);
-            if (label != last)
-                total += atof_decimal_point(label.substr(tag - at + height.size()));
-            last = label;
+            size_t                 z     = label.find("Z_HEIGHT:");
+            z = z != std::string_view::npos ? z + 9 : label.find(";Z:") != std::string_view::npos ? label.find(";Z:") + 3 : std::string_view::npos;
+            const double tall = atof_decimal_point(label.substr(tag - at + height.size()));
+            const double top  = z != std::string_view::npos ? atof_decimal_point(label.substr(label.find_first_not_of(' ', z))) : tall * double(spans.size() + 1);
+            if (tall > 0.)
+                spans.emplace_back(top - tall, top);
         }
-    return total > 0. ? float(std::round(1000. * total) / 1000.) : 0.2f;
+    if (spans.empty())
+        return {};
+    std::sort(spans.begin(), spans.end());
+    double total = 0., reached = spans.front().first;
+    size_t levels = 0;
+    for (const auto &[from, to] : spans)
+        if (to > reached + EPSILON) {
+            total += to - std::max(from, reached);
+            reached = to;
+        }
+    std::vector<double> tops;
+    for (const auto &[from, to] : spans)
+        tops.emplace_back(std::round(1000. * to));
+    std::sort(tops.begin(), tops.end());
+    levels = std::unique(tops.begin(), tops.end()) - tops.begin();
+    return { float(std::round(1000. * total) / 1000.), float(std::round(1000. * total / double(levels)) / 1000.) };
 }
 
 static bool slowed_for_cooling_only(const std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
@@ -359,29 +382,33 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
             full_wait = std::max(full_wait, adj.slow_down_layer_time);
             adj.slow_down_layer_time *= share;
         }
-        const float pace = m_config.layer_time_by_height.value && layer_id > 0 ? layer_height(m_gcode) / 0.2f : 1.f;
+        const LayerSpan span = m_config.layer_time_by_height.value && layer_id > 0 ? layer_span(m_gcode) : LayerSpan();
+        const float     pace = span.height / 0.2f;
         for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
             adj.slow_down_layer_time *= pace;
-            if (pace > 1.f)
-                adj.allow_slower(1.f / pace);
+            if (span.level > 0.2f)
+                adj.allow_slower(0.2f / span.level);
         }
         std::vector<PerExtruderAdjustments> unslowed;
         if (m_config.gentle_slow_layers.value && layer_id > 0 && !m_inverse_time)
             unslowed = per_extruder_adjustments;
         float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
         layer_time_stretched += this->apply_nonplanar_pass_time(per_extruder_adjustments);
+        const float real_time = layer_time_stretched;
         layer_time_stretched = std::max(layer_time_stretched, std::min(1.001f * full_wait, layer_time_stretched / share));
-        const int fan = m_fan_speed, additional_fan = m_additional_fan_speed, current_fan = m_current_fan_speed;
+        const int  fan = m_fan_speed, additional_fan = m_additional_fan_speed, current_fan = m_current_fan_speed;
+        const bool in_band = m_belt_band_active;
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched / pace, per_extruder_adjustments);
         if (!unslowed.empty() && slowed_for_cooling_only(per_extruder_adjustments)) {
             out = m_gentle_moves.soften(out, [&](double share) {
                 std::vector<PerExtruderAdjustments> adjustments = unslowed;
                 for (PerExtruderAdjustments &adj : adjustments)
-                    adj.slow_down_layer_time = float(share) * std::min(adj.slow_down_layer_time, layer_time_stretched);
+                    adj.slow_down_layer_time = float(share) * std::min(adj.slow_down_layer_time, real_time);
                 this->calculate_layer_slowdown(adjustments);
                 m_fan_speed            = fan;
                 m_additional_fan_speed = additional_fan;
                 m_current_fan_speed    = current_fan;
+                m_belt_band_active     = in_band;
                 return this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched / pace, adjustments);
             });
         } else if (m_config.gentle_slow_layers.value)

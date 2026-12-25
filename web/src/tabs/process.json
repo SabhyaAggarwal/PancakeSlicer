@@ -6031,7 +6031,7 @@
       "options": [
         "infill_anchor"
       ],
-      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\" && (sparse_infill_pattern) != \"openflow\")",
+      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\" && (sparse_infill_pattern) != \"openflow\" && (sparse_infill_pattern) != \"onestroke\")",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:836",
       "condition_source": "have_infill_anchor"
@@ -6040,7 +6040,7 @@
       "options": [
         "infill_anchor_max"
       ],
-      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\" && (sparse_infill_pattern) != \"openflow\")",
+      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\" && (sparse_infill_pattern) != \"openflow\" && (sparse_infill_pattern) != \"onestroke\")",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:837",
       "condition_source": "have_infill_anchor"
@@ -6371,7 +6371,7 @@
       "options": [
         "separated_infills"
       ],
-      "condition": "(((((sparse_infill_pattern)) == \"monotonic\" || ((sparse_infill_pattern)) == \"monotonicline\" || ((sparse_infill_pattern)) == \"rectilinear\" || ((sparse_infill_pattern)) == \"alignedrectilinear\" || ((sparse_infill_pattern)) == \"zigzag\" || ((sparse_infill_pattern)) == \"crosszag\" || ((sparse_infill_pattern)) == \"lockedzag\" || ((sparse_infill_pattern)) == \"line\" || ((sparse_infill_pattern)) == \"grid\" || ((sparse_infill_pattern)) == \"triangles\" || ((sparse_infill_pattern)) == \"tri-hexagon\" || ((sparse_infill_pattern)) == \"cubic\" || ((sparse_infill_pattern)) == \"quartercubic\" || ((sparse_infill_pattern)) == \"honeycomb\" || ((sparse_infill_pattern)) == \"3dhoneycomb\" || ((sparse_infill_pattern)) == \"lateral-honeycomb\" || ((sparse_infill_pattern)) == \"lateral-lattice\" || ((sparse_infill_pattern)) == \"crosshatch\" || ((sparse_infill_pattern)) == \"tpmsd\" || ((sparse_infill_pattern)) == \"tpmsfk\" || ((sparse_infill_pattern)) == \"gyroid\" || ((sparse_infill_pattern)) == \"hilbertcurve\" || ((sparse_infill_pattern)) == \"archimedeanchords\" || ((sparse_infill_pattern)) == \"octagramspiral\" || ((sparse_infill_pattern)) == \"fastgrid\")))",
+      "condition": "(((((sparse_infill_pattern)) == \"monotonic\" || ((sparse_infill_pattern)) == \"monotonicline\" || ((sparse_infill_pattern)) == \"rectilinear\" || ((sparse_infill_pattern)) == \"alignedrectilinear\" || ((sparse_infill_pattern)) == \"zigzag\" || ((sparse_infill_pattern)) == \"crosszag\" || ((sparse_infill_pattern)) == \"lockedzag\" || ((sparse_infill_pattern)) == \"line\" || ((sparse_infill_pattern)) == \"grid\" || ((sparse_infill_pattern)) == \"triangles\" || ((sparse_infill_pattern)) == \"tri-hexagon\" || ((sparse_infill_pattern)) == \"cubic\" || ((sparse_infill_pattern)) == \"quartercubic\" || ((sparse_infill_pattern)) == \"honeycomb\" || ((sparse_infill_pattern)) == \"3dhoneycomb\" || ((sparse_infill_pattern)) == \"lateral-honeycomb\" || ((sparse_infill_pattern)) == \"lateral-lattice\" || ((sparse_infill_pattern)) == \"crosshatch\" || ((sparse_infill_pattern)) == \"tpmsd\" || ((sparse_infill_pattern)) == \"tpmsfk\" || ((sparse_infill_pattern)) == \"gyroid\" || ((sparse_infill_pattern)) == \"hilbertcurve\" || ((sparse_infill_pattern)) == \"archimedeanchords\" || ((sparse_infill_pattern)) == \"octagramspiral\" || ((sparse_infill_pattern)) == \"fastgrid\" || ((sparse_infill_pattern)) == \"onestroke\" || ((sparse_infill_pattern)) == \"openflow\" || ((sparse_infill_pattern)) == \"staggered-triangles\")))",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:930",
       "condition_source": "is_separable_infill_pattern(pattern)"
