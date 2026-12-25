@@ -1371,13 +1371,21 @@ FieldOrder band_order_roads(std::vector<FieldRoad> &roads, size_t layers, double
     bool   placed = false;
     long   last_band = std::numeric_limits<long>::min();
     size_t bands = 0;
+    struct IslandPlan
+    {
+        double                                         min_z = std::numeric_limits<double>::infinity();
+        Vec2d                                          center = Vec2d::Zero();
+        bool                                           is_support_bucket = false;
+        std::array<ExtrusionEntitiesPtr, 4>            sets;
+        std::array<std::vector<double>, 4>             zs;
+        std::array<size_t, 4>                          chosen { 2, 3, 1, 0 };
+        bool                                           pair_walls = false;
+    };
     struct Parts
     {
-        size_t                              layer;
-        const ExtrusionEntitiesPtr         *entities;
-        std::array<ExtrusionEntitiesPtr, 4> sets;
-        std::array<size_t, 4>               chosen { 0, 1, 2, 3 };
-        std::vector<double>                 z;
+        size_t                       layer;
+        const ExtrusionEntitiesPtr  *entities;
+        std::vector<IslandPlan>      islands;
     };
     std::vector<Parts> parts;
     parts.reserve(groups.size());
@@ -1387,199 +1395,562 @@ FieldOrder band_order_roads(std::vector<FieldRoad> &roads, size_t layers, double
         parts.push_back({ key.second, &entities });
     }
     tbb::parallel_for(tbb::blocked_range<size_t>(0, parts.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
-        for (size_t g = range.begin(); g < range.end(); ++g) {
-            std::array<ExtrusionEntitiesPtr, 4> &sets = parts[g].sets;
-            for (ExtrusionEntity *e : *parts[g].entities)
-                sets[e->role() == erExternalPerimeter ? 0 : is_perimeter(e->role()) ? 1 : is_solid_infill(e->role()) ? 2 : 3].push_back(e);
-            for (const ExtrusionEntitiesPtr &set : sets)
-                for (const ExtrusionEntity *e : set)
-                    parts[g].z.push_back(mean_z(e));
-            if (std::count_if(sets.begin(), sets.end(), [](const ExtrusionEntitiesPtr &p) { return !p.empty(); }) > 1) {
-                constexpr double Reach = 0.55, Rise = 0.03;
-                constexpr double Reach2 = Reach * Reach;
-                constexpr double InvReach = 1. / Reach;
-                std::array<std::vector<Vec3d>, 4> raw_pts;
-                int ix0 = std::numeric_limits<int>::max(), ix1 = std::numeric_limits<int>::min();
-                int iy0 = std::numeric_limits<int>::max(), iy1 = std::numeric_limits<int>::min();
-                for (size_t si = 0; si < 4; ++si) {
-                    auto &dst = raw_pts[si];
-                    for (const ExtrusionEntity *e : sets[si]) {
-                        const auto &pl = static_cast<const ExtrusionPathConformal *>(e)->polyline.points;
-                        for (size_t i = 1; i < pl.size(); ++i) {
-                            const Vec3d a = unscale(pl[i - 1]), b = unscale(pl[i]);
-                            const int   m = std::max(1, int(std::ceil((b - a).head<2>().norm() / 0.25)));
-                            const Vec3d d = b - a;
-                            for (int j = 0; j <= m; ++j) {
-                                const Vec3d q = a + d * (double(j) / m);
-                                dst.push_back(q);
-                                const int cx = int(std::floor(q.x() / Reach));
-                                const int cy = int(std::floor(q.y() / Reach));
-                                if (cx < ix0) ix0 = cx;
-                                if (cx > ix1) ix1 = cx;
-                                if (cy < iy0) iy0 = cy;
-                                if (cy > iy1) iy1 = cy;
-                            }
-                        }
-                    }
+        constexpr double Reach = 0.55, Rise = 0.03;
+        const auto cell_key = [](double x, double y) {
+            return (int64_t(std::floor(x / Reach)) << 32) ^ (int64_t(std::floor(y / Reach)) & 0xffffffff);
+        };
+        auto sample_entity = [&](const ExtrusionEntity *e, std::unordered_map<int64_t, std::vector<Vec3d>> &dst) {
+            const auto &pl = static_cast<const ExtrusionPathConformal *>(e)->polyline.points;
+            for (size_t i = 1; i < pl.size(); ++i) {
+                const Vec3d a = unscale(pl[i - 1]), b = unscale(pl[i]);
+                const int   m = std::max(1, int(std::ceil((b - a).head<2>().norm() / 0.25)));
+                for (int j = 0; j <= m; ++j) {
+                    const Vec3d q = a + (b - a) * (double(j) / m);
+                    dst[cell_key(q.x(), q.y())].push_back(q);
                 }
-                const int64_t gnx = ix0 <= ix1 ? int64_t(ix1) - ix0 + 1 : 0;
-                const int64_t gny = iy0 <= iy1 ? int64_t(iy1) - iy0 + 1 : 0;
-                std::array<std::array<size_t, 4>, 4> c {};
-                if (gnx > 0 && gny > 0 && gnx * gny <= 262144) {
-                    const size_t ncells = size_t(gnx * gny);
-                    struct CellGrid {
-                        std::vector<uint32_t> begin;
-                        std::vector<double>   zmax;
-                        std::vector<Vec3d>    pts;
-                        double                all_zmax = -std::numeric_limits<double>::infinity();
-                    };
-                    std::array<CellGrid, 4> grids;
-                    for (size_t si = 0; si < 4; ++si) {
-                        const auto &src = raw_pts[si];
-                        if (src.empty()) continue;
-                        CellGrid &gr = grids[si];
-                        gr.begin.assign(ncells + 1, 0);
-                        gr.zmax.assign(ncells, -std::numeric_limits<double>::infinity());
-                        std::vector<uint32_t> cidx(src.size());
-                        for (size_t i = 0; i < src.size(); ++i) {
-                            const int cx = int(std::floor(src[i].x() / Reach)) - ix0;
-                            const int cy = int(std::floor(src[i].y() / Reach)) - iy0;
-                            const uint32_t slot = uint32_t(size_t(cx) * size_t(gny) + size_t(cy));
-                            cidx[i] = slot;
-                            ++gr.begin[slot + 1];
-                            if (src[i].z() > gr.zmax[slot]) gr.zmax[slot] = src[i].z();
-                            if (src[i].z() > gr.all_zmax) gr.all_zmax = src[i].z();
-                        }
-                        for (size_t k = 0; k < ncells; ++k) gr.begin[k + 1] += gr.begin[k];
-                        gr.pts.resize(src.size());
-                        std::vector<uint32_t> cur(gr.begin.begin(), gr.begin.end() - 1);
-                        for (size_t i = 0; i < src.size(); ++i)
-                            gr.pts[cur[cidx[i]]++] = src[i];
+            }
+        };
+        auto count_conflicts = [&](const std::unordered_map<int64_t, std::vector<Vec3d>> &pa,
+                                   const std::unordered_map<int64_t, std::vector<Vec3d>> &pb) {
+            size_t n = 0;
+            for (const auto &[k, list] : pb)
+                for (const Vec3d &q : list) {
+                    bool hit = false;
+                    for (int dx = -1; dx <= 1 && !hit; ++dx)
+                        for (int dy = -1; dy <= 1 && !hit; ++dy)
+                            if (auto it = pa.find(cell_key(q.x() + dx * Reach, q.y() + dy * Reach)); it != pa.end())
+                                for (const Vec3d &p : it->second)
+                                    if ((p - q).head<2>().squaredNorm() < Reach * Reach && p.z() > q.z() + Rise) {
+                                        hit = true;
+                                        break;
+                                    }
+                    n += hit;
+                }
+            return n;
+        };
+        for (size_t g = range.begin(); g < range.end(); ++g) {
+            const ExtrusionEntitiesPtr &ents  = *parts[g].entities;
+            const size_t                layer = parts[g].layer;
+            const ExPolygons           *dom   = domains != nullptr && layer < domains->size() ? &(*domains)[layer] : nullptr;
+            const size_t                M     = dom != nullptr ? dom->size() : 0;
+
+            std::vector<size_t> bucket(ents.size(), 0);
+            size_t              num_buckets = 1;
+            if (M >= 2) {
+                std::vector<BoundingBox> bbs(M);
+                for (size_t m = 0; m < M; ++m)
+                    bbs[m] = get_extents((*dom)[m].contour);
+                const coord_t pad = coord_t(scale_(0.6));
+                num_buckets = M + 1;
+                for (size_t ei = 0; ei < ents.size(); ++ei) {
+                    const ExtrusionEntity *e = ents[ei];
+                    if (is_support(e->role())) {
+                        bucket[ei] = M;
+                        continue;
                     }
-                    const auto conflicts = [&](size_t a, size_t b) {
-                        const CellGrid &ga = grids[a];
-                        size_t n = 0;
-                        for (const Vec3d &q : raw_pts[b]) {
-                            const double zlim = q.z() + Rise;
-                            if (ga.all_zmax <= zlim) continue;
-                            bool hit = false;
-                            for (int dx = -1; dx <= 1 && !hit; ++dx) {
-                                const int cx = int(std::floor((q.x() + dx * Reach) / Reach)) - ix0;
-                                if (cx < 0 || cx >= int(gnx)) continue;
-                                const size_t row = size_t(cx) * size_t(gny);
-                                for (int dy = -1; dy <= 1 && !hit; ++dy) {
-                                    const int cy = int(std::floor((q.y() + dy * Reach) / Reach)) - iy0;
-                                    if (cy < 0 || cy >= int(gny)) continue;
-                                    const size_t slot = row + size_t(cy);
-                                    if (ga.zmax[slot] <= zlim) continue;
-                                    const uint32_t e0 = ga.begin[slot], e1 = ga.begin[slot + 1];
-                                    for (uint32_t idx = e0; idx < e1; ++idx) {
-                                        const Vec3d &p = ga.pts[idx];
-                                        if (p.z() > zlim && (p - q).head<2>().squaredNorm() < Reach2) {
-                                            hit = true;
-                                            break;
-                                        }
+                    const auto &pts = static_cast<const ExtrusionPathConformal *>(e)->polyline.points;
+                    const std::array<Point, 3> probes {
+                        pts[pts.size() / 2].to_point(),
+                        pts.front().to_point(),
+                        pts.back().to_point()
+                    };
+                    size_t assigned = M;
+                    for (const Point &p : probes) {
+                        for (size_t m = 0; m < M; ++m)
+                            if (bbs[m].contains(p) && (*dom)[m].contains(p)) {
+                                assigned = m;
+                                break;
+                            }
+                        if (assigned < M)
+                            break;
+                    }
+                    if (assigned == M) {
+                        double best_d2 = double(pad) * double(pad);
+                        const Point &p = probes[0];
+                        for (size_t m = 0; m < M; ++m) {
+                            BoundingBox inf = bbs[m];
+                            inf.offset(pad);
+                            if (!inf.contains(p))
+                                continue;
+                            auto check_poly = [&](const Polygon &poly) {
+                                const Points &vp = poly.points;
+                                for (size_t k = 0; k < vp.size(); ++k) {
+                                    const Vec2d a = vp[k].cast<double>();
+                                    const Vec2d b = vp[(k + 1) % vp.size()].cast<double>();
+                                    const Vec2d ab = b - a;
+                                    const double l2 = ab.squaredNorm();
+                                    const double t = l2 > 0. ? std::clamp((p.cast<double>() - a).dot(ab) / l2, 0., 1.) : 0.;
+                                    const double d2 = (a + t * ab - p.cast<double>()).squaredNorm();
+                                    if (d2 < best_d2) {
+                                        best_d2 = d2;
+                                        assigned = m;
                                     }
                                 }
-                            }
-                            n += hit;
+                            };
+                            check_poly((*dom)[m].contour);
+                            for (const Polygon &h : (*dom)[m].holes)
+                                check_poly(h);
                         }
-                        return n;
-                    };
-                    for (size_t x = 0; x < 4; ++x)
-                        for (size_t y = 0; y < 4; ++y)
-                            if (x != y && !sets[x].empty() && !sets[y].empty())
-                                c[x][y] = conflicts(x, y);
-                } else {
-                    const auto key = [](double x, double y) { return (int64_t(std::floor(x / Reach)) << 32) ^ (int64_t(std::floor(y / Reach)) & 0xffffffff); };
+                    }
+                    bucket[ei] = assigned;
+                }
+                std::vector<size_t> parent(M);
+                std::iota(parent.begin(), parent.end(), 0);
+                auto find_root = [&](size_t x) {
+                    while (parent[x] != x)
+                        x = parent[x] = parent[parent[x]];
+                    return x;
+                };
+                std::unordered_map<int64_t, std::vector<std::pair<Vec3d, size_t>>> grid;
+                for (size_t ei = 0; ei < ents.size(); ++ei) {
+                    if (bucket[ei] >= M)
+                        continue;
+                    const auto &pl = static_cast<const ExtrusionPathConformal *>(ents[ei])->polyline.points;
+                    for (size_t i = 1; i < pl.size(); ++i) {
+                        const Vec3d a = unscale(pl[i - 1]), b = unscale(pl[i]);
+                        const int   s = std::max(1, int(std::ceil((b - a).head<2>().norm() / 0.25)));
+                        for (int j = 0; j <= s; ++j) {
+                            const Vec3d q = a + (b - a) * (double(j) / s);
+                            grid[cell_key(q.x(), q.y())].emplace_back(q, bucket[ei]);
+                        }
+                    }
+                }
+                for (const auto &[k, list] : grid)
+                    for (const auto &[q, bq] : list)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            for (int dy = -1; dy <= 1; ++dy)
+                                if (auto it = grid.find(cell_key(q.x() + dx * Reach, q.y() + dy * Reach)); it != grid.end())
+                                    for (const auto &[p, bp] : it->second)
+                                        if (find_root(bp) != find_root(bq) &&
+                                            (p - q).head<2>().squaredNorm() < Reach * Reach &&
+                                            std::abs(p.z() - q.z()) > Rise)
+                                            parent[find_root(bp)] = find_root(bq);
+                for (size_t ei = 0; ei < ents.size(); ++ei)
+                    if (bucket[ei] < M)
+                        bucket[ei] = find_root(bucket[ei]);
+            }
+
+            std::vector<size_t> remap(num_buckets, size_t(-1));
+            std::vector<IslandPlan> islands;
+            for (size_t ei = 0; ei < ents.size(); ++ei) {
+                const size_t b = bucket[ei];
+                if (remap[b] == size_t(-1)) {
+                    remap[b] = islands.size();
+                    islands.emplace_back();
+                    islands.back().is_support_bucket = (M >= 2 && b == M);
+                }
+                IslandPlan &isl = islands[remap[b]];
+                ExtrusionEntity *e = ents[ei];
+                const size_t role_idx = e->role() == erExternalPerimeter ? 0 : is_perimeter(e->role()) ? 1 : is_solid_infill(e->role()) ? 2 : 3;
+                const double ez = mean_z(e);
+                isl.sets[role_idx].push_back(e);
+                isl.zs[role_idx].push_back(ez);
+                isl.min_z = std::min(isl.min_z, ez);
+            }
+
+            for (IslandPlan &isl : islands) {
+                BoundingBox bb;
+                for (size_t si = 0; si < 4; ++si)
+                    for (const ExtrusionEntity *e : isl.sets[si])
+                        for (const Point3 &p : static_cast<const ExtrusionPathConformal *>(e)->polyline.points)
+                            bb.merge(p.to_point());
+                if (bb.defined)
+                    isl.center = 0.5 * (bb.min.cast<double>() + bb.max.cast<double>());
+
+                const size_t active_sets = size_t(std::count_if(isl.sets.begin(), isl.sets.end(), [](const ExtrusionEntitiesPtr &p) { return !p.empty(); }));
+                if (active_sets > 1) {
                     std::array<std::unordered_map<int64_t, std::vector<Vec3d>>, 4> pts;
                     for (size_t si = 0; si < 4; ++si)
-                        for (const Vec3d &q : raw_pts[si])
-                            pts[si][key(q.x(), q.y())].push_back(q);
-                    const auto conflicts = [&](size_t a, size_t b) {
-                        size_t n = 0;
-                        for (const auto &[k, list] : pts[b])
-                            for (const Vec3d &q : list) {
-                                bool hit = false;
-                                for (int dx = -1; dx <= 1 && !hit; ++dx)
-                                    for (int dy = -1; dy <= 1 && !hit; ++dy)
-                                        if (auto it = pts[a].find(key(q.x() + dx * Reach, q.y() + dy * Reach)); it != pts[a].end())
-                                            for (const Vec3d &p : it->second)
-                                                if ((p - q).head<2>().squaredNorm() < Reach2 && p.z() > q.z() + Rise) {
-                                                    hit = true;
-                                                    break;
-                                                }
-                                n += hit;
-                            }
-                        return n;
-                    };
+                        for (const ExtrusionEntity *e : isl.sets[si])
+                            sample_entity(e, pts[si]);
+                    std::array<std::array<size_t, 4>, 4> c {};
                     for (size_t x = 0; x < 4; ++x)
                         for (size_t y = 0; y < 4; ++y)
-                            if (x != y && !sets[x].empty() && !sets[y].empty())
-                                c[x][y] = conflicts(x, y);
+                            if (x != y && !isl.sets[x].empty() && !isl.sets[y].empty())
+                                c[x][y] = count_conflicts(pts[x], pts[y]);
+                    auto perm_cost = [&c](const std::array<size_t, 4> &p) {
+                        size_t n = 0;
+                        for (size_t x = 0; x < 4; ++x)
+                            for (size_t y = x + 1; y < 4; ++y)
+                                n += c[p[x]][p[y]];
+                        return n;
+                    };
+                    std::array<size_t, 4> best_perm { 2, 3, 1, 0 };
+                    size_t best = perm_cost(best_perm);
+                    if (best > 0) {
+                        std::array<size_t, 4> perm { 0, 1, 2, 3 };
+                        do {
+                            const size_t n = perm_cost(perm);
+                            if (n < best)
+                                best = n, best_perm = perm;
+                        } while (std::next_permutation(perm.begin(), perm.end()));
+                    }
+                    isl.chosen = best_perm;
+                    isl.pair_walls = c[1][0] == 0 && c[0][1] == 0 && !isl.sets[0].empty() && !isl.sets[1].empty() &&
+                                     (isl.sets[0].size() + isl.sets[1].size() >= 3);
                 }
-                std::array<size_t, 4> perm { 0, 1, 2, 3 }, best_perm = perm;
-                size_t best = std::numeric_limits<size_t>::max();
-                do {
-                    size_t n = 0;
-                    for (size_t x = 0; x < 4; ++x)
-                        for (size_t y = x + 1; y < 4; ++y)
-                            n += c[perm[x]][perm[y]];
-                    if (n < best)
-                        best = n, best_perm = perm;
-                } while (std::next_permutation(perm.begin(), perm.end()));
-                parts[g].chosen = best_perm;
             }
+            parts[g].islands = std::move(islands);
         }
     });
+    auto optimize_step = [](std::vector<std::vector<ExtrusionEntity *>> &chains, const Vec2d &start_pos, bool has_start, bool reversible,
+                            const Vec2d &end_pos, bool has_end, double exit_free, double exit_penalty) {
+        const size_t n = chains.size();
+        if (n == 0)
+            return;
+        struct Item {
+            std::vector<ExtrusionEntity *> ents;
+            Vec2d                          in;
+            Vec2d                          out;
+            bool                           rev;
+        };
+        auto entry_xy = [](const std::vector<ExtrusionEntity *> &v) -> Vec2d {
+            const Point3 &p = static_cast<const ExtrusionPathConformal *>(v.front())->polyline.points.front();
+            return Vec2d(double(p.x()), double(p.y()));
+        };
+        auto exit_xy = [](const std::vector<ExtrusionEntity *> &v) -> Vec2d {
+            const Point3 &p = static_cast<const ExtrusionPathConformal *>(v.back())->polyline.points.back();
+            return Vec2d(double(p.x()), double(p.y()));
+        };
+        auto flip_item = [](Item &it) {
+            std::reverse(it.ents.begin(), it.ents.end());
+            for (ExtrusionEntity *e : it.ents)
+                e->reverse();
+            std::swap(it.in, it.out);
+        };
+        auto exit_hop = [has_end, &end_pos, exit_free, exit_penalty](const Vec2d &from) {
+            if (!has_end)
+                return 0.;
+            const double d = (end_pos - from).norm();
+            return d >= exit_free ? d + exit_penalty : d;
+        };
+        std::vector<Item> items;
+        items.reserve(n);
+        for (auto &ch : chains) {
+            bool can_rev = reversible && std::all_of(ch.begin(), ch.end(), [](const ExtrusionEntity *e) {
+                return !is_perimeter(e->role()) && e->can_reverse();
+            });
+            const Vec2d in_xy  = entry_xy(ch);
+            const Vec2d out_xy = exit_xy(ch);
+            Item it { std::move(ch), in_xy, out_xy, can_rev };
+            if (it.rev) {
+                const coord_t z0 = static_cast<const ExtrusionPathConformal *>(it.ents.front())->polyline.points.front().z();
+                const coord_t z1 = static_cast<const ExtrusionPathConformal *>(it.ents.back())->polyline.points.back().z();
+                if (z0 > z1 + scale_(0.2)) {
+                    flip_item(it);
+                    it.rev = false;
+                } else if (z1 > z0 + scale_(0.2)) {
+                    it.rev = false;
+                }
+            }
+            items.push_back(std::move(it));
+        }
+        if (n == 1) {
+            if (items[0].rev && has_end) {
+                const double c0 = (has_start ? (items[0].in - start_pos).norm() : 0.) + exit_hop(items[0].out);
+                const double c1 = (has_start ? (items[0].out - start_pos).norm() : 0.) + exit_hop(items[0].in);
+                if (c1 + scale_(0.02) < c0)
+                    flip_item(items[0]);
+            } else if (items[0].rev && has_start) {
+                if ((items[0].out - start_pos).squaredNorm() < (items[0].in - start_pos).squaredNorm())
+                    flip_item(items[0]);
+            }
+            chains[0] = std::move(items[0].ents);
+            return;
+        }
+        std::vector<Item> ordered;
+        ordered.reserve(n);
+        std::vector<bool> used(n, false);
+        Vec2d cur = start_pos;
+        bool  placed_cur = has_start;
+        for (size_t step = 0; step < n; ++step) {
+            size_t best = 0;
+            bool   flip = false;
+            double bd   = std::numeric_limits<double>::infinity();
+            for (size_t q = 0; q < n; ++q) {
+                if (used[q])
+                    continue;
+                const double d0 = placed_cur ? (items[q].in - cur).squaredNorm() : 0.;
+                if (d0 < bd)
+                    bd = d0, best = q, flip = false;
+                if (placed_cur && items[q].rev) {
+                    const double d1 = (items[q].out - cur).squaredNorm();
+                    if (d1 < bd)
+                        bd = d1, best = q, flip = true;
+                }
+            }
+            used[best] = true;
+            if (flip)
+                flip_item(items[best]);
+            cur = items[best].out;
+            placed_cur = true;
+            ordered.push_back(std::move(items[best]));
+        }
+        constexpr size_t reach = 48;
+        constexpr size_t longest_run = 3;
+        const double min_gain = scale_(0.02);
+        auto hop = [](const Vec2d &a, const Vec2d &b) { return (b - a).norm(); };
+        auto turn_run = [&ordered, &flip_item](size_t first, size_t last) {
+            std::reverse(ordered.begin() + first, ordered.begin() + last + 1);
+            for (size_t i = first; i <= last; ++i)
+                flip_item(ordered[i]);
+        };
+        for (int pass = 0; pass < 3; ++pass) {
+            bool improved = false;
+            for (size_t first = 0; first < n; ++first) {
+                if (!has_start && first == 0)
+                    continue;
+                const Vec2d from = first > 0 ? ordered[first - 1].out : start_pos;
+                const double entry = hop(from, ordered[first].in);
+                double best_gain = min_gain;
+                size_t best_last = n;
+                for (size_t last = first; last < std::min(n, first + reach) && ordered[last].rev; ++last) {
+                    const double next_old = last + 1 < n ? hop(ordered[last].out, ordered[last + 1].in) : exit_hop(ordered[last].out);
+                    const double next_new = last + 1 < n ? hop(ordered[first].in, ordered[last + 1].in) : exit_hop(ordered[first].in);
+                    const double gain = entry + next_old - hop(from, ordered[last].out) - next_new;
+                    if (gain > best_gain)
+                        best_gain = gain, best_last = last;
+                }
+                if (best_last < n) {
+                    turn_run(first, best_last);
+                    improved = true;
+                }
+            }
+            for (size_t run = 1; run <= longest_run; ++run)
+                for (size_t first = 0; first + run <= n; ++first) {
+                    const size_t last = first + run - 1;
+                    const bool has_prev = first > 0 || has_start;
+                    const Vec2d prev_pt = first > 0 ? ordered[first - 1].out : start_pos;
+                    const double cut_in  = has_prev ? hop(prev_pt, ordered[first].in) : 0.;
+                    const double cut_out = last + 1 < n ? hop(ordered[last].out, ordered[last + 1].in) : exit_hop(ordered[last].out);
+                    const double bridge  = last + 1 < n ? (has_prev ? hop(prev_pt, ordered[last + 1].in) : 0.) : (has_prev ? exit_hop(prev_pt) : 0.);
+                    const double saved   = cut_in + cut_out - bridge;
+                    const bool turnable  = std::all_of(ordered.begin() + first, ordered.begin() + last + 1, [](const Item &it) { return it.rev; });
+                    double best_gain = min_gain;
+                    size_t best_pos  = n + 1;
+                    bool   best_turn = false;
+                    const size_t lo = first > reach ? first - reach : 0;
+                    const size_t hi = std::min(n, last + reach);
+                    for (size_t pos_idx = lo; pos_idx <= hi; ++pos_idx) {
+                        if (pos_idx >= first && pos_idx <= last + 1)
+                            continue;
+                        const bool ins_has_prev = pos_idx > 0 || has_start;
+                        const Vec2d ins_prev = pos_idx > 0 ? ordered[pos_idx - 1].out : start_pos;
+                        const double old_edge = pos_idx < n ? (ins_has_prev ? hop(ins_prev, ordered[pos_idx].in) : 0.) : (ins_has_prev ? exit_hop(ins_prev) : 0.);
+                        const double open = saved + old_edge;
+                        const double cost_s = (ins_has_prev ? hop(ins_prev, ordered[first].in) : 0.) +
+                                              (pos_idx < n ? hop(ordered[last].out, ordered[pos_idx].in) : exit_hop(ordered[last].out));
+                        const double gain_s = open - cost_s;
+                        double gain_t = -1.;
+                        if (turnable) {
+                            const double cost_t = (ins_has_prev ? hop(ins_prev, ordered[last].out) : 0.) +
+                                                  (pos_idx < n ? hop(ordered[first].in, ordered[pos_idx].in) : exit_hop(ordered[first].in));
+                            gain_t = open - cost_t;
+                        }
+                        if (std::max(gain_s, gain_t) > best_gain) {
+                            best_gain = std::max(gain_s, gain_t);
+                            best_pos  = pos_idx;
+                            best_turn = gain_t > gain_s;
+                        }
+                    }
+                    if (best_pos > n)
+                        continue;
+                    if (best_turn)
+                        turn_run(first, last);
+                    if (best_pos > last + 1)
+                        std::rotate(ordered.begin() + first, ordered.begin() + last + 1, ordered.begin() + best_pos);
+                    else
+                        std::rotate(ordered.begin() + best_pos, ordered.begin() + first, ordered.begin() + last + 1);
+                    improved = true;
+                }
+            if (!improved)
+                break;
+        }
+        chains.clear();
+        chains.reserve(n);
+        for (auto &it : ordered)
+            chains.push_back(std::move(it.ents));
+    };
     out.groups.resize(parts.size());
     for (size_t g = 0; g < parts.size(); ++g) {
         ExtrusionEntityCollection &group = out.groups[g];
         out.group_layers.push_back(parts[g].layer);
-        std::array<size_t, 5> set_begin {};
-        for (size_t x = 0; x < 4; ++x)
-            set_begin[x + 1] = set_begin[x] + parts[g].sets[x].size();
-        for (const size_t part : parts[g].chosen) {
-            std::vector<std::pair<double, ExtrusionEntity *>> left;
-            for (size_t i = 0; i < parts[g].sets[part].size(); ++i)
-                left.emplace_back(parts[g].z[set_begin[part] + i], parts[g].sets[part][i]);
+        auto &islands = parts[g].islands;
+        std::vector<size_t> island_order;
+        island_order.reserve(islands.size());
+        std::vector<size_t> part_islands, support_islands;
+        for (size_t ii = 0; ii < islands.size(); ++ii)
+            (islands[ii].is_support_bucket ? support_islands : part_islands).push_back(ii);
+        std::stable_sort(part_islands.begin(), part_islands.end(), [&](size_t a, size_t b) { return islands[a].min_z < islands[b].min_z; });
+        for (size_t s = 0; s < part_islands.size();) {
+            size_t e = s + 1;
+            while (e < part_islands.size() && islands[part_islands[e]].min_z < islands[part_islands[s]].min_z + 0.5)
+                ++e;
+            std::vector<size_t> rem(part_islands.begin() + s, part_islands.begin() + e);
+            Vec2d cur = pos.to_point().cast<double>();
+            bool  has_cur = placed;
+            while (!rem.empty()) {
+                size_t best = 0;
+                double bd = std::numeric_limits<double>::infinity();
+                for (size_t q = 0; q < rem.size(); ++q) {
+                    const double d = has_cur ? (islands[rem[q]].center - cur).squaredNorm() : 0.;
+                    if (d < bd)
+                        bd = d, best = q;
+                }
+                island_order.push_back(rem[best]);
+                cur = islands[rem[best]].center;
+                has_cur = true;
+                rem.erase(rem.begin() + std::ptrdiff_t(best));
+            }
+            s = e;
+        }
+        for (size_t ii : support_islands)
+            island_order.push_back(ii);
+
+        const size_t layer = parts[g].layer;
+        const ExPolygons *dom = domains != nullptr && layer < domains->size() ? &(*domains)[layer] : nullptr;
+
+        auto emit_role_chains = [&](std::vector<std::pair<double, std::vector<ExtrusionEntity *>>> &left, bool reversible,
+                                    const Vec2d &end_pos, bool has_end, double exit_free, double exit_penalty) {
             std::stable_sort(left.begin(), left.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
             for (size_t s = 0; s < left.size();) {
                 size_t e = s + 1;
                 while (e < left.size() && left[e].first < left[s].first + 0.1)
                     ++e;
-                std::vector<ExtrusionEntity *> step;
+                std::vector<std::vector<ExtrusionEntity *>> step;
+                step.reserve(e - s);
                 for (size_t q = s; q < e; ++q)
-                    step.push_back(left[q].second);
-                while (!step.empty()) {
-                    size_t best = 0;
-                    bool   flip = false;
-                    double bd   = std::numeric_limits<double>::infinity();
-                    for (size_t q = 0; q < step.size(); ++q) {
-                        const auto  &pts = static_cast<ExtrusionPathConformal *>(step[q])->polyline.points;
-                        const double d0  = placed ? (pts.front() - pos).cast<double>().head<2>().squaredNorm() : 0.;
-                        if (d0 < bd)
-                            bd = d0, best = q, flip = false;
-                        if (placed && !is_perimeter(step[q]->role()) && step[q]->can_reverse()) {
-                            const double d1 = (pts.back() - pos).cast<double>().head<2>().squaredNorm();
-                            if (d1 < bd)
-                                bd = d1, best = q, flip = true;
+                    step.push_back(std::move(left[q].second));
+                const bool last_bucket = (e == left.size());
+                optimize_step(step, Vec2d(double(pos.x()), double(pos.y())), placed, reversible,
+                              end_pos, has_end && last_bucket, exit_free, exit_penalty);
+                for (auto &ch : step)
+                    for (ExtrusionEntity *pick : ch) {
+                        pos    = static_cast<ExtrusionPathConformal *>(pick)->polyline.points.back();
+                        placed = true;
+                        group.entities.push_back(pick);
+                    }
+                s = e;
+            }
+        };
+
+        for (size_t ord_idx = 0; ord_idx < island_order.size(); ++ord_idx) {
+            IslandPlan &isl = islands[island_order[ord_idx]];
+            auto next_anchor = [&](size_t next_ci, Vec2d &anchor, double &exit_free, double &exit_penalty) -> bool {
+                for (size_t c = next_ci; c < 4; ++c) {
+                    const size_t r = isl.chosen[c];
+                    if (isl.sets[r].empty())
+                        continue;
+                    if (isl.sets[r].size() == 1) {
+                        const Point3 &p = static_cast<const ExtrusionPathConformal *>(isl.sets[r][0])->polyline.points.front();
+                        anchor = Vec2d(double(p.x()), double(p.y()));
+                        exit_free = (r <= 1) ? scale_(1.95) : std::numeric_limits<double>::max();
+                        exit_penalty = (r <= 1) ? scale_(50.) : 0.;
+                        return true;
+                    }
+                    return false;
+                }
+                if (ord_idx + 1 < island_order.size()) {
+                    anchor = islands[island_order[ord_idx + 1]].center;
+                    exit_free = std::numeric_limits<double>::max();
+                    exit_penalty = 0.;
+                    return true;
+                }
+                return false;
+            };
+            for (size_t ci = 0; ci < 4; ++ci) {
+                const size_t part = isl.chosen[ci];
+                if (isl.pair_walls && part == 1 && ci + 1 < 4 && isl.chosen[ci + 1] == 0) {
+                    const ExtrusionEntitiesPtr &outers = isl.sets[0];
+                    const ExtrusionEntitiesPtr &inners = isl.sets[1];
+                    struct WallChain {
+                        double                         z;
+                        std::vector<ExtrusionEntity *> ents;
+                    };
+                    std::vector<WallChain> chains;
+                    chains.reserve(outers.size() + inners.size());
+                    for (size_t oi = 0; oi < outers.size(); ++oi)
+                        chains.push_back({ isl.zs[0][oi], { outers[oi] } });
+                    std::vector<bool> used_in(inners.size(), false);
+                    const double max_pair_d2 = sqr(scale_(2.0));
+                    for (int round = 0; round < 4; ++round) {
+                        struct Match { double d2; size_t ii; size_t ci; };
+                        std::vector<Match> matches;
+                        for (size_t k = 0; k < inners.size(); ++k) {
+                            if (used_in[k])
+                                continue;
+                            const Point in_end = static_cast<const ExtrusionPathConformal *>(inners[k])->polyline.points.back().to_point();
+                            const double iz = isl.zs[1][k];
+                            for (size_t c = 0; c < chains.size(); ++c) {
+                                if (std::abs(iz - chains[c].z) > 0.1)
+                                    continue;
+                                const Point ch_start = static_cast<const ExtrusionPathConformal *>(chains[c].ents.front())->polyline.points.front().to_point();
+                                const double d2 = (ch_start - in_end).cast<double>().squaredNorm();
+                                if (d2 >= max_pair_d2)
+                                    continue;
+                                if (dom != nullptr) {
+                                    const Point mid((in_end.x() + ch_start.x()) / 2, (in_end.y() + ch_start.y()) / 2);
+                                    if (!std::any_of(dom->begin(), dom->end(), [&mid](const ExPolygon &ep) { return ep.contains(mid); }))
+                                        continue;
+                                }
+                                matches.push_back({ d2, k, c });
+                            }
+                        }
+                        if (matches.empty())
+                            break;
+                        std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) { return a.d2 < b.d2; });
+                        std::vector<bool> chain_taken(chains.size(), false);
+                        bool any = false;
+                        for (const Match &m : matches) {
+                            if (used_in[m.ii] || chain_taken[m.ci])
+                                continue;
+                            used_in[m.ii] = true;
+                            chain_taken[m.ci] = true;
+                            chains[m.ci].ents.insert(chains[m.ci].ents.begin(), inners[m.ii]);
+                            chains[m.ci].z = std::min(chains[m.ci].z, isl.zs[1][m.ii]);
+                            any = true;
+                        }
+                        if (!any)
+                            break;
+                    }
+                    for (size_t k = 0; k < inners.size(); ++k)
+                        if (!used_in[k])
+                            chains.push_back({ isl.zs[1][k], { inners[k] } });
+                    std::vector<std::pair<double, std::vector<ExtrusionEntity *>>> left;
+                    left.reserve(chains.size());
+                    for (auto &ch : chains)
+                        left.emplace_back(ch.z, std::move(ch.ents));
+                    Vec2d anchor = Vec2d::Zero();
+                    double ef = std::numeric_limits<double>::max(), ep = 0.;
+                    const bool has_end = next_anchor(ci + 2, anchor, ef, ep);
+                    emit_role_chains(left, false, anchor, has_end, ef, ep);
+                    ++ci;
+                    continue;
+                }
+                std::vector<std::pair<double, std::vector<ExtrusionEntity *>>> left;
+                left.reserve(isl.sets[part].size());
+                const double touch_d2 = sqr(scale_(0.02));
+                for (size_t i = 0; i < isl.sets[part].size(); ++i) {
+                    ExtrusionEntity *cur_e = isl.sets[part][i];
+                    const double     cur_z = isl.zs[part][i];
+                    if (!left.empty()) {
+                        ExtrusionEntity *prev_e = left.back().second.back();
+                        const Point3 &pb = static_cast<const ExtrusionPathConformal *>(prev_e)->polyline.points.back();
+                        const Point3 &cf = static_cast<const ExtrusionPathConformal *>(cur_e)->polyline.points.front();
+                        if (prev_e->role() == cur_e->role() &&
+                            (cf - pb).cast<double>().head<2>().squaredNorm() < touch_d2 &&
+                            std::abs(unscale<double>(cf.z() - pb.z())) < 0.05 &&
+                            std::abs(cur_z - left.back().first) < 0.08) {
+                            left.back().second.push_back(cur_e);
+                            continue;
                         }
                     }
-                    ExtrusionEntity *pick = step[best];
-                    if (flip)
-                        pick->reverse();
-                    if (!is_perimeter(pick->role()) && pick->can_reverse()) {
-                        const auto &pts = static_cast<ExtrusionPathConformal *>(pick)->polyline.points;
-                        if (pts.front().z() > pts.back().z() + scale_(0.2))
-                            pick->reverse();
-                    }
-                    pos    = static_cast<ExtrusionPathConformal *>(pick)->polyline.points.back();
-                    placed = true;
-                    group.entities.push_back(pick);
-                    step.erase(step.begin() + std::ptrdiff_t(best));
+                    left.emplace_back(cur_z, std::vector<ExtrusionEntity *>{ cur_e });
                 }
-                s = e;
+                Vec2d anchor = Vec2d::Zero();
+                double ef = std::numeric_limits<double>::max(), ep = 0.;
+                const bool has_end = next_anchor(ci + 1, anchor, ef, ep);
+                emit_role_chains(left, part >= 2, anchor, has_end, ef, ep);
             }
         }
     }

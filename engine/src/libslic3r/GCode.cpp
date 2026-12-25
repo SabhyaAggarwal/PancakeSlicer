@@ -10151,6 +10151,28 @@ std::string GCode::extrude_field_patch(const Nonplanar::ConformalPatch &patch)
             done += len;
         }
         pin_crossings(poses, [](ToolPose &pose) -> Vec3d & { return pose.axis; });
+        if (rotary == nullptr && poses.size() > 2) {
+            std::vector<ToolPose> compact;
+            compact.reserve(poses.size());
+            compact.push_back(poses.front());
+            for (size_t i = 1; i + 1 < poses.size(); ++i) {
+                const Vec3d &p0 = compact.back().tip;
+                const Vec3d &p1 = poses[i].tip;
+                const Vec3d &p2 = poses[i + 1].tip;
+                const Vec3d  ab = p2 - p0;
+                const double l2 = ab.squaredNorm();
+                bool         collinear = false;
+                if (l2 > EPSILON) {
+                    const double t = (p1 - p0).dot(ab) / l2;
+                    if (t >= 0. && t <= 1. && (p1 - (p0 + t * ab)).squaredNorm() < 2.5e-5)
+                        collinear = true;
+                }
+                if (!collinear)
+                    compact.push_back(poses[i]);
+            }
+            compact.push_back(poses.back());
+            poses = std::move(compact);
+        }
         if (poses.empty())
             poses.push_back(target);
         poses.back() = target;
