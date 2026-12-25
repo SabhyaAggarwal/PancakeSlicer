@@ -23,7 +23,7 @@ import { arrange, bakeStl, bedBounds, instanceBox, loadMesh, loadProject, nextFr
 import type { ProjectItem } from './plater/threemf';
 import { projectEdits } from './plater/projectTransforms';
 import { confirmDialog, numberDialog, promptDialog } from './components/Ask';
-import { stepImportDialog, type StepImportOptions } from './components/StepImportDialog';
+import { savedStepOptions, stepImportDialog, type StepImportOptions } from './components/StepImportDialog';
 import {
   IDLE_JOB, PRESET_META, effectiveConfig, getState, newId, presetEdits, printerPreset, resolvePreset, selectPrinter, setState, toast, type JobView, type PlateObject, type State, type Volume,
 } from './state/store';
@@ -138,7 +138,7 @@ export async function printerBed(): Promise<THREE.Vector2[]> {
   return area;
 }
 
-export async function importFiles(files: FileList | File[], opts: { sourceUrl?: string; canImport?: () => boolean } = {}): Promise<number> {
+export async function importFiles(files: FileList | File[], opts: { sourceUrl?: string; canImport?: () => boolean; direct?: boolean } = {}): Promise<number> {
   let list = [...files];
   const canImport = opts.canImport ?? (() => true);
   if (!list.length || !canImport()) return 0;
@@ -146,7 +146,7 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   const generation = documentGeneration();
   let imported = 0;
   for (const file of list.filter((f) => /\.3mf$/i.test(f.name))) {
-    imported += await (await import('./plater/import-project')).importObjects(file, false, opts.sourceUrl, canImport);
+    imported += await (await import('./plater/import-project')).importObjects(file, false, opts.sourceUrl, canImport, opts.direct);
     if (generation !== documentGeneration() || !canImport()) return imported;
   }
   list = list.filter((f) => !/\.3mf$/i.test(f.name));
@@ -163,7 +163,7 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   const steps = list.filter((f) => step.test(f.name)), api = getState().api;
   let options: StepImportOptions | null = null;
   if (steps.length && api && !api.mock && !DEMO) {
-    options = await stepImportDialog(steps.length === 1 ? `Import ${steps[0].name}` : `Import ${steps.length} STEP files`);
+    options = opts.direct ? savedStepOptions() : await stepImportDialog(steps.length === 1 ? `Import ${steps[0].name}` : `Import ${steps.length} STEP files`);
     if (generation !== documentGeneration() || !canImport()) return imported;
     if (!options) list = list.filter((f) => !step.test(f.name));
   }

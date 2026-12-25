@@ -58,7 +58,7 @@ function objectsPatch(state: State, imported: ImportedPlate[], area: THREE.Vecto
     tab: 'prepare' };
 }
 
-export async function importObjects(file: File, allowNew = false, sourceUrl?: string, canImport = () => true): Promise<number> {
+export async function importObjects(file: File, allowNew = false, sourceUrl?: string, canImport = () => true, direct = false): Promise<number> {
   if (!canImport()) return 0;
   const generation = documentGeneration();
   const task = importing.begin('loading');
@@ -102,7 +102,9 @@ export async function importObjects(file: File, allowNew = false, sourceUrl?: st
       instance.z = (instance.z ?? 0) - Math.min(0, bottom);
     }
     const hasSettings = skipped.includes('settings');
-    const choice = await importObjectsDialog(file.name, objects.length, [...new Set(skipped.filter((s) => s !== 'settings' || !hasSettings))], allowNew, hasSettings);
+    const left = [...new Set(skipped.filter((s) => s !== 'settings' || !hasSettings))], { objects: placed, projectPlates } = getState();
+    const choice = direct && !left.length ? hasSettings && !placed.length && !projectPlates.some((p) => p.objects.length) ? 'settings' : 'import'
+      : await importObjectsDialog(file.name, objects.length, left, allowNew, hasSettings);
     if (!choice || !task.current() || generation !== documentGeneration() || !canImport()) return 0;
     let project: import('../profiles/library-io').ProjectSettings | null = null, settingsNote: string | null = null;
     if (choice === 'settings') try { project = await (await import('../profiles/library-io')).decodeProjectSettings(file); }

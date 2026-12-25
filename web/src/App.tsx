@@ -280,7 +280,7 @@ export default function App() {
       if (s.dialog || s.flushDialog || s.appDialog || s.calibDialog || s.sessionDialog) return;
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => /\.(stl|obj|3mf|step|stp)$/i.test(f.name));
       e.preventDefault();
-      if (files.length) void importFiles(files);
+      if (files.length) void importFiles(files, { direct: true });
       else {
         const url = e.clipboardData?.getData('text/plain').trim();
         if (url && /^https?:\/\/\S+$/i.test(url)) openUrlImport(url, !s.objects.length);
@@ -298,7 +298,7 @@ export default function App() {
   useEffect(() => {
     let depth = 0;
     const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-    const accepts = (e: DragEvent) => isFiles(e) && !document.querySelector('dialog[open]');
+    const accepts = (e: DragEvent) => isFiles(e) && !document.querySelector('dialog[open]') && !document.documentElement.dataset.readonly;
     const enter = (e: DragEvent) => { if (isFiles(e)) { depth++; setDragOver(accepts(e)); } };
     const leave = (e: DragEvent) => { if (isFiles(e) && --depth <= 0) { depth = 0; setDragOver(false); } };
     const over = (e: DragEvent) => { if (accepts(e)) e.preventDefault(); };
@@ -307,7 +307,7 @@ export default function App() {
       setDragOver(false);
       if (!accepts(e) || e.defaultPrevented) return;
       e.preventDefault();
-      void importFiles(e.dataTransfer!.files);
+      void importFiles(e.dataTransfer!.files, { direct: true });
     };
     const events = { dragenter: enter, dragleave: leave, dragover: over, drop } as const;
     for (const [k, f] of Object.entries(events)) window.addEventListener(k, f as EventListener);
@@ -315,7 +315,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app" style={railWidth ? { '--user-rail-width': `${railWidth}px` } as React.CSSProperties : undefined}>
+    <div className={dragOver ? 'app drag-over' : 'app'} style={railWidth ? { '--user-rail-width': `${railWidth}px` } as React.CSSProperties : undefined}>
       <TopBar />
       <Suspense fallback={null}><LeaseBar /></Suspense>
       <Suspense fallback={null}><SavedPreferencesNotice /></Suspense>
@@ -325,7 +325,7 @@ export default function App() {
       {projects && <PageScope page="projects"><Suspense fallback={null}><ProjectsView /></Suspense></PageScope>}
       {(deviceOpened || tab === 'device') && <PageScope page="device"><Suspense fallback={tab === 'device' ? <div role="status">Loading devices…</div> : null}><DeviceView hidden={tab !== 'device'} /></Suspense></PageScope>}
       {libraryOpened && <PageScope page="library"><Suspense fallback={null}><LibraryPage hidden={tab !== 'library' || projects} /></Suspense></PageScope>}
-      <div style={{ display: projects || tab === 'device' || tab === 'library' ? 'none' : undefined }} className={`main ${sidebarHidden ? 'sidebar-hidden' : ''} ${dragOver ? 'drag-over' : ''}`}>
+      <div style={{ display: projects || tab === 'device' || tab === 'library' ? 'none' : undefined }} className={`main ${sidebarHidden ? 'sidebar-hidden' : ''}`}>
         <Suspense fallback={<SidebarSkeleton />}><WorkspaceRail><Suspense fallback={<SidebarSkeleton />}><Sidebar /></Suspense></WorkspaceRail></Suspense>
         {!sidebarHidden && <RailResizer />}
         <div className="canvas-area" data-viewport={tab}>

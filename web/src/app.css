@@ -146,8 +146,7 @@ html.orca-parity, :where(.orca-parity) body, :where(.orca-parity) #root { margin
 :where(.orca-parity) .view-tab { display: inline-flex; align-items: center; gap: var(--s-2); }
 
 :where(.orca-parity) .canvas-unavailable { position: absolute; inset: 0; display: grid; place-items: start center; padding: 64px var(--s-6) var(--s-6); color: var(--ink-2); font: var(--t-body); text-align: center; }
-:where(.orca-parity) .main.drag-over { position: relative; }
-:where(.orca-parity) .main.drag-over::after { content: 'Drop to import'; position: absolute; inset: var(--s-4); border: 2px solid var(--ink); display: grid; place-items: center; color: var(--ink); font: var(--t-title); background: color-mix(in srgb, var(--panel) 88%, transparent); pointer-events: none; z-index: 20; }
+:where(.orca-parity) .app.drag-over::after { content: 'Drop to import'; position: fixed; inset: var(--s-4); border: 2px solid var(--accent); display: grid; place-items: center; color: var(--ink); font: var(--t-title); background: color-mix(in srgb, var(--panel) 88%, transparent); pointer-events: none; z-index: 90; }
 :where(.orca-parity) .canvas-toolbar { position: absolute; top: var(--cv-inset, 8px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-3); padding: 4px; }
 :where(.orca-parity) .tb-sep { width: 1px; height: 22px; background: var(--line-d4); margin: 0 4px; }
 :where(.orca-parity) .manip-panel { position: absolute; top: 60px; left: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-3); padding: 8px 10px; font-size: 12px; }
