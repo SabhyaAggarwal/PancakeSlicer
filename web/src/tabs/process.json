@@ -1115,6 +1115,7 @@
           "title": "Wall generator",
           "options": [
             "wall_generator",
+            "fine_detail_walls",
             "wall_transition_angle",
             "wall_transition_filter_deviation",
             "wall_transition_length",
@@ -1134,6 +1135,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:2938",
               "modes": {
                 "wall_generator": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "fine_detail_walls"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "fine_detail_walls": "Simple"
               }
             },
             {
@@ -5134,6 +5144,7 @@
     "nonplanar_flow_mod": "Expert",
     "nonplanar_strength_roads": "Expert",
     "wall_generator": "Advanced",
+    "fine_detail_walls": "Simple",
     "wall_transition_angle": "Advanced",
     "wall_transition_filter_deviation": "Advanced",
     "wall_transition_length": "Advanced",
@@ -8472,6 +8483,15 @@
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp",
       "condition_source": "loop_pile"
+    },
+    {
+      "options": [
+        "fine_detail_walls"
+      ],
+      "condition": "!(wall_generator == \"arachne\") && !(spiral_mode)",
+      "effect": "visible",
+      "source": "src/slic3r/GUI/ConfigManipulation.cpp",
+      "condition_source": "!have_arachne && !spiral_mode"
     },
     {
       "options": [

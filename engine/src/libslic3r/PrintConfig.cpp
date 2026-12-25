@@ -9443,6 +9443,15 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("fine_detail_walls", coBool);
+    def->label = L("Fine detail walls");
+    def->category = L("Quality");
+    def->tooltip = L("Print small letters, thin ribs and other parts thinner than two lines with walls that change width to fit. Classic "
+                     "walls run down both sides of them, which puts in more plastic than fits, and skip anything thinner than one line. "
+                     "Everything else keeps its normal walls.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("change_filament_gcode", coString);
     def->label = L("Change filament G-code");
     def->tooltip = L("This G-code is inserted when filament is changed, including T commands to trigger tool change.");

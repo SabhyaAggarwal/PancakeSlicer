@@ -16624,6 +16624,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:9386",
     "type_id": 8
   },
+  "fine_detail_walls": {
+    "key": "fine_detail_walls",
+    "type": "Bool",
+    "label": "Fine detail walls",
+    "full_label": "",
+    "tooltip": "Print small letters, thin ribs and other parts thinner than two lines with walls that change width to fit. Classic walls run down both sides of them, which puts in more plastic than fits, and skip anything thinner than one line. Everything else keeps its normal walls.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "change_filament_gcode": {
     "key": "change_filament_gcode",
     "type": "String",

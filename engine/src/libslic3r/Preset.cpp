@@ -1104,7 +1104,7 @@ static std::vector<std::string> s_Preset_print_options{
     "wave_overhang_corner_taper_distance", "wave_overhang_corner_angle_threshold",
     "ensure_vertical_shell_thickness",
     "reduce_crossing_wall",
-    "detect_thin_wall",
+    "detect_thin_wall", "fine_detail_walls",
     "detect_overhang_wall",
     "unsupported_wall_last",
     "overhang_reverse",

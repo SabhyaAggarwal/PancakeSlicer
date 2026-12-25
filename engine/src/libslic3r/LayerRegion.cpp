@@ -214,6 +214,12 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         mark_nonplanar_provenance(entity, planar_template, this->layer()->id());
 }
 
+static bool has_fine_details(const ExPolygon &island, float line)
+{
+    const ExPolygons thin = opening_ex(diff_ex(ExPolygons{ island }, opening_ex(ExPolygons{ island }, line)), 0.13f * line);
+    return std::any_of(thin.begin(), thin.end(), [line](const ExPolygon &piece) { return piece.contour.length() > 8. * line; });
+}
+
 void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
                                             const PrintRegionConfig *config_override, bool planar_neighbours)
 {
@@ -283,7 +289,15 @@ void LayerRegion::make_perimeters_generator(const SurfaceCollection &slices, con
 
     if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
         g.process_arachne();
-    else
+    else if (region_config.fine_detail_walls.value && !spiral_mode && planar_neighbours) {
+        SurfaceCollection bulk, details;
+        for (const Surface &surface : slices.surfaces)
+            (has_fine_details(surface.expolygon, float(g.ext_perimeter_flow.scaled_spacing())) ? details : bulk).surfaces.push_back(surface);
+        g.slices = &bulk;
+        g.process_classic();
+        g.slices = &details;
+        g.process_arachne();
+    } else
         g.process_classic();
 
     if (! g.out_wave_overhang_floor_polygons.empty())
