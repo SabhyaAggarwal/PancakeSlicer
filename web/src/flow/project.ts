@@ -9,7 +9,7 @@ import { documentGeneration, leaveDocument, newDocument, onLeaveDocument, sameCo
 import { getState, setState, subscribeStore, toast } from '../state/store';
 import { tools } from './tools';
 import { assertNever, createMachine, useMachine, type Machine, type Snapshot } from './fsm';
-import { currentRoute, writeRoute } from './routes';
+import { currentRoute, urlProject, writeRoute } from './routes';
 import type { createDraftJournal } from './project-journal';
 import { importing } from './import';
 import { writesDiscarded } from '../api/access';
@@ -376,7 +376,11 @@ export function startProjects(ready: Promise<unknown> = Promise.resolve()): Prom
 }
 async function start(ready: Promise<unknown>) {
   const modules = Promise.all([import('./project-recovery'), import('../persist/drafts'), journalTools()]);
-  const listed = projectStore();
+  const listed = projectStore(), linked = urlProject();
+  if (linked) void listed.then((storage) => {
+    if (storage) prefetch(linked, (signal) => storage.load(linked, signal), async () => (await draftStorage()).listMetadata());
+    void import('../plater/geometry').then(({ request }) => request({ type: 'stats', positions: new Float32Array(9), index: null }, () => {}));
+  }, () => {});
   await ready.catch(() => {});
   const [recovery, drafts, { createDraftJournal }] = await modules;
   recoveryCore = recovery; draftActivity = drafts;
