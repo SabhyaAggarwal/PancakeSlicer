@@ -2,7 +2,7 @@
 
 :where(.orca-parity) .xf { flex: none; padding: var(--s-2) var(--s-4) var(--s-3); border-bottom: 1px solid var(--line); background: var(--panel); }
 :where(.orca-parity) .xf-head { display: flex; align-items: center; gap: var(--s-3); height: var(--h-compact); }
-:where(.orca-parity) .xf-label { margin-right: auto; font: var(--t-label); text-transform: none; color: var(--ink-2); overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
+:where(.orca-parity) .xf-label { margin-right: auto; font: var(--t-title); text-transform: none; color: var(--ink); overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
 :where(.orca-parity) .xf-fold { display: grid; place-items: center; width: var(--h-compact); height: var(--h-compact); padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); cursor: pointer; }
 :where(.orca-parity) .xf-fold:hover { color: var(--ink); background: var(--sunken); }
 :where(.orca-parity) .xf-grid { display: grid; grid-template-columns: max-content repeat(3, minmax(0, 1fr)) 24px; gap: var(--s-2); align-items: center; }
