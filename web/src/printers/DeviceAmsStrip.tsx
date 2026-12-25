@@ -106,7 +106,7 @@ function SlotBar({ printer, tray, where, report, chosen, choices, busy, idle, ch
         options={[{ value: '', label: 'None' }, ...choices.map((c) => ({ value: c.key, label: c.name, search: `${c.name} ${c.type}` }))]}
         onValueChange={(next) => next !== chosen && choose(next)} />
       {match && <button type="button" className="btn" disabled={busy} onClick={() => choose(match)}>Use loaded</button>}
-      <button type="button" className="text-action" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit spool'}</button>
+      <button type="button" className="btn" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit slot'}</button>
       {tray.active && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
     </div>
   </div>;

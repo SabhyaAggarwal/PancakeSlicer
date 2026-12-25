@@ -202,7 +202,7 @@ function DevicePanel({ connection, model, cover, status, live, hidden }: { conne
   const temperatures = !!(readings?.nozzle || readings?.nozzle_temps?.length || readings?.bed || (capabilities.chamber && readings?.chamber));
   const webUi = deviceWebUi(connection), [mode, setMode] = useState(() => deviceModes.get(connection.printer) ?? 'overview');
   const web = !!webUi && mode === 'web';
-  const head = <header className="device-head-row"><h1>{connection.name}</h1>{webUi && <button type="button" className="text-action" onClick={() => { const next = web ? 'overview' : 'web'; deviceModes.set(connection.printer, next); setMode(next); }}>{web ? 'Overview' : 'Web UI'}</button>}<button type="button" className="text-action" onClick={() => openConnection(connection.printer)}>Connection</button></header>;
+  const head = <header className="device-head-row"><h1>{connection.name}</h1>{webUi && <button type="button" className="btn" onClick={() => { const next = web ? 'overview' : 'web'; deviceModes.set(connection.printer, next); setMode(next); }}>{web ? 'Overview' : 'Web UI'}</button>}<button type="button" className="btn" onClick={() => openConnection(connection.printer)}>Connection</button></header>;
   const webApi = connection.kind === 'moonraker' ? connection.url : undefined;
   if (web) return <article className="device-panel" data-mode="web" aria-label={connection.name}>{head}<DeviceWebUi key={JSON.stringify([webUi, webApi])} url={webUi} api={webApi} name={connection.name} /></article>;
   if (hidden) return null;
