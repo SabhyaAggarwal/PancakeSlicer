@@ -324,6 +324,10 @@ func (j *Job) writeSettings() error {
 func keyArgs(j *Job, args []string) []string {
 	out := make([]string, 0, len(args)+2*len(j.Request.Overrides))
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--stage-cache-max-mb" {
+			i++
+			continue
+		}
 		if args[i] == "--set-file" && i+1 < len(args) {
 			for _, kv := range j.Request.Overrides {
 				out = append(out, "--set", kv[0]+"="+kv[1])
@@ -412,6 +416,7 @@ type JobManager struct {
 	idempotency   map[string]*idempotencyEntry
 	stop          chan struct{}
 	reaped        chan struct{}
+	retuned       chan struct{}
 	closing       bool
 	uploads       map[string]*Job
 	buckets       map[string]tokenBucket
@@ -437,7 +442,7 @@ func NewJobManager(cfg Config) (*JobManager, error) {
 	if cfg.NativeHealth == nil {
 		cfg.NativeHealth = newEngineHealth(cfg)
 	}
-	m := &JobManager{cfg: cfg, jobs: map[string]*Job{}, expired: map[string]time.Time{}, idempotency: map[string]*idempotencyEntry{}, stop: make(chan struct{}), reaped: make(chan struct{}), uploads: map[string]*Job{}, buckets: map[string]tokenBucket{}, stages: &stageHistory{durations: map[string]float64{}}}
+	m := &JobManager{cfg: cfg, jobs: map[string]*Job{}, expired: map[string]time.Time{}, idempotency: map[string]*idempotencyEntry{}, stop: make(chan struct{}), reaped: make(chan struct{}), retuned: make(chan struct{}, 1), uploads: map[string]*Job{}, buckets: map[string]tokenBucket{}, stages: &stageHistory{durations: map[string]float64{}}}
 	if err := m.restoreJobs(); err != nil {
 		return nil, err
 	}
@@ -446,7 +451,21 @@ func NewJobManager(cfg Config) (*JobManager, error) {
 	m.mu.Unlock()
 	go m.reap()
 	go warmJobResults(m)
+	cfg.Live.onChange(m.retune)
 	return m, nil
+}
+
+func (m *JobManager) retune(before, after *Config) {
+	m.mu.Lock()
+	m.dispatchLocked()
+	m.mu.Unlock()
+	if before.ResultCacheMB != after.ResultCacheMB {
+		m.resizeResults(after.ResultCacheMB)
+	}
+	select {
+	case m.retuned <- struct{}{}:
+	default:
+	}
 }
 
 func (m *JobManager) NewJob(client string) (*Job, error) {
@@ -642,54 +661,64 @@ func (m *JobManager) Cleanup() {}
 
 func (m *JobManager) reap() {
 	defer close(m.reaped)
-	interval := time.Minute
-	if m.cfg.DiskQuota > 0 {
-		interval = 5 * time.Second
+	interval := func() time.Duration {
+		if m.cfg.live().DiskQuota > 0 {
+			return 5 * time.Second
+		}
+		return time.Minute
 	}
-	t := time.NewTicker(interval)
+	t := time.NewTicker(interval())
 	defer t.Stop()
 	for {
 		select {
 		case <-m.stop:
 			return
+		case <-m.retuned:
+			t.Reset(interval())
+			m.expire(time.Now())
 		case now := <-t.C:
-			m.mu.Lock()
-			if err := m.quotaLocked(); err != nil {
-				log.Printf("job quota: %v", err)
-			}
-			for client, bucket := range m.buckets {
-				if now.Sub(bucket.at).Seconds()*m.cfg.SubmitRate >= float64(m.cfg.SubmitBurst) {
-					delete(m.buckets, client)
-				}
-			}
-			m.mu.Unlock()
-			var old []*Job
-			m.mu.Lock()
-			for id, retainUntil := range m.expired {
-				if !now.Before(retainUntil) {
-					delete(m.expired, id)
-				}
-			}
-			for _, j := range m.jobs {
-				j.mu.Lock()
-				if m.cfg.JobTTL > 0 && j.state.Finished() && now.Sub(j.finished) > m.cfg.JobTTL {
-					old = append(old, j)
-				}
-				j.mu.Unlock()
-			}
-			m.mu.Unlock()
-			for _, j := range old {
-				m.mu.Lock()
-				if m.jobs[j.ID] == j {
-					if err := m.removeLocked(j); err != nil {
-						log.Printf("expire job %s: %v", j.ID, err)
-					} else {
-						m.expired[j.ID] = now.Add(max(m.cfg.JobTTL, time.Hour))
-					}
-				}
-				m.mu.Unlock()
+			m.expire(now)
+		}
+	}
+}
+
+func (m *JobManager) expire(now time.Time) {
+	ttl := m.cfg.live().JobTTL
+	m.mu.Lock()
+	if err := m.quotaLocked(); err != nil {
+		log.Printf("job quota: %v", err)
+	}
+	for client, bucket := range m.buckets {
+		if now.Sub(bucket.at).Seconds()*m.cfg.SubmitRate >= float64(m.cfg.SubmitBurst) {
+			delete(m.buckets, client)
+		}
+	}
+	m.mu.Unlock()
+	var old []*Job
+	m.mu.Lock()
+	for id, retainUntil := range m.expired {
+		if !now.Before(retainUntil) {
+			delete(m.expired, id)
+		}
+	}
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		if ttl > 0 && j.state.Finished() && now.Sub(j.finished) > ttl {
+			old = append(old, j)
+		}
+		j.mu.Unlock()
+	}
+	m.mu.Unlock()
+	for _, j := range old {
+		m.mu.Lock()
+		if m.jobs[j.ID] == j {
+			if err := m.removeLocked(j); err != nil {
+				log.Printf("expire job %s: %v", j.ID, err)
+			} else {
+				m.expired[j.ID] = now.Add(max(ttl, time.Hour))
 			}
 		}
+		m.mu.Unlock()
 	}
 }
 
@@ -746,6 +775,9 @@ func (m *JobManager) toolArgs(j *Job) []string {
 		"--process", r.Process,
 	}
 	args = append(args, stageCacheArgs(m)...)
+	if m.cfg.live().LowMemory && engineOffers(m.cfg.Tool, "--low-memory") {
+		args = append(args, "--low-memory")
+	}
 	if r.StepLinearDeflection > 0 {
 		args = append(args, "--step-linear-deflection", strconv.FormatFloat(r.StepLinearDeflection, 'f', -1, 64))
 	}
@@ -864,8 +896,9 @@ func (m *JobManager) toolArgs(j *Job) []string {
 
 func (m *JobManager) run(ctx context.Context, j *Job) {
 	cancel := func() {}
-	if m.cfg.JobTimeout > 0 {
-		ctx, cancel = context.WithTimeout(ctx, m.cfg.JobTimeout)
+	live := m.cfg.live()
+	if live.JobTimeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, live.JobTimeout)
 	}
 	defer cancel()
 	if j.Request.SupportFins {
@@ -902,7 +935,7 @@ func (m *JobManager) run(ctx context.Context, j *Job) {
 	}
 	cmd.Dir = j.Dir
 	cmd.Env = engineEnv(filepath.Join(j.Dir, "tmp"))
-	if err := limitJobMemory(cmd); err != nil {
+	if err := m.cfg.limitJobMemory(cmd); err != nil {
 		j.failWith("slice_setup_failed", err.Error())
 		return
 	}
@@ -916,7 +949,7 @@ func (m *JobManager) run(ctx context.Context, j *Job) {
 	if !j.setState(StateSlicing, "") {
 		return
 	}
-	if err := cmd.Start(); err != nil {
+	if err := withThreads(live.SliceThreads, cmd.Start); err != nil {
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
 			j.setState(StateCancelled, "cancelled before the slicer started")
@@ -1063,7 +1096,7 @@ func (m *JobManager) run(ctx context.Context, j *Job) {
 	case errors.Is(ctx.Err(), context.Canceled):
 		j.setState(StateCancelled, "cancelled")
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		j.failWith("slice_timeout", fmt.Sprintf("slicing exceeded the %s time limit", m.cfg.JobTimeout))
+		j.failWith("slice_timeout", fmt.Sprintf("slicing exceeded the %s time limit", live.JobTimeout))
 	case waitErr != nil:
 		j.failWith(lastErr.code(waitErr), lastErr.message(waitErr))
 	case recordErr != nil:

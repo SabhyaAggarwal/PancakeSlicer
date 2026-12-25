@@ -160,7 +160,7 @@ func (s *Server) fetchSpecURL(r *http.Request, link string) ([]byte, string, boo
 		return nil, "", true, nil
 	}
 	defer func() { <-urlImportSlots }()
-	data, name, err := urlFetch(r.Context(), urlImportClient(), link, "", min(s.cfg.MaxUploadSize, urlImportLimit))
+	data, name, err := urlFetch(r.Context(), urlImportClient(), link, "", min(s.cfg.live().MaxUploadSize, urlImportLimit))
 	return data, name, false, err
 }
 

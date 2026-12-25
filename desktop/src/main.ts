@@ -1,5 +1,5 @@
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray, type MenuItemConstructorOptions } from 'electron';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
+import { checkEngine, loadSettings, openModels, opensModels, saveSettings, type SavedSettings } from './settings';
 
 const MAC = process.platform === 'darwin';
 const WINDOWS = process.platform === 'win32';
@@ -32,6 +33,8 @@ let ownsLocalConnection = false;
 let localSyncChain: Promise<void> = Promise.resolve();
 let localAccessPrefs: { enabled: boolean; printerControl: boolean } = { enabled: true, printerControl: false };
 let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let runningEngine = '';
 let quitting = false;
 let quitReady = false;
 let closing = false;
@@ -66,6 +69,11 @@ function productUserData(): string {
 app.setPath('userData', process.env.ORCA_DESKTOP_USER_DATA ?? productUserData());
 
 
+
+const settingsFile = path.join(app.getPath('userData'), 'desktop-settings.json');
+let settings = loadSettings(settingsFile);
+const accelerated = settings.hardwareAcceleration;
+if (!accelerated) app.disableHardwareAcceleration();
 
 const originalUserData = app.getPath('userData');
 const originalSessionData = app.getPath('sessionData');
@@ -105,10 +113,7 @@ if (!app.requestSingleInstanceLock()) {
   queueLaunchArguments(process.argv, process.cwd());
   app.on('second-instance', (_e, argv, cwd) => {
     queueLaunchArguments(argv, cwd);
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    showWindow();
   });
   if (MAC) app.on('open-file', (e, file) => {
     e.preventDefault();
@@ -211,7 +216,7 @@ async function bundleIdentity(web: string, engine: string): Promise<BundleIdenti
   return { ...expected, schemas };
 }
 
-function healthy(serverOrigin: string, nonce: string, expected: BundleIdentity): Promise<boolean> {
+function healthy(serverOrigin: string, nonce: string, expected: BundleIdentity, custom: boolean): Promise<boolean> {
   return new Promise((resolve) => {
     const req = http.get(`${serverOrigin}/api/healthz`, { timeout: 1000, headers: { 'Cache-Control': 'no-store' } }, (res) => {
       if (res.statusCode !== 200) { res.resume(); resolve(false); return; }
@@ -228,7 +233,7 @@ function healthy(serverOrigin: string, nonce: string, expected: BundleIdentity):
           const artifact = health.artifact_manifest;
           resolve(health.desktop_ready_nonce === nonce && health.server_revision === expected.server_source
             && Object.entries(expected.schemas).every(([key, value]) => health[key] === value)
-            && artifact?.publication_main_sha === expected.server_source && artifact.source_sha === expected.native_source && artifact.binary_sha256 === expected.native_binary_sha256
+            && artifact?.publication_main_sha === expected.server_source && artifact.source_sha === expected.native_source && (custom || artifact.binary_sha256 === expected.native_binary_sha256)
             && artifact.resources_sha256 === expected.native_resources_sha256);
         } catch { resolve(false); }
       });
@@ -281,7 +286,30 @@ function probePort(port: number): Promise<number> {
   });
 }
 
-async function startServer(): Promise<{ origin: string; session: string }> {
+const engineEnv = (engine: string) => {
+  const lib = path.join(engine, 'lib');
+  return process.platform === 'linux' && fs.existsSync(lib) ? { ...process.env, LD_LIBRARY_PATH: [lib, process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') } : { ...process.env };
+};
+
+async function startEngine() {
+  const custom = settings.enginePath;
+  if (custom) {
+    try {
+      await checkEngine(custom, engineEnv(payload().engine));
+      return await startServer(custom);
+    } catch (error) {
+      if (quitting) throw error;
+      settings = { ...settings, enginePath: '' };
+      saveSettings(settingsFile, settings);
+      dialog.showErrorBox('PancakeSlicer', `The engine at ${custom} didn't start, so the built-in engine is back in use.\n${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return startServer('');
+}
+
+async function startServer(custom: string): Promise<{ origin: string; session: string }> {
+  stoppingServer = undefined;
+  runningEngine = custom;
   const { web, engine } = payload();
   const expected = await bundleIdentity(web, engine);
   const port = await probePort(PREFERRED_PORT).catch((error: NodeJS.ErrnoException) => {
@@ -299,10 +327,9 @@ async function startServer(): Promise<{ origin: string; session: string }> {
   // The previous launch's log stays as server.prev.log, so a crash can still be reported after a restart.
   if (fs.existsSync(current)) fs.renameSync(current, path.join(logs, 'server.prev.log'));
   const log = fs.openSync(current, 'w');
-  const lib = path.join(engine, 'lib');
   const surfaceManifest = path.join(engine, 'surface-manifest.json');
   const qualification = path.join(engine, 'artifact-qualification.ready');
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = engineEnv(engine);
   const nonce = randomBytes(32).toString('hex');
   env.ORCA_DESKTOP_READY_NONCE = nonce;
   const token = `pk_desktop_${randomBytes(32).toString('hex')}`;
@@ -323,20 +350,17 @@ async function startServer(): Promise<{ origin: string; session: string }> {
   env.ORCA_WEB_SUPPORT_FINS_CLI = path.join(engine, 'support-fins', 'support-fins.mjs');
   env.ORCA_WEB_SUPPORT_FINS_ELECTRON = '1';
 
-  if (process.platform === 'linux' && fs.existsSync(lib)) env.LD_LIBRARY_PATH = [lib, env.LD_LIBRARY_PATH].filter(Boolean).join(':');
   let lastError = '';
   const executable = path.join(engine, `orca-webapp-server${EXE}`);
   serverExecutable = executable;
   const args = [
     '--listen', listen,
     '--static', web,
-    '--tool', path.join(engine, `nonplanar_slice_tool${EXE}`),
+    '--tool', custom || path.join(engine, `nonplanar_slice_tool${EXE}`),
+    ...(custom ? ['--custom-engine'] : []),
     '--resources', path.join(engine, 'resources'),
     '--data-dir', path.join(data, 'data'),
     '--job-root', path.join(data, 'jobs'),
-    '--job-timeout', '0',
-
-    '--printer-network', 'lan',
   ];
   const child = spawn(WINDOWS ? path.join(engine, SERVER_GUARD) : executable, WINDOWS ? [executable, ...args] : args,
     { env, stdio: [WINDOWS ? 'pipe' : 'ignore', log, log], windowsHide: true });
@@ -356,7 +380,7 @@ async function startServer(): Promise<{ origin: string; session: string }> {
   });
   // A cold start on a slow PC with on-access virus scanning can take minutes, so wait for as long as the service lives.
   while (!exited) {
-    if (await healthy(serverOrigin, nonce, expected) && !exited && !quitting) {
+    if (await healthy(serverOrigin, nonce, expected, !!custom) && !exited && !quitting) {
       const response = await fetch(`${serverOrigin}/api/access`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
         signal: AbortSignal.timeout(5000),
@@ -548,7 +572,65 @@ function localAccessInfo() {
   };
 }
 
+function showWindow() {
+  if (!win || closing) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  tray?.destroy();
+  tray = null;
+}
+
+function hideToTray() {
+  win?.hide();
+  if (tray) return;
+  const size = WINDOWS ? 16 : 22;
+  tray = new Tray(nativeImage.createFromPath(path.join(payload().web, 'apple-touch-icon.png')).resize({ width: size, height: size }));
+  tray.setToolTip('PancakeSlicer');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open PancakeSlicer', click: showWindow }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]));
+  tray.on('click', showWindow);
+}
+
+async function settingsInfo() {
+  return { closeToTray: settings.closeToTray, hardwareAcceleration: settings.hardwareAcceleration, enginePath: settings.enginePath, platform: process.platform,
+    openModels: app.isPackaged ? await opensModels() : null, restart: [...(settings.hardwareAcceleration !== accelerated ? ['hardwareAcceleration'] : []), ...(settings.enginePath !== runningEngine ? ['enginePath'] : [])] };
+}
+
+function fromApp(e: Electron.IpcMainInvokeEvent) {
+  if (!origin || e.sender !== win?.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).origin !== origin) throw new Error('not the app');
+}
+
+function settingsIpc() {
+  ipcMain.handle('orca-desktop:settings', (e) => { fromApp(e); return settingsInfo(); });
+  ipcMain.handle('orca-desktop:set-settings', async (e, raw: unknown) => {
+    fromApp(e);
+    const patch = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+    const next: SavedSettings = { ...settings };
+    if (typeof patch.closeToTray === 'boolean') next.closeToTray = patch.closeToTray;
+    if (typeof patch.hardwareAcceleration === 'boolean') next.hardwareAcceleration = patch.hardwareAcceleration;
+    if (typeof patch.enginePath === 'string') {
+      if (patch.enginePath) await checkEngine(patch.enginePath, engineEnv(payload().engine));
+      next.enginePath = patch.enginePath;
+    }
+    if (typeof patch.openModels === 'boolean' && app.isPackaged) await openModels(patch.openModels, process.env.APPIMAGE ?? process.execPath);
+    saveSettings(settingsFile, next);
+    settings = next;
+    return settingsInfo();
+  });
+  ipcMain.handle('orca-desktop:choose-engine', async (e) => {
+    fromApp(e);
+    const picked = await dialog.showOpenDialog(win!, { title: 'Choose slicing engine', properties: ['openFile'], filters: WINDOWS ? [{ name: 'Programs', extensions: ['exe'] }] : [] });
+    return picked.canceled ? null : picked.filePaths[0] ?? null;
+  });
+  ipcMain.handle('orca-desktop:restart', (e) => {
+    fromApp(e);
+    app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE, args: process.argv.slice(1) } : undefined);
+    app.quit();
+  });
+}
+
 function ipc() {
+  settingsIpc();
   ipcMain.handle('orca-desktop:local-access', (e) => {
     if (!origin || e.sender !== win?.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).origin !== origin) throw new Error('not the app');
     return localAccessInfo();
@@ -690,7 +772,7 @@ async function start() {
   restrictNetwork(session.defaultSession);
   menu();
   ipc();
-  const serving = startServer();
+  const serving = startEngine();
   void serving.catch(() => {});
   if (app.commandLine.hasSwitch('service-only')) { origin = (await serving).origin; await syncLocalAccess(); return; }
   const rendererSession = session.fromPartition('orca-service-renderer', { cache: false });
@@ -715,6 +797,7 @@ async function start() {
     if (quitReady) return;
     e.preventDefault();
     if (MAC && !closing) win?.hide();
+    else if (settings.closeToTray && !closing) hideToTray();
     else void prepareQuit();
   });
   win.on('closed', () => { win = null; });
@@ -780,7 +863,7 @@ async function start() {
 }
 
 app.on('window-all-closed', () => app.quit());
-app.on('activate', () => { if (win && !closing) { win.show(); win.focus(); } });
+app.on('activate', showWindow);
 app.on('before-quit', (e) => {
   if (quitReady) { quitting = true; return; }
   e.preventDefault();

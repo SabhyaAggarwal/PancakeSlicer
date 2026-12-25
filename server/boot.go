@@ -23,6 +23,7 @@ type bootShape struct {
 	Projects  int         `json:"projects"`
 	Folders   []string    `json:"folders,omitempty"`
 	Library   *string     `json:"library,omitempty"`
+	Landing   string      `json:"landing,omitempty"`
 }
 
 type bootPicker struct {
@@ -94,8 +95,9 @@ func (s *Server) bootShape(project string) *bootShape {
 	var prefs struct {
 		Printer   string      `json:"orca.printer"`
 		RailWidth json.Number `json:"orca.web.railWidth"`
+		Landing   string      `json:"orca.web.landing"`
 	}
-	out := &bootShape{Network: s.sends.store != nil, Slots: []bootSlot{}}
+	out := &bootShape{Network: s.sends.enabled(), Slots: []bootSlot{}}
 	for _, p := range d.Projects {
 		if !p.Archived && p.Record != nil {
 			out.Projects++
@@ -109,6 +111,9 @@ func (s *Server) bootShape(project string) *bootShape {
 	if v, ok := d.Values["preferences"]; ok && json.Unmarshal(v.Document, &prefs) == nil {
 		if _, err := prefs.RailWidth.Float64(); err == nil {
 			out.RailWidth = prefs.RailWidth
+		}
+		if len(prefs.Landing) <= 16 {
+			out.Landing = prefs.Landing
 		}
 	}
 	lib, err := s.libraryDocument()

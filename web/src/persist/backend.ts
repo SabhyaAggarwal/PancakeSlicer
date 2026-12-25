@@ -55,6 +55,10 @@ declare global {
     bambuConnect?(jobId: string, filename: string): Promise<void>;
     showDeviceUi?(address: string | null, apiAddress?: string): Promise<void>;
     localAccess?(): Promise<{ enabled: boolean; printerControl: boolean; url: string; binaryPath: string }>;
+    settings?(): Promise<import('../app-settings/desktop').DesktopSettings>;
+    setSettings?(patch: import('../app-settings/desktop').DesktopPatch): Promise<import('../app-settings/desktop').DesktopSettings>;
+    chooseEngine?(): Promise<string | null>;
+    restart?(): Promise<void>;
     setLocalAccess?(opts: { enabled: boolean; printerControl: boolean }): Promise<{ enabled: boolean; printerControl: boolean; url: string; binaryPath: string }> } }
 }
 const storageListeners = new Set<() => void>();

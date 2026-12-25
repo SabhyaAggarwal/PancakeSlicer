@@ -65,6 +65,20 @@
       ],
       "category": "public.app-category.graphics-design",
       "icon": "build/icon.icns",
+      "fileAssociations": [
+        {
+          "ext": [
+            "stl",
+            "3mf",
+            "obj",
+            "step",
+            "stp"
+          ],
+          "name": "3D model",
+          "role": "Viewer",
+          "rank": "Alternate"
+        }
+      ],
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,

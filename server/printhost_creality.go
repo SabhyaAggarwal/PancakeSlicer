@@ -64,7 +64,7 @@ func crealityHTTPClient(ctx context.Context, p *PrinterConfig) (*http.Client, st
 		return nil, "", err
 	}
 	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
-		conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
+		conn, err := printerDialer().DialContext(ctx, "tcp", target)
 		if err == nil {
 			limitSendBuffer(conn)
 		}
@@ -152,7 +152,7 @@ func dialCrealityWS(ctx context.Context, p *PrinterConfig) (*crealityWS, error) 
 	if err != nil {
 		return nil, err
 	}
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
+	conn, err := printerDialer().DialContext(ctx, "tcp", target)
 	if err != nil {
 		return nil, netError(err, "the printer")
 	}

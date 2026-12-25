@@ -324,6 +324,7 @@ func (t *Transfer) to(next TransferState) bool {
 func (t *Transfer) active() bool { return t.State == TransferUploading || t.State == TransferStarting }
 
 type SendManager struct {
+	cfg     *Config
 	store   *printerStore
 	mu      sync.Mutex
 	conns   []*PrinterConfig
@@ -346,14 +347,63 @@ func NewSendManager(store *printerStore) *SendManager {
 	m.hub = newStatusHub(m)
 	m.cameras = &cameraHub{feeds: map[string]*cameraFeed{}}
 	if store != nil {
-		m.conns = store.printers
-		for _, p := range m.conns {
+		if store.hosts != nil {
+			m.conns = store.printers
+		}
+		for _, p := range store.printers {
 			m.watchTrust(p)
 		}
 		m.history = loadSendHistory(store.dir)
 		m.cards = m.history.cards()
 	}
 	return m
+}
+
+func (m *SendManager) hosts() *hostPolicy {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.store == nil {
+		return nil
+	}
+	return m.store.hosts
+}
+
+func (m *SendManager) enabled() bool { return m.hosts() != nil }
+
+func (m *SendManager) keeps(option func(*Config) bool) bool { return m.cfg != nil && option(m.cfg.live()) }
+
+func (m *SendManager) retune(before, after *Config) {
+	if before.PrinterNetwork != after.PrinterNetwork {
+		if err := m.moveNetwork(after.PrinterNetwork, m.cfg.Listen); err != nil {
+			log.Printf("printer connections: %v", err)
+		}
+	}
+	m.hub.changed()
+}
+
+func (m *SendManager) moveNetwork(network, listen string) error {
+	hosts, err := parseHostPolicy(network, listen)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.store == nil {
+		return errors.New("the saved connections couldn't be read, so restart to try again")
+	}
+	moved := make([]*PrinterConfig, len(m.store.printers))
+	for i, p := range m.store.printers {
+		next := *p
+		next.hosts = hosts
+		m.watchTrust(&next)
+		moved[i] = &next
+		m.cameras.disconnect(p.Printer)
+	}
+	m.store.hosts, m.store.printers, m.conns = hosts, moved, nil
+	if hosts != nil {
+		m.conns = moved
+	}
+	return nil
 }
 
 func (m *SendManager) printer(key string) *PrinterConfig {
@@ -505,7 +555,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	if s.sends.store == nil {
+	if !s.sends.enabled() {
 		fail(w, 403, "printer_network_connections_disabled")
 		return
 	}

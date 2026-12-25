@@ -61,7 +61,7 @@ func credentialsRejected(*PrinterConfig) error {
 }
 
 func hostClient(ctx context.Context, p *PrinterConfig, base *url.URL) (*http.Client, error) {
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	dialer := printerDialer()
 	target, err := p.hosts.resolve(ctx, base)
 	if err != nil {
 		var refused *hostRefusal

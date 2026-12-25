@@ -46,10 +46,72 @@ type cameraFeed struct {
 	cancel  context.CancelFunc
 	viewers map[chan cameraPacket]bool
 	init    []byte
+	last    []byte
 }
 type cameraHub struct {
 	mu    sync.Mutex
 	feeds map[string]*cameraFeed
+	warm  map[*PrinterConfig]context.CancelFunc
+}
+
+const cameraWarmRetry, cameraWarmRest = 15 * time.Second, 5 * time.Minute
+
+func (h *cameraHub) keepWarm(conns []*PrinterConfig) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for p, stop := range h.warm {
+		if !slices.Contains(conns, p) {
+			stop()
+			delete(h.warm, p)
+		}
+	}
+	for _, p := range conns {
+		if p.Printer == "" || p.capabilities().external || h.warm[p] != nil {
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		if h.warm == nil {
+			h.warm = map[*PrinterConfig]context.CancelFunc{}
+		}
+		h.warm[p] = cancel
+		go h.holdOpen(ctx, p)
+	}
+}
+
+func (h *cameraHub) holdOpen(ctx context.Context, p *PrinterConfig) {
+	wait := cameraWarmRetry
+	for {
+		look, cancel := context.WithTimeout(ctx, 10*time.Second)
+		sources, err := p.driver().cameras(look, p)
+		cancel()
+		if err == nil && len(sources) > 0 && ctx.Err() == nil {
+			packets, leave := h.subscribe(p, sources[0])
+			if watchCamera(ctx, packets) {
+				wait = cameraWarmRetry
+			}
+			leave()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, cameraWarmRest)
+	}
+}
+
+func watchCamera(ctx context.Context, packets <-chan cameraPacket) (streamed bool) {
+	for {
+		select {
+		case <-ctx.Done():
+			return streamed
+		case packet, ok := <-packets:
+			if !ok || packet.err != nil {
+				return streamed
+			}
+			streamed = true
+		}
+	}
 }
 
 func (h *cameraHub) subscribe(p *PrinterConfig, camera cameraSource) (<-chan cameraPacket, func()) {
@@ -80,6 +142,8 @@ func (h *cameraHub) subscribe(p *PrinterConfig, camera cameraSource) (<-chan cam
 				}
 				if init {
 					f.init = data
+				} else if camera.Format == "mjpeg" {
+					f.last = data
 				}
 				for out := range f.viewers {
 					select {
@@ -114,8 +178,10 @@ func (h *cameraHub) subscribe(p *PrinterConfig, camera cameraSource) (<-chan cam
 		}(feed)
 	}
 	feed.viewers[ch] = true
-	if len(feed.init) > 0 {
-		ch <- cameraPacket{data: feed.init}
+	for _, data := range [][]byte{feed.init, feed.last} {
+		if len(data) > 0 {
+			ch <- cameraPacket{data: data}
+		}
 	}
 	return ch, func() {
 		h.mu.Lock()
@@ -192,7 +258,7 @@ func (s *Server) printerCamera(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case packet, ok = <-packets:
-		case <-time.After(30 * time.Second):
+		case <-time.After(s.cfg.live().CameraTimeout):
 			if first {
 				fail(w, 504, "didnt_receive_video_frame")
 			}

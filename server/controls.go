@@ -53,6 +53,7 @@ func (m *JobManager) admitLocked(client string) error {
 	if m.closing {
 		return &admissionError{503, "service is shutting down", 1}
 	}
+	cfg := m.cfg.live()
 	if m.cfg.SubmitRate > 0 {
 		now := time.Now()
 		b, ok := m.buckets[client]
@@ -68,7 +69,7 @@ func (m *JobManager) admitLocked(client string) error {
 		b.tokens--
 		m.buckets[client] = b
 	}
-	if m.cfg.MaxClientJobs > 0 || m.cfg.MaxQueue >= 0 {
+	if m.cfg.MaxClientJobs > 0 || cfg.MaxQueue >= 0 {
 		active, own := len(m.uploads), 0
 		for _, j := range m.uploads {
 			if j.Client == client {
@@ -86,7 +87,7 @@ func (m *JobManager) admitLocked(client string) error {
 		if m.cfg.MaxClientJobs > 0 && own >= m.cfg.MaxClientJobs {
 			return &admissionError{429, "client active-job limit reached", 1}
 		}
-		if m.cfg.MaxQueue >= 0 && active >= m.cfg.MaxJobs && active-m.cfg.MaxJobs >= m.cfg.MaxQueue {
+		if cfg.MaxQueue >= 0 && active >= cfg.MaxJobs && active-cfg.MaxJobs >= cfg.MaxQueue {
 			return &admissionError{503, "job queue is full", 1}
 		}
 	}
@@ -123,8 +124,35 @@ func directoryBytes(dir string) (int64, error) {
 	return size, err
 }
 
+func (m *JobManager) finishedLocked() []*Job {
+	ended := map[*Job]time.Time{}
+	var finished []*Job
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		if j.state.Finished() {
+			finished, ended[j] = append(finished, j), j.finished
+		}
+		j.mu.Unlock()
+	}
+	sort.Slice(finished, func(i, k int) bool { return ended[finished[i]].Before(ended[finished[k]]) })
+	return finished
+}
+
 func (m *JobManager) quotaLocked() error {
-	if m.closing || m.cfg.DiskQuota == 0 {
+	cfg := m.cfg.live()
+	if m.closing || cfg.DiskQuota == 0 && cfg.MaxSavedJobs == 0 {
+		return nil
+	}
+	finished := m.finishedLocked()
+	if cfg.MaxSavedJobs > 0 {
+		for len(finished) > cfg.MaxSavedJobs {
+			if err := m.removeLocked(finished[0]); err != nil {
+				return err
+			}
+			finished = finished[1:]
+		}
+	}
+	if cfg.DiskQuota == 0 {
 		return nil
 	}
 	entries, err := os.ReadDir(m.cfg.JobRoot)
@@ -144,23 +172,8 @@ func (m *JobManager) quotaLocked() error {
 		sizes[entry.Name()] = size
 		total += size
 	}
-	var finished []*Job
-	for _, j := range m.jobs {
-		if j.State().Finished() {
-			finished = append(finished, j)
-		}
-	}
-	sort.Slice(finished, func(i, k int) bool {
-		finished[i].mu.Lock()
-		a := finished[i].finished
-		finished[i].mu.Unlock()
-		finished[k].mu.Lock()
-		b := finished[k].finished
-		finished[k].mu.Unlock()
-		return a.Before(b)
-	})
 	for _, j := range finished {
-		if total <= m.cfg.DiskQuota {
+		if total <= cfg.DiskQuota {
 			break
 		}
 		if err := m.removeLocked(j); err != nil {
@@ -168,7 +181,7 @@ func (m *JobManager) quotaLocked() error {
 		}
 		total -= sizes[j.ID]
 	}
-	if total > m.cfg.DiskQuota {
+	if total > cfg.DiskQuota {
 		return &admissionError{507, "job disk quota exceeded", 0}
 	}
 	return nil
@@ -240,8 +253,8 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "orca_slice_duration_seconds_bucket{le=\"+Inf\"} %d\norca_slice_duration_seconds_sum %g\norca_slice_duration_seconds_count %d\n", m.durationCount, m.durationSum, m.durationCount)
 }
 
-func (s *Server) trusted(ip netip.Addr) bool {
-	for _, prefix := range s.cfg.TrustedProxies {
+func (c *Config) trusts(ip netip.Addr) bool {
+	for _, prefix := range c.TrustedProxies {
 		if prefix.Contains(ip) {
 			return true
 		}
@@ -258,8 +271,8 @@ func (s *Server) clientIP(r *http.Request) string {
 		return host
 	}
 	peer = peer.Unmap()
-	socketPeer := peer
-	if !s.trusted(peer) {
+	socketPeer, cfg := peer, s.cfg.live()
+	if !cfg.trusts(peer) {
 		return peer.String()
 	}
 	chain := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
@@ -269,7 +282,7 @@ func (s *Server) clientIP(r *http.Request) string {
 			return socketPeer.String()
 		}
 		peer = ip.Unmap()
-		if !s.trusted(peer) {
+		if !cfg.trusts(peer) {
 			break
 		}
 	}
@@ -346,6 +359,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			r.URL.Path, r.URL.RawPath = canonical, ""
 		}
 		recorder := &requestWriter{ResponseWriter: w, problem: versioned}
+		logged := s.cfg.live().RequestLog
 		w = recorder
 		defer func() {
 			if v := recover(); v != nil {
@@ -357,11 +371,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					fail(recorder, 500, "Oops! Something went wrong on the server.")
 				}
 			}
-			if recorder.status >= 400 && !s.cfg.RequestLog {
+			if recorder.status >= 400 && !logged {
 				logFailure(r, recorder)
 			}
 		}()
-		if s.cfg.RequestLog || s.cfg.Metrics {
+		if logged || s.cfg.Metrics {
 			started := time.Now()
 			defer func() {
 				status := recorder.status
@@ -383,7 +397,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					}
 					m.mu.Unlock()
 				}
-				if !s.cfg.RequestLog {
+				if !logged {
 					return
 				}
 				id := r.PathValue("id")

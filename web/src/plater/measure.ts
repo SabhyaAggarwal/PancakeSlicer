@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { currentUnits, lengthDigits } from '../units';
 import { centreOf, near } from './measureState';
 import type { Edge, Feature } from './measureState';
 export type { Feature } from './measureState';
@@ -11,8 +12,8 @@ export const fmt = (v: number) => v.toFixed(3);
 export function featureText(f: Feature | undefined): string {
   if (!f) return 'None';
   if (f.type === 'point') return f.label;
-  if (f.type === 'edge') return `Edge (Length: ${fmt(f.a.distanceTo(f.b))}mm)`;
-  if (f.type === 'circle') return `Circle (Diameter: ${fmt(2 * f.r)}mm)`;
+  if (f.type === 'edge') return `Edge (Length: ${lengthDigits(f.a.distanceTo(f.b), 3)}${currentUnits()})`;
+  if (f.type === 'circle') return `Circle (Diameter: ${lengthDigits(2 * f.r, 3)}${currentUnits()})`;
   return 'Plane';
 }
 
@@ -384,10 +385,10 @@ export function measureRows(m: Measurement): [label: string, value: string][] {
   const rows: [string, string][] = [];
   if (m.angle !== undefined) rows.push(['Angle', `${fmt(THREE.MathUtils.radToDeg(m.angle))}°`]);
   const strict = !!m.distanceStrict && (!m.distanceInfinite || Math.abs(m.distanceStrict.dist - m.distanceInfinite.dist) > EPSILON);
-  if (m.distanceInfinite) rows.push([strict ? 'Perpendicular distance' : 'Distance', `${fmt(m.distanceInfinite.dist)}mm`]);
-  if (strict) rows.push(['Direct distance', `${fmt(m.distanceStrict!.dist)}mm`]);
+  if (m.distanceInfinite) rows.push([strict ? 'Perpendicular distance' : 'Distance', `${lengthDigits(m.distanceInfinite.dist, 3)}${currentUnits()}`]);
+  if (strict) rows.push(['Direct distance', `${lengthDigits(m.distanceStrict!.dist, 3)}${currentUnits()}`]);
   if (m.distanceXyz && m.distanceXyz.length() > EPSILON)
-    rows.push(['Distance XYZ', `(${fmt(m.distanceXyz.x)}, ${fmt(m.distanceXyz.y)}, ${fmt(m.distanceXyz.z)})`]);
+    rows.push(['Distance XYZ', `(${lengthDigits(m.distanceXyz.x, 3)}, ${lengthDigits(m.distanceXyz.y, 3)}, ${lengthDigits(m.distanceXyz.z, 3)})`]);
   return rows;
 }
 

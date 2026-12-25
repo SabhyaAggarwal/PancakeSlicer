@@ -42,8 +42,8 @@ type ResultCacheStats struct {
 }
 
 func NewResultCache(root string, maxBytes int64, artifactSHA string) (*ResultCache, error) {
-	if artifactSHA == "" || maxBytes <= 0 {
-		return nil, errors.New("result cache needs artifact SHA and positive byte limit")
+	if artifactSHA == "" || maxBytes < 0 {
+		return nil, errors.New("result cache needs artifact SHA and a byte limit")
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
@@ -102,6 +102,35 @@ func (c *ResultCache) Key(inputDir string, effectiveConfig []byte) (string, erro
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (c *ResultCache) Resize(limit int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limit = limit
+	for c.bytes > c.limit {
+		if err := c.evict(c.lru.Back()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *ResultCache) Clear() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.lru.Len() > 0 {
+		if err := c.evict(c.lru.Back()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *ResultCache) enabled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.limit > 0
 }
 
 func (c *ResultCache) Stats() ResultCacheStats {
@@ -297,16 +326,13 @@ func jobResultStats(m *JobManager) any {
 	state := resultCaches.managers[m]
 	resultCaches.Unlock()
 	if state == nil {
-		return map[string]any{"enabled": envInt("ORCA_WEB_RESULT_CACHE_BYTES", 512<<20) > 0, "entries": 0, "hits": 0, "misses": 0}
+		return map[string]any{"enabled": m.cfg.live().ResultCacheMB > 0, "entries": 0, "hits": 0, "misses": 0}
 	}
 	return state.cache.Stats()
 }
 
 func cacheForManager(m *JobManager) (*managerResultCache, error) {
-	limit := int64(envInt("ORCA_WEB_RESULT_CACHE_BYTES", 512<<20))
-	if limit <= 0 {
-		return nil, nil
-	}
+	limit := int64(max(0, m.cfg.live().ResultCacheMB)) << 20
 	info, err := os.Stat(m.cfg.Tool)
 	if err != nil {
 		return nil, err
@@ -351,18 +377,32 @@ func stageCacheDir(m *JobManager) string {
 }
 
 func stageCacheArgs(m *JobManager) []string {
+	limit := m.cfg.live().StageCacheMB
+	if limit <= 0 {
+		return nil
+	}
 	dir := stageCacheDir(m)
 	if dir == "" {
 		return nil
 	}
-	return []string{"--stage-cache", dir, "--stage-cache-max-mb", strconv.FormatUint(stageCacheMaxMB(), 10)}
+	return []string{"--stage-cache", dir, "--stage-cache-max-mb", strconv.Itoa(limit)}
 }
 
-func stageCacheMaxMB() uint64 {
-	if v, err := strconv.ParseUint(strings.TrimSpace(os.Getenv("PANCAKE_STAGE_CACHE_MAX_MB")), 10, 64); err == nil && v > 0 {
-		return v
+func (m *JobManager) resultCache() *ResultCache {
+	resultCaches.Lock()
+	defer resultCaches.Unlock()
+	if state := resultCaches.managers[m]; state != nil {
+		return state.cache
 	}
-	return 1024
+	return nil
+}
+
+func (m *JobManager) resizeResults(mb int) {
+	if cache := m.resultCache(); cache != nil {
+		if err := cache.Resize(int64(max(0, mb)) << 20); err != nil {
+			log.Printf("result cache: %v", err)
+		}
+	}
 }
 
 func cacheableJob(m *JobManager, j *Job) bool {
@@ -383,7 +423,7 @@ func restoreJobResult(m *JobManager, j *Job, args []string) bool {
 		log.Printf("result cache unavailable: %v", err)
 		return false
 	}
-	if state == nil {
+	if state == nil || !state.cache.enabled() {
 		return false
 	}
 	args = keyArgs(j, args)
@@ -432,7 +472,7 @@ func storeJobResult(m *JobManager, j *Job, _ []string, raw []byte) {
 		return
 	}
 	state, err := cacheForManager(m)
-	if err != nil || state == nil {
+	if err != nil || state == nil || !state.cache.enabled() {
 		return
 	}
 	marker, err := os.ReadFile(filepath.Join(j.Dir, ".result-cache-key"))

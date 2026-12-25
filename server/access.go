@@ -76,7 +76,7 @@ func originAllowed(origin string, allowed []string) bool {
 }
 
 func (s *Server) sameOrigin(r *http.Request) bool {
-	return sameOrigin(r, s.cfg.AllowedHosts)
+	return sameOrigin(r, s.cfg.live().AllowedHosts)
 }
 
 func sameOrigin(r *http.Request, allowed []string) bool {
@@ -100,7 +100,7 @@ func sameOrigin(r *http.Request, allowed []string) bool {
 
 func (s *Server) applyCORS(w http.ResponseWriter, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if !originAllowed(origin, s.cfg.AllowedHosts) {
+	if !originAllowed(origin, s.cfg.live().AllowedHosts) {
 		return false
 	}
 	w.Header().Add("Vary", "Origin")
@@ -204,8 +204,10 @@ func allowedHost(raw string, allowed []string) bool {
 	return false
 }
 
-func (s *Server) trustedPeer(r *http.Request) bool {
-	if len(s.cfg.TrustedProxies) == 0 {
+func (s *Server) trustedPeer(r *http.Request) bool { return s.cfg.live().trustsPeer(r) }
+
+func (c *Config) trustsPeer(r *http.Request) bool {
+	if len(c.TrustedProxies) == 0 {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -213,21 +215,25 @@ func (s *Server) trustedPeer(r *http.Request) bool {
 		host = r.RemoteAddr
 	}
 	peer, err := netip.ParseAddr(host)
-	return err == nil && s.trusted(peer.Unmap())
+	return err == nil && c.trusts(peer.Unmap())
 }
 
 func (s *Server) hostAllowed(r *http.Request, loopbackListen bool) bool {
-	if s.trustedPeer(r) {
-		if len(s.cfg.AllowedHosts) == 0 {
+	return s.hostAllowedUnder(s.cfg.live(), r, loopbackListen)
+}
+
+func (s *Server) hostAllowedUnder(c *Config, r *http.Request, loopbackListen bool) bool {
+	if c.trustsPeer(r) {
+		if len(c.AllowedHosts) == 0 {
 			return true
 		}
-		return r.Host != "" && (loopbackHost(r.Host) || ipLiteralHost(r.Host) || allowedHost(r.Host, s.cfg.AllowedHosts))
+		return r.Host != "" && (loopbackHost(r.Host) || ipLiteralHost(r.Host) || allowedHost(r.Host, c.AllowedHosts))
 	}
 	if loopbackListen {
-		return r.Host != "" && (loopbackHost(r.Host) || allowedHost(r.Host, s.cfg.AllowedHosts))
+		return r.Host != "" && (loopbackHost(r.Host) || allowedHost(r.Host, c.AllowedHosts))
 	}
-	if !s.tokens.required() || len(s.cfg.AllowedHosts) > 0 {
-		return r.Host != "" && (loopbackHost(r.Host) || ipLiteralHost(r.Host) || allowedHost(r.Host, s.cfg.AllowedHosts))
+	if !s.tokens.required() || len(c.AllowedHosts) > 0 {
+		return r.Host != "" && (loopbackHost(r.Host) || ipLiteralHost(r.Host) || allowedHost(r.Host, c.AllowedHosts))
 	}
 	return true
 }
@@ -327,7 +333,7 @@ func scopePath(r *http.Request) (string, bool) {
 
 func routeScope(r *http.Request) string {
 	path, ok := scopePath(r)
-	if !ok {
+	if !ok || path == "/api/logs" || path == "/api/backup" {
 		return "admin"
 	}
 	switch path {

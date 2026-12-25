@@ -366,7 +366,7 @@ func dialSDCP(ctx context.Context, p *PrinterConfig) (*sdcpConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target.String())
+	conn, err := printerDialer().DialContext(ctx, "tcp", target.String())
 	if err != nil {
 		return nil, netError(err, "the printer")
 	}
