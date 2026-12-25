@@ -24,7 +24,9 @@
 #include <atomic>
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
+#include <boost/uuid/detail/sha1.hpp>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <cstddef>
 #include <igl/Hit.h>
@@ -1117,39 +1119,67 @@ static constexpr size_t occlusion_cache_capacity = 128;
 
 static bool saves_memory(const PrintObject &object) { return object.print()->memory_use() == Print::MemoryUse::Low; }
 
+struct OcclusionKey {
+  boost::uuids::detail::sha1::digest_type digest{};
+  size_t vertices{0};
+  size_t indices{0};
+  bool operator==(const OcclusionKey &o) const {
+    return vertices == o.vertices && indices == o.indices &&
+           std::memcmp(digest, o.digest, sizeof(digest)) == 0;
+  }
+};
+
 struct CachedOcclusion {
-  std::string key;
+  OcclusionKey key;
   std::shared_ptr<const Occlusion> occlusion;
 };
 static std::mutex occlusion_mutex;
 static std::list<CachedOcclusion> occlusion_cache;
 
+static OcclusionKey make_occlusion_key(const PrintObject *po, SeamPosition seam_position) {
+  OcclusionKey key;
+  boost::uuids::detail::sha1 sha1;
+  const Transform3d trafo = po->trafo_sliced();
+  sha1.process_bytes(trafo.data(), 16 * sizeof(double));
+  sha1.process_bytes(&seam_position, sizeof(seam_position));
+  for (const ModelVolume *model_volume : po->model_object()->volumes)
+    if (model_volume->type() == ModelVolumeType::MODEL_PART || model_volume->type() == ModelVolumeType::NEGATIVE_VOLUME) {
+      const indexed_triangle_set &its = model_volume->mesh().its;
+      const Transform3d &m = model_volume->get_matrix();
+      const char type_byte = char(model_volume->type());
+      sha1.process_bytes(&type_byte, 1);
+      sha1.process_bytes(m.data(), 16 * sizeof(double));
+      const size_t sizes[2] = { its.vertices.size(), its.indices.size() };
+      sha1.process_bytes(sizes, sizeof(sizes));
+      if (!its.vertices.empty())
+        sha1.process_bytes(its.vertices.data(), its.vertices.size() * sizeof(stl_vertex));
+      if (!its.indices.empty())
+        sha1.process_bytes(its.indices.data(), its.indices.size() * sizeof(stl_triangle_vertex_indices));
+      key.vertices += its.vertices.size();
+      key.indices += its.indices.size();
+    }
+  sha1.get_digest(key.digest);
+  return key;
+}
+
 void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
                               std::function<void(void)> throw_if_canceled,
-                              SeamPosition seam_position = spAligned) {
-  std::string key;
-  {
-    const Transform3d trafo = po->trafo_sliced();
-    key.append(reinterpret_cast<const char *>(trafo.data()), 16 * sizeof(double));
-    key.append(reinterpret_cast<const char *>(&seam_position), sizeof(seam_position));
-    for (const ModelVolume *model_volume : po->model_object()->volumes)
-      if (model_volume->type() == ModelVolumeType::MODEL_PART || model_volume->type() == ModelVolumeType::NEGATIVE_VOLUME) {
-        const indexed_triangle_set &its = model_volume->mesh().its;
-        const Transform3d &m = model_volume->get_matrix();
-        key += char(model_volume->type());
-        key.append(reinterpret_cast<const char *>(m.data()), 16 * sizeof(double));
-        const size_t sizes[2] = { its.vertices.size(), its.indices.size() };
-        key.append(reinterpret_cast<const char *>(sizes), sizeof(sizes));
-        key.append(reinterpret_cast<const char *>(its.vertices.data()), its.vertices.size() * sizeof(stl_vertex));
-        key.append(reinterpret_cast<const char *>(its.indices.data()), its.indices.size() * sizeof(stl_triangle_vertex_indices));
-      }
-  }
+                              SeamPosition seam_position = spAligned,
+                              bool store_in_cache = true,
+                              bool evict_on_hit = false,
+                              const OcclusionKey *precomputed_key = nullptr) {
+  const OcclusionKey key = precomputed_key != nullptr ? *precomputed_key : make_occlusion_key(po, seam_position);
   {
     std::lock_guard<std::mutex> lock(occlusion_mutex);
     for (auto it = occlusion_cache.begin(); it != occlusion_cache.end(); ++ it)
       if (it->key == key) {
-        occlusion_cache.splice(occlusion_cache.begin(), occlusion_cache, it);
-        result.occlusion = occlusion_cache.front().occlusion;
+        if (evict_on_hit) {
+          result.occlusion = std::move(it->occlusion);
+          occlusion_cache.erase(it);
+        } else {
+          occlusion_cache.splice(occlusion_cache.begin(), occlusion_cache, it);
+          result.occlusion = occlusion_cache.front().occlusion;
+        }
         BOOST_LOG_TRIVIAL(debug) << "SeamPlacer: occlusion of an unchanged object reused";
         return;
       }
@@ -1228,9 +1258,9 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
     if (const size_t sample = samples_tree.nodes()[node]; sample != samples_tree.npos)
       occlusion->tree[node] = { mesh_samples.positions[sample], mesh_samples.normals[sample], visibility[sample], true };
   throw_if_canceled();
-  {
+  if (store_in_cache) {
     std::lock_guard<std::mutex> lock(occlusion_mutex);
-    occlusion_cache.push_front({ std::move(key), occlusion });
+    occlusion_cache.push_front({ key, occlusion });
     if (occlusion_cache.size() > (saves_memory(*po) ? 1 : occlusion_cache_capacity))
       occlusion_cache.pop_back();
   }
@@ -1974,7 +2004,30 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
           precise_seam_warnings.modifier_usage.try_emplace(vol);
   }
 
-  for_each_object(objects, [this, &global_model_infos, &precise_seam_warnings, &throw_if_canceled_func](const PrintObject *po) {
+  std::unordered_map<const PrintObject*, std::pair<OcclusionKey, bool>> object_keys;
+  if (print.releases_layers()) {
+    std::vector<const PrintObject*> occluded;
+    for (const PrintObject *po : objects) {
+      const SeamPosition pos = po->config().seam_position.value;
+      if (pos == spAligned || pos == spNearest || pos == spAlignedBack)
+        occluded.push_back(po);
+    }
+    std::vector<OcclusionKey> keys(occluded.size());
+    tbb::parallel_for(size_t(0), occluded.size(), [&](size_t i) {
+      keys[i] = make_occlusion_key(occluded[i], occluded[i]->config().seam_position.value);
+    });
+    for (size_t i = 0; i < occluded.size(); ++i) {
+      bool unique = true;
+      for (size_t j = 0; j < occluded.size(); ++j)
+        if (i != j && keys[i] == keys[j]) {
+          unique = false;
+          break;
+        }
+      object_keys.emplace(occluded[i], std::make_pair(keys[i], unique));
+    }
+  }
+
+  for_each_object(objects, [this, &global_model_infos, &precise_seam_warnings, &throw_if_canceled_func, &object_keys](const PrintObject *po) {
     throw_if_canceled_func();
     SeamPosition configured_seam_preference = po->config().seam_position.value;
     SeamComparator comparator { configured_seam_preference };
@@ -1983,7 +2036,11 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
       std::unique_ptr<GlobalModelInfo> owned_model_info = std::move(global_model_infos.at(po));
       GlobalModelInfo &global_model_info = *owned_model_info;
       if (configured_seam_preference == spAligned || configured_seam_preference == spNearest || configured_seam_preference == spAlignedBack) {
-        compute_global_occlusion(global_model_info, po, throw_if_canceled_func, configured_seam_preference);
+        const auto key_it = object_keys.find(po);
+        const OcclusionKey *precomputed_key = key_it == object_keys.end() ? nullptr : &key_it->second.first;
+        const bool evict = key_it != object_keys.end() && key_it->second.second;
+        const bool store = !evict;
+        compute_global_occlusion(global_model_info, po, throw_if_canceled_func, configured_seam_preference, store, evict, precomputed_key);
       }
       throw_if_canceled_func();
 
@@ -2043,6 +2100,47 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
 #ifdef DEBUG_FILES
     debug_export_points(m_seam_per_object.at(po).layers, po->bounding_box(), comparator);
 #endif
+    if (saves_memory(*po) && configured_seam_preference != spNearest) {
+      std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
+      for (PrintObjectSeamData::LayerSeams &layer_seams : layers) {
+        if (layer_seams.points.empty() || layer_seams.perimeters.size() > std::numeric_limits<uint32_t>::max())
+          continue;
+        std::vector<CompactSeamPoint> compact;
+        compact.reserve(layer_seams.points.size());
+        bool ok = true;
+        for (uint32_t pi = 0; pi < uint32_t(layer_seams.perimeters.size()); ++pi) {
+          Perimeter &perim = layer_seams.perimeters[pi];
+          if (perim.start_index != compact.size() || perim.end_index < perim.start_index || perim.end_index > layer_seams.points.size()) {
+            ok = false;
+            break;
+          }
+          if (perim.end_index > perim.start_index) {
+            if (perim.seam_index < perim.start_index || perim.seam_index >= perim.end_index) {
+              ok = false;
+              break;
+            }
+            const SeamCandidate &sc = layer_seams.points[perim.seam_index];
+            const size_t idx_prev = perim.seam_index == perim.start_index ? perim.end_index - 1 : perim.seam_index - 1;
+            const size_t idx_next = perim.seam_index == perim.end_index - 1 ? perim.start_index : perim.seam_index + 1;
+            perim.seam_candidate_pos = sc.position;
+            perim.seam_prev_pos = layer_seams.points[idx_prev].position;
+            perim.seam_next_pos = layer_seams.points[idx_next].position;
+            perim.seam_unsupported_dist = sc.unsupported_dist;
+            perim.seam_local_ccw_angle = sc.local_ccw_angle;
+          }
+          for (size_t k = perim.start_index; k < perim.end_index; ++k)
+            compact.push_back({ layer_seams.points[k].position, pi });
+        }
+        if (ok && compact.size() == layer_seams.points.size()) {
+          layer_seams.compact_points = std::move(compact);
+          if (layer_seams.points_tree) {
+            layer_seams.points_tree->coordinate.compact_points = layer_seams.compact_points.data();
+            layer_seams.points_tree->coordinate.seam_candidates = nullptr;
+          }
+          std::vector<SeamCandidate>().swap(layer_seams.points);
+        }
+      }
+    }
   });
 
   {
@@ -2146,10 +2244,12 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
 
   const PrintObjectSeamData::LayerSeams &layer_perimeters =
       m_seam_per_object.find(layer->object())->second.layers[layer_index];
+  const bool use_compact = !layer_perimeters.compact_points.empty();
 
   size_t closest_perimeter_point_index = 0;
+  const Perimeter *matched_perimeter = nullptr;
   {
-    Perimeter *closest_perimeter = nullptr;
+    const Perimeter *closest_perimeter = nullptr;
     ExtrusionLoop::ClosestPathPoint closest_point{0, 0, loop.paths[0].polyline.points[0].to_point()};
     size_t points_count = std::accumulate(loop.paths.begin(), loop.paths.end(), 0, [](size_t acc,const ExtrusionPath& p) {
       return acc + p.polyline.points.size();
@@ -2158,38 +2258,54 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       Vec2f unscaled_p = unscaled<float>(closest_point.foot_pt);
       closest_perimeter_point_index = find_closest_point(*layer_perimeters.points_tree.get(),
                                                          to_3d(unscaled_p, float(unscaled_z)));
-      if (closest_perimeter != &layer_perimeters.points[closest_perimeter_point_index].perimeter) {
-        closest_perimeter = &layer_perimeters.points[closest_perimeter_point_index].perimeter;
+      const Perimeter *cand_perimeter = use_compact
+          ? &layer_perimeters.perimeters[layer_perimeters.compact_points[closest_perimeter_point_index].perimeter_idx]
+          : &layer_perimeters.points[closest_perimeter_point_index].perimeter;
+      if (closest_perimeter != cand_perimeter) {
+        closest_perimeter = cand_perimeter;
         closest_point = get_next_loop_point(closest_point);
       } else {
         break;
       }
     }
+    matched_perimeter = closest_perimeter;
   }
+
+  const Perimeter &perimeter = matched_perimeter != nullptr
+      ? *matched_perimeter
+      : (use_compact
+            ? layer_perimeters.perimeters[layer_perimeters.compact_points[closest_perimeter_point_index].perimeter_idx]
+            : layer_perimeters.points[closest_perimeter_point_index].perimeter);
 
   Vec3f seam_position;
-  size_t seam_index;
-  if (const Perimeter &perimeter = layer_perimeters.points[closest_perimeter_point_index].perimeter;
-      perimeter.finalized) {
-    seam_position = perimeter.final_seam_position;
-    seam_index = perimeter.seam_index;
+  Vec3f candidate_pos;
+  Vec3f prev_pos;
+  Vec3f next_pos;
+  float local_ccw_angle = 0.f;
+  if (use_compact) {
+    seam_position = perimeter.finalized ? perimeter.final_seam_position : perimeter.seam_candidate_pos;
+    overhang = perimeter.seam_unsupported_dist;
+    candidate_pos = perimeter.seam_candidate_pos;
+    prev_pos = perimeter.seam_prev_pos;
+    next_pos = perimeter.seam_next_pos;
+    local_ccw_angle = perimeter.seam_local_ccw_angle;
   } else {
-    seam_index =
-        po->config().seam_position == spNearest ?
-                                                pick_nearest_seam_point_index(layer_perimeters.points, perimeter.start_index,
-                                                                              unscaled<float>(last_pos)) :
-                                                perimeter.seam_index;
-    seam_position = layer_perimeters.points[seam_index].position;
-  }
-
-  Point seam_point = Point::new_scale(seam_position.x(), seam_position.y());
-  overhang = layer_perimeters.points[seam_index].unsupported_dist;
-
-  if (loop.role() == ExtrusionRole::erPerimeter) {
+    size_t seam_index;
+    if (perimeter.finalized) {
+      seam_position = perimeter.final_seam_position;
+      seam_index = perimeter.seam_index;
+    } else {
+      seam_index =
+          po->config().seam_position == spNearest ?
+                                                  pick_nearest_seam_point_index(layer_perimeters.points, perimeter.start_index,
+                                                                                unscaled<float>(last_pos)) :
+                                                  perimeter.seam_index;
+      seam_position = layer_perimeters.points[seam_index].position;
+    }
     const SeamCandidate &perimeter_point = layer_perimeters.points[seam_index];
-    ExtrusionLoop::ClosestPathPoint projected_point = loop.get_closest_path_and_point(seam_point, false);
-    float depth = (float) unscale(Point(seam_point - projected_point.foot_pt)).norm();
-    float beta_angle = cos(perimeter_point.local_ccw_angle / 2.0f);
+    overhang = perimeter_point.unsupported_dist;
+    candidate_pos = perimeter_point.position;
+    local_ccw_angle = perimeter_point.local_ccw_angle;
     size_t index_of_prev =
         seam_index == perimeter_point.perimeter.start_index ?
                                                             perimeter_point.perimeter.end_index - 1 :
@@ -2198,16 +2314,26 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
         seam_index == perimeter_point.perimeter.end_index - 1 ?
                                                               perimeter_point.perimeter.start_index :
                                                               seam_index + 1;
+    prev_pos = layer_perimeters.points[index_of_prev].position;
+    next_pos = layer_perimeters.points[index_of_next].position;
+  }
 
-    if ((seam_position - perimeter_point.position).squaredNorm() < depth &&
-        perimeter_point.local_ccw_angle < -EPSILON
+  Point seam_point = Point::new_scale(seam_position.x(), seam_position.y());
+
+  if (loop.role() == ExtrusionRole::erPerimeter) {
+    ExtrusionLoop::ClosestPathPoint projected_point = loop.get_closest_path_and_point(seam_point, false);
+    float depth = (float) unscale(Point(seam_point - projected_point.foot_pt)).norm();
+    float beta_angle = cos(local_ccw_angle / 2.0f);
+
+    if ((seam_position - candidate_pos).squaredNorm() < depth &&
+        local_ccw_angle < -EPSILON
     ) {
       Vec2f dir_to_middle =
-          ((perimeter_point.position - layer_perimeters.points[index_of_prev].position).head<2>().normalized()
-           + (perimeter_point.position - layer_perimeters.points[index_of_next].position).head<2>().normalized())
+          ((candidate_pos - prev_pos).head<2>().normalized()
+           + (candidate_pos - next_pos).head<2>().normalized())
           * 0.5;
       depth = 1.4142 * depth / beta_angle;
-      Vec2f final_pos = perimeter_point.position.head<2>() + depth * dir_to_middle;
+      Vec2f final_pos = candidate_pos.head<2>() + depth * dir_to_middle;
       projected_point = loop.get_closest_path_and_point(Point::new_scale(final_pos.x(), final_pos.y()), false);
     } else {
       depth = depth * beta_angle / 1.4142;
