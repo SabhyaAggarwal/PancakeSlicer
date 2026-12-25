@@ -2506,6 +2506,8 @@ static void organic_smooth_branches_avoid_collisions(
         float                 max_z{ std::numeric_limits<float>::max() };
         uint32_t              layer_begin;
         uint32_t              layer_end;
+        Vec2d                 clear_position{ Vec2d::Zero() };
+        double                clear_distance{ -1. };
     };
 
     std::vector<CollisionSphere> collision_spheres;
@@ -2552,6 +2554,8 @@ static void organic_smooth_branches_avoid_collisions(
     static constexpr const double collision_extra_gap = 0.1;
     static constexpr const double max_nudge_collision_avoidance = 0.5;
     static constexpr const double max_nudge_smoothing = 0.2;
+    static constexpr const double clearance_reach = 2.;
+    static constexpr const double clearance_tolerance = 1e-6;
     static constexpr const size_t num_iter = 100;
     auto limit_candidate_to_linked_layers = [&collision_spheres, &linear_data_layers, &config](const size_t collision_sphere_id, Vec2d candidate) {
         auto constrain_to_anchor = [](Vec2d candidate, const Vec2d &current_pos, const Vec2d &anchor, double allowed_shift) {
@@ -2606,14 +2610,16 @@ static void organic_smooth_branches_avoid_collisions(
             for (size_t collision_sphere_id = range.begin(); collision_sphere_id < range.end(); ++ collision_sphere_id)
                 if (CollisionSphere &collision_sphere = collision_spheres[collision_sphere_id]; ! collision_sphere.locked) {
                     collision_sphere.last_collision_depth = - std::numeric_limits<double>::max();
-                    for (uint32_t layer_id = collision_sphere.layer_begin; layer_id != collision_sphere.layer_end; ++ layer_id) {
+                    const Vec2d center = to_2d(collision_sphere.position).cast<double>();
+                    const bool  clear  = (center - collision_sphere.clear_position).norm() < collision_sphere.clear_distance;
+                    for (uint32_t layer_id = clear ? collision_sphere.layer_end : collision_sphere.layer_begin; layer_id != collision_sphere.layer_end; ++ layer_id) {
                         double dz = (layer_id - collision_sphere.element.state.layer_idx) * slicing_params.layer_height;
-                        if (double r2 = sqr(collision_sphere.radius) - sqr(dz); r2 > 0) {
+                        if (double r2 = sqr(collision_sphere.radius) - sqr(dz); r2 > 0 && sqrt(r2) > collision_sphere.last_collision_depth) {
                             if (const LayerCollisionCache &layer_collision_cache_item = layer_collision_cache[layer_id]; ! layer_collision_cache_item.empty()) {
                                 size_t hit_idx_out;
                                 Vec2d  hit_point_out;
                                 if (double dist = sqrt(AABBTreeLines::squared_distance_to_indexed_lines(
-                                    layer_collision_cache_item.lines, layer_collision_cache_item.aabbtree_lines, Vec2d(to_2d(collision_sphere.position).cast<double>()),
+                                    layer_collision_cache_item.lines, layer_collision_cache_item.aabbtree_lines, center,
                                     hit_idx_out, hit_point_out, r2)); dist >= 0.) {
                                     double collision_depth = sqrt(r2) - dist;
                                     if (collision_depth > collision_sphere.last_collision_depth) {
@@ -2623,6 +2629,23 @@ static void organic_smooth_branches_avoid_collisions(
                                 }
                             }
                         }
+                    }
+                    if (! clear && collision_sphere.last_collision_depth <= 0.) {
+                        double clear_distance = clearance_reach;
+                        for (uint32_t layer_id = collision_sphere.layer_begin; layer_id != collision_sphere.layer_end; ++ layer_id) {
+                            const LayerCollisionCache &layer_collision_cache_item = layer_collision_cache[layer_id];
+                            const double dz = (layer_id - collision_sphere.element.state.layer_idx) * slicing_params.layer_height;
+                            const double r2 = sqr(collision_sphere.radius) - sqr(dz);
+                            if (r2 <= 0 || layer_collision_cache_item.empty())
+                                continue;
+                            size_t hit_idx_out;
+                            Vec2d  hit_point_out;
+                            clear_distance = std::min(clear_distance, sqrt(AABBTreeLines::squared_distance_to_indexed_lines(
+                                layer_collision_cache_item.lines, layer_collision_cache_item.aabbtree_lines, center,
+                                hit_idx_out, hit_point_out, sqr(sqrt(r2) + clear_distance))) - sqrt(r2));
+                        }
+                        collision_sphere.clear_position = center;
+                        collision_sphere.clear_distance = clear_distance - clearance_tolerance;
                     }
                     if (collision_sphere.last_collision_depth > 0) {
                         if (collision_sphere.last_collision_depth > EPSILON)
