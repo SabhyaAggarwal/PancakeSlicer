@@ -235,6 +235,51 @@ func TestFleetSummary(t *testing.T) {
 	}
 }
 
+func TestStatusIsFreshWhenNobodyWasWatching(t *testing.T) {
+	s, handler, fake := printerTestServer(t)
+	hub := s.sends.hub
+	online := func() bool { st, _ := hub.current("voron"); return st.Online }
+	waitFor(t, online)
+	age := func() {
+		hub.mu.Lock()
+		hub.monitors["voron"].pollAt = time.Now().Add(-10 * time.Second)
+		hub.mu.Unlock()
+	}
+	for _, row := range []struct {
+		name, state string
+		read        func() string
+	}{
+		{"fleet summary", "printing", func() string {
+			out := answer(t, ask(t, handler, "GET", "/api/v1/fleet/summary", "", ""), 200)
+			return out["printers"].([]any)[0].(map[string]any)["state"].(string)
+		}},
+		{"printer status", "paused", func() string {
+			return answer(t, ask(t, handler, "GET", "/api/v1/printers/voron/status", "", ""), 200)["state"].(string)
+		}},
+		{"connection", "printing", func() string {
+			return answer(t, ask(t, handler, "GET", "/api/v1/printer-connections/voron", "", ""), 200)["status"].(map[string]any)["state"].(string)
+		}},
+		{"raw G-code guard", "paused", func() string {
+			out := answer(t, ask(t, handler, "POST", "/api/v1/printer-connections/voron/gcode", `{"gcode":"G28"}`, ""), 409)
+			return strings.Fields(strings.SplitN(out["detail"].(string), " is ", 2)[1])[0][:6]
+		}},
+	} {
+		fake.state(row.state)
+		time.Sleep(200 * time.Millisecond)
+		age()
+		began := time.Now()
+		if got := row.read(); got != row.state {
+			t.Errorf("%s said %q, the printer is %s", row.name, got, row.state)
+		}
+		if took := time.Since(began); took > 2*time.Second {
+			t.Errorf("%s took %s", row.name, took)
+		}
+	}
+	if len(fake.sent()) != 0 {
+		t.Errorf("G-code reached a paused printer: %q", fake.sent())
+	}
+}
+
 func TestFleetSummaryWithoutPrinters(t *testing.T) {
 	_, handler := apiTestServer(t, nil)
 	out := answer(t, ask(t, handler, "GET", "/api/fleet/summary", "", ""), 200)

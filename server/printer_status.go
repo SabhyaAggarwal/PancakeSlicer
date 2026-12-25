@@ -24,6 +24,7 @@ type statusHub struct {
 	status    map[string]PrinterStatus
 	monitors  map[string]*monitor
 	wake      chan struct{}
+	polled    chan struct{}
 	idle      *time.Timer
 	keep      bool
 	closed    bool
@@ -94,6 +95,7 @@ type monitor struct {
 	failures int
 	noCFS    bool
 	idlePoll time.Duration
+	pollAt   time.Time
 }
 
 func (mon *monitor) nudge() {
@@ -141,7 +143,24 @@ const (
 )
 
 func newStatusHub(m *SendManager) *statusHub {
-	return &statusHub{m: m, status: map[string]PrinterStatus{}, monitors: map[string]*monitor{}, wake: make(chan struct{})}
+	return &statusHub{m: m, status: map[string]PrinterStatus{}, monitors: map[string]*monitor{}, wake: make(chan struct{}), polled: make(chan struct{})}
+}
+
+func (h *statusHub) staleLocked(key string) bool {
+	mon := h.monitors[key]
+	if mon == nil || mon.pollAt.IsZero() || !h.status[key].Online || time.Since(mon.pollAt) < pollInterval+time.Second {
+		return false
+	}
+	mon.nudge()
+	return true
+}
+
+func (h *statusHub) heardFrom(mon *monitor, asked time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	mon.pollAt = asked
+	close(h.polled)
+	h.polled = make(chan struct{})
 }
 
 func (h *statusHub) bump() {
@@ -322,15 +341,17 @@ func (h *statusHub) watched(ctx context.Context, key string, limit time.Duration
 	for {
 		h.mu.Lock()
 		st, ok := h.status[key]
-		wake := h.wake
+		wake, polled := h.wake, h.polled
 		mon := h.monitors[key]
+		stale := h.staleLocked(key)
 		retrying := woken && mon != nil && mon == first && failures > 0 && !st.Online && mon.failures == failures
 		h.mu.Unlock()
-		if ok && !retrying && ready(st) {
+		if ok && !retrying && !stale && ready(st) {
 			return st, ok
 		}
 		select {
 		case <-wake:
+		case <-polled:
 		case <-deadline.C:
 			return st, ok
 		case <-ctx.Done():
@@ -401,6 +422,7 @@ func (mon *monitor) interval() time.Duration {
 
 func (mon *monitor) poll(ctx context.Context, timeout time.Duration, next func(context.Context) (PrinterStatus, error)) error {
 	for {
+		asked := time.Now()
 		rctx, cancel := context.WithTimeout(ctx, timeout)
 		st, err := next(rctx)
 		cancel()
@@ -408,6 +430,7 @@ func (mon *monitor) poll(ctx context.Context, timeout time.Duration, next func(c
 			return err
 		}
 		mon.publish(st)
+		mon.hub.heardFrom(mon, asked)
 		if rest(ctx, mon.interval(), mon.poke); ctx.Err() != nil {
 			return ctx.Err()
 		}

@@ -89,7 +89,7 @@ type fleetCounts struct {
 type fleetSummary struct {
 	At       time.Time      `json:"at"`
 	Enabled  bool           `json:"enabled" doc:"Whether this server may talk to printers"`
-	Settled  bool           `json:"settled" doc:"False when a printer was still connecting when the wait ended"`
+	Settled  bool           `json:"settled" doc:"False when a printer hadn't answered yet when the wait ended"`
 	Counts   fleetCounts    `json:"counts"`
 	Printers []fleetPrinter `json:"printers"`
 	Queue    struct {
@@ -119,13 +119,14 @@ func (s *Server) settleStatus(ctx context.Context, wait time.Duration) (map[stri
 	for {
 		out, settled := map[string]PrinterStatus{}, true
 		hub.mu.Lock()
-		wake := hub.wake
+		wake, polled := hub.wake, hub.polled
 		for key := range want {
 			st, ok := hub.status[key]
 			if ok {
 				out[key] = st
 			}
-			settled = settled && ok && st.State != "connecting"
+			stale := hub.staleLocked(key)
+			settled = settled && ok && !stale && st.State != "connecting"
 		}
 		hub.mu.Unlock()
 		if settled {
@@ -135,6 +136,7 @@ func (s *Server) settleStatus(ctx context.Context, wait time.Duration) (map[stri
 		case <-ctx.Done():
 			return out, false
 		case <-wake:
+		case <-polled:
 		}
 	}
 }
