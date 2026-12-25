@@ -64,11 +64,11 @@ const PickerRow = memo(function PickerRow({ row, index, id, active, selected, pi
   return <div className={`pk-row ${active ? 'is-active' : ''}`} data-index={index} data-child={row.child || undefined}>
     <button id={`${id}-${index}`} type="button" role="option" tabIndex={active ? 0 : -1} aria-selected={selected} aria-disabled={!!row.disabled} className={`pk-option${row.muted ? ' is-muted' : ''}`} onFocus={() => onActive(index)} onPointerMove={(e) => { if (e.pointerType === 'mouse') onActive(index); }} data-full-text={joinParts([row.label, row.sub, row.meta])} onClick={() => onPick(row)}>
       {media && <PickerArt src={row.image ?? null}/>}
-      <span className="pk-text"><span className="pk-label"><span className="pk-head">{head}</span>{tail && <span className="pk-tail">{tail}</span>}</span>{row.sub && <span className="pk-sub">{row.sub}</span>}{media && row.meta && <span className="pk-sub">{row.meta}</span>}{row.status && <span className="pk-status status-text" data-tone={row.status.tone}>{row.status.label}</span>}</span>
+      <span className="pk-text"><span className="pk-label"><span className="pk-head">{head}</span>{tail && <span className="pk-tail">{tail}</span>}{media && row.sub && <span className="pk-size">{row.sub}</span>}</span>{!media && row.sub && <span className="pk-sub">{row.sub}</span>}{media && row.meta && <span className="pk-sub">{row.meta}</span>}{row.status && <span className="pk-status status-text" data-tone={row.status.tone}>{row.status.label}</span>}</span>
       {!media && row.meta && <span className="pk-meta">{row.meta}</span>}
       {!!row.slots?.length && <span className="pk-slots" role="img" aria-label={`Also in slot ${row.slots.map(c => c.n).join(', ')}`}>{row.slots.map(c => <SlotChip key={c.n} n={c.n} colour={c.colour}/>)}</span>}
     </button>
-    <button type="button" className="pk-star" aria-label={`Favorite ${row.label}`} aria-pressed={pinned} onClick={() => onPin(row)}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden><path d="M8 2.25l1.75 3.7 4 .5-2.95 2.8.75 4L8 11.3l-3.55 1.95.75-4L2.25 6.45l4-.5z" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/></svg></button>
+    <button type="button" className="pk-star" data-on={pinned || undefined} aria-label={`Favorite ${row.label}`} aria-pressed={pinned} onClick={() => onPin(row)}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden><path d="M8 2.25l1.75 3.7 4 .5-2.95 2.8.75 4L8 11.3l-3.55 1.95.75-4L2.25 6.45l4-.5z" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/></svg></button>
   </div>;
 });
 type TabRows = { tab: string; rows: PickerItem[]; heads: Map<number, string> };

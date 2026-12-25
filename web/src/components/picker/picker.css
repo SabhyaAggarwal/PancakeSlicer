@@ -38,9 +38,10 @@
 :where(.orca-parity) .pk-group:first-child { padding-top: var(--s-2); }
 :where(.orca-parity) .pk-body[data-few] .pk-group:first-child:has(~ .pk-row) { display: none; }
 :where(.orca-parity) .orca-menu.pk-pop.pk-media { width: min(640px, calc(100vw - 16px)); }
-:where(.orca-parity) .pk-media .pk-option { gap: var(--s-4); min-height: 72px; padding: var(--s-3); }
+:where(.orca-parity) .pk-media .pk-option { gap: var(--s-3); min-height: 64px; padding: var(--s-2) var(--s-3); }
+:where(.orca-parity) .pk-size { flex: none; margin-left: var(--s-3); color: var(--ink-3); font: var(--t-small); line-height: 18px; }
+@media (hover: hover) { :where(.orca-parity) .pk-star:not([data-on], :focus-visible) { opacity: 0; } :where(.orca-parity) .pk-row:is(.is-active, :hover) .pk-star { opacity: 1; } }
 :where(.orca-parity) .pk-media .pk-text { gap: 2px; }
-:where(.orca-parity) .pk-media .pk-label { font-weight: 600; }
 :where(.orca-parity) .pk-art { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--r-2); background: none; color: var(--ink-3); }
 :where(.orca-parity) .pk-art img { box-sizing: border-box; width: 56px; height: 56px; padding: var(--s-1); border-radius: var(--control-radius); background: var(--cover-bg); filter: var(--cover-lift); object-fit: contain; }
 :where(.orca-parity) .pk-art svg path { stroke-width: 0.6; }
