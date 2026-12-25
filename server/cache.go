@@ -37,7 +37,7 @@ var brotliSlot = make(chan struct{}, 1)
 
 func cacheResponse(b []byte) *cachedResponse { return precompressedResponse(b, nil, nil) }
 
-func precompressedResponse(b, gzipped, brotliEncoded []byte) *cachedResponse {
+func gzippedResponse(b, gzipped []byte) *cachedResponse {
 	if gzipped == nil {
 		var zipped bytes.Buffer
 		z := gzip.NewWriter(&zipped)
@@ -45,7 +45,11 @@ func precompressedResponse(b, gzipped, brotliEncoded []byte) *cachedResponse {
 		z.Close()
 		gzipped = zipped.Bytes()
 	}
-	c := &cachedResponse{plain: b, zipped: gzipped, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(b))}
+	return &cachedResponse{plain: b, zipped: gzipped, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(b))}
+}
+
+func precompressedResponse(b, gzipped, brotliEncoded []byte) *cachedResponse {
+	c := gzippedResponse(b, gzipped)
 	if brotliEncoded != nil {
 		c.brotli.Store(&brotliEncoded)
 		return c
@@ -116,7 +120,7 @@ func (c *cachedResponse) serve(w http.ResponseWriter, r *http.Request, name, con
 		data = *encoded
 		etag = strings.TrimSuffix(etag, `"`) + `-br"`
 		w.Header().Set("Content-Encoding", "br")
-	} else if acceptsGzip(r) {
+	} else if c.zipped != nil && acceptsGzip(r) {
 		data = c.zipped
 		etag = strings.TrimSuffix(etag, `"`) + `-gzip"`
 		w.Header().Set("Content-Encoding", "gzip")
@@ -525,7 +529,7 @@ func (c *staticCache) serve(w http.ResponseWriter, r *http.Request, path string,
 	}
 	if entry.page != nil && page != nil {
 		if body := page(r, entry.page); body != nil {
-			precompressedResponse(body, nil, nil).serve(w, r, st.Name(), contentType, policy, st.ModTime())
+			gzippedResponse(body, nil).serve(w, r, st.Name(), contentType, policy, st.ModTime())
 			return
 		}
 	}
@@ -550,7 +554,12 @@ func (c *staticCache) entry(path string, st os.FileInfo) (staticEntry, bool) {
 		b = bytes.Replace(b, []byte("</head>"), []byte(`<meta name="orca-build" content="`+entry.build+`"></head>`), 1)
 		entry.page = b
 	}
-	entry.response = precompressedResponse(b, sibling(path+".gz", st), sibling(path+".br", st))
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".webp":
+		entry.response = &cachedResponse{plain: b, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(b))}
+	default:
+		entry.response = precompressedResponse(b, sibling(path+".gz", st), sibling(path+".br", st))
+	}
 	c.files[path] = entry
 	return entry, true
 }

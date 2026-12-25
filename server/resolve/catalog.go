@@ -47,7 +47,7 @@ type Product struct {
 	Base    map[string]string `json:"base"`
 	Tunings []Tuning          `json:"tunings"`
 	BaseFrom BaseFrom `json:"base_from"`
-	line     []byte
+	line     catalogLine
 }
 
 type CatalogVariant struct {
@@ -72,7 +72,26 @@ type CatalogPrinter struct {
 	Model      map[string]json.RawMessage `json:"model"`
 	Base       map[string]string          `json:"base"`
 	Variants   []CatalogVariant           `json:"variants"`
-	line       []byte
+	line       catalogLine
+}
+
+type CatalogFile interface {
+	io.Reader
+	io.ReaderAt
+}
+
+type catalogLine struct {
+	file io.ReaderAt
+	at   int64
+	size int
+}
+
+func (l catalogLine) read() []byte {
+	line := make([]byte, l.size)
+	if n, _ := l.file.ReadAt(line, l.at); n < l.size {
+		return nil
+	}
+	return line
 }
 
 type Catalog struct {
@@ -90,13 +109,13 @@ type variantRef struct {
 	index   int
 }
 
-func LoadCatalog(printers, filaments, prints io.Reader) (*Catalog, error) {
+func LoadCatalog(printers, filaments, prints CatalogFile) (*Catalog, error) {
 	c := &Catalog{Printers: map[string]*CatalogPrinter{}, Filaments: map[string]*Product{}, Prints: map[string]*Product{},
 		order: map[string][]string{}, variants: map[string]variantRef{}}
 	versions := map[string]string{}
 	var err error
-	versions["printers"], err = readCatalog(printers, "printers", func(line []byte) error {
-		p := &CatalogPrinter{line: slices.Clone(line)}
+	versions["printers"], err = readCatalog(printers, "printers", func(line []byte, at int64) error {
+		p := &CatalogPrinter{line: catalogLine{printers, at, len(line)}}
 		if err := json.Unmarshal(line, p); err != nil {
 			return err
 		}
@@ -112,11 +131,11 @@ func LoadCatalog(printers, filaments, prints io.Reader) (*Catalog, error) {
 	}
 	for _, kind := range []struct {
 		name string
-		r    io.Reader
+		r    CatalogFile
 		into map[string]*Product
 	}{{"filaments", filaments, c.Filaments}, {"prints", prints, c.Prints}} {
-		versions[kind.name], err = readCatalog(kind.r, kind.name, func(line []byte) error {
-			p := &Product{line: slices.Clone(line)}
+		versions[kind.name], err = readCatalog(kind.r, kind.name, func(line []byte, at int64) error {
+			p := &Product{line: catalogLine{kind.r, at, len(line)}}
 			if err := json.Unmarshal(line, p); err != nil {
 				return err
 			}
@@ -141,22 +160,24 @@ func LoadCatalog(printers, filaments, prints io.Reader) (*Catalog, error) {
 	return c, nil
 }
 
-func readCatalog(in io.Reader, kind string, each func(line []byte) error) (string, error) {
+func readCatalog(in io.Reader, kind string, each func(line []byte, at int64) error) (string, error) {
 	r := bufio.NewReaderSize(in, 1<<20)
 	var header struct {
 		Schema  string `json:"schema"`
 		Version string `json:"version"`
 	}
-	first := true
+	first, at := true, int64(0)
 	for {
 		line, err := r.ReadBytes('\n')
+		start := at
+		at += int64(len(line))
 		if line = bytes.TrimRight(line, "\n"); len(line) > 0 {
 			if first {
 				if json.Unmarshal(line, &header) != nil || header.Schema != catalogSchema {
 					return "", fmt.Errorf("%s.jsonl is not a %s catalog", kind, catalogSchema)
 				}
 				first = false
-			} else if e := each(line); e != nil {
+			} else if e := each(line, start); e != nil {
 				return "", fmt.Errorf("%s.jsonl: %w", kind, e)
 			}
 		}
@@ -404,9 +425,9 @@ func (c *Catalog) Order(kind string) []string { return c.order[kind] }
 func (c *Catalog) Line(kind, id string) []byte {
 	switch {
 	case kind == "printers" && c.Printers[id] != nil:
-		return c.Printers[id].line
+		return c.Printers[id].line.read()
 	case (kind == "filaments" || kind == "prints") && c.product(kind, id) != nil:
-		return c.product(kind, id).line
+		return c.product(kind, id).line.read()
 	}
 	return nil
 }

@@ -349,21 +349,16 @@ func cacheForManager(m *JobManager) (*managerResultCache, error) {
 	if state != nil && os.SameFile(info, state.toolInfo) && info.Size() == state.toolInfo.Size() && info.ModTime().Equal(state.toolInfo.ModTime()) {
 		return state, nil
 	}
-	tool, err := os.Open(m.cfg.Tool)
-	if err != nil {
-		return nil, err
+	artifact, resourceSHA := m.cfg.Engine.Binary, m.cfg.Engine.Resources
+	if state != nil || artifact == "" {
+		if artifact, err = bundleFileHash(m.cfg.Tool); err != nil {
+			return nil, err
+		}
 	}
-	hash := sha256.New()
-	_, readErr := io.Copy(hash, tool)
-	closeErr := tool.Close()
-	if err := errors.Join(readErr, closeErr); err != nil {
-		return nil, err
-	}
-	artifact := hex.EncodeToString(hash.Sum(nil))
-	resourceHasher := &ResultCache{artifact: "resources-v1"}
-	resourceSHA, err := resourceHasher.Key(m.cfg.Resources, nil)
-	if err != nil {
-		return nil, err
+	if state != nil || resourceSHA == "" {
+		if resourceSHA, err = bundleResourceHash(m.cfg.Resources); err != nil {
+			return nil, err
+		}
 	}
 	cache, err := NewResultCache(filepath.Join(m.cfg.JobRoot, "result-cache"), limit, artifact)
 	if err != nil {
