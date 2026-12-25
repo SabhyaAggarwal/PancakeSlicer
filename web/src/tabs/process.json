@@ -5932,7 +5932,7 @@
       "options": [
         "infill_anchor"
       ],
-      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\")",
+      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\" && (sparse_infill_pattern) != \"openflow\")",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:836",
       "condition_source": "have_infill_anchor"
@@ -5941,7 +5941,7 @@
       "options": [
         "infill_anchor_max"
       ],
-      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\")",
+      "condition": "((sparse_infill_density > 0) && (sparse_infill_pattern) != \"concentric\" && (sparse_infill_pattern) != \"spiralinset\" && (sparse_infill_pattern) != \"openflow\")",
       "effect": "visible",
       "source": "src/slic3r/GUI/ConfigManipulation.cpp:837",
       "condition_source": "have_infill_anchor"

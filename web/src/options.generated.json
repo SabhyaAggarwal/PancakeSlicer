@@ -5700,7 +5700,8 @@
       "archimedeanchords",
       "octagramspiral",
       "fastgrid",
-      "onestroke"
+      "onestroke",
+      "openflow"
     ],
     "enum_labels": [
       "Rectilinear",
@@ -5731,7 +5732,8 @@
       "Archimedean Chords",
       "Octagram Spiral",
       "Fast Grid",
-      "One Stroke"
+      "One Stroke",
+      "Open Flow"
     ],
     "min": -3.4028234663852886e+38,
     "max": 3.4028234663852886e+38,

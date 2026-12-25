@@ -133,6 +133,7 @@ enum InfillPattern : int {
     ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral, ipFastGrid,
     ipAdaptiveTriangles,
     ipOneStroke,
+    ipOpenFlow,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
@@ -166,6 +167,7 @@ inline bool is_separable_infill_pattern(InfillPattern pattern)
     case ipOctagramSpiral:
     case ipFastGrid:
     case ipOneStroke:
+    case ipOpenFlow:
         return true;
     default:
         return false;

@@ -238,6 +238,8 @@ set(lisbslic3r_sources
     Fill/FillLine.hpp
     Fill/FillOneStroke.cpp
     Fill/FillOneStroke.hpp
+    Fill/FillOpenFlow.cpp
+    Fill/FillOpenFlow.hpp
     Fill/FillPlanePath.cpp
     Fill/FillPlanePath.hpp
     Fill/FillRectilinear.cpp
