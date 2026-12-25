@@ -95,7 +95,6 @@ struct FillParams
     float           no_extrusion_overlap{ 0.0 };
     const           PrintRegionConfig* config{ nullptr };
     bool            dont_sort{ false };
-    int             grid_sweep{ -1 };
     bool            can_reverse{true};
 
     SurfaceFillOrder fill_order { SurfaceFillOrder::Default };

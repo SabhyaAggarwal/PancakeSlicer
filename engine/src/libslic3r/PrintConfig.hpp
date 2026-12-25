@@ -1415,7 +1415,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatOrPercent, skeleton_infill_line_width))
     ((ConfigOptionBool, infill_combination))
     ((ConfigOptionFloatOrPercent,                infill_combination_max_layer_height))
-    ((ConfigOptionBool,                 grid_infill_turns))
     ((ConfigOptionInt,                  fill_multiline))
     ((ConfigOptionEnum<TpmsAdaptiveMode>, tpms_adaptive))
     ((ConfigOptionPercent,              tpms_interior_density))
