@@ -318,20 +318,6 @@ void AppConfig::set_defaults()
     if (get("zoom_to_mouse").empty())
         set_bool("zoom_to_mouse", false);
 
-#ifdef SLIC3R_CAD
-    if (get("enable_cad_feature").empty())
-        set_bool("enable_cad_feature", false);
-
-    if (get("auto_close_sketch_loops").empty())
-        set_bool("auto_close_sketch_loops", true);
-
-    if (get("design_connector_face_glyph").empty())
-        set_bool("design_connector_face_glyph", true);
-
-    if (get("design_show_bed").empty())
-        set_bool("design_show_bed", true);
-#endif
-
     if (get("show_hints").empty())
         set_bool("show_hints", false);
     if (get("enable_multi_machine").empty())

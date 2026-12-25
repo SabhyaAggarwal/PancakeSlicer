@@ -13,7 +13,7 @@
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/miniz_extension.hpp"
-#include "libslic3r/Zipper.hpp"
+#include "Zipper.hpp"
 
 #include <algorithm>
 #include <array>

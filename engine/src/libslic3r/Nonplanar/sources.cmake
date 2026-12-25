@@ -49,8 +49,6 @@ set(nonplanar_sources
     Nonplanar/FieldOrder.hpp
     Nonplanar/FieldProfile.cpp
     Nonplanar/FieldProfile.hpp
-    Nonplanar/FirmwareTime.cpp
-    Nonplanar/FirmwareTime.hpp
     Nonplanar/FlowMod.cpp
     Nonplanar/FlowMod.hpp
     Nonplanar/GrainField.cpp

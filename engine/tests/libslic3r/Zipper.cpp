@@ -2,14 +2,14 @@
 #include <cstddef>
 #include <exception>
 
-#include "Exception.hpp"
+#include "libslic3r/Exception.hpp"
 #include "Zipper.hpp"
-#include "miniz_extension.hpp"
+#include "libslic3r/miniz_extension.hpp"
 #include <boost/log/trivial.hpp>
 #include <string>
 #include <miniz.h>
 #include <utility>
-#include "I18N.hpp"
+#include "libslic3r/I18N.hpp"
 
 #define L(s) Slic3r::I18N::translate(s)
 

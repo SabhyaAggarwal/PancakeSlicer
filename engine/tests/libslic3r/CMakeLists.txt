@@ -2,6 +2,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests.cpp
+    Zipper.cpp
     test_3mf.cpp
     test_amf.cpp
     test_precise_seam_3mf.cpp
@@ -10,8 +11,6 @@ add_executable(${_TEST_NAME}_tests
     test_appconfig.cpp
     test_arachne_walls.cpp
     test_arrange.cpp
-    test_assemble_list.cpp
-    test_bambu_networking.cpp
     test_belt_brim.cpp
     test_buildvolume.cpp
     test_calib.cpp
@@ -35,7 +34,6 @@ add_executable(${_TEST_NAME}_tests
     test_fill_plane_path.cpp
     test_fill_tpms_adaptive.cpp
     test_geometry.cpp
-    test_imex_arrange.cpp
     test_imex_helpers.cpp
     test_imex_zones.cpp
     test_multimaterial_segmentation.cpp
@@ -56,7 +54,6 @@ add_executable(${_TEST_NAME}_tests
     test_meshboolean.cpp
     test_trianglemesh_slicer.cpp
     test_marchingsquares.cpp
-    test_lay_on_face.cpp
     test_model.cpp
     test_utils.cpp
     test_miniz_extension.cpp
@@ -65,31 +62,14 @@ add_executable(${_TEST_NAME}_tests
     test_wipe_tower_estimate.cpp
     test_wipe_tower.cpp
     test_wipe_path.cpp
-    test_optimizers.cpp
     test_ordering_strategies.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
-    test_texture_displacement.cpp
     test_instance_lock.cpp
     test_nonplanar_bead.cpp
     test_nonplanar_kinematics.cpp
     ../libnest2d/printer_parts.cpp
     )
-
-if (SLIC3R_CAD)
-    target_sources(${_TEST_NAME}_tests PRIVATE
-        test_caddocument.cpp
-        test_sketchconstraints.cpp
-        test_sketchedit.cpp
-        test_sketchprofile.cpp
-        test_sketchimport.cpp
-        test_sketchinference.cpp
-        test_slvs_constraints.cpp)
-endif ()
-
-if (TARGET OpenVDB::openvdb)
-    target_sources(${_TEST_NAME}_tests PRIVATE test_hollowing.cpp)
-endif()
 
 find_package(Draco REQUIRED)
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r draco::draco Catch2::Catch2WithMain)

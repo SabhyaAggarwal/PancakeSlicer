@@ -264,7 +264,6 @@ struct StoreParams
     Export3mfProgressFn proFn = nullptr;
     std::vector<PlateBBoxData*> id_bboxes;
     BBLProject* project = nullptr;
-    BBLProfile* profile = nullptr;
 
     StoreParams() {}
 };
