@@ -539,6 +539,9 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "wait_slicing_finish_before")
 		return
 	}
+	if s.refuseOtherModel(w, j, p) {
+		return
+	}
 	sliced, err := readBambuJobMapping(j.OutputPath("gcode.3mf"))
 	if err != nil {
 		fail(w, 422, "couldnt_read_nozzle_assignment", err.Error())
@@ -632,6 +635,9 @@ func (s *Server) startSend(w http.ResponseWriter, r *http.Request, j *Job, body 
 	}
 	if refusal := j.curveRefusal(); refusal != "" {
 		writeJSON(w, 409, map[string]string{"error": refusal, "code": "could_not_curve"})
+		return false
+	}
+	if s.refuseOtherModel(w, j, p) {
 		return false
 	}
 	if j.Request.Output != caps.output && !(j.Request.Output == "gcode" && !start) {
@@ -793,6 +799,13 @@ func (u *upload) placed() string {
 	return "Uploaded " + u.filename + " to " + u.printer.Name
 }
 
+var errUnanswered = errors.New("the printer didn't answer after the upload")
+
+func (u *upload) unconfirmed() string {
+	u.outcome = "unconfirmed"
+	return u.placed() + ", though " + u.printer.Name + " hasn't said it started printing yet—check its screen before sending again."
+}
+
 func (u *upload) done() string {
 	text := "Uploaded " + u.filename + " to " + u.printer.Name
 	if u.start {
@@ -833,6 +846,9 @@ func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j 
 	}
 	if err == nil {
 		message, err = p.driver().send(ctx, u)
+		if errors.Is(err, errUnanswered) {
+			message, err = u.unconfirmed(), nil
+		}
 	}
 	cancelled := false
 	if err != nil {
@@ -850,7 +866,7 @@ func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j 
 	switch {
 	case cancelled:
 		t.Outcome = "failed"
-		t.Error = map[bool]string{true: "Canceled after the file reached the printer—check the printer before starting it.", false: "Canceled before the file reached the printer."}[t.State == TransferStarting]
+		t.Error = map[bool]string{true: "Canceled after the file reached the printer—check the printer before starting it.", false: "Canceled before the file reached the printer."}[t.State == TransferStarting || t.sent.Load() >= t.Total]
 		t.to(TransferCancelled)
 	case err != nil:
 		t.Error = redact(err.Error(), u.secret)

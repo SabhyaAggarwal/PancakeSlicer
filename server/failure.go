@@ -98,6 +98,7 @@ var failureTexts = map[string]failureText{
 	"tag_filament_loaded":                  {Text: "Unload the filament from the nozzle before reading a spool tag."},
 	"expected_ams_action":                  {Text: "Expected a slot, or an AMS unit with a temperature and hours."},
 	"printer_busy_unload":                  {Text: "%s is busy; stop or finish the print before unloading filament."},
+	"sliced_for_other_printer":             {Text: "This file is sliced for %s, and %s is a %s.", Step: "Slice again with that printer selected."},
 	"slot_unassigned":                      {Text: "Filament %d's slot isn't loaded in a tray of %s.", Step: "Pick its tray on Device, then send again."},
 	"slot_tray_missing":                    {Text: "Filament %d's tray (%s) isn't reported by %s.", Step: "Check the AMS, or pick a loaded tray on Device."},
 	"slot_tray_empty":                      {Text: "Filament %d's tray (%s) is empty on %s. Load %s there.", Step: "Or pick its tray on Device."},

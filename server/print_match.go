@@ -214,8 +214,40 @@ func (s *Server) printTarget(ctx context.Context, p *PrinterConfig, lib *resolve
 	return t
 }
 
+func samePrinterModel(sliced, target string) bool {
+	return sliced == "" || target == "" || strings.EqualFold(sliced, target)
+}
+
+func (s *Server) slicedModel(j *Job, lib *resolve.Library) string {
+	if j.print != nil && j.print.Model != "" {
+		return j.print.Model
+	}
+	if req := j.Request.Library; req != nil && lib != nil && lib.Printers[req.Printer] != nil && lib.Printers[req.Printer].Model != "" {
+		return lib.Printers[req.Printer].Model
+	}
+	if sliced, _ := variantOf(s.catalog, j.Request.Printer); sliced != nil {
+		return sliced.ID
+	}
+	return ""
+}
+
+func (s *Server) refuseOtherModel(w http.ResponseWriter, j *Job, p *PrinterConfig) bool {
+	lib, err := s.libraryDocument()
+	if err != nil {
+		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
+		return true
+	}
+	sliced := s.slicedModel(j, lib)
+	target := lib.Printers[p.Printer]
+	if target == nil || samePrinterModel(sliced, target.Model) {
+		return false
+	}
+	fail(w, 409, "sliced_for_other_printer", sliced, cmpOr(p.Name, target.Name), target.Model)
+	return true
+}
+
 func (t printTarget) fits(rec *printRecord) bool {
-	return rec.Output == t.cfg.capabilities().output && (rec.Model == "" || t.model == "" || strings.EqualFold(rec.Model, t.model))
+	return rec.Output == t.cfg.capabilities().output && samePrinterModel(rec.Model, t.model)
 }
 
 func (s *Server) printTargets(ctx context.Context, lib *resolve.Library, recs ...*printRecord) []printTarget {
@@ -259,7 +291,7 @@ func (t printTarget) match(lib *resolve.Library, rec *printRecord, picks map[int
 	if m.Trays == nil {
 		m.Trays = []feedSlot{}
 	}
-	if rec.Model != "" && t.model != "" && !strings.EqualFold(rec.Model, t.model) {
+	if !samePrinterModel(rec.Model, t.model) {
 		m.problem("printer", true, "Printer mismatch: sliced for %s, this is %s", rec.Model, t.model)
 		return m
 	}

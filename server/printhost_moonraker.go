@@ -67,11 +67,11 @@ func (moonrakerDriver) send(ctx context.Context, u *upload) (string, error) {
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if err := decodeLoose(raw, &reply); err != nil || !reply.Started {
-			u.outcome = "unconfirmed"
+			message := u.unconfirmed()
 			if reply.Queued {
-				return u.placed() + " and queued the print.", nil
+				message = u.placed() + " and queued the print."
 			}
-			return u.placed() + ", though " + u.printer.Name + " hasn't said it started printing yet—check its screen before sending again.", nil
+			return message, nil
 		}
 	}
 	return u.done(), nil

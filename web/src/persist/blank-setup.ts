@@ -6,12 +6,12 @@ import { serviceJson } from './service';
 import { onLiveEvent } from '../live-events';
 import { movePlateSetup } from '../state/plate-setup';
 
-export interface BlankSetup { dirty: State['dirty']; processVariant: State['processVariant']; filamentEdits: Record<string, Config>;
+export interface BlankSetup { printer?: string; dirty: State['dirty']; processVariant: State['processVariant']; filamentEdits: Record<string, Config>;
   bedType?: string; flush?: { matrix?: number[] | null; multipliers?: number[] | null };
   times?: Record<string, number> }
 
-const setupOf = (s: State): BlankSetup => ({ dirty: s.dirty, processVariant: s.processVariant, filamentEdits: s.filamentEdits });
-const content = (b: BlankSetup | null | undefined) => b ? { dirty: b.dirty, processVariant: b.processVariant, filamentEdits: b.filamentEdits } : null;
+const setupOf = (s: State): BlankSetup => ({ printer: s.printer, dirty: s.dirty, processVariant: s.processVariant, filamentEdits: s.filamentEdits });
+const content = (b: BlankSetup | null | undefined) => b ? { printer: b.printer, dirty: b.dirty, processVariant: b.processVariant, filamentEdits: b.filamentEdits } : null;
 const same = (a: BlankSetup | null | undefined, b: BlankSetup | null | undefined) => JSON.stringify(content(a)) === JSON.stringify(content(b));
 
 const sameTimes = (a: Record<string, number> = {}, b: Record<string, number> = {}) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, t]) => b[k] === t);
@@ -23,8 +23,8 @@ function settings(b: BlankSetup | null | undefined): Map<string, unknown> {
   if (b.processVariant) out.set('variant', b.processVariant);
   return out;
 }
-function setupFrom(values: Map<string, unknown>, times: Record<string, number>, filaments: string[]): BlankSetup {
-  const out: BlankSetup = { dirty: { machine: {}, process: {} }, processVariant: null, filamentEdits: Object.fromEntries(filaments.map((id) => [id, {}])), times };
+function setupFrom(printer: string | undefined, values: Map<string, unknown>, times: Record<string, number>, filaments: string[]): BlankSetup {
+  const out: BlankSetup = { ...(printer === undefined ? {} : { printer }), dirty: { machine: {}, process: {} }, processVariant: null, filamentEdits: Object.fromEntries(filaments.map((id) => [id, {}])), times };
   for (const [path, v] of values) {
     const [kind, a, b] = path.split('\0');
     if (kind === 'variant') out.processVariant = v as State['processVariant'];
@@ -33,9 +33,15 @@ function setupFrom(values: Map<string, unknown>, times: Record<string, number>, 
   }
   return out;
 }
-export function mergeSetups(remote: BlankSetup | null | undefined, local: BlankSetup | null | undefined): BlankSetup | null {
-  if (!remote) return local ?? null;
-  if (!local) return remote;
+function onPrinter(b: BlankSetup, printer: string | undefined): BlankSetup {
+  if (b.printer === printer) return b;
+  const keep = ([path]: [string, unknown]) => path.startsWith('filament\0') || b.printer === undefined && !path.startsWith('machine\0');
+  return setupFrom(printer, new Map([...settings(b)].filter(keep)), Object.fromEntries(Object.entries(b.times ?? {}).filter(keep)), Object.keys(b.filamentEdits ?? {}));
+}
+export function mergeSetups(stored: BlankSetup | null | undefined, local: BlankSetup | null | undefined): BlankSetup | null {
+  if (!stored) return local ?? null;
+  if (!local) return stored;
+  const remote = onPrinter(stored, local.printer);
   const rv = settings(remote), lv = settings(local), rt = remote.times ?? {}, lt = local.times ?? {};
   const values = new Map<string, unknown>(), times: Record<string, number> = {};
   for (const path of new Set([...rv.keys(), ...lv.keys(), ...Object.keys(rt), ...Object.keys(lt)])) {
@@ -44,7 +50,7 @@ export function mergeSetups(remote: BlankSetup | null | undefined, local: BlankS
     if (t !== undefined) times[path] = t;
     if (v !== undefined) values.set(path, v);
   }
-  return setupFrom(values, times, [...new Set([...Object.keys(remote.filamentEdits ?? {}), ...Object.keys(local.filamentEdits ?? {})])]);
+  return setupFrom(local.printer, values, times, [...new Set([...Object.keys(remote.filamentEdits ?? {}), ...Object.keys(local.filamentEdits ?? {})])]);
 }
 
 let started = false, adopting = false;
@@ -80,7 +86,8 @@ export function watchBlankSetup(blank: () => boolean): void {
         .then(([{ sharedChanges }, { librarySync }, { display }, { OPTIONS }]) => librarySync.send({ type: 'SETUP_CHANGED_ELSEWHERE',
           moves: sharedChanges(before, after, (k, from, to) => ({ label: OPTIONS[k]?.label || k, from: display(k, from), to: display(k, to) })) }));
     }
-    if (!same(merged, remote) || !sameTimes(merged.times, remote.times)) void write(merged);
+    const shared = remote.printer === undefined || remote.printer === merged.printer ? merged : mergeSetups(local, remote)!;
+    if (!same(shared, remote) || !sameTimes(shared.times, remote.times)) void write(shared);
   };
   adopt(sessionDocument().blankSetup as BlankSetup | undefined);
   onLiveEvent('session', (data) => {
@@ -94,7 +101,8 @@ export function watchBlankSetup(blank: () => boolean): void {
   subscribeStore(() => {
     const now = setupOf(getState());
     if (now.dirty === last.dirty && now.processVariant === last.processVariant && now.filamentEdits === last.filamentEdits || same(now, last)) return;
-    const was = settings(last), is = settings(now);
+    const was = settings(onPrinter(last, now.printer)), is = settings(now);
+    if (now.printer !== last.printer) times = onPrinter({ ...last, times }, now.printer).times ?? {};
     last = now;
     if (adopting || !blank()) return;
     for (const path of new Set([...was.keys(), ...is.keys()])) if (JSON.stringify(was.get(path)) !== JSON.stringify(is.get(path))) times = { ...times, [path]: stamp() };
