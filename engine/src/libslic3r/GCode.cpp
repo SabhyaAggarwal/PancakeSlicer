@@ -7095,6 +7095,7 @@ LayerResult GCode::process_layer(
                 m_object_layer_over_raft = object_layer_over_raft;
                 if (m_config.reduce_crossing_wall)
                     m_avoid_crossing_perimeters.init_layer(*m_layer);
+                m_avoid_crossing_perimeters.keep_strings_short(m_config.short_strings.value);
 
                 if (this->config().gcode_label_objects) {
                     gcode += std::string("; printing object ") + object_label(instance_to_print.print_object) +
@@ -7307,6 +7308,7 @@ LayerResult GCode::process_layer(
                 m_object_layer_over_raft = object_layer_over_raft;
                 if (m_config.reduce_crossing_wall)
                     m_avoid_crossing_perimeters.init_layer(*m_layer);
+                m_avoid_crossing_perimeters.keep_strings_short(m_config.short_strings.value);
 
                 if (this->config().gcode_label_objects) {
                     gcode += std::string("; printing object ") + object_label(instance_to_print.print_object) +
@@ -7770,7 +7772,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             key == "round_coarse_curves" || key == "extend_hovering_feet" || key == "weigh_down_base" || key == "join_hole_walls" ||
             key == "keep_joint_gaps" || key == "reinforce_teeth" || key == "grip_ribs" || key == "cool_by_thickness" || key == "one_piece_colors" ||
             key == "spiral_ribs" || key == "support_strips" || key == "support_interface_flat_only" || key == "gentle_slow_layers" ||
-            key == "layer_time_by_height" || key == "steady_tall_parts")
+            key == "layer_time_by_height" || key == "steady_tall_parts" || key == "short_strings")
             if (const auto *opt = cfg.option<ConfigOptionBool>(key); opt != nullptr && !opt->value)
                 return true;
         if (key == "nonplanar_field_file")
@@ -8287,7 +8289,7 @@ double GCode::brick_top_z(const Point &to) const
     box.offset(reach);
     double z = 0.;
     for (const BrickTop &top : m_brick_tops)
-        if (top.z > z && (m_config.reduce_crossing_wall.value ||
+        if (top.z > z && (m_config.reduce_crossing_wall.value || m_config.short_strings.value ||
                           (top.box.overlap(box) && std::any_of(top.lines.begin(), top.lines.end(), [&travel, reach](const Line &line) {
                               Point at;
                               return travel.intersection(line, &at) || line.distance_to(travel.a) < reach || line.distance_to(travel.b) < reach ||
@@ -12660,7 +12662,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         gcode += m_writer.set_jerk_xy(jerk_to_set);
     }
 
-    if (m_config.reduce_crossing_wall && ! nonplanar_continuation
+    const bool routed = m_config.reduce_crossing_wall || m_config.short_strings;
+    if (routed && ! nonplanar_continuation
         && !m_avoid_crossing_perimeters.disabled_once()
         && m_layer != nullptr
         && m_writer.is_current_position_clear())
@@ -12748,7 +12751,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         gcode += this->retract(false, false, lift_type, false, role);
         if (native_curved)
             travel.points.front() = this->last_pos();
-        if (last_post_before_retract != this->last_pos() && m_config.reduce_crossing_wall
+        if (last_post_before_retract != this->last_pos() && routed
             && m_layer != nullptr) {
             if (used_external_mp_once)
                 m_avoid_crossing_perimeters.use_external_mp_once();

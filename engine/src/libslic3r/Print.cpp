@@ -186,6 +186,7 @@ const std::unordered_set<std::string> &Print::gcode_only_options()
         "additional_cooling_fan_speed",
         "reduce_crossing_wall",
         "max_travel_detour_distance",
+        "short_strings",
         "printable_area",
         "bed_exclude_area",
         "thumbnail_size",

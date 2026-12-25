@@ -1295,6 +1295,7 @@
             "min_width_top_surface",
             "reduce_crossing_wall",
             "max_travel_detour_distance",
+            "short_strings",
             "small_area_infill_flow_compensation",
             "small_area_infill_flow_compensation_model"
           ],
@@ -1495,6 +1496,15 @@
               "source": "src/slic3r/GUI/Tab.cpp:2971",
               "modes": {
                 "max_travel_detour_distance": "Advanced"
+              }
+            },
+            {
+              "options": [
+                "short_strings"
+              ],
+              "source": "src/slic3r/GUI/Tab.cpp",
+              "modes": {
+                "short_strings": "Simple"
               }
             },
             {
@@ -5380,6 +5390,7 @@
     "min_width_top_surface": "Advanced",
     "reduce_crossing_wall": "Advanced",
     "max_travel_detour_distance": "Advanced",
+    "short_strings": "Simple",
     "small_area_infill_flow_compensation": "Advanced",
     "small_area_infill_flow_compensation_model": "Advanced",
     "bridge_flow": "Advanced",

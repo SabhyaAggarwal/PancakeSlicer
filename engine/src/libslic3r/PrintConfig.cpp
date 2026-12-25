@@ -1377,6 +1377,14 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
+    def = this->add("short_strings", coBool);
+    def->label    = L("Keep strings short");
+    def->category = L("Quality");
+    def->tooltip  = L("Travel over the part itself and cross open gaps at their narrowest spot, hopping from one piece of the part to the "
+                      "next. Soft and stringy filament then leaves fewer and shorter strings, for a little more travel time.");
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("supertack_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the Cool Plate SuperTack.");

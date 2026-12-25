@@ -724,6 +724,25 @@
     "source": "src/libslic3r/PrintConfig.cpp:1386",
     "type_id": 5
   },
+  "short_strings": {
+    "key": "short_strings",
+    "type": "Bool",
+    "label": "Keep strings short",
+    "full_label": "",
+    "tooltip": "Travel over the part itself and cross open gaps at their narrowest spot, hopping from one piece of the part to the next. Soft and stringy filament then leaves fewer and shorter strings, for a little more travel time.",
+    "category": "Quality",
+    "sidetext": "",
+    "enum_values": [],
+    "enum_labels": [],
+    "min": -3.4028234663852886e+38,
+    "max": 3.4028234663852886e+38,
+    "mode": "Simple",
+    "default": "0",
+    "nullable": false,
+    "readonly": false,
+    "source": "src/libslic3r/PrintConfig.cpp",
+    "type_id": 8
+  },
   "supertack_plate_temp": {
     "key": "supertack_plate_temp",
     "type": "Ints",
