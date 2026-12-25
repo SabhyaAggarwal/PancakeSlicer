@@ -624,6 +624,7 @@ public:
     }
 
     void set_precomputed_layers(std::shared_ptr<const std::vector<PrecomputedOverhangLayer>> layers) { precomputed_layers = std::move(layers); }
+    void set_precomputed_layers(std::vector<PrecomputedOverhangLayer> &&layers) { precomputed_layers = std::make_shared<const std::vector<PrecomputedOverhangLayer>>(std::move(layers)); }
 
     void prepare_for_new_layer(const PrintObject * obj, const Layer *layer)
     {

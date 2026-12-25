@@ -5277,7 +5277,7 @@ void GCode::process_layers(
         arena.execute([&]() { tbb::parallel_pipeline(layers_in_flight, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output); });
     else
     	arena.execute([&]() { tbb::parallel_pipeline(layers_in_flight, source & generator & cooling & fan_mover & pa_processor_filter & output); });
-    m_extrusion_quality_estimator.set_precomputed_layers({});
+    m_extrusion_quality_estimator.set_precomputed_layers(nullptr);
     m_short_speed_lines = false;
 
 }
@@ -5377,7 +5377,7 @@ void GCode::process_layers(
         arena.execute([&]() { tbb::parallel_pipeline(layers_in_flight, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output); });
     else
     	arena.execute([&]() { tbb::parallel_pipeline(layers_in_flight, source & generator & cooling & fan_mover & pa_processor_filter & output); });
-    m_extrusion_quality_estimator.set_precomputed_layers({});
+    m_extrusion_quality_estimator.set_precomputed_layers(nullptr);
     m_short_speed_lines = false;
 }
 
