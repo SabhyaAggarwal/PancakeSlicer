@@ -5661,7 +5661,9 @@ void PrintObject::discover_horizontal_shells()
 }
 void PrintObject::combine_infill()
 {
-    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+    for (size_t pass = 0; pass < 2 * this->num_printing_regions(); ++ pass) {
+        const size_t       region_id    = pass / 2;
+        const bool         hidden_solid = pass % 2 == 1;
         const PrintRegion &region = this->printing_region(region_id);
         const bool enable_combine_infill = region.config().infill_combination.value ||
                                            (this->config().nonplanar_mode.value == NonplanarMode::Auto &&
@@ -5673,7 +5675,10 @@ void PrintObject::combine_infill()
             continue;
 
         const bool          use_solid_infill = fabs(region.config().sparse_infill_density.value - 100.) < EPSILON;
-        const SurfaceType   surface_type     = use_solid_infill ? stInternalSolid : stInternal;
+        if (hidden_solid && (use_solid_infill || ! region.config().infill_combination.value ||
+                             m_config.nonplanar_mode.value != NonplanarMode::Off || m_config.nonplanar_wave.value != NonplanarWave::Off))
+            continue;
+        const SurfaceType   surface_type     = use_solid_infill || hidden_solid ? stInternalSolid : stInternal;
         const InfillPattern infill_pattern   = use_solid_infill ? region.config().internal_solid_infill_pattern :
                                                                   region.config().sparse_infill_pattern;
         if (infill_pattern == ipFastGrid)
@@ -5684,6 +5689,8 @@ void PrintObject::combine_infill()
             nozzle_diameter_for_filament(this->print()->config(), region.config().internal_solid_filament_id.value, this->print()->is_BBL_printer()));
         
         const double infill_combination_max_layer_height = region.config().infill_combination_max_layer_height.get_abs_value(nozzle_diameter);
+        if (hidden_solid)
+            nozzle_diameter *= 0.65;
         nozzle_diameter = infill_combination_max_layer_height > 0 ? std::min(infill_combination_max_layer_height, nozzle_diameter) : nozzle_diameter;
         
         std::vector<size_t> combine(m_layers.size(), 0);
@@ -5728,7 +5735,7 @@ void PrintObject::combine_infill()
                 continue;
             Polygons intersection_with_clearance;
             intersection_with_clearance.reserve(intersection.size());
-            float clearance_offset =
+            float clearance_offset = hidden_solid ? 0.f :
                 0.5f * layerms.back()->flow(frPerimeter).scaled_width() +
                 ((infill_pattern == ipRectilinear   ||
                   infill_pattern == ipMonotonic     ||

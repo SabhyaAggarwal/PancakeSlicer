@@ -7465,7 +7465,7 @@
     "type": "Bool",
     "label": "Infill combination",
     "full_label": "",
-    "tooltip": "Automatically combine sparse infill of several layers to print together in order to reduce time. Walls are still printed with original layer height.",
+    "tooltip": "Prints the sparse infill of several thin layers together to save time. With flat layers, hidden solid layers are printed together too. Walls and visible faces keep the original layer height.",
     "category": "Strength",
     "sidetext": "",
     "enum_values": [],
