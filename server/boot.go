@@ -23,6 +23,8 @@ type bootShape struct {
 	Projects  int         `json:"projects"`
 	Folders   []string    `json:"folders,omitempty"`
 	Library   *string     `json:"library,omitempty"`
+
+	Connections *statusSnapshot `json:"connections,omitempty"`
 }
 
 type bootPicker struct {
@@ -96,6 +98,10 @@ func (s *Server) bootShape(project string) *bootShape {
 		RailWidth json.Number `json:"orca.web.railWidth"`
 	}
 	out := &bootShape{Network: s.sends.store != nil, Slots: []bootSlot{}}
+	if out.Network {
+		snap := s.snapshot()
+		out.Connections = &snap
+	}
 	for _, p := range d.Projects {
 		if !p.Archived && p.Record != nil {
 			out.Projects++

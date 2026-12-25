@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { setState, toast, useStore } from '../state/store';
 import { setThemePref, subscribeTheme, themePref, type ThemePref } from '../theme';
 import { cameraPrefsSnapshot, setCameraPrefs, subscribeCamera, type CameraPrefs } from '../camera';
+import { saveBackground, type BackgroundSettings } from '../printers/connections';
 import { InfoTip } from './InfoTip';
 import { appUrl } from '../app-url';
 import { writeClipboard } from '../clipboard';
@@ -43,6 +44,8 @@ function Preferences() {
   const camera = useSyncExternalStore(subscribeCamera, cameraPrefsSnapshot);
   const developerMode = useStore((s) => s.developerMode);
   const mixed = useStore((s) => s.mixedTemperatures);
+  const background = useStore((s) => s.printerConnections.enabled ? s.printerConnections.background : undefined);
+  const keep = (patch: Partial<BackgroundSettings>) => void saveBackground(patch).catch((e: Error) => toast('couldnt_save_refused', { detail: e.message }));
   const desktop = window.orcaDesktop;
   const [localAccess, setLocalAccess] = useState<{ enabled: boolean; printerControl: boolean; url: string; binaryPath: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -98,6 +101,13 @@ function Preferences() {
             onChange={(e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 2) setCameraPrefs({ orbitMult: v }); }} /></label>
         <label className="modal-check"><Check checked={camera.zoomToMouse} onCheckedChange={(next) => setCameraPrefs({ zoomToMouse: next })} />Zoom to mouse position</label>
         <label className="modal-check"><Check checked={camera.reverseZoom} onCheckedChange={(next) => setCameraPrefs({ reverseZoom: next })} />Reverse zoom direction</label>
+        {background && (
+          <>
+            <h3 className="modal-group">Printers</h3>
+            <label className="modal-check"><Check checked={background.printers} onCheckedChange={(next) => keep({ printers: next })} />Keep printers active in background</label>
+            <label className="modal-check"><Check checked={background.printers && background.cameras} disabled={!background.printers} onCheckedChange={(next) => keep({ cameras: next })} />Keep cameras warm</label>
+          </>
+        )}
         {localAccess && (
           <>
             <h3 className="modal-group">CLI &amp; MCP</h3>
