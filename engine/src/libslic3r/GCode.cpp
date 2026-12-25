@@ -2464,6 +2464,8 @@ std::vector<GCode::BandStep> GCode::split_colour_bands(const Print &print, const
                                                        std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> &layers)
 {
     std::vector<BandStep> steps;
+    if (!prints_colour_bands(print))
+        return steps;
     auto own = [](const LayerToPrint &layer) {
         const unsigned int filament = layer.layer() == nullptr ? 0 : own_filament(*layer.original_object, layer.object_layer, layer.support_layer);
         return filament == (unsigned int)(-1) ? 0 : filament;
@@ -2483,7 +2485,7 @@ std::vector<GCode::BandStep> GCode::split_colour_bands(const Print &print, const
         if (last == layers.size())
             throw Slic3r::SlicingError("Objects of different colours could not be put in order.");
         if (last == first) {
-            steps.push_back({ ordering.tools_for_layer(layers[first].first), true, -1., 0. });
+            steps.push_back({ ordering.tools_for_layer(layers[first].first), first, true, -1. });
             ordered.emplace_back(std::move(layers[first++]));
             continue;
         }
@@ -2513,7 +2515,7 @@ std::vector<GCode::BandStep> GCode::split_colour_bands(const Print &print, const
                     tools.extruders.emplace_back(colours[c + 1]);
                 else if (c > 0)
                     tools.has_wipe_tower = false;
-                steps.push_back({ std::move(tools), c == 0, below, c == 0 ? 0. : layers[last].first });
+                steps.push_back({ std::move(tools), k, c == 0, below });
                 ordered.emplace_back(std::move(part));
                 below = layers[k].first;
             }
@@ -2977,6 +2979,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     trim_free_memory();
     m_processor.finalize(true);
     try {
+        refuse_colour_band_contacts(*print, m_processor.result());
         Nonplanar::ClearanceRepair::check_export(*print, m_processor.result());
     } catch (...) {
         boost::nowide::remove(path_tmp.c_str());
@@ -3646,9 +3649,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             throw Slic3r::SlicingError(_(L("The slice is empty. The model may be thinner than one nozzle line.")));
         if (colour_bands_enabled(print)) {
             band_layers = collect_layers_to_print(print);
-            const size_t plain_layers = band_layers.size();
-            band_steps                = split_colour_bands(print, tool_ordering, band_layers);
-            m_layer_count += (unsigned int)(band_layers.size() - plain_layers);
+            band_steps  = split_colour_bands(print, tool_ordering, band_layers);
         }
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
         initial_extruder_id = (wipe_tower_type == WipeTowerType::Type2 && has_wipe_tower && !print.config().single_extruder_multi_material_priming) ?
@@ -4994,6 +4995,9 @@ void GCode::process_layers(
     const std::vector<BandStep>                                         &band_steps,
     GCodeOutputStream                                                   &output_stream)
 {
+    m_colour_bands = !band_steps.empty();
+    if (m_colour_bands)
+        m_writer.set_force_normal_lift(true);
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
@@ -5006,12 +5010,14 @@ void GCode::process_layers(
             const BandStep *step = band_steps.empty() ? nullptr : &band_steps[precomputed.index];
             const LayerTools& layer_tools = step ? step->tools : tool_ordering.tools_for_layer(layer.first);
             if (step) {
-                m_band_ceiling = step->ceiling;
+                m_catching_up  = !step->new_layer;
+                m_leaving_part = m_catching_up && band_steps[precomputed.index - 1].tools.extruders.size() > 1;
+                m_layer_index  = int(step->layer_index) - 1;
                 if (step->below >= 0.)
                     m_last_layer_z = float(step->below);
             }
             print.set_status(80, Slic3r::format(_(L("Generating G-code: layer %1%")), std::to_string(precomputed.index + 1)));
-            if (m_wipe_tower && layer_tools.has_wipe_tower && (!step || step->next_tower_layer))
+            if (m_wipe_tower && layer_tools.has_wipe_tower && (!step || step->new_layer))
                 m_wipe_tower->next_layer();
             check_placeholder_parser_failed();
             print.throw_if_canceled();
@@ -5082,7 +5088,7 @@ void GCode::process_layers(
     else
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
     m_extrusion_quality_estimator.set_precomputed_layers({});
-
+    m_catching_up = false;
 }
 
 void GCode::process_layers(
@@ -6277,10 +6283,15 @@ LayerResult GCode::process_layer(
 
     std::string gcode;
     assert(is_decimal_separator_point());
-    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+    if (!m_catching_up)
+        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
     char buf[80];
     sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", print_z);
     gcode += buf;
+    if (m_colour_bands && !print.is_BBL_printer()) {
+        sprintf(buf, "; Z_HEIGHT: %g\n", print_z);
+        gcode += buf;
+    }
     float height = first_layer ? static_cast<float>(print_z) : static_cast<float>(print_z) - m_last_layer_z;
     sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), height);
     gcode += buf;
@@ -6296,7 +6307,7 @@ LayerResult GCode::process_layer(
     m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);
     m_last_height = height;
 
-    if (! m_config.before_layer_change_gcode.value.empty()) {
+    if (! m_config.before_layer_change_gcode.value.empty() && !m_catching_up) {
         DynamicConfig config;
         config.set_key_value("layer_num",   new ConfigOptionInt(m_layer_index + 1));
         config.set_key_value("layer_z",     new ConfigOptionFloat(print_z));
@@ -6310,13 +6321,13 @@ LayerResult GCode::process_layer(
     bool is_i3_printer = printer_structure == PrinterStructure::psI3;
     bool is_multi_extruder = m_config.nozzle_diameter.size() > 1;
 
-    m_farthest_point_timelapse.enabled = m_config.farthest_point_timelapse.value
+    m_farthest_point_timelapse.enabled = !m_catching_up && m_config.farthest_point_timelapse.value
         && m_config.timelapse_type.value == TimelapseType::tlTraditional
         && printer_structure != PrinterStructure::psI3;
     m_farthest_point_timelapse.inserted_this_layer = false;
 
     bool need_insert_timelapse_gcode_for_traditional = false;
-    if ((!m_wipe_tower || !m_wipe_tower->enable_timelapse_print()) && (is_BBL_Printer() || !m_config.time_lapse_gcode.value.empty())) {
+    if (!m_catching_up && (!m_wipe_tower || !m_wipe_tower->enable_timelapse_print()) && (is_BBL_Printer() || !m_config.time_lapse_gcode.value.empty())) {
         need_insert_timelapse_gcode_for_traditional = ((is_i3_printer && !m_spiral_vase) || is_multi_extruder);
     }
 
@@ -6336,7 +6347,7 @@ LayerResult GCode::process_layer(
     m_layer = &layer;
     m_object_layer_over_raft = false;
 
-    if (!need_insert_timelapse_gcode_for_traditional && !m_config.time_lapse_gcode.value.empty() && !is_BBL_Printer()) {
+    if (!m_catching_up && !need_insert_timelapse_gcode_for_traditional && !m_config.time_lapse_gcode.value.empty() && !is_BBL_Printer()) {
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
         config.set_key_value("layer_z", new ConfigOptionFloat(print_z));
@@ -6346,7 +6357,7 @@ LayerResult GCode::process_layer(
              + "\n";
     }
 
-    if (!m_config.layer_change_gcode.value.empty()) {
+    if (!m_config.layer_change_gcode.value.empty() && !m_catching_up) {
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
         config.set_key_value("layer_z",   new ConfigOptionFloat(print_z));
@@ -6914,7 +6925,7 @@ LayerResult GCode::process_layer(
         return generate_timelapse_gcode(print, print_z, most_used_extruder, &layer_object_label_ids, &printed_objects, skip_pos_pick);
     };
 
-    if (!need_insert_timelapse_gcode_for_traditional  && is_BBL_Printer()
+    if (!m_catching_up && !need_insert_timelapse_gcode_for_traditional  && is_BBL_Printer()
         && !(m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head)) {
         if (FILAMENT_CONFIG(retract_when_changing_layer)) {
             gcode += this->retract(false, false, auto_lift_type, true);
@@ -12777,6 +12788,19 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
     m_writer.add_object_change_labels(gcode);
 
+    if (m_catching_up && (used_external_mp_once || m_leaving_part) && travel.size() >= 2) {
+        if (!needs_retraction && !nonplanar_travel)
+            gcode += this->retract(false, false, LiftType::NormalLift, false, role);
+        m_writer.cancel_lazy_lift();
+        gcode += m_writer.travel_to_z(std::max(double(m_max_layer_z) + m_config.z_offset.value + 1., m_writer.get_position().z()), "lift over taller parts", true);
+        gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points.back()), comment);
+        gcode += m_writer.travel_to_z(target_z, comment, true);
+        m_leaving_part             = false;
+        m_need_change_layer_lift_z = false;
+        this->set_last_pos(travel.points.back());
+        return gcode;
+    }
+
     if (travel.size() >= 2 && nonplanar_lift) {
         double hop = 0.;
         for (size_t i = 0; i < m_config.z_hop.size(); ++i) hop = std::max(hop, m_config.z_hop.get_at(i));
@@ -12850,18 +12874,6 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             this->set_last_pos(travel.points.back());
             return gcode;
         }
-    }
-
-    if (m_band_ceiling > 0. && used_external_mp_once && travel.size() >= 2) {
-        if (!needs_retraction && !nonplanar_travel)
-            gcode += this->retract(false, false, LiftType::NormalLift, false, role);
-        m_writer.cancel_lazy_lift();
-        gcode += m_writer.travel_to_z(std::max(m_band_ceiling + m_config.z_offset.value + 0.4, m_writer.get_position().z()), "lift over the other colours", true);
-        gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points.back()), comment);
-        gcode += m_writer.travel_to_z(z == DBL_MAX ? m_nominal_z : z, comment, true);
-        m_need_change_layer_lift_z = false;
-        this->set_last_pos(travel.points.back());
-        return gcode;
     }
 
     if (travel.size() >= 2) {

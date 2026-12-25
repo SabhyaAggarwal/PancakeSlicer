@@ -26,6 +26,7 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   slant_flat: () => 'Slant printed it with flat layers',
   multiplanar_auto: () => 'Auto printed it in several planes',
   rotary_planar: () => 'Printed with flat layers on the rotary axis',
+  filament_changes_not_reduced: () => 'Fewer filament changes had no effect',
   sublayer_walls_skipped: () => 'Sub-layer walls were skipped',
   loop_pile_skipped: () => 'Loop pile skipped',
   brick_walls_skipped: () => 'Brick walls were skipped',
@@ -71,7 +72,7 @@ const WARNING_TEXTS: Record<string, ((p: Record<string, unknown>) => string) | n
   object_warning: null,
 };
 const WITH_DETAIL = new Set(['curved_top_flat_share', 'curved_shells_only', 'smooth_morph_limited', 'auto_printed_curved', 'auto_switched_flat',
-  'slant_flat', 'multiplanar_auto', 'rotary_planar', 'sublayer_walls_skipped', 'loop_pile_skipped', 'brick_walls_skipped', 'brick_walls_limited', 'vase_waves_skipped', 'vase_waves_limited', 'atom_toolpath_note', 'may_need_support', 'settings_warning',
+  'slant_flat', 'multiplanar_auto', 'rotary_planar', 'filament_changes_not_reduced', 'sublayer_walls_skipped', 'loop_pile_skipped', 'brick_walls_skipped', 'brick_walls_limited', 'vase_waves_skipped', 'vase_waves_limited', 'atom_toolpath_note', 'may_need_support', 'settings_warning',
   'precise_seam', 'imex_mode_fallback', 'settings_warning', 'clearance_hits', 'clearance_repair_summary', 'clearance_residual_hits', 'head_profile_fallback']);
 
 export function warningText(w: EngineWarning): string | null {

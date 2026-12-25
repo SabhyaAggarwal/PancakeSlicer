@@ -367,9 +367,9 @@ public:
     struct BandStep
     {
         LayerTools tools;
-        bool       next_tower_layer;
+        size_t     layer_index;
+        bool       new_layer;
         double     below;
-        double     ceiling;
     };
 
 protected:
@@ -717,7 +717,9 @@ protected:
     float                               m_last_height{ 0.0f };
     float                               m_last_layer_z{ 0.0f };
     float                               m_max_layer_z{ 0.0f };
-    double                              m_band_ceiling{ 0. };
+    bool                                m_colour_bands{ false };
+    bool                                m_catching_up{ false };
+    bool                                m_leaving_part{ false };
     double                              m_nonplanar_ceiling{ 0. };
     std::unique_ptr<MaterialColumns>      m_material_columns;
     std::unique_ptr<TableGuard>           m_table_guard;

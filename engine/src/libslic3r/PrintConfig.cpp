@@ -10042,9 +10042,10 @@ def = this->add("wave_overhang_spacing_mode", coEnum);
     def = this->add("fewer_filament_changes", coBool);
     def->category = L("Flush options");
     def->label = L("Fewer filament changes");
-    def->tooltip = L("When the parts on a plate use different filaments, print several layers with one filament before changing to the next, "
-                     "as high as the nozzle can safely go beside its neighbours. Saves most of the filament changes, purged plastic and "
-                     "time. The parts need a gap of about 3 to 6 mm. Layers where one part uses several filaments are printed as usual.");
+    def->tooltip = L("When the parts on a plate use different filaments, print a few layers with one filament before changing to the next, "
+                     "as far as the nozzle can safely go below its neighbors. Saves filament changes, purged plastic and time. Works on the "
+                     "Prusa MK4, CORE One and MINI, which are known to clear the whole print when they pause. The parts need a gap of about "
+                     "5 mm, and purging into infill or supports is skipped on these layers.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 

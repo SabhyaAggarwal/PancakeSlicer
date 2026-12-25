@@ -3283,6 +3283,14 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().purge_inside_part.value; }))
             this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "purge_inside_skipped" },
                                           L("Purge inside the part had no effect. It needs a printer with one nozzle, all parts printed together, flat layers or curved tops, and no flushing into objects."));
+        if (m_config.fewer_filament_changes && this->extruders().size() > 1) {
+            std::string reason = colour_bands_blocked_by(*this);
+            if (reason.empty() && !prints_colour_bands(*this))
+                reason = L("the parts are too close together, or a part uses several filaments on every layer");
+            if (!reason.empty())
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, WarningCode{ "filament_changes_not_reduced" },
+                                              L("Filament is changed on every layer as usual, because") + " " + reason + ".");
+        }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
     }
