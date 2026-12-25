@@ -12399,6 +12399,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
         Point last_post_before_retract = this->last_pos();
         gcode += this->retract(false, false, lift_type, false, role);
+        if (native_curved)
+            travel.points.front() = this->last_pos();
         if (last_post_before_retract != this->last_pos() && m_config.reduce_crossing_wall
             && m_layer != nullptr) {
             if (used_external_mp_once)
@@ -12691,17 +12693,17 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
             wipe_xy.emplace_back(this->point_to_gcode(p));
         const double z = m_writer.get_position().z();
         if (! wipe_xy.empty() &&
-            m_nonplanar_heights.travel_height(wipe_xy, m_nonplanar_clearance, z) > z + m_nonplanar_clearance.safety_mm + 1e-6)
+            m_nonplanar_heights.travel_height(wipe_xy, m_nonplanar_clearance, z) > z + m_nonplanar_clearance.safety_mm + EPSILON)
             m_wipe.reset_path();
     }
 
-    if (m_nonplanar_ceiling > 0.)
+    if (m_nonplanar_ceiling > 0. && !curved_wipes)
         m_wipe.reset_path();
     if (conformal_layers)
         m_wipe.reset_path();
 
     if (FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(FILAMENT_CONFIG(wipe_distance)) > SCALED_EPSILON &&
-        !this->below_conformal_material()) {
+        (curved_wipes || !this->below_conformal_material())) {
         Wipe::RetractionValues wipeRetractions = m_wipe.calculateWipeRetractionLengths(*this, toolchange);
         gcode += toolchange ? m_writer.retract_for_toolchange(true, wipeRetractions.retraction_length_before_wipe) :
                               m_writer.retract(true, wipeRetractions.retraction_length_before_wipe);
