@@ -8,6 +8,7 @@ export type Transfer = { id: string; job: string; printer: string; name: string;
   outcome?: 'uploaded' | 'printing' | 'unconfirmed' | 'failed';
   reason?: string; recovery?: string; started: string; finished?: string;
   job_end?: 'finished' | 'failed' | 'cancelled';
+  print?: string; running?: boolean;
   job_errors?: { code: string; message?: string }[] };
 export type TransferState = 'idle' | 'connecting' | 'sending' | 'sent' | 'failed';
 type TransferEvent = { type: 'START'; jobId: string; target: string } | { type: 'STATUS'; transfer: Transfer }

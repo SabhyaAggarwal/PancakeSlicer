@@ -297,7 +297,13 @@ func (s *Server) listPrintQueue(w http.ResponseWriter, r *http.Request) {
 		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
 		return
 	}
-	targets := s.printTargets(r.Context(), lib)
+	recs := []*printRecord{}
+	for _, item := range items {
+		if rec := s.sends.archive.get(item.Print); rec != nil {
+			recs = append(recs, rec)
+		}
+	}
+	targets := s.printTargets(r.Context(), lib, recs...)
 	for _, item := range items {
 		row := queuedView{queuedPrint: item, Summary: s.sends.archive.summary(item.Print), Matches: []printMatch{}}
 		if rec := s.sends.archive.get(item.Print); rec != nil {
@@ -332,7 +338,7 @@ func (s *Server) queueTarget(w http.ResponseWriter, r *http.Request, rec *printR
 		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
 		return false
 	}
-	m := s.printTarget(r.Context(), p, lib).match(lib, rec, nil)
+	m := s.printTarget(r.Context(), p, lib, rec).match(lib, rec, nil)
 	for _, problem := range m.Problems {
 		if problem.Block && slices.Contains([]string{"file", "printer", "bed"}, problem.Code) {
 			fail(w, 409, "print_incompatible", problem.Text)
@@ -382,7 +388,7 @@ func (s *Server) queuePrint(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		rec = s.sends.archive.get(body.Print)
-		if rec == nil || !s.sends.archive.summary(rec.ID).Reprintable {
+		if rec == nil || s.sends.archive.touch(rec.ID) != nil || !s.sends.archive.summary(rec.ID).Reprintable {
 			fail(w, 404, "print_not_archived")
 			return
 		}
@@ -494,7 +500,7 @@ func (s *Server) reprint(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startPrint(w http.ResponseWriter, r *http.Request, id string, body startRequest, options sendBody, queued string) {
 	m := s.sends
 	rec := m.archive.get(id)
-	if rec == nil || !m.archive.summary(id).Reprintable {
+	if rec == nil || m.archive.touch(id) != nil || !m.archive.summary(id).Reprintable {
 		fail(w, 404, "print_not_archived")
 		return
 	}
@@ -516,7 +522,7 @@ func (s *Server) startPrint(w http.ResponseWriter, r *http.Request, id string, b
 		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
 		return
 	}
-	match := s.printTarget(r.Context(), p, lib).match(lib, rec, body.Trays)
+	match := s.printTarget(r.Context(), p, lib, rec).match(lib, rec, body.Trays)
 	if !match.Idle {
 		fail(w, 409, "printer_not_ready", p.Name, match.State)
 		return
@@ -540,7 +546,7 @@ func (s *Server) startPrint(w http.ResponseWriter, r *http.Request, id string, b
 		}
 		options.Trays[slot.Filament] = slot.Tray.Key
 		if !slot.Matched {
-			options.Override = append(options.Override, slot.id)
+			options.Override = append(options.Override, slot.Slot)
 		} else if n, err := strconv.Atoi(slot.Tray.Key); err == nil {
 			picked[slot.Filament-1] = n
 		}

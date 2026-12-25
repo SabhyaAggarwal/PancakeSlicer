@@ -197,7 +197,7 @@ func apiOperations() []apiOperation {
 var apiQueries = map[string][]string{
 	"getSlice": {"request", "full"}, "listSlices": {"full"}, "downloadSlice": {"piece"}, "getSliceMoves": {"extended"}, "compareSlices": {"to"},
 	"renderSlice": {"mode", "layer", "z", "bbox", "zoom", "color_by", "show_travels", "compare_to"}, "getGcodeLines": {"block"},
-	"sendPlan": {"printer"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
+	"sendPlan": {"printer"}, "matchSlicePrinters": {"printer", "trays"}, "matchPrinters": {"printer", "trays"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
 	"sendFile": {"name", "start"}, "listProjects": {"archived"}, "getProject": {"archived"},
 }
 

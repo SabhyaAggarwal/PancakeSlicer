@@ -33,6 +33,7 @@ export interface PrinterConnections {
   connections: PrinterConnection[];
   status: Record<string, PrinterStatus>;
   transfers: Transfer[];
+  queue?: number;
 }
 
 export const KIND_LABEL: Record<ConnectionKind, string> = {
@@ -54,7 +55,7 @@ export function followConnections() {
   following = true;
   onLiveEvent('connections', (data) => {
     const snap = JSON.parse(data) as Omit<PrinterConnections, 'live' | 'status'> & { status: PrinterStatus[] };
-    setState({ printerConnections: { enabled: snap.enabled, live: true, connections: snap.connections, transfers: snap.transfers,
+    setState({ printerConnections: { enabled: snap.enabled, live: true, connections: snap.connections, transfers: snap.transfers, queue: snap.queue,
       status: Object.fromEntries(snap.status.map((s) => [s.printer, s])) } });
   });
   onLiveEvent('up', () => {
@@ -96,16 +97,6 @@ export const controlDevice = (printer: string, command: { control: 'fan' | 'cham
 export const readTrays = (printer: string) => call<{ trays: Tray[] }>(path(printer, '/ams'), json('POST'), true).then((r) => r.trays ?? []);
 export const setTrayFilament = (printer: string, tray: { slot: string; type: string; colour: string }) => call<{ trays?: Tray[] }>(path(printer, '/tray'), json('POST', tray));
 export const unloadFilament = (printer: string) => call<{ trays?: Tray[] }>(path(printer, '/unload'), json('POST'));
-
-export interface SendPlanSlot {
-  filament: number; slot: string; tray?: string; used: boolean; state?: 'unassigned' | 'assigned' | 'confirmed' | 'mismatch';
-  expected: { type?: string; color?: string }; reported?: { type?: string; color?: string };
-}
-export async function readSendPlan(job: string, printer: string): Promise<SendPlanSlot[]> {
-  const r = await fetch(appUrl(`/api/jobs/${encodeURIComponent(job)}/send/plan?printer=${encodeURIComponent(printer)}`), { cache: 'no-store' });
-  if (!r.ok) throw await responseError(r);
-  return ((await r.json()) as { slots: SendPlanSlot[] }).slots;
-}
 
 export const LEGACY_HOST_KEYS = ['host_type', 'print_host', 'printhost_apikey', 'printhost_port', 'printhost_user', 'printhost_password', 'printhost_authorization_type', 'flashforge_serial_number', 'print_host_webui'];
 export async function migrateLegacyHost(printer: string, name: string, config: Record<string, unknown>): Promise<string | null> {

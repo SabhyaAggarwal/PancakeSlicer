@@ -132,11 +132,17 @@ func copyStored(src, dst string) error {
 	return err
 }
 
+func (a *printArchive) touch(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	return os.Chtimes(filepath.Join(a.dir, id), now, now)
+}
+
 func (a *printArchive) store(rec *printRecord, source string) error {
 	if a.get(rec.ID) != nil {
 		if _, err := storedSize(a.file(rec)); err == nil {
-			now := time.Now()
-			return os.Chtimes(filepath.Join(a.dir, rec.ID), now, now)
+			return a.touch(rec.ID)
 		}
 	}
 	if err := os.MkdirAll(a.dir, 0o700); err != nil {

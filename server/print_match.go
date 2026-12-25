@@ -35,7 +35,7 @@ type matchedSlot struct {
 	Color    string    `json:"color,omitempty"`
 	Tray     *feedSlot `json:"tray,omitempty"`
 	Matched  bool      `json:"matched"`
-	id       string
+	Slot     string    `json:"slot,omitempty"`
 }
 
 type printMatch struct {
@@ -48,6 +48,7 @@ type printMatch struct {
 	Slots      []matchedSlot  `json:"slots"`
 	Trays      []feedSlot     `json:"trays"`
 	Reports    bool           `json:"reports_filament"`
+	Fixed      bool           `json:"fixed_slots,omitempty"`
 	Remaining  *int           `json:"remaining_s,omitempty"`
 }
 
@@ -186,7 +187,7 @@ func (m *SendManager) readiness(p *PrinterConfig, st PrinterStatus, known bool) 
 	return st.State, false
 }
 
-func (s *Server) printTarget(ctx context.Context, p *PrinterConfig, lib *resolve.Library) printTarget {
+func (s *Server) printTarget(ctx context.Context, p *PrinterConfig, lib *resolve.Library, recs ...*printRecord) printTarget {
 	status, known := s.sends.hub.current(p.Printer)
 	t := printTarget{cfg: p, name: p.Name, status: status, remaining: status.Remaining}
 	t.state, t.idle = s.sends.readiness(p, status, known)
@@ -207,11 +208,17 @@ func (s *Server) printTarget(ctx context.Context, p *PrinterConfig, lib *resolve
 			}
 		}
 	}
-	t.slots, t.reports = s.readFeed(ctx, p, status)
+	if slices.ContainsFunc(recs, t.fits) {
+		t.slots, t.reports = s.readFeed(ctx, p, status)
+	}
 	return t
 }
 
-func (s *Server) printTargets(ctx context.Context, lib *resolve.Library) []printTarget {
+func (t printTarget) fits(rec *printRecord) bool {
+	return rec.Output == t.cfg.capabilities().output && (rec.Model == "" || t.model == "" || strings.EqualFold(rec.Model, t.model))
+}
+
+func (s *Server) printTargets(ctx context.Context, lib *resolve.Library, recs ...*printRecord) []printTarget {
 	conns := []*PrinterConfig{}
 	for _, p := range s.sends.connections() {
 		if p.Printer != "" && !p.capabilities().external {
@@ -224,7 +231,7 @@ func (s *Server) printTargets(ctx context.Context, lib *resolve.Library) []print
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out[i] = s.printTarget(ctx, p, lib)
+			out[i] = s.printTarget(ctx, p, lib, recs...)
 		}()
 	}
 	wg.Wait()
@@ -248,7 +255,7 @@ func uniqueTypes(list []string) string {
 
 func (t printTarget) match(lib *resolve.Library, rec *printRecord, picks map[int]string) printMatch {
 	caps := t.cfg.capabilities()
-	m := printMatch{Printer: t.cfg.Printer, Name: t.name, State: t.state, Idle: t.idle, Problems: []printProblem{}, Slots: []matchedSlot{}, Trays: t.slots, Reports: t.reports, Remaining: t.remaining}
+	m := printMatch{Printer: t.cfg.Printer, Name: t.name, State: t.state, Idle: t.idle, Problems: []printProblem{}, Slots: []matchedSlot{}, Trays: t.slots, Reports: t.reports, Fixed: caps.cfs, Remaining: t.remaining}
 	if m.Trays == nil {
 		m.Trays = []feedSlot{}
 	}
@@ -319,7 +326,7 @@ func (t printTarget) matchFilament(m *printMatch, lib *resolve.Library, rec *pri
 			continue
 		}
 		row := plan.Slots[at]
-		slot.id, slot.Matched = row.Slot, row.State == "confirmed"
+		slot.Slot, slot.Matched = row.Slot, row.State == "confirmed"
 		if row.tray != nil {
 			slot.Tray = find(row.Tray)
 		}
@@ -354,7 +361,7 @@ func (t printTarget) matchFilament(m *printMatch, lib *resolve.Library, rec *pri
 		case have[kind] > 0:
 			m.problem("material", block, "Slot mismatch: no free %s slot feeds the nozzle this was sliced for", missing[0])
 		default:
-			m.problem("material", block, "Material mismatch: %s sliced, %s loaded", uniqueTypes(missing), cmp.Or(uniqueTypes(loaded), uniqueTypes(all), "nothing"))
+			m.problem("material", block, "Material mismatch: %s sliced, %s loaded", cmp.Or(uniqueTypes(missing), "unknown material"), cmp.Or(uniqueTypes(loaded), uniqueTypes(all), "nothing"))
 		}
 	}
 	if caps.ams && !m.has("nozzle") && !m.has("material") {
@@ -411,14 +418,18 @@ func feedPlan(rec *printRecord, slots []feedSlot, picks map[int]string, fixed bo
 	return plan
 }
 
-func (s *Server) matchPrinters(ctx context.Context, rec *printRecord, picks map[string]map[int]string) ([]printMatch, error) {
+func (s *Server) matchPrinters(ctx context.Context, rec *printRecord, picked string, picks map[int]string) ([]printMatch, error) {
 	lib, err := s.libraryDocument()
 	if err != nil {
 		return nil, err
 	}
 	out := []printMatch{}
-	for _, t := range s.printTargets(ctx, lib) {
-		out = append(out, t.match(lib, rec, picks[t.cfg.Printer]))
+	for _, t := range s.printTargets(ctx, lib, rec) {
+		mine := picks
+		if t.cfg.Printer != picked {
+			mine = nil
+		}
+		out = append(out, t.match(lib, rec, mine))
 	}
 	sortMatches(out)
 	return out, nil
@@ -457,7 +468,14 @@ func sortMatches(list []printMatch) {
 
 func (s *Server) writeMatches(w http.ResponseWriter, r *http.Request, rec *printRecord) {
 	defer s.sends.hub.subscribe()()
-	matches, err := s.matchPrinters(r.Context(), rec, nil)
+	picks := map[int]string{}
+	for _, pick := range strings.Split(r.URL.Query().Get("trays"), ",") {
+		filament, tray, _ := strings.Cut(pick, ":")
+		if n, err := strconv.Atoi(filament); err == nil && tray != "" {
+			picks[n] = tray
+		}
+	}
+	matches, err := s.matchPrinters(r.Context(), rec, r.URL.Query().Get("printer"), picks)
 	if err != nil {
 		libraryFailure(w, 503, "library_unavailable", "Profiles could not be read.", "retry_storage", 0)
 		return
