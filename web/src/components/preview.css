@@ -2,6 +2,11 @@
   --pv-bar-h: 44px; --pv-floor: calc(var(--pv-inset) + var(--pv-bar-h) + var(--s-4)); }
 @media (pointer: coarse) { :where(.orca-parity) .canvas-area[data-viewport=preview] { --pv-slider: 184px; --pv-bar-h: 48px; --pv-cube: 76px; } }
 @media (max-width: 899px) { :where(.orca-parity) .canvas-area[data-viewport=preview] { --pv-inset: var(--s-3); --pv-top: 60px; --pv-cube: var(--pv-inset); } }
+@media (min-width: 900px) {
+  :where(.orca-parity) .canvas-area[data-viewport=preview]:has(.preview > .legend:not(.closed)) { --pv-dock: var(--pv-legend-w); }
+  :root.orca-parity .preview > .legend:not(.closed) { left: 0; top: 0; bottom: 0; width: var(--pv-legend-w); max-height: none; border-width: 0 1px 0 0; border-color: var(--line); border-radius: 0; }
+  :root.orca-parity .preview > .legend:not(.closed) > .lg-scroll { flex: 1; }
+}
 :where(.orca-parity) .preview { position: absolute; inset: 0; background: var(--canvas); }
 :where(.orca-parity) .preview-canvas { position: absolute; inset: 0; }
 :where(.orca-parity) .preview > .legend, :where(.orca-parity) .cmp-label { z-index: 2; }
@@ -23,8 +28,8 @@
 :where(.orca-parity) .lg-head .lg-view { flex: none; height: var(--h-compact); min-height: 0; max-width: 60%; }
 :where(.orca-parity) .lg-head .lg-view { flex: 1; max-width: none; font: var(--t-body); }
 
-:where(.orca-parity) .lg-scroll { overflow: auto; min-height: 0; padding: 0 var(--s-4) var(--s-3); user-select: text; scrollbar-width: thin; overflow-anchor: auto; }
-:where(.orca-parity) .lg-body { padding-top: var(--s-1); }
+:where(.orca-parity) .lg-scroll { overflow: auto; min-height: 0; padding: 0 var(--s-5) var(--s-3); user-select: text; scrollbar-width: thin; overflow-anchor: auto; }
+:where(.orca-parity) .lg-body { padding-top: var(--s-3); }
 :where(.orca-parity) .lg-roles { display: grid; margin: 0 calc(-1 * var(--s-2)); }
 :where(.orca-parity) .lg-role-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); height: 24px; padding: 0 var(--s-2);
   border: 0; border-radius: var(--r-1); background: none; color: var(--ink); font: var(--t-small); text-align: left; cursor: pointer; }
@@ -46,7 +51,7 @@
 :where(.orca-parity) .lg-num { font-variant-numeric: tabular-nums; }
 :where(.orca-parity) .lg-collapse { position: absolute; top: var(--s-3); right: var(--s-3); display: grid; place-items: center; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--ink-2); cursor: pointer; }
 :where(.orca-parity) .lg-collapse:hover { background: var(--overlay); color: var(--ink); }
-:where(.orca-parity) .lg-summary { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); padding: var(--s-4) var(--s-7) var(--s-4) var(--s-4); }
+:where(.orca-parity) .lg-summary { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); padding: var(--s-4) var(--s-7) var(--s-4) var(--s-5); }
 :where(.orca-parity) .lg-stat { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 :where(.orca-parity) .lg-stat-v { font: var(--t-stat); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(.orca-parity) .lg-stat-k { font: var(--t-small); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -102,7 +107,7 @@
 :where(.orca-parity) .ls-tip span { color: var(--ink-3); }
 :where(.orca-parity) .ls-tick { position: absolute; left: -4px; width: 12px; height: 2px; margin-bottom: -1px; border-radius: 1px; cursor: pointer; }
 
-:where(.orca-parity) .order-bar { position: absolute; left: var(--pv-cube); right: var(--pv-inset); bottom: var(--pv-inset); height: 40px; box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s-3);
+:where(.orca-parity) .order-bar { position: absolute; left: calc(var(--pv-dock, 0px) + var(--pv-cube)); right: var(--pv-inset); bottom: var(--pv-inset); height: 40px; box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s-3);
   padding: 0 var(--s-3); overflow: hidden; container-type: inline-size; font: var(--t-small); font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
 :where(.orca-parity) .ob-transport { flex: none; display: flex; align-items: center; gap: var(--s-2); }
 :where(.orca-parity) .ob-btn { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--r-2);
@@ -117,7 +122,7 @@
 :where(.orca-parity) .ob-seg { flex: none; display: inline-flex; gap: 2px; }
 :where(.orca-parity) .ob-seg .ob-btn[aria-pressed='true'] { background: var(--selection-fill); color: var(--ink); }
 
-:where(.orca-parity) .tool-position { position: absolute; left: var(--pv-cube); bottom: var(--pv-floor); max-width: calc(100% - var(--pv-cube) - var(--pv-slider)); padding: var(--s-2) var(--s-4) var(--s-2) var(--s-2);
+:where(.orca-parity) .tool-position { position: absolute; left: calc(var(--pv-dock, 0px) + var(--pv-cube)); bottom: var(--pv-floor); max-width: calc(100% - var(--pv-dock, 0px) - var(--pv-cube) - var(--pv-slider)); padding: var(--s-2) var(--s-4) var(--s-2) var(--s-2);
   font: var(--t-small); font-variant-numeric: tabular-nums; user-select: text; }
 :where(.orca-parity) .tool-position-row { display: flex; align-items: center; gap: var(--s-3); }
 :where(.orca-parity) .tool-axes { display: grid; grid-template-columns: repeat(3, 10ch); gap: 1ch; white-space: normal; }

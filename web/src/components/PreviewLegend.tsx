@@ -14,6 +14,7 @@ import type { PreviewData } from '../preview/data';
 import { ROLE_NAMES, spacedTime, type PrintStatistics } from '../preview/format';
 import type { PreviewScene } from '../preview/PreviewScene';
 import { canExtend, type PreviewUi } from './PreviewView';
+import { summarize } from '../flow/slice';
 import { clearanceScale } from '../preview/clearance';
 import { phoneSheetQuery } from '../workspace-sheet';
 import { Sep } from '../separator';
@@ -131,7 +132,8 @@ export const Legend = memo(function Legend(props: {
     if (el.parentElement) ro.observe(el.parentElement);
     return () => { ro.disconnect(); views.setInsets(0, 0); };
   }, [open, props.scene]);
-  const total = d.totalTime(0);
+  const slicedTime = useStore((s) => s.job.state === 'done' ? summarize(s.job).timeS : null);
+  const total = (!d.done && slicedTime) || d.totalTime(0);
   const state = getState();
   const record = d.sourceUrl && state.job.id && d.sourceUrl === state.api?.movesUrl(state.job.id)
     ? state.job.status?.record : undefined;
@@ -239,11 +241,12 @@ export const Legend = memo(function Legend(props: {
       </div>
       {open && (
         <div className="lg-scroll">
-          {props.explain}
+          {props.explainOnly && props.explain}
           {!props.explainOnly && (
             <>
               <div className="lg-head"><Dropdown className="lg-view" aria-label="Color scheme" value={ui.view} onValueChange={(next) => setUi((u) => ({ ...u, view: next as ViewType }))} options={[...VIEW_TYPES.filter((v) => d.header?.extended || canExtend(d) || !EXTENDED_VIEWS.has(v.key)).map((v) => ({ value: v.key, label: v.label }))]} />{props.headAction}</div>
               <div className="lg-body">{body()}</div>
+              {props.explain}
               <Fold id="show" title="Travel, seams and shells">
                 <div className="lg-options">
                   {options.map(([k, label, c]) => (
