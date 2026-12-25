@@ -47,6 +47,8 @@ public:
         VoronoiInt out;
         if (single() && other.single())
             out.combine_single(*this, other, other.m_count);
+        else if (pair_limbs() && other.pair_limbs())
+            out.combine_128(*this, other, other.m_count);
         else
             out.combine(*this, other, false);
         return out;
@@ -57,6 +59,8 @@ public:
         VoronoiInt out;
         if (single() && other.single())
             out.combine_single(*this, other, -other.m_count);
+        else if (pair_limbs() && other.pair_limbs())
+            out.combine_128(*this, other, -other.m_count);
         else
             out.combine(*this, other, true);
         return out;
@@ -76,8 +80,19 @@ public:
         return out;
     }
 
-    VoronoiInt operator*(int32_t value) const { return *this * VoronoiInt(value); }
-    VoronoiInt operator*(int64_t value) const { return *this * VoronoiInt(value); }
+    VoronoiInt operator*(int32_t value) const
+    {
+        VoronoiInt out;
+        out.multiply_scalar(*this, int64_t(value));
+        return out;
+    }
+
+    VoronoiInt operator*(int64_t value) const
+    {
+        VoronoiInt out;
+        out.multiply_scalar(*this, value);
+        return out;
+    }
 
     std::pair<double, int> p() const
     {
@@ -99,7 +114,20 @@ public:
 
     double d() const
     {
+        const int size = this->size();
+        if (size == 0)
+            return 0.;
+        if (size <= 2) {
+            const double v = double(m_limbs[0]);
+            return m_count < 0 ? -v : v;
+        }
         const std::pair<double, int> value = p();
+        if (value.second <= 927) {
+            const uint64_t bits = uint64_t(1023 + value.second) << 52;
+            double         scale;
+            std::memcpy(&scale, &bits, sizeof(scale));
+            return value.first * scale;
+        }
         return std::ldexp(value.first, value.second);
     }
 
@@ -116,11 +144,104 @@ private:
 
     int  limbs() const { return (size() + 1) >> 1; }
     bool single() const { return unsigned(m_count + 2) <= 4 && m_count != 0; }
+    bool pair_limbs() const { return unsigned(m_count + 4) <= 8 && m_count != 0; }
+    unsigned __int128 u128() const
+    {
+        return size() <= 2 ? (unsigned __int128) m_limbs[0] : (((unsigned __int128) m_limbs[1] << 64) | m_limbs[0]);
+    }
 
     void set_count(int size, bool negative)
     {
         const int trimmed = size - (chunk(size - 1) == 0);
         m_count           = negative ? -trimmed : trimmed;
+    }
+
+    void combine_128(const VoronoiInt &l, const VoronoiInt &r, int32_t r_count)
+    {
+        const unsigned __int128 a = l.u128(), b = r.u128();
+        if ((l.m_count ^ r_count) >= 0) {
+            const unsigned __int128 total = a + b;
+            const uint64_t          lo    = uint64_t(total);
+            const uint64_t          hi    = uint64_t(total >> 64);
+            m_limbs[0]                    = lo;
+            m_limbs[1]                    = hi;
+            if (total < a) {
+                m_limbs[2] = 1;
+                m_count    = l.m_count < 0 ? -5 : 5;
+            } else {
+                const int sz = (hi >> 32) != 0 ? 4 : 3;
+                m_count      = l.m_count < 0 ? -sz : sz;
+            }
+        } else {
+            if (a == b) {
+                m_count = 0;
+                return;
+            }
+            const bool              swap = a < b;
+            const unsigned __int128 diff = swap ? b - a : a - b;
+            const uint64_t          lo   = uint64_t(diff);
+            const uint64_t          hi   = uint64_t(diff >> 64);
+            m_limbs[0]                   = lo;
+            int sz;
+            if (hi != 0) {
+                m_limbs[1] = hi;
+                sz         = (hi >> 32) != 0 ? 4 : 3;
+            } else {
+                sz = (lo >> 32) != 0 ? 2 : 1;
+            }
+            m_count = ((l.m_count < 0) != swap) ? -sz : sz;
+        }
+    }
+
+    void multiply_scalar(const VoronoiInt &l, int64_t value)
+    {
+        if (l.m_count == 0 || value == 0) {
+            m_count = 0;
+            return;
+        }
+        const uint64_t mag = value < 0 ? -uint64_t(value) : uint64_t(value);
+        if (mag == 1) {
+            *this = l;
+            if (value < 0)
+                m_count = -m_count;
+            return;
+        }
+        const bool neg     = (l.m_count < 0) != (value < 0);
+        const int  l_size  = l.size();
+        const int  l_limbs = (l_size + 1) >> 1;
+        if (mag == 2) {
+            uint64_t carry = 0;
+            for (int i = 0; i < l_limbs; ++i) {
+                const uint64_t v = l.m_limbs[i];
+                m_limbs[i]       = (v << 1) | carry;
+                carry            = v >> 63;
+            }
+            int sz = l_size;
+            if (sz & 1) {
+                if ((m_limbs[l_limbs - 1] >> 32) != 0)
+                    ++sz;
+            } else if (carry != 0 && sz < max_chunks) {
+                m_limbs[l_limbs] = carry;
+                ++sz;
+            }
+            m_count = neg ? -sz : sz;
+            return;
+        }
+        const int size = l_size + ((mag >> 32) != 0 ? 2 : 1);
+        if (size > max_chunks) {
+            multiply_truncated(l, VoronoiInt(value));
+            return;
+        }
+        uint64_t carry = 0;
+        for (int i = 0; i < l_limbs; ++i) {
+            const unsigned __int128 total = (unsigned __int128) l.m_limbs[i] * mag + carry;
+            m_limbs[i]                    = uint64_t(total);
+            carry                         = uint64_t(total >> 64);
+        }
+        const int out_limbs = (size + 1) >> 1;
+        if (l_limbs < out_limbs)
+            m_limbs[l_limbs] = carry;
+        set_count(size, neg);
     }
 
     void combine_single(const VoronoiInt &l, const VoronoiInt &r, int32_t r_count)
@@ -253,6 +374,23 @@ private:
             return;
         }
         const int out_limbs = (size + 1) >> 1;
+        if (l_limbs == 2 && r_limbs == 2) {
+            const uint64_t          a0   = l.m_limbs[0], a1 = l.m_limbs[1];
+            const uint64_t          b0   = r.m_limbs[0], b1 = r.m_limbs[1];
+            const unsigned __int128 p00  = (unsigned __int128) a0 * b0;
+            const unsigned __int128 p01  = (unsigned __int128) a0 * b1;
+            const unsigned __int128 p10  = (unsigned __int128) a1 * b0;
+            const unsigned __int128 p11  = (unsigned __int128) a1 * b1;
+            m_limbs[0]                   = uint64_t(p00);
+            const unsigned __int128 mid1 = (p00 >> 64) + uint64_t(p01) + uint64_t(p10);
+            m_limbs[1]                   = uint64_t(mid1);
+            const unsigned __int128 mid2 = (mid1 >> 64) + (p01 >> 64) + (p10 >> 64) + uint64_t(p11);
+            m_limbs[2]                   = uint64_t(mid2);
+            if (out_limbs > 3)
+                m_limbs[3] = uint64_t(mid2 >> 64) + uint64_t(p11 >> 64);
+            set_count(size, (l.m_count ^ r.m_count) < 0);
+            return;
+        }
         switch (r_limbs) {
         case 1: multiply_limbs<1>(l, r, l_limbs, 1, out_limbs); break;
         case 2: multiply_limbs<2>(l, r, l_limbs, 2, out_limbs); break;
@@ -314,6 +452,7 @@ inline bool is_zero(const VoronoiInt &value) { return value.count() == 0; }
 class VoronoiFloat
 {
 public:
+    VoronoiFloat() : m_value(0.), m_exponent(0) {}
     explicit VoronoiFloat(double value) { split(value, 0); }
     VoronoiFloat(double value, int exponent) { split(value, exponent); }
 
@@ -321,7 +460,7 @@ public:
     bool is_neg() const { return m_value < 0; }
     bool is_zero() const { return m_value == 0; }
 
-    VoronoiFloat operator-() const { return VoronoiFloat(-m_value, m_exponent); }
+    VoronoiFloat operator-() const { return VoronoiFloat(Raw{}, -m_value, m_exponent); }
     VoronoiFloat operator+(const VoronoiFloat &other) const { return sum(other, other.m_value); }
     VoronoiFloat operator-(const VoronoiFloat &other) const { return sum(other, -other.m_value); }
     VoronoiFloat operator*(const VoronoiFloat &other) const { return VoronoiFloat(m_value * other.m_value, m_exponent + other.m_exponent); }
@@ -340,6 +479,9 @@ public:
     double d() const { return m_exponent >= -1000 && m_exponent <= 1000 ? m_value * power(m_exponent) : std::ldexp(m_value, m_exponent); }
 
 private:
+    struct Raw {};
+    VoronoiFloat(Raw, double value, int exponent) : m_value(value), m_exponent(exponent) {}
+
     static constexpr int max_significant_exponent_difference = 54;
 
     static double power(int exponent)
@@ -352,6 +494,11 @@ private:
 
     void split(double value, int exponent)
     {
+        if (value == 0.) {
+            m_value    = value;
+            m_exponent = exponent;
+            return;
+        }
         uint64_t bits;
         std::memcpy(&bits, &value, sizeof(bits));
         const int biased = int(bits >> 52) & 0x7ff;
@@ -368,7 +515,7 @@ private:
     VoronoiFloat sum(const VoronoiFloat &other, double other_value) const
     {
         if (m_value == 0. || other.m_exponent > m_exponent + max_significant_exponent_difference)
-            return VoronoiFloat(other_value, other.m_exponent);
+            return VoronoiFloat(Raw{}, other_value, other.m_exponent);
         if (other_value == 0. || m_exponent > other.m_exponent + max_significant_exponent_difference)
             return *this;
         return m_exponent >= other.m_exponent ?
@@ -443,9 +590,9 @@ public:
 
 private:
     const VoronoiInt *m_radicands;
-    VoronoiFloat      m_roots[4]{ VoronoiFloat(0.), VoronoiFloat(0.), VoronoiFloat(0.), VoronoiFloat(0.) };
+    VoronoiFloat      m_roots[4];
     VoronoiInt        m_product;
-    VoronoiFloat      m_product_root{ 0. };
+    VoronoiFloat      m_product_root;
 };
 
 class VoronoiPair
