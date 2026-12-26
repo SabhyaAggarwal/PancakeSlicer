@@ -622,8 +622,8 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 				fail(w, 409, "external_change_unavailable", p.Name)
 				return
 			}
-			plan.addressExternal(v1, status.Trays)
 		}
+		plan.addressExternal(v1, status.Trays)
 		amsMapping, amsMapping2 = v0, v1
 	}
 	client := s.clientIP(r)
