@@ -744,7 +744,7 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
     std::vector<int> edge_level(all.size(), 0);
     auto chunk_length = [](int l) { return l <= 1 ? 1e30 : scaled<double>(l == 2 ? 1. : l == 3 ? 0.25 : 0.01); };
     std::vector<int> earliest(all.size());
-    bool banded = false;
+    int band_layers = 0;
     auto compute_earliest = [&]() {
         std::vector<std::pair<double, int>> tops;
         for (const Layer *layer : layers)
@@ -753,11 +753,14 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
         for (size_t i = 0; i < all.size(); ++ i) {
             earliest[i] = base[i];
             const ExtrusionPath &path = *sampled[size_t(all[i].path)].path;
-            if (! banded || ! path.nonplanar_source || path.distance_to_top < 0.001f)
+            if (band_layers == 0 || ! path.nonplanar_source || path.distance_to_top < 0.001f)
                 continue;
             auto it = std::upper_bound(tops.begin(), tops.end(), std::make_pair(all[i].z + 0.03, std::numeric_limits<int>::max()));
-            if (it != tops.begin())
-                earliest[i] = std::min(base[i], 2 * std::prev(it)->second + 1);
+            if (it != tops.begin()) {
+                const size_t layer = size_t(std::prev(it) - tops.begin());
+                const size_t top   = std::min(tops.size() - 1, layer - layer % size_t(band_layers) + size_t(band_layers) - 1);
+                earliest[i] = std::min(base[i], 2 * tops[top].second + 1);
+            }
         }
         for (size_t i = 0; i < all.size(); ++ i) {
             const ExtrusionPath &path = *sampled[size_t(all[i].path)].path;
@@ -1727,14 +1730,15 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
         work += visited;
         if (cycle.empty())
             break;
-        if (! banded) {
+        if (band_layers != 1) {
             bool lower_shell = false;
             for (int c : cycle) {
                 const ExtrusionPath &path = *sampled[size_t(all[size_t(members[size_t(c)].front())].path)].path;
                 lower_shell |= path.nonplanar_source && path.distance_to_top > 0.001f;
             }
             if (lower_shell) {
-                banded = true;
+                band_layers = band_layers > 0 ? band_layers / 2 :
+                    std::max(1, boxes_by_bottom.empty() ? 1 : int(boxes_by_bottom.front().bottom / object.config().layer_height.value));
                 reset_raw = true;
                 rebuild_units = true;
                 compute_earliest();
@@ -1744,7 +1748,7 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
                 dropped.clear();
                 refined_units = 0;
                 dropped_edges = 0;
-                BOOST_LOG_TRIVIAL(info) << "Nonplanar deposition order: a lower shell is in a cycle; planning the lower shells in height bands";
+                BOOST_LOG_TRIVIAL(info) << "Nonplanar deposition order: a lower shell is in a cycle; planning the lower shells in bands of " << band_layers << " layers";
                 continue;
             }
         }
@@ -1974,7 +1978,7 @@ NonplanarDeferral plan_nonplanar_deferral(const PrintObject &object, const Nonpl
         << result.planar_samples << " planar samples; " << result.deferred_paths << " paths ("
         << result.deferred_samples << " samples) moved, " << result.cut_paths << " planar paths cut in "
         << result.refined_units << " refined wall units, " << dropped_edges << " marginal access edges dropped"
-        << (banded ? ", lower shells in height bands" : ", all shells whole");
+        << (band_layers > 0 ? ", lower shells in height bands" : ", all shells whole");
     return result;
 }
 
